@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
+import { ChunkBuffer } from './server-round10.mjs';
 
 export const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
 export const GEMINI_LIVE_FALLBACK_MODEL = process.env.GEMINI_LIVE_FALLBACK_MODEL || 'gemini-3.8-live';
@@ -497,8 +498,9 @@ export class GeminiLiveSocket {
     this.onClose = onClose;
     this.onError = onError;
     this.socket = null;
-    this.buffer = Buffer.alloc(0);
+    this.buffer = new ChunkBuffer();
     this.fragments = [];
+    this.fragmentBytes = 0;
     this.fragmentOpcode = 0;
     this.open = false;
     this.closed = false;
@@ -589,31 +591,33 @@ export class GeminiLiveSocket {
   }
 
   readFrames(chunk) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this.buffer.push(chunk);
     for (;;) {
       if (this.buffer.length < 2) return;
-      const fin = (this.buffer[0] & 0x80) !== 0;
-      const opcode = this.buffer[0] & 0x0f;
-      const masked = (this.buffer[1] & 0x80) !== 0;
-      let length = this.buffer[1] & 0x7f;
+      const header = this.buffer.head(14);
+      const fin = (header[0] & 0x80) !== 0;
+      const opcode = header[0] & 0x0f;
+      const masked = (header[1] & 0x80) !== 0;
+      let length = header[1] & 0x7f;
       let offset = 2;
       if (length === 126) {
         if (this.buffer.length < 4) return;
-        length = this.buffer.readUInt16BE(2);
+        length = header.readUInt16BE(2);
         offset = 4;
       } else if (length === 127) {
         if (this.buffer.length < 10) return;
-        const bigLength = this.buffer.readBigUInt64BE(2);
+        const bigLength = header.readBigUInt64BE(2);
         if (bigLength > BigInt(4 * 1024 * 1024)) { this.socket?.destroy(); return; }
         length = Number(bigLength);
         offset = 10;
       }
       if (length > 4 * 1024 * 1024) { this.socket?.destroy(); return; }
+      if ((opcode === 0x8 || opcode === 0x9 || opcode === 0x0a) && length > 125) { this.socket?.destroy(); return; }
       const maskLength = masked ? 4 : 0;
       if (this.buffer.length < offset + maskLength + length) return;
-      const mask = masked ? this.buffer.subarray(offset, offset + 4) : null;
-      const payload = Buffer.from(this.buffer.subarray(offset + maskLength, offset + maskLength + length));
-      this.buffer = this.buffer.subarray(offset + maskLength + length);
+      const frame = this.buffer.consume(offset + maskLength + length);
+      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const payload = frame.subarray(offset + maskLength);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) {
         const status = payload.length >= 2 ? payload.readUInt16BE(0) : 0;
@@ -637,13 +641,24 @@ export class GeminiLiveSocket {
       if (opcode !== 0x0) {
         this.fragmentOpcode = opcode;
         this.fragments = [payload];
+        this.fragmentBytes = payload.length;
       } else {
         this.fragments.push(payload);
+        this.fragmentBytes += payload.length;
+      }
+      if (this.fragments.length > 256 || this.fragmentBytes > 8 * 1024 * 1024) {
+        this.fragments = [];
+        this.fragmentBytes = 0;
+        this.fragmentOpcode = 0;
+        this.fail(new Error('Gemini Live sent a message that is too large'));
+        this.socket?.destroy();
+        return;
       }
       if (!fin) continue;
-      const full = Buffer.concat(this.fragments);
+      const full = Buffer.concat(this.fragments, this.fragmentBytes);
       const fullOpcode = this.fragmentOpcode;
       this.fragments = [];
+      this.fragmentBytes = 0;
       this.fragmentOpcode = 0;
       if (fullOpcode !== 0x1 && fullOpcode !== 0x2) continue;
       try {

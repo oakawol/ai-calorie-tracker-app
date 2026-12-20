@@ -1,4 +1,5 @@
 import { cancelProviderBody, readProviderJson } from './server-round5.mjs';
+import { SAAVN_ENCRYPTED_URL_MAX, SAAVN_RESULTS_MAX, providerList } from './server-round12.mjs';
 // Room music party helpers.
 // Playback uses JioSaavn audio streams via expo-audio on clients.
 // The server stores queue rows plus playback state with timestamps.
@@ -84,7 +85,7 @@ function desFeistel(right, subkey) {
 }
 
 export function decryptSaavnMediaUrl(encryptedUrl) {
-  if (typeof encryptedUrl !== 'string' || !encryptedUrl.trim()) return null;
+  if (typeof encryptedUrl !== 'string' || !encryptedUrl.trim() || encryptedUrl.length > SAAVN_ENCRYPTED_URL_MAX) return null;
   let raw;
   try {
     raw = Buffer.from(encryptedUrl.trim(), 'base64');
@@ -242,9 +243,9 @@ export async function fetchSaavnSearch(query, fetchImpl = fetch, baseUrl = proce
   } catch {
     return { ok: false, reason: 'unavailable', results: [] };
   }
-  const list = customBase
-    ? (Array.isArray(body?.data?.results) ? body.data.results : Array.isArray(body?.results) ? body.results : [])
-    : (Array.isArray(body?.results) ? body.results : []);
+  const list = providerList(customBase
+    ? (Array.isArray(body?.data?.results) ? body.data.results : body?.results)
+    : body?.results, SAAVN_RESULTS_MAX);
   const results = [];
   for (const raw of list) {
     const item = customBase ? normalizeSaavnDevSong(raw) : normalizeSaavnApiSong(raw);

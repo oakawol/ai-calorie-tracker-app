@@ -68,7 +68,16 @@ export default function WeeklyReportScreen() {
   feedbackDraftRef.current = { rating, feedback };
 
   const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
-  const loggedDays = useMemo(() => days.filter((date) => weekLogs.some((log) => log.date === date)), [days, weekLogs]);
+  const weekLogsByDate = useMemo(() => {
+    const grouped = new Map<string, typeof weekLogs>();
+    for (const log of weekLogs) {
+      const dayLogs = grouped.get(log.date);
+      if (dayLogs) dayLogs.push(log);
+      else grouped.set(log.date, [log]);
+    }
+    return grouped;
+  }, [weekLogs]);
+  const loggedDays = useMemo(() => days.filter((date) => weekLogsByDate.has(date)), [days, weekLogsByDate]);
   const totals = useMemo(() => sumMacros(weekLogs), [weekLogs]);
   const avgCalories = loggedDays.length ? Math.round(totals.calories / loggedDays.length) : 0;
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
@@ -91,10 +100,13 @@ export default function WeeklyReportScreen() {
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
-  const waterByDay = useMemo(() => Object.fromEntries(days.map((date) => [
-    date,
-    waterTotalMl(n.waterLogs, weekLogs.filter((log) => log.date === date), date),
-  ])) as Record<string, number>, [days, n.waterLogs, weekLogs]);
+  const waterByDay = useMemo(() => {
+    const weekWaterLogs = n.waterLogs.filter((log) => days.includes(log.date));
+    return Object.fromEntries(days.map((date) => [
+      date,
+      waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date),
+    ])) as Record<string, number>;
+  }, [days, n.waterLogs, weekLogsByDate]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
   const weekWaterFloor = waterIsFloor(weekLogs);
   const sortedWeights = useMemo(() => [...n.weights]
@@ -221,12 +233,13 @@ export default function WeeklyReportScreen() {
   const bestSteps = knownSteps.length ? Math.max(...knownSteps) : null;
 
   const dayMacros = useMemo(
-    () => days.map((date) => ({ date, macros: sumMacros(weekLogs.filter((log) => log.date === date)), logged: weekLogs.some((log) => log.date === date) })),
-    [days, weekLogs],
+    () => days.map((date) => ({ date, macros: sumMacros(weekLogsByDate.get(date) ?? []), logged: weekLogsByDate.has(date) })),
+    [days, weekLogsByDate],
   );
+  const dayMacrosByDate = useMemo(() => new Map(dayMacros.map((item) => [item.date, item])), [dayMacros]);
   const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
-    { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
-    { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
+    { label: 'Calories', ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
+    { label: 'Protein', ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
     { label: 'Water', ratio: (date) => { const water = waterByDay[date] ?? 0; return water > 0 && waterGoal > 0 ? water / waterGoal : null; } },
   ];
@@ -252,8 +265,8 @@ export default function WeeklyReportScreen() {
     averageSteps && averageSteps >= (n.profile.dailyStepsGoal ?? 8000) ? 'Keep steps steady and keep water close on busy days.' : 'Add a short walk after one meal each day to lift real steps.',
   ];
   const confidence = loggedDays.length >= 6 ? 'High' : loggedDays.length >= 4 ? 'Medium' : loggedDays.length >= 1 ? 'Low' : 'No data yet';
-  const mealMoments = weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse();
-  const routineScore = routineWeekScore(n.routines, days);
+  const mealMoments = useMemo(() => weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse(), [weekLogs]);
+  const routineScore = useMemo(() => routineWeekScore(n.routines, days), [days, n.routines]);
   const routineDone = routineScore.done;
   const routinePossible = routineScore.possible;
 

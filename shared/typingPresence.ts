@@ -50,6 +50,15 @@ export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoo
   return next;
 }
 
+export function typersVisibleEqual(a: readonly TyperPresence[], b: readonly TyperPresence[]): boolean {
+  return a.length === b.length && a.every((typer, index) => {
+    const other = b[index]!;
+    return typer.userId === other.userId
+      && typer.displayName === other.displayName
+      && typer.avatarId === other.avatarId;
+  });
+}
+
 export function typingLabel(typers: TyperPresence[]): string {
   const names = [...new Set(typers.map(typer => typer.displayName.trim()).filter(Boolean))];
   if (!names.length) return '';

@@ -8,7 +8,8 @@ describe('OTA optimizations', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
     expect(roomChat).toContain('function chatItemEqual');
     expect(roomChat).toContain('prev.contextKey === next.contextKey && prev.fresh === next.fresh');
-    expect(roomChat).toContain('prev.highlighted === next.highlighted && chatItemEqual(prev.item, next.item)');
+    expect(roomChat).toContain('prev.highlighted === next.highlighted && prev.expanded === next.expanded');
+    expect(roomChat).toContain('prev.gameBusy === next.gameBusy && chatItemEqual(prev.item, next.item)');
     expect(roomChat).toContain('renderRowRef.current(item)');
   });
 

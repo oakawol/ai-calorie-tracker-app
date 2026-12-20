@@ -83,7 +83,7 @@ import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
-import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
+import { applyTypingEvent, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
@@ -431,11 +431,17 @@ const MemoChatRow = React.memo(function MemoChatRow({ item, renderRowRef }: {
   contextKey: string;
   fresh: boolean;
   highlighted: boolean;
+  expanded: boolean;
+  jumpHighlighted: boolean;
+  pinned: boolean;
+  gameBusy: boolean;
   renderRowRef: React.MutableRefObject<(item: ChatDisplayItem) => React.ReactNode>;
 }) {
   return <>{renderRowRef.current(item)}</>;
 }, (prev, next) => prev.contextKey === next.contextKey && prev.fresh === next.fresh
-  && prev.highlighted === next.highlighted && chatItemEqual(prev.item, next.item));
+  && prev.highlighted === next.highlighted && prev.expanded === next.expanded
+  && prev.jumpHighlighted === next.jumpHighlighted && prev.pinned === next.pinned
+  && prev.gameBusy === next.gameBusy && chatItemEqual(prev.item, next.item));
 
 /**
  * Run non-critical work only after the current interaction and one painted
@@ -596,10 +602,13 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   const [shown, setShown] = useState<TyperPresence[]>(typers);
   const anim = useRef(new Animated.Value(typers.length ? 1 : 0)).current;
   const dots = useRef([new Animated.Value(0), new Animated.Value(0), new Animated.Value(0)]).current;
+  const previousTyperCount = useRef(typers.length);
   useEffect(() => {
+    const wasEmpty = previousTyperCount.current === 0;
+    previousTyperCount.current = typers.length;
     if (typers.length) {
-      setShown(typers);
-      Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+      setShown(current => (typersVisibleEqual(current, typers) ? current : typers));
+      if (wasEmpty) Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     } else {
       Animated.timing(anim, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => {
         if (finished) setShown([]);
@@ -2420,13 +2429,15 @@ export default function RoomChatScreen() {
   }, [recording, activeRoomId, live]);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
+  const activeTyperSlice = activeRoomId ? typersByRoom[activeRoomId] : undefined;
   const activeTypers = useMemo(
-    () => (activeRoomId ? Object.values(typersByRoom[activeRoomId] ?? {}) : []),
-    [activeRoomId, typersByRoom],
+    () => (activeTyperSlice ? Object.values(activeTyperSlice) : []),
+    [activeTyperSlice],
   );
+  const activeRecorderSlice = activeRoomId ? voiceRecorders[activeRoomId] : undefined;
   const activeRecorders = useMemo(
-    () => (activeRoomId ? Object.values(voiceRecorders[activeRoomId] ?? {}) : []),
-    [activeRoomId, voiceRecorders],
+    () => (activeRecorderSlice ? Object.values(activeRecorderSlice) : []),
+    [activeRecorderSlice],
   );
   // Chat open paints header, wallpaper tint and composer first. The message
   // list, animated wallpaper and music party mount one frame later, so the
@@ -3128,7 +3139,9 @@ export default function RoomChatScreen() {
                 && (existing.read || !event.message.read)
                 && (existing.delivered || existing.read || !event.message.delivered)) return current;
               const next = [...current];
-              next[existingIndex] = mergeRoomMessageReceiptState(existing, event.message);
+              next[existingIndex] = duplicateSocket
+                ? mergeRoomMessageReceiptState(event.message, existing)
+                : mergeRoomMessageReceiptState(existing, event.message);
               return next;
             }
             const localIndex = event.message.clientMessageId
@@ -3280,13 +3293,9 @@ export default function RoomChatScreen() {
           setMessages(current => applyRoomReceipts(current, event.receipts!));
         } else if (event.type === 'delivered') {
           setMessages(current => {
-            let changed = false;
-            const next = current.map(item => {
-              if (item.queued || item.delivered || item.userId === event.userId || item.createdAt > event.at) return item;
-              changed = true;
-              return { ...item, delivered: true };
-            });
-            return changed ? next : current;
+            const qualifies = (item: RoomMessage) => !item.queued && !item.delivered && item.userId !== event.userId && item.createdAt <= event.at;
+            if (!current.some(qualifies)) return current;
+            return current.map(item => (qualifies(item) ? { ...item, delivered: true } : item));
           });
         }
       }
@@ -3312,14 +3321,9 @@ export default function RoomChatScreen() {
         }
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
-            let changed = false;
-            const next = current.map(item => {
-              const senderName = names.get(item.userId) ?? item.senderName;
-              if (senderName === item.senderName) return item;
-              changed = true;
-              return { ...item, senderName };
-            });
-            return changed ? next : current;
+            const renamed = (item: RoomMessage) => (names.get(item.userId) ?? item.senderName) !== item.senderName;
+            if (!current.some(renamed)) return current;
+            return current.map(item => (renamed(item) ? { ...item, senderName: names.get(item.userId)! } : item));
           });
         }
       }
@@ -5606,6 +5610,7 @@ export default function RoomChatScreen() {
     [displayItems, heavyChat, heavyDisplayLimit],
   );
   const hiddenHeavyItems = Math.max(0, displayItems.length - visibleDisplayItems.length);
+  const pinnedIdSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   displayItemsRef.current = visibleDisplayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
@@ -5810,7 +5815,7 @@ export default function RoomChatScreen() {
           })()}
           </FeedbackPressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
-            {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
+            {pinnedIdSet.has(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
             {!!message.editedAt && !message.deleted && <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10 }}>edited</Text>}
             <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
             {own && (() => {
@@ -5830,10 +5835,10 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat, isLiveMessage, busy, replyTo]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat, isLiveMessage, busy, replyTo]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
-  const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, highlightId ?? '', pinnedIds.join(','), expandedStacks.size, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, busy ? 1 : 0, gameBusyId ?? '', memberNames.join('|')].join('|');
+  const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => (
       <MemoChatRow
@@ -5845,10 +5850,14 @@ export default function RoomChatScreen() {
           : item.kind === 'album'
             ? item.messages.some(entry => unreadHighlight.has(entry.id))
             : false}
+        expanded={item.kind === 'stack' && expandedStacks.has(item.key)}
+        jumpHighlighted={(item.kind === 'message' || item.kind === 'album') && highlightId === item.message.id}
+        pinned={(item.kind === 'message' || item.kind === 'album') && pinnedIdSet.has(item.message.id)}
+        gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && (busy || gameBusyId !== null)}
         renderRowRef={renderChatRowRef}
       />
     ),
-    [chatRowContextKey, freshIds, unreadHighlight],
+    [busy, chatRowContextKey, expandedStacks, freshIds, gameBusyId, highlightId, pinnedIdSet, unreadHighlight],
   );
   const socialRowRenderRef = useRef<SocialRowRender>(() => null);
   const renderSocialItem = useCallback(
@@ -5862,8 +5871,8 @@ export default function RoomChatScreen() {
         me={me}
         colors={colors}
         dm={dm}
-        busy={busy}
-        notificationBusy={notificationBusy}
+        busy={expandedRoomActionsId === room.id && busy}
+        notificationBusy={expandedRoomActionsId === room.id && notificationBusy}
         renderRowRef={socialRowRenderRef}
       />
     ),

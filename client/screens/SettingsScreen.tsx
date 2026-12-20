@@ -381,6 +381,7 @@ export default function SettingsScreen() {
   );
 
   const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
+  const selectedHomeNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -513,7 +514,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber, carbs, fats, sugar and water.</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {HOME_NUTRIENTS.map((nutrient) => {
-                  const selectedNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
+                  const selectedNutrients = selectedHomeNutrients;
                   const active = selectedNutrients.includes(nutrient);
                   return (
                     <FeedbackPressable
@@ -573,6 +574,7 @@ export default function SettingsScreen() {
                 detail="Meal and water reminders on this device. Permission is asked when you turn this on."
                 value={settings.automaticReminders}
                 onChange={(automaticReminders) => {
+                  const ownerAtTap = n.user?.id;
                   const draftWaking = wakingTimeInput.trim();
                   const effectiveSettings = isValidClockTime(draftWaking) && draftWaking !== settings.wakingTime
                     ? { ...settings, wakingTime: draftWaking }
@@ -580,15 +582,18 @@ export default function SettingsScreen() {
                   if (effectiveSettings !== settings) {
                     void n.updateAppSettings({ wakingTime: draftWaking }).catch(() => undefined);
                   }
-                  void setRemindersEnabled(automaticReminders, n.user?.id, effectiveSettings)
+                  void setRemindersEnabled(automaticReminders, ownerAtTap, effectiveSettings)
                     .then(async (reminder) => {
+                      if (latestAccountRef.current !== ownerAtTap) return;
                       await n.updateAppSettings({ automaticReminders: reminder.enabled });
-                      setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.', 'success');
+                      if (latestAccountRef.current === ownerAtTap) setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.', 'success');
                     })
                     .catch(async (error) => {
-                      const reminder = await getReminderSettings(n.user?.id, settings).catch(() => null);
+                      if (latestAccountRef.current !== ownerAtTap) return;
+                      const reminder = await getReminderSettings(ownerAtTap, settings).catch(() => null);
+                      if (latestAccountRef.current !== ownerAtTap) return;
                       if (reminder) await n.updateAppSettings({ automaticReminders: reminder.enabled }).catch(() => undefined);
-                      setMessage(error instanceof Error ? error.message : 'Reminders could not change.');
+                      if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Reminders could not change.');
                     });
                 }}
               />

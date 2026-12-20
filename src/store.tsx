@@ -1312,7 +1312,38 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addMilestone(milestone) { await mutate(current => ({ ...current, milestones: [{ ...milestone, id: id(), likes: 0, comments: [] }, ...current.milestones] })); },
     async toggleMilestoneLike(milestoneId) { await mutate(current => current.milestones.some(m => m.id === milestoneId) ? ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, liked: !m.liked, likes: Math.max(0, m.likes + (m.liked ? -1 : 1)) } : m) }) : current); },
     async commentMilestone(milestoneId, text) { await mutate(current => current.milestones.some(m => m.id === milestoneId) ? ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, comments: [...m.comments, text] } : m) }) : current); },
-    async addBodyLog(log) { await mutate(current => ({ ...current, bodyLogs: [...current.bodyLogs, { ...log, id: id() }] })); },
+    async addBodyLog(log) {
+      parseLocalDate(log.date);
+      const fields = [log.bodyFatPct, log.waistCm, log.chestCm, log.armCm, log.thighCm];
+      if (fields.every(value => value === undefined)) throw new Error('Add at least one body measurement.');
+      if (fields.some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) throw new Error('Enter measurements as valid numbers.');
+      if (log.bodyFatPct !== undefined && (log.bodyFatPct < 5 || log.bodyFatPct > 60)) throw new Error('Body fat should be between 5 and 60 percent.');
+      await mutate(current => {
+        const sameDay = current.bodyLogs.filter(entry => entry.date === log.date);
+        const merged: BodyLog = { id: sameDay[0]?.id ?? id(), date: log.date };
+        for (const entry of sameDay) {
+          if (entry.bodyFatPct !== undefined) merged.bodyFatPct = entry.bodyFatPct;
+          if (entry.waistCm !== undefined) merged.waistCm = entry.waistCm;
+          if (entry.chestCm !== undefined) merged.chestCm = entry.chestCm;
+          if (entry.armCm !== undefined) merged.armCm = entry.armCm;
+          if (entry.thighCm !== undefined) merged.thighCm = entry.thighCm;
+        }
+        if (log.bodyFatPct !== undefined) merged.bodyFatPct = log.bodyFatPct;
+        if (log.waistCm !== undefined) merged.waistCm = log.waistCm;
+        if (log.chestCm !== undefined) merged.chestCm = log.chestCm;
+        if (log.armCm !== undefined) merged.armCm = log.armCm;
+        if (log.thighCm !== undefined) merged.thighCm = log.thighCm;
+        if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) return current;
+        let placed = false;
+        const bodyLogs = current.bodyLogs.flatMap(entry => {
+          if (entry.date !== log.date) return [entry];
+          if (placed) return [];
+          placed = true;
+          return [merged];
+        });
+        return { ...current, bodyLogs: placed ? bodyLogs : [...bodyLogs, merged] };
+      });
+    },
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
     async updateAppSettings(patch) {
@@ -1606,7 +1637,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });
       const goals = calculateDailyTargets(nextProfile);
       const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === diaryToday)?.id ?? id(), date: diaryToday, weight: profile.weight };
-      await mutate(current => ({ ...current, profile: nextProfile, goals, weights: [...current.weights.filter(entry => entry.date !== diaryToday), weight].sort((a, b) => a.date.localeCompare(b.date)) }));
+      await mutate(current => {
+        const weights = [...current.weights.filter(entry => entry.date !== diaryToday), weight].sort((a, b) => a.date.localeCompare(b.date));
+        return diaryValuesEqual(nextProfile, current.profile) && diaryValuesEqual(goals, current.goals) && diaryValuesEqual(weights, current.weights)
+          ? current
+          : { ...current, profile: nextProfile, goals, weights };
+      });
     },
     async setDayComplete(date, complete) {
       parseLocalDate(date);

@@ -352,6 +352,12 @@ export class R2VideoStorage {
     if (!validR2ObjectKey(key)) throw new R2StorageError('R2 object key is not valid.');
     const response = await this.request({ method: 'GET', key, timeoutMs: Math.max(this.timeoutMs, 180000) });
     if (response.status === 404 || !response.body) throw new R2StorageError('R2 object was not found.', 404);
+    const expectedBytes = Math.max(0, Math.floor(Number(bytes) || 0));
+    const declaredBytes = Number(response.headers.get('content-length'));
+    if (expectedBytes && Number.isFinite(declaredBytes) && declaredBytes > expectedBytes) {
+      await cancelProviderBody(response);
+      throw new R2StorageError('R2 object verification failed.');
+    }
     const hash = crypto.createHash('sha256');
     let received = 0;
     const output = fs.createWriteStream(filePath, { mode: 0o600 });
@@ -359,6 +365,9 @@ export class R2VideoStorage {
       for await (const chunk of response.body) {
         const buffer = Buffer.from(chunk);
         received += buffer.length;
+        if (expectedBytes && received > expectedBytes) {
+          throw new R2StorageError('R2 object verification failed.');
+        }
         hash.update(buffer);
         if (!output.write(buffer)) {
           await new Promise((resolve, reject) => {

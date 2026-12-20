@@ -45,14 +45,14 @@ export function roomCacheKey(userId: string, part: string): string {
 export function cacheableMessages<T extends CacheMessageLike>(messages: T[]): T[] {
   return messages
     .filter(message => !message.queued && !message.id.startsWith('local-'))
+    .sort(compareMessageOrder)
+    .slice(-ROOM_CACHE_MAX_MESSAGES)
     .map(message => {
       const copy = { ...message };
       delete copy.localUri;
       delete copy.queued;
       return copy;
-    })
-    .sort(compareMessageOrder)
-    .slice(-ROOM_CACHE_MAX_MESSAGES);
+    });
 }
 
 // Server sequence decides order when both rows carry one.

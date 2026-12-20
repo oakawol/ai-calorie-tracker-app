@@ -163,7 +163,7 @@ test('otp deletes and email timeouts stay scoped in server source', () => {
   const bare = otpDeletes.filter(statement => !statement.includes('code_hash'));
   // Only account deletion removes every code for the email.
   assert.deepEqual(bare, ['DELETE FROM otp WHERE email = ?', 'DELETE FROM otp WHERE expires_at < ?']);
-  assert.match(source, /AbortSignal\.timeout\(15000\)/);
+  assert.match(source, /scannerSignal\(15000\)/);
   assert.match(source, /connectionTimeout: 10000/);
   assert.match(source, /socketTimeout: 15000/);
   // Gemini install consume is locked against a second POST.

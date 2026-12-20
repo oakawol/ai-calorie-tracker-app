@@ -27,25 +27,27 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
 ): T[] {
   if (!receipts.length) return messages;
   if (messages.every(message => (message.queued ? !message.delivered && !message.read : message.read && message.delivered))) return messages;
-  let changed = false;
-  const next = messages.map(message => {
-    if (!message.queued && message.read && message.delivered) return message;
+  let next: T[] | null = null;
+  messages.forEach((message, index) => {
+    if (!message.queued && message.read && message.delivered) return;
+    let updated: T | null = null;
     if (message.queued) {
-      if (!message.delivered && !message.read) return message;
-      changed = true;
-      return { ...message, delivered: false, read: false };
+      if (!message.delivered && !message.read) return;
+      updated = { ...message, delivered: false, read: false };
+    } else {
+      const others = receipts.filter(receipt => receipt.userId !== message.userId
+        && (receipt.joinedAt === undefined || receipt.joinedAt <= message.createdAt));
+      if (!others.length) return;
+      const read = message.read || others.every(receipt => receipt.readAt >= message.createdAt);
+      const delivered = message.delivered || read
+        || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
+      if (delivered === message.delivered && read === message.read) return;
+      updated = { ...message, delivered, read };
     }
-    const others = receipts.filter(receipt => receipt.userId !== message.userId
-      && (receipt.joinedAt === undefined || receipt.joinedAt <= message.createdAt));
-    if (!others.length) return message;
-    const read = message.read || others.every(receipt => receipt.readAt >= message.createdAt);
-    const delivered = message.delivered || read
-      || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
-    if (delivered === message.delivered && read === message.read) return message;
-    changed = true;
-    return { ...message, delivered, read };
+    next ??= [...messages];
+    next[index] = updated;
   });
-  return changed ? next : messages;
+  return next ?? messages;
 }
 
 export function mergeRoomMessageReceiptState<T extends { queued?: boolean; delivered: boolean; read: boolean }>(

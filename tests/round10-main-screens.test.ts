@@ -24,7 +24,7 @@ describe('round ten main screens track', () => {
     expect(source).toContain('loggedDays.length && !microTotals.known.fiber_g');
     expect(source).toContain("dailyFiber === null ? 'unknown'");
     expect(source).toContain('fiberFloor');
-    expect(source).toContain('waterTotalMl(n.waterLogs, weekLogs.filter');
+    expect(source).toContain('waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date)');
     expect(source).toContain('weekWaterFloor');
     expect(source).toContain('const water = waterByDay[date] ?? 0;');
     expect(source).not.toContain('reduce((sum, log) => sum + log.amountMl, 0)');

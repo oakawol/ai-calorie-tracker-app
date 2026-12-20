@@ -68,7 +68,7 @@ describe('round eleven main screens track', () => {
 
   it('hidden nutrition cards and weekly typing skip repeated work', () => {
     const log = read('client/screens/LogScreen.tsx');
-    expect(log).toContain('const fasting = mode === null ? (() => {');
+    expect(log).toContain('if (mode !== null || !n.appSettings.fastingTracker) return null;');
     expect(log).toContain('const nutritionDateStrip = mode === null ? <ScrollView');
     expect(log).toContain('const nutritionSummaryCards = mode === null ? <View');
     expect(log).toContain('const nutritionMealCards = mode === null ? MEALS.map');

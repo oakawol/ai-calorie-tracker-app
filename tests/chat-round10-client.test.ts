@@ -71,7 +71,7 @@ describe('round 10 chat client', () => {
   it('memoises heavy chat selection and passes notification busy to social rows', () => {
     expect(roomChat).toContain('const heavyChat = useMemo(');
     expect(roomChat).toContain('const visibleDisplayItems = useMemo(');
-    expect(roomChat).toContain('notificationBusy={notificationBusy}');
+    expect(roomChat).toContain('notificationBusy={expandedRoomActionsId === room.id && notificationBusy}');
     expect(roomChat).toContain('void notificationBusy;');
   });
 });

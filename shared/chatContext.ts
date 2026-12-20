@@ -1,4 +1,4 @@
-import { localDate, shiftDate } from './dates';
+import { localDate, parseLocalDate } from './dates';
 import { balanceScores } from './insights';
 import { fiberGoalG, resolveWaterGoalMl, sumMacros } from './nutrition';
 import type { BodyLog, FoodLog, Goals, MealType, Profile, Routine, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
@@ -65,6 +65,7 @@ export interface ChatContextInput {
 export const CHAT_CONTEXT_MAX_CHARS = 7000;
 
 const MEALS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const round = (value: number) => Math.round(value);
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 const clean = (value: string, max: number) => {
@@ -118,9 +119,18 @@ export function buildChatContext(input: ChatContextInput): string {
       : new Date();
   const validNow = Number.isFinite(now.getTime()) ? now : new Date();
   const today = input.today ?? localDate(validNow);
-  const recentDates = Array.from({ length: 14 }, (_, index) => shiftDate(today, -(index + 1)));
+  const todayDate = parseLocalDate(today);
+  const todayDayOfMonth = todayDate.getDate();
+  const recentDates = new Array<string>(14);
+  for (let index = 0; index < 14; index += 1) {
+    const date = new Date(todayDate);
+    date.setDate(todayDayOfMonth - (index + 1));
+    recentDates[index] = localDate(date);
+  }
   const neededDates = new Set([today, ...recentDates]);
+  const recentDateSet = new Set(recentDates);
   const oldestNeededDate = recentDates[13]!;
+  const newestRecentDate = recentDates[0]!;
   const logsByDate = new Map<string, FoodLog[]>();
   const foodWaterByDate = new Map<string, number>();
   for (const log of input.logs) {
@@ -159,27 +169,59 @@ export function buildChatContext(input: ChatContextInput): string {
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
   });
-  const sortedWeights = input.weights
-    .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0);
+  const windowDate = new Date(todayDate);
+  windowDate.setDate(todayDayOfMonth - 30);
+  const windowStart = localDate(windowDate);
+  let weightCount = 0;
+  let firstWeight: WeightLog | undefined;
+  let latestWeight: WeightLog | undefined;
+  let windowFirstWeight: WeightLog | undefined;
+  let windowWeightCount = 0;
+  const lastFewWeights: WeightLog[] = [];
+  const weightByDate = new Map<string, WeightLog>();
+  const collectWeight = (weight: WeightLog) => {
+    weightCount += 1;
+    if (!firstWeight) firstWeight = weight;
+    latestWeight = weight;
+    lastFewWeights.push(weight);
+    if (lastFewWeights.length > 5) lastFewWeights.shift();
+    if (weight.date >= windowStart) {
+      windowWeightCount += 1;
+      if (!windowFirstWeight) windowFirstWeight = weight;
+    }
+    if (weight.date >= oldestNeededDate && weight.date <= newestRecentDate && recentDateSet.has(weight.date)) {
+      weightByDate.set(weight.date, weight);
+    }
+  };
   let weightsOrdered = true;
-  for (let index = 1; index < sortedWeights.length; index += 1) {
-    if (sortedWeights[index]!.date < sortedWeights[index - 1]!.date) {
+  let previousWeightDate: string | undefined;
+  for (const weight of input.weights) {
+    if (weight.date > today || !finite(weight.weight) || weight.weight <= 0) continue;
+    if (previousWeightDate !== undefined && weight.date < previousWeightDate) {
       weightsOrdered = false;
       break;
     }
+    previousWeightDate = weight.date;
+    collectWeight(weight);
   }
   if (!weightsOrdered) {
-    sortedWeights.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    weightCount = 0;
+    firstWeight = undefined;
+    latestWeight = undefined;
+    windowFirstWeight = undefined;
+    windowWeightCount = 0;
+    lastFewWeights.length = 0;
+    weightByDate.clear();
+    const sortedWeights = input.weights
+      .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const weight of sortedWeights) collectWeight(weight);
   }
-  const latestWeight = sortedWeights.at(-1);
 
   // Local clock plus day or night, so meal advice matches the user's moment.
   const hour = validNow.getHours();
   const isDay = typeof input.weather?.isDay === 'boolean' ? input.weather.isDay : hour >= 6 && hour < 19;
-  const diaryDay = new Date(`${today}T12:00:00Z`);
-  const weekday = Number.isFinite(diaryDay.getTime())
-    ? diaryDay.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
-    : validNow.toLocaleDateString('en-US', { weekday: 'long' });
+  const weekday = WEEKDAYS[todayDate.getDay()]!;
   const localTime = `${today} ${pad2(hour)}:${pad2(validNow.getMinutes())}`;
 
   const name = clean(profile.displayName ?? '', 40);
@@ -244,16 +286,10 @@ export function buildChatContext(input: ChatContextInput): string {
       : 'Coach memories: none saved yet.';
 
   // Previous 14 days, one honest line per day, missing days included.
-  const recentDateSet = new Set(recentDates);
-  const newestRecentDate = recentDates[0]!;
   const sleepByDate = new Map<string, SleepLog>();
   for (const log of input.sleepLogs) {
     if (log.date < oldestNeededDate || log.date > newestRecentDate) continue;
     if (recentDateSet.has(log.date) && !sleepByDate.has(log.date)) sleepByDate.set(log.date, log);
-  }
-  const weightByDate = new Map<string, WeightLog>();
-  for (const weight of sortedWeights) {
-    if (recentDateSet.has(weight.date)) weightByDate.set(weight.date, weight);
   }
   const recent: string[] = [];
   for (const date of recentDates) {
@@ -275,18 +311,16 @@ export function buildChatContext(input: ChatContextInput): string {
 
   // Weight trend from real logged weights only.
   let weightTrend: string;
-  if (!sortedWeights.length) {
+  if (!weightCount) {
     weightTrend = 'Weight trend: no weights logged yet.';
-  } else if (sortedWeights.length === 1) {
-    weightTrend = `Weight trend: only one logged weight, ${oneDecimal(sortedWeights[0]!.weight)} kg on ${sortedWeights[0]!.date}, so no trend yet.`;
+  } else if (weightCount === 1) {
+    weightTrend = `Weight trend: only one logged weight, ${oneDecimal(firstWeight!.weight)} kg on ${firstWeight!.date}, so no trend yet.`;
   } else {
-    const latest = sortedWeights.at(-1)!;
-    const windowStart = shiftDate(today, -30);
-    const inWindow = sortedWeights.filter(weight => weight.date >= windowStart);
-    const base = (inWindow.length >= 2 ? inWindow[0] : sortedWeights[0])!;
+    const latest = latestWeight!;
+    const base = (windowWeightCount >= 2 ? windowFirstWeight : firstWeight)!;
     const change = oneDecimal(latest.weight - base.weight);
     const direction = change > 0 ? `up ${oneDecimal(Math.abs(change))} kg` : change < 0 ? `down ${oneDecimal(Math.abs(change))} kg` : 'unchanged';
-    const lastFew = sortedWeights.slice(-5).map(weight => `${weight.date} ${oneDecimal(weight.weight)} kg`).join(', ');
+    const lastFew = lastFewWeights.map(weight => `${weight.date} ${oneDecimal(weight.weight)} kg`).join(', ');
     weightTrend = `Weight trend: ${direction} from ${oneDecimal(base.weight)} kg on ${base.date} to ${oneDecimal(latest.weight)} kg on ${latest.date}. Recent logged weights: ${lastFew}.`;
   }
 

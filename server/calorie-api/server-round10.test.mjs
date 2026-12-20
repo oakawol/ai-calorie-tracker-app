@@ -76,7 +76,8 @@ test('apns response text is capped', () => {
 test('diary etag needs no content hash', () => {
   assert.equal(diaryEtag(123, 456), '"diary-123-456"');
   assert.equal(diaryEtag(0, 456), '"diary-empty"');
-  assert.match(serverSource, /LENGTH\(CAST\(json AS BLOB\)\) AS json_length/);
+  assert.match(serverSource, /diaryVersionEtag\(meta\?\.updated_at\)/);
+  assert.doesNotMatch(serverSource, /json_length/);
   assert.doesNotMatch(serverSource, /sha\(row\.json\)/);
 });
 

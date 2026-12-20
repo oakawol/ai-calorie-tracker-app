@@ -113,6 +113,42 @@ export type ChatDayLabelStyle = 'plain' | 'weekday';
 const DAY_LABEL_CACHE_MAX = 128;
 const dayLabelCache = new Map<string, string>();
 
+type LabelFormatKind = 'day' | 'weekday' | 'shortDay' | 'clock';
+const LABEL_FORMAT_OPTIONS: Record<LabelFormatKind, Intl.DateTimeFormatOptions> = {
+  day: { day: 'numeric', month: 'short', year: 'numeric' },
+  weekday: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
+  shortDay: { day: 'numeric', month: 'short' },
+  clock: { hour: 'numeric', minute: '2-digit' },
+};
+const labelFormatters = new Map<LabelFormatKind, Intl.DateTimeFormat | null>();
+
+function formatLabel(kind: LabelFormatKind, date: Date): string {
+  let formatter = labelFormatters.get(kind);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.DateTimeFormat([], LABEL_FORMAT_OPTIONS[kind]);
+    } catch {
+      formatter = null;
+    }
+    labelFormatters.set(kind, formatter);
+  }
+  if (formatter) return formatter.format(date);
+  return kind === 'clock'
+    ? date.toLocaleTimeString([], LABEL_FORMAT_OPTIONS[kind])
+    : date.toLocaleDateString([], LABEL_FORMAT_OPTIONS[kind]);
+}
+
+let yesterdayForKey = '';
+let yesterdayKey = '';
+
+function yesterdayKeyFor(todayKey: string): string {
+  if (todayKey !== yesterdayForKey) {
+    yesterdayForKey = todayKey;
+    yesterdayKey = shiftDate(todayKey, -1);
+  }
+  return yesterdayKey;
+}
+
 export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
   if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   const dayKey = localDate(new Date(at));
@@ -122,11 +158,11 @@ export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now
   if (cached !== undefined) return cached;
   let label: string;
   if (dayKey === todayKey) label = 'Today';
-  else if (dayKey === shiftDate(todayKey, -1)) label = 'Yesterday';
+  else if (dayKey === yesterdayKeyFor(todayKey)) label = 'Yesterday';
   else if (style === 'weekday') {
-    label = parseLocalDate(dayKey).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    label = formatLabel('weekday', parseLocalDate(dayKey));
   } else {
-    label = parseLocalDate(dayKey).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+    label = formatLabel('day', parseLocalDate(dayKey));
   }
   dayLabelCache.set(key, label);
   while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
@@ -167,7 +203,7 @@ export function chatClockLabel(at: number): string {
   const key = timeLabelKey(at, date, false);
   const cached = timeLabelCache.get(key);
   if (cached) return cached.label;
-  return rememberTimeLabel(key, '', date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  return rememberTimeLabel(key, '', formatLabel('clock', date));
 }
 
 export function chatTimeLabel(at: number, now: Date = new Date()): string {
@@ -181,8 +217,8 @@ export function chatTimeLabel(at: number, now: Date = new Date()): string {
   if (cached && cached.todayKey === todayKey) return cached.label;
   const dayKey = localDate(date);
   let label: string;
-  if (dayKey === todayKey) label = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  else if (dayKey === shiftDate(todayKey, -1)) label = 'Yesterday';
-  else label = date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  if (dayKey === todayKey) label = formatLabel('clock', date);
+  else if (dayKey === yesterdayKeyFor(todayKey)) label = 'Yesterday';
+  else label = formatLabel('shortDay', date);
   return rememberTimeLabel(key, todayKey, label);
 }

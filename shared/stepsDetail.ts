@@ -476,6 +476,7 @@ interface DerivedCandidate {
   end: number;
   steps: number;
   source: string | null;
+  seenMark?: number;
 }
 
 function overlapFraction(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
@@ -505,9 +506,9 @@ export function deriveWalkingSessions(
   for (const record of stepRecords) {
     if (!(record.count > 0) || !(record.end > record.start)) continue;
     const key = record.origin ?? record.source ?? '';
-    const list = bySource.get(key) ?? [];
-    list.push(record);
-    bySource.set(key, list);
+    const list = bySource.get(key);
+    if (list) list.push(record);
+    else bySource.set(key, [record]);
   }
 
   const candidates: DerivedCandidate[] = [];
@@ -582,9 +583,44 @@ export function deriveWalkingSessions(
 
   // The same walk recorded by two sources: keep the richer one only.
   const kept: DerivedCandidate[] = [];
+  const keptByHour = new Map<number, DerivedCandidate[]>();
+  const longKept: DerivedCandidate[] = [];
+  let seenMark = 0;
   for (const candidate of walks.sort((a, b) => b.steps - a.steps)) {
-    if (kept.some(k => overlapFraction(candidate.start, candidate.end, k.start, k.end) >= 0.5)) continue;
+    const firstHour = Math.floor(candidate.start / 3600000);
+    const lastHour = Math.floor((candidate.end - 1) / 3600000);
+    let blocked: boolean;
+    if (lastHour - firstHour > 64) {
+      blocked = kept.some(k => overlapFraction(candidate.start, candidate.end, k.start, k.end) >= 0.5);
+    } else {
+      blocked = longKept.some(k => overlapFraction(candidate.start, candidate.end, k.start, k.end) >= 0.5);
+      if (!blocked) {
+        seenMark += 1;
+        for (let hour = firstHour; hour <= lastHour && !blocked; hour += 1) {
+          const bucket = keptByHour.get(hour);
+          if (!bucket) continue;
+          for (const k of bucket) {
+            if (k.seenMark === seenMark) continue;
+            k.seenMark = seenMark;
+            if (overlapFraction(candidate.start, candidate.end, k.start, k.end) >= 0.5) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (blocked) continue;
     kept.push(candidate);
+    if (lastHour - firstHour > 64) {
+      longKept.push(candidate);
+    } else {
+      for (let hour = firstHour; hour <= lastHour; hour += 1) {
+        const bucket = keptByHour.get(hour);
+        if (bucket) bucket.push(candidate);
+        else keptByHour.set(hour, [candidate]);
+      }
+    }
   }
 
   const distanceRecords = options.distanceRecords ?? [];

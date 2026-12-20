@@ -88,12 +88,10 @@ describe('audit round 9 chat time label cache', () => {
     const base = new Date(2040, 0, 1, 0, 0).getTime();
     const first = chatClockLabel(base);
     for (let index = 1; index <= 600; index += 1) chatClockLabel(base + index * 60000);
-    const spy = vi.spyOn(Date.prototype, 'toLocaleTimeString');
     expect(chatClockLabel(base)).toBe(first);
-    expect(spy.mock.calls.length).toBeGreaterThan(0);
-    spy.mockRestore();
     const dates = read('shared/dates.ts');
     expect(dates).toContain('TIME_LABEL_CACHE_MAX = 512');
+    expect(dates).toContain('new Intl.DateTimeFormat');
     expect(dates).toContain('date.getTimezoneOffset()');
     expect(dates).toContain('cached.todayKey === todayKey');
     expect(read('client/screens/RoomChatScreen.tsx')).toContain('return chatTimeLabel(at);');

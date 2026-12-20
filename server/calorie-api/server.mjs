@@ -86,13 +86,18 @@ import {
   transcriptionRefundable, videoCompleteRetryable,
 } from './server-round9.mjs';
 import {
-  CHAT_CONVERSATION_LIST_MAX, ChunkBuffer, ROOM_ALBUM_MAX, diaryEtag,
+  CHAT_CONVERSATION_LIST_MAX, ChunkBuffer, ROOM_ALBUM_MAX,
 } from './server-round10.mjs';
 import {
   COACH_VOICE_PREAUTH_GLOBAL_MAX, COACH_VOICE_PREAUTH_IP_MAX, PreAuthGate,
   diaryPayloadText, groupMusicReactions, pinInsertAllowed,
   r2ReferenceNeedles, validPacketSearchItems,
 } from './server-round11.mjs';
+import {
+  ControlFrameLimiter, OFF_ROWS_MAX, PROVIDER_ITEMS_MAX, WS_CONTROL_MAX_PAYLOAD,
+  diaryVersionEtag, linkPruneTargets, orphanNextToken, providerList,
+  trimSavedMessages,
+} from './server-round12.mjs';
 import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
@@ -404,6 +409,13 @@ if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_seq'
     WHERE MAX(last_delivered_at, last_read_at) > 0`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_seq ON room_messages(room_id, deleted, user_id)');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_rowid ON room_messages(room_id)');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_media_r2_key ON room_messages(media_r2_key) WHERE media_r2_key IS NOT NULL');
+db.exec("CREATE INDEX IF NOT EXISTS room_messages_r2_grace ON room_messages(media_local_until) WHERE media_storage = 'r2' AND media_local_until IS NOT NULL");
+db.exec("CREATE INDEX IF NOT EXISTS room_messages_image_sharp_pending ON room_messages(created_at) WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready' AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL AND (json_extract(media_r2_image_json, '$.thumb.version') IS NOT 4 OR json_extract(media_r2_image_json, '$.preview.version') IS NOT 4)");
+db.exec("CREATE INDEX IF NOT EXISTS room_messages_image_migration_pending ON room_messages(created_at) WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready' AND (media_storage != 'r2' OR media_r2_image_json IS NULL)");
+db.exec("CREATE INDEX IF NOT EXISTS room_messages_video_migration_pending ON room_messages(created_at) WHERE kind = 'video' AND deleted = 0 AND media_status = 'ready' AND mime_type = 'video/mp4' AND media_storage != 'r2'");
+db.exec(`CREATE INDEX IF NOT EXISTS room_messages_link_loading ON room_messages(link_preview_url_hash) WHERE link_preview_url_hash IS NOT NULL AND deleted = 0 AND link_preview_json LIKE '%"status":"loading"%'`);
 db.exec('CREATE INDEX IF NOT EXISTS room_message_hidden_message_user ON room_message_hidden(message_id, user_id)');
 db.exec('CREATE INDEX IF NOT EXISTS link_preview_cache_fetched ON link_preview_cache(fetched_at)');
 if (!db.prepare("SELECT value FROM server_state WHERE key = 'document_preview_bytes_zero_v1'").get()) {
@@ -1484,7 +1496,7 @@ async function exaPacketSearch(estimate, kind) {
   try {
     const response = await fetch(EXA_SEARCH_API_BASE, {
       method: 'POST',
-      signal: AbortSignal.timeout(15000),
+      signal: scannerSignal(15000),
       headers: { 'Content-Type': 'application/json', 'x-api-key': EXA_API_KEY },
       body: JSON.stringify({
         query: `${identity} nutrition facts per 100g protein carbohydrate fat sodium exact pack weight price India`,
@@ -1501,7 +1513,7 @@ async function exaPacketSearch(estimate, kind) {
       return { candidate: null, providerError: true };
     }
     const payload = await readProviderJson(response, 2 * 1024 * 1024);
-    const items = (Array.isArray(payload?.results) ? payload.results : [])
+    const items = providerList(payload?.results, PROVIDER_ITEMS_MAX)
       .filter(item => item?.url && item?.title)
       .map(item => ({
         title: String(item.title).slice(0, 300),
@@ -1539,7 +1551,7 @@ async function googleProgrammablePacketSearch(estimate, kind) {
         continue;
       }
       const payload = await readProviderJson(response, 1024 * 1024);
-      for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+      for (const item of providerList(payload?.items, PROVIDER_ITEMS_MAX)) {
         if (item?.link && item?.title) items.push({ title: String(item.title).slice(0, 300), link: String(item.link).slice(0, 1000), snippet: String(item.snippet || '').slice(0, 1200) });
       }
     } catch (error) {
@@ -1572,7 +1584,7 @@ async function openFoodFactsPacketSearch(estimate) {
       });
       if (!response.ok) { cancelProviderBody(response); providerError = true; continue; }
       const payload = await readProviderJson(response, 2 * 1024 * 1024);
-      const rows = Array.isArray(payload?.hits) ? payload.hits : Array.isArray(payload?.products) ? payload.products : [];
+      const rows = providerList(Array.isArray(payload?.hits) ? payload.hits : payload?.products, OFF_ROWS_MAX);
       if (rows.length) sawRows = true;
       const candidates = rows.map(openFoodFactsCandidate)
         .filter(candidate => candidate && packetIdentityMatches(estimate, candidate));
@@ -3827,7 +3839,12 @@ function pruneLinkPreviewCache(keepHash = null, force = false) {
       }
       return { ...row, bytes };
     });
-  const evictions = linkCacheEvictions(rows, LINK_PREVIEW_CACHE_MAX_COUNT, LINK_PREVIEW_CACHE_MAX_BYTES, keepHash);
+  const totalBytes = rows.reduce((sum, row) => sum + Math.max(0, Number(row.bytes) || 0), 0);
+  const overCap = rows.length > LINK_PREVIEW_CACHE_MAX_COUNT || totalBytes > LINK_PREVIEW_CACHE_MAX_BYTES;
+  const targets = overCap
+    ? linkPruneTargets(LINK_PREVIEW_CACHE_MAX_COUNT, LINK_PREVIEW_CACHE_MAX_BYTES)
+    : { maxCount: LINK_PREVIEW_CACHE_MAX_COUNT, maxBytes: LINK_PREVIEW_CACHE_MAX_BYTES };
+  const evictions = linkCacheEvictions(rows, targets.maxCount, targets.maxBytes, keepHash);
   let removed = 0;
   for (const row of evictions) {
     const result = db.prepare('DELETE FROM link_preview_cache WHERE url_hash = ? AND fetched_at = ?').run(row.url_hash, row.fetched_at);
@@ -3948,11 +3965,11 @@ function recoverLoadingLinkPreviews() {
   try {
     const cursor = linkPreviewRecoveryCursor;
     const rows = cursor === null
-      ? db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages
+      ? db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages INDEXED BY room_messages_link_loading
         WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
         AND link_preview_json LIKE '%"status":"loading"%'
         ORDER BY rowid DESC LIMIT 100`).all()
-      : db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages
+      : db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages INDEXED BY room_messages_link_loading
         WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
         AND link_preview_json LIKE '%"status":"loading"%' AND rowid < ?
         ORDER BY rowid DESC LIMIT 100`).all(cursor);
@@ -4907,7 +4924,7 @@ function roomSummary(room, userId, onlineIds) {
   }
   const pinnedRows = recentPinIds.map(id => pinnedRowById.get(id)).filter(Boolean);
   const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId);
-  const largeAlbumExists = Boolean(db.prepare(`SELECT 1 AS found FROM room_messages
+  const largeAlbumExists = imageCount >= 50 || Boolean(db.prepare(`SELECT 1 AS found FROM room_messages
       WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
       GROUP BY album_id
@@ -5095,10 +5112,17 @@ function roomReceipts(roomId) {
     joinedAt: member.joined_at || 0,
   }));
 }
+function latestRoomSeqAt(roomId, excludeUserId = null, onlyNotDeleted = false) {
+  const where = `room_id = ?${excludeUserId ? ' AND user_id != ?' : ''}${onlyNotDeleted ? ' AND deleted = 0' : ''}`;
+  const args = excludeUserId ? [roomId, excludeUserId] : [roomId];
+  const seqRow = db.prepare(`SELECT rowid AS seq FROM room_messages WHERE ${where} ORDER BY rowid DESC LIMIT 1`).get(...args);
+  const atRow = db.prepare(`SELECT created_at AS at FROM room_messages WHERE ${where} ORDER BY created_at DESC LIMIT 1`).get(...args);
+  return { seq: seqRow?.seq || 0, at: atRow?.at || 0 };
+}
 function markRoomDelivered(roomId, userId, at, seq = null) {
   const member = roomMember(roomId, userId);
   if (!member) return null;
-  const latest = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId);
+  const latest = latestRoomSeqAt(roomId);
   const latestSeq = latest?.seq || 0;
   const latestAt = latest?.at || 0;
   if (!latestSeq) return null;
@@ -6674,7 +6698,7 @@ async function runVideoStorageJobs() {
   try {
     // Delete local grace copies only after the cloud object is verified.
     const graceRows = db.prepare(`
-      SELECT * FROM room_messages
+      SELECT * FROM room_messages INDEXED BY room_messages_r2_grace
       WHERE kind = 'video' AND media_storage = 'r2' AND media_r2_key IS NOT NULL
         AND media_local_until IS NOT NULL AND media_local_until <= ?
       ORDER BY media_local_until ASC LIMIT 50`).all(now());
@@ -6730,7 +6754,7 @@ async function runVideoStorageJobs() {
     }
     if (!R2_CONFIG.configured || !R2_CONFIG.migrationEnabled) return;
     const rows = db.prepare(`
-      SELECT * FROM room_messages
+      SELECT * FROM room_messages INDEXED BY room_messages_video_migration_pending
       WHERE kind = 'video' AND deleted = 0 AND media_status = 'ready'
         AND mime_type = 'video/mp4' AND media_storage != 'r2'
         AND media_r2_next_attempt <= ?
@@ -6770,7 +6794,7 @@ async function storeImageVariantInR2(variant, filePath, mimeType, createdKeys) {
   }
 }
 async function storeImageVariantInR2Once(variant, filePath, mimeType, stat, sha256) {
-  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL").all()) {
+  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_storage = 'r2' AND media_r2_image_json LIKE ?").all(`%${sha256}%`)) {
     const existing = parseR2ImageObjects(row)?.[variant];
     if (existing?.sha256 === sha256 && existing.bytes === stat.size) {
       const head = await r2VideoStorage.head(existing.key).catch(() => null);
@@ -6964,7 +6988,7 @@ async function runImageStorageJobs() {
   imageStorageJobRunning = true;
   try {
     const graceRows = db.prepare(`
-      SELECT * FROM room_messages
+      SELECT * FROM room_messages INDEXED BY room_messages_r2_grace
       WHERE kind = 'image' AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL
         AND media_local_until IS NOT NULL AND media_local_until <= ?
       ORDER BY media_local_until ASC LIMIT 50`).all(now());
@@ -6998,7 +7022,7 @@ async function runImageStorageJobs() {
     // Upgrade old blurry cloud variants in the background, two photos per
     // pass, so old chats are sharp even before the photo is opened.
     const sharpRows = db.prepare(`
-      SELECT * FROM room_messages
+      SELECT * FROM room_messages INDEXED BY room_messages_image_sharp_pending
       WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
         AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL
         AND media_r2_next_attempt <= ?
@@ -7022,7 +7046,7 @@ async function runImageStorageJobs() {
       }
     }
     const rows = db.prepare(`
-      SELECT * FROM room_messages
+      SELECT * FROM room_messages INDEXED BY room_messages_image_migration_pending
       WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
         AND (media_storage != 'r2' OR media_r2_image_json IS NULL)
         AND media_r2_next_attempt <= ?
@@ -7055,8 +7079,11 @@ async function runR2OrphanCleanup() {
   let removed = 0;
   for (const prefix of ['videos/', 'images/']) {
     let token = null;
+    let pageCount = 0;
+    const seenTokens = new Set();
     do {
       const page = await r2VideoStorage.list(prefix, token);
+      pageCount += 1;
       for (const object of page.objects) {
         if (!validR2ObjectKey(object.key) || referenced.has(object.key)) continue;
         if (!object.lastModified || now() - object.lastModified < 7 * 24 * 60 * 60 * 1000) continue;
@@ -7068,7 +7095,7 @@ async function runR2OrphanCleanup() {
         if (deleted) removed += 1;
         if (removed >= 100) break;
       }
-      token = page.truncated && removed < 100 ? page.nextContinuationToken : null;
+      token = orphanNextToken(seenTokens, page, removed, pageCount);
     } while (token);
     if (removed >= 100) break;
   }
@@ -7175,6 +7202,7 @@ function handleCoachVoiceSocket(req, socket) {
   let triedFallback = false;
   let modelUsed = GEMINI_LIVE_MODEL;
   const buffer = new ChunkBuffer();
+  const controlLimiter = new ControlFrameLimiter();
   const reassembler = new WsMessageReassembler(WS_COACH_MAX_MESSAGE_BYTES);
   let startedAt = 0;
   let reservedDay = '';
@@ -7210,7 +7238,7 @@ function handleCoachVoiceSocket(req, socket) {
     if (isEchoTranscript(text, lastAssistantCaption)) return;
     if (pendingTyped && text.toLowerCase() === pendingTyped.toLowerCase()) { pendingTyped = ''; return; }
     const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
-    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages.push(row);
+    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages = trimSavedMessages([...savedMessages, row]);
     else if (row) savedMessages = savedMessages.map(message => message.id === row.id ? row : message);
   };
   const flushAssistant = () => {
@@ -7218,7 +7246,7 @@ function handleCoachVoiceSocket(req, socket) {
     assistantCaption = '';
     if (!text || !user || !conversation) return;
     const row = saveVoiceTranscript(user.id, conversation.id, 'assistant', text, `voice-${sessionId}-${turnNumber}-assistant`);
-    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages.push(row);
+    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages = trimSavedMessages([...savedMessages, row]);
     else if (row) savedMessages = savedMessages.map(message => message.id === row.id ? row : message);
   };
   const releasePendingUser = () => {
@@ -7614,7 +7642,7 @@ function handleCoachVoiceSocket(req, socket) {
       flushUser();
       pendingTyped = text;
       const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
-      if (row) savedMessages.push(row);
+      if (row) savedMessages = trimSavedMessages([...savedMessages, row]);
       send({ type: 'caption', role: 'user', text: normalizeVoiceCaption(text), final: true, typed: true });
       send({ type: 'state', state: 'thinking' });
       upstream.sendJson({ realtimeInput: { text } });
@@ -7631,7 +7659,7 @@ function handleCoachVoiceSocket(req, socket) {
       if (assistantCaption) { flushAssistant(); turnNumber += 1; }
       flushUser();
       const row = saveVoiceTranscript(user.id, conversation.id, 'user', '[Photo sent]', `voice-${sessionId}-${turnNumber}-user`);
-      if (row) savedMessages.push(row);
+      if (row) savedMessages = trimSavedMessages([...savedMessages, row]);
       send({ type: 'caption', role: 'user', text: 'Photo sent', final: true, typed: true });
       send({ type: 'state', state: 'thinking' });
       upstream.sendJson({ realtimeInput: { video: { data: event.data, mimeType } } });
@@ -7676,15 +7704,16 @@ function handleCoachVoiceSocket(req, socket) {
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
       if (opcode === 0x9) {
-        if (payload.length <= 125) {
-          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ }
-        } else {
+        if (payload.length > WS_CONTROL_MAX_PAYLOAD) {
           finish('ended');
           return;
         }
+        if (controlLimiter.allow()) {
+          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+        }
         continue;
       }
-      if (opcode === 0x0a) continue;
+      if (opcode === 0x0a) { controlLimiter.allow(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
@@ -7730,6 +7759,7 @@ function handleRoomSocket(req, socket) {
     recording: { max: 40, windowMs: 10000 },
     delivered: { max: 40, windowMs: 10000 },
     ping: { max: 40, windowMs: 10000 },
+    control: { max: 120, windowMs: 60000 },
   });
   let user = null;
   const buffer = new ChunkBuffer();
@@ -7797,13 +7827,13 @@ function handleRoomSocket(req, socket) {
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
       if (opcode === 0x9) {
-        const pongHeader = payload.length <= 125
-          ? Buffer.from([0x8a, payload.length])
-          : Buffer.from([0x8a, 126, (payload.length >> 8) & 0xff, payload.length & 0xff]);
-        try { socket.write(Buffer.concat([pongHeader, payload])); } catch {}
+        if (payload.length > WS_CONTROL_MAX_PAYLOAD) { closeTooLarge(); return; }
+        if (eventBuckets.allow('control')) {
+          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+        }
         continue;
       }
-      if (opcode === 0xa) { lastActivityAt = now(); continue; }
+      if (opcode === 0xa) { if (eventBuckets.allow('control')) lastActivityAt = now(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
@@ -7834,7 +7864,7 @@ function handleRoomSocket(req, socket) {
           // Reconnect means this device is online again. Sync delivery
           // for the newest message from someone else in every room.
           // This never marks read.
-          const latest = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ? AND user_id != ?').get(room.room_id, user.id);
+          const latest = latestRoomSeqAt(room.room_id, user.id);
           if (latest?.seq) markRoomDelivered(room.room_id, user.id, latest.at, latest.seq);
           broadcastPresence(room.room_id);
           for (const [recorderId, recorder] of voiceRecorders.get(room.room_id) || []) {
@@ -8085,6 +8115,7 @@ function handleTranscribeLiveSocket(req, socket) {
     refundRateBuckets(chargedKeys);
   };
   const buffer = new ChunkBuffer();
+  const controlLimiter = new ControlFrameLimiter();
   const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
   let finished = false;
   let audioBytes = 0;
@@ -8265,15 +8296,16 @@ function handleTranscribeLiveSocket(req, socket) {
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
       if (opcode === 0x9) {
-        if (payload.length <= 125) {
-          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ }
-        } else {
+        if (payload.length > WS_CONTROL_MAX_PAYLOAD) {
           finish('ended');
           return;
         }
+        if (controlLimiter.allow()) {
+          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+        }
         continue;
       }
-      if (opcode === 0x0a) continue;
+      if (opcode === 0x0a) { controlLimiter.allow(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
@@ -8932,7 +8964,7 @@ const server = http.createServer(async (req, res) => {
           const memberIds = roomMembers(room.id).map(entry => entry.user_id);
           const declinedGames = db.prepare(`SELECT * FROM room_messages
             WHERE room_id = ? AND kind = 'game' AND deleted = 0 AND game_json LIKE '%"status":"declined"%'
-            ORDER BY rowid DESC LIMIT 50`).all(room.id);
+            ORDER BY created_at DESC, rowid DESC LIMIT 50`).all(room.id);
           for (const gameRow of declinedGames) {
             const reopened = reopenChatGameForNewMember(parseJsonColumn(gameRow.game_json), user.id, memberIds, now());
             if (!reopened) continue;
@@ -9993,6 +10025,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, members, room: roomSummary(room, user.id, online) });
       }
       if (section === 'library' && !messageId && !action && req.method === 'GET') {
+        if (!memoryRateLimit(`room-library:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many library requests. Please wait a moment.' });
         const kind = url.searchParams.get('kind');
         if (!['documents', 'media', 'links'].includes(kind)) return json(res, 400, { error: 'That library type is not valid.' });
         const limit = Math.min(60, Math.max(1, Number(url.searchParams.get('limit')) || 30));
@@ -10086,19 +10119,21 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { members: serializeMembers(roomMembers(roomId), online), inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, name: room.name });
       }
       if (req.method === 'POST' && section === 'delivered' && !messageId) {
+        if (!memoryRateLimit(`room-delivered:${user.id}`, 600, 60000)) return json(res, 429, { error: 'Too many delivery updates. Please wait a moment.' });
         const body = await readBody(req);
         const delivered = markRoomDelivered(roomId, user.id, Number(body.at), Number(body.seq ?? body.deliveredSeq));
         if (!delivered) return json(res, 400, { error: 'That delivery time is not valid.' });
         return json(res, 200, { ok: true, at: delivered.at, seq: delivered.seq, receipts: roomReceipts(roomId) });
       }
       if (req.method === 'POST' && section === 'read' && !messageId) {
+        if (!memoryRateLimit(`room-read:${user.id}`, 600, 60000)) return json(res, 429, { error: 'Too many read updates. Please wait a moment.' });
         // Optional body.seq is the newest message actually viewed.
         // Older clients send body.at instead. Without either, the
         // whole room counts as read. It never moves backwards and
         // never passes the newest message in the room.
         const body = await readBody(req).catch(() => ({}));
         const member = roomMember(roomId, user.id);
-        const latestRow = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId);
+        const latestRow = latestRoomSeqAt(roomId);
         const latestSeq = latestRow?.seq || 0;
         const latest = latestRow?.at || 0;
         if (!latestSeq) {
@@ -10203,6 +10238,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const query = String(url.searchParams.get('q') || '').trim().slice(0, 100);
+        if (query && !memoryRateLimit(`room-search:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many searches. Please wait a moment.' });
         const like = `%${query.replace(/[\\%_]/g, value => `\\${value}`)}%`;
         const fetchLimit = limit + 1;
         const rows = query
@@ -10212,7 +10248,7 @@ const server = http.createServer(async (req, res) => {
             : db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, fetchLimit);
         const hasMore = rows.length > limit;
         if (!query && before === 0) {
-          const latestOther = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ? AND user_id != ? AND deleted = 0').get(roomId, user.id);
+          const latestOther = latestRoomSeqAt(roomId, user.id, true);
           if (latestOther?.seq) markRoomDelivered(roomId, user.id, latestOther.at, latestOther.seq);
         }
         const members = roomMembers(roomId);
@@ -11542,8 +11578,8 @@ const server = http.createServer(async (req, res) => {
           || !memoryRateLimit(`diary-get-ip:${ip}`, 600, 3600000)) {
           return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
         }
-        const meta = db.prepare('SELECT updated_at, LENGTH(CAST(json AS BLOB)) AS json_length FROM diary WHERE user_id = ?').get(user.id);
-        const etag = diaryEtag(meta?.updated_at, meta?.json_length);
+        const meta = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);
+        const etag = diaryVersionEtag(meta?.updated_at);
         res.setHeader('Cache-Control', 'private, no-cache');
         if (String(req.headers['if-none-match'] || '').split(',').map(value => value.trim()).includes(etag)) {
           res.setHeader('ETag', etag);
@@ -11551,7 +11587,7 @@ const server = http.createServer(async (req, res) => {
           return res.end();
         }
         const row = meta ? db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id) : null;
-        res.setHeader('ETag', diaryEtag(row?.updated_at, row?.json ? Buffer.byteLength(row.json) : 0));
+        res.setHeader('ETag', diaryVersionEtag(row?.updated_at));
         return jsonText(res, 200, diaryPayloadText(row?.json, row?.updated_at));
       }
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });

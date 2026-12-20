@@ -56,6 +56,7 @@ export function fastingGapForDate(
   let first: FoodLog | undefined;
   let prev: FoodLog | undefined;
   for (const log of logs) {
+    if (log.date !== date && log.date !== previousDate) continue;
     if (!isFastingEligible(log, cutoffHour)) continue;
     if (log.date === date && (!first || log.createdAt < first.createdAt)) first = log;
     if (log.date === previousDate && (!prev || log.createdAt > prev.createdAt)) prev = log;

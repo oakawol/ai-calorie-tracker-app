@@ -160,20 +160,19 @@ export default function ProfileScreen() {
       return { finalTargets: null, minBurn: null };
     }
   }, [p]);
+  const sortedWeights = useMemo(() => [...n.weights]
+    .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
+    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, n.todayDate]);
   const { bmr, bmiValue } = useMemo(() => {
     try {
-      // Header shows the latest logged weight, so BMI and BMR use it too
-      // instead of a possibly older profile weight.
-      const latest = [...n.weights]
-        .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
-        .sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight;
+      const latest = sortedWeights.at(-1)?.weight;
       const profile = latest === undefined ? n.profile : { ...n.profile, weight: latest };
       const bmiResult = bmi(profile);
       return { bmr: calculateBmr(profile), bmiValue: Number.isFinite(bmiResult) ? bmiResult : null };
     } catch {
       return { bmr: null, bmiValue: null };
     }
-  }, [n.profile, n.todayDate, n.weights]);
+  }, [n.profile, sortedWeights]);
 
   const act = async (fn: () => Promise<unknown>, success: string, ownerAtTap?: string) => {
     setBusy(true);
@@ -195,14 +194,11 @@ export default function ProfileScreen() {
     }
   };
 
-  const sortedWeights = useMemo(() => [...n.weights]
-    .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
-    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, n.todayDate]);
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
-  const journeyPace = (() => {
+  const journeyPace = useMemo(() => {
     let maintenanceKcal: number | undefined;
     let floorKcal: number | undefined;
     try {
@@ -220,7 +216,26 @@ export default function ProfileScreen() {
       maintenanceKcal,
       calorieFloorKcal: floorKcal,
     });
-  })();
+  }, [latestWeight, n.profile]);
+  const previewPace = useMemo(() => {
+    let maintenanceKcal: number | undefined;
+    let floorKcal: number | undefined;
+    try {
+      maintenanceKcal = calculateTdee(p);
+      floorKcal = calorieFloor(p);
+    } catch {
+      maintenanceKcal = undefined;
+      floorKcal = undefined;
+    }
+    return effectivePacePlan({
+      goal: p.goal,
+      selectedRateKg: p.weeklyRateKg,
+      weightKg: p.weight,
+      experience: p.trainingExperience,
+      maintenanceKcal,
+      calorieFloorKcal: floorKcal,
+    });
+  }, [p]);
   const weeklyRate = journeyPace.effectiveRateKg;
   const remainingKg = Math.abs(latestWeight - goalWeight);
   const expectedGoalDate = n.profile.goal !== 'maintain' && journeyDone < 1 && weeklyRate > 0 && remainingKg > 0.05
@@ -453,28 +468,11 @@ export default function ProfileScreen() {
 
       <ProfileSection id="daily-target" title="Your daily target" summary={displayTargets ? `${goalDirty ? 'Preview ' : 'Saved '}${displayTargets.calories.toLocaleString()} kcal · protein ${displayTargets.protein} g · carbs ${displayTargets.carbs} g · fat ${displayTargets.fat} g${!goalDirty && n.dynamicExtraCalories > 0 ? ` · dynamic plus ${n.dynamicExtraCalories.toLocaleString()} kcal today` : ''}` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
         {displayTargets ? <View style={{ gap: 4 }}><Text style={s.sub}>{goalDirty ? 'Formula preview only. Save to use this target.' : n.dynamicExtraCalories > 0 ? `Saved base target. Dynamic Calories adds ${n.dynamicExtraCalories.toLocaleString()} kcal today for a today target of ${n.goals.calories.toLocaleString()} kcal.` : 'Saved base target.'}</Text><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{displayTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {displayTargets.protein} g · Carbs {displayTargets.carbs} g · Fat {displayTargets.fat} g · Fiber {displayTargets.fiber ?? 30} g · Water {formatWaterMl(displayTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {((goalDirty ? p.dailyStepsGoal : n.profile.dailyStepsGoal) ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
-        {(() => {
-          let maintenanceKcal: number | undefined;
-          let floorKcal: number | undefined;
-          try {
-            maintenanceKcal = calculateTdee(p);
-            floorKcal = calorieFloor(p);
-          } catch {
-            maintenanceKcal = undefined;
-            floorKcal = undefined;
-          }
-          const pace = effectivePacePlan({
-            goal: p.goal,
-            selectedRateKg: p.weeklyRateKg,
-            weightKg: p.weight,
-            experience: p.trainingExperience,
-            maintenanceKcal,
-            calorieFloorKcal: floorKcal,
-          });
-          if (p.goal === 'gain') return <Text style={s.sub}>{pace.bulkTier} · About +{pace.surplusKcal.toLocaleString()} kcal surplus · Effective pace {pace.effectiveRateKg.toFixed(2)} kg a week · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>;
-          if (p.goal === 'lose') return <Text style={s.sub}>About {pace.deficitKcal.toLocaleString()} kcal deficit · Effective pace {pace.effectiveRateKg.toFixed(2)} kg a week{pace.capped ? ' after safety caps' : ''}.</Text>;
-          return null;
-        })()}
+        {p.goal === 'gain'
+          ? <Text style={s.sub}>{previewPace.bulkTier} · About +{previewPace.surplusKcal.toLocaleString()} kcal surplus · Effective pace {previewPace.effectiveRateKg.toFixed(2)} kg a week · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>
+          : p.goal === 'lose'
+            ? <Text style={s.sub}>About {previewPace.deficitKcal.toLocaleString()} kcal deficit · Effective pace {previewPace.effectiveRateKg.toFixed(2)} kg a week{previewPace.capped ? ' after safety caps' : ''}.</Text>
+            : null}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} autoCapitalize="words" />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (

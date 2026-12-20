@@ -86,7 +86,7 @@ export function clampBackupRetentionDays(value) {
 
 export function backupRetentionDeletes(entries, cutoffMs, keepNewest = BACKUP_KEEP_NEWEST) {
   const archives = (entries || [])
-    .filter(entry => /^calorie-api-\d{8}T\d{6}Z\.tar\.gz$/.test(entry?.name || ''))
+    .filter(entry => /^calorie-api-\d{8}T\d{6}Z(-\d+)?\.tar\.gz$/.test(entry?.name || ''))
     .sort((a, b) => (Number(b.mtimeMs) || 0) - (Number(a.mtimeMs) || 0)
       || String(b.name).localeCompare(String(a.name)));
   const keep = new Set(archives.slice(0, Math.max(0, keepNewest)).map(entry => entry.name));
@@ -94,7 +94,7 @@ export function backupRetentionDeletes(entries, cutoffMs, keepNewest = BACKUP_KE
   for (const entry of entries || []) {
     const name = String(entry?.name || '');
     const archiveName = name.endsWith('.sha256') ? name.slice(0, -7) : name;
-    if (!/^calorie-api-\d{8}T\d{6}Z\.tar\.gz$/.test(archiveName)) continue;
+    if (!/^calorie-api-\d{8}T\d{6}Z(-\d+)?\.tar\.gz$/.test(archiveName)) continue;
     if (keep.has(archiveName)) continue;
     if ((Number(entry.mtimeMs) || 0) < cutoffMs) deletes.push(name);
   }

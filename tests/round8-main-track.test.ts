@@ -96,7 +96,7 @@ describe('round eight main track', () => {
     expect(hydration).toContain('this total is a floor');
     const progress = read('client/screens/ProgressScreen.tsx');
     expect(progress).toContain('hasKnownWater(n.waterLogs, weekLogs, dates)');
-    expect(progress).toContain('waterTotalMl(n.waterLogs, weekLogs.filter');
+    expect(progress).toContain('waterTotalMl(weekWaterLogs, logsByDate.get(date) ?? [], date)');
     expect(progress).toContain('waterIsFloor={waterIsFloor(weekLogs)}');
     const today = read('client/screens/TodayScreen.tsx');
     expect(today).not.toContain('Your total already includes food water');

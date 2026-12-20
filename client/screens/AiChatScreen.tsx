@@ -346,6 +346,32 @@ const MemoCoachRow = React.memo(function MemoCoachRow({ item, actionCard, render
   && prev.actionCard === next.actionCard
   && prev.renderRow === next.renderRow);
 
+const CoachAssistantText = memo(function CoachAssistantText({ content, messageId, activeAiTheme, themeMode }: {
+  content: string;
+  messageId: string;
+  activeAiTheme: ReturnType<typeof findChatTheme>;
+  themeMode: string;
+}) {
+  void themeMode;
+  const segments = useMemo(() => parseChatMarkdown(content), [content]);
+  return (
+    <Text style={{ color: activeAiTheme ? activeAiTheme.rxText : C.text, fontSize: 14, lineHeight: 21 }}>
+      {segments.map((segment, index) => (
+        <Text
+          key={`${messageId}-${index}`}
+          style={[
+            segment.bold ? { fontWeight: '800' } : null,
+            segment.italic ? { fontStyle: 'italic' } : null,
+            segment.code ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: activeAiTheme ? (activeAiTheme.isLight ? 'rgba(30,27,75,0.08)' : 'rgba(255,255,255,0.12)') : C.cardInner, fontSize: 13 } : null,
+          ]}
+        >
+          {segment.text}
+        </Text>
+      ))}
+    </Text>
+  );
+});
+
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
@@ -417,6 +443,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
+  const loadingMoreTokenRef = useRef(0);
   const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
   const coachAtBottomRef = useRef(true);
   const edgeScroll = useScrollEdgeHaptics();
@@ -626,6 +653,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const loadEarlierMessages = useCallback(async () => {
     if (!signedIn || !activeId || !hasMoreHistory || loadingMoreRef.current || !messages.length) return;
     loadingMoreRef.current = true;
+    const loadingMoreToken = loadingMoreTokenRef.current + 1;
+    loadingMoreTokenRef.current = loadingMoreToken;
     setLoadingMore(true);
     const targetId = activeId;
     const ownerAtLoad = ownerRef.current;
@@ -641,8 +670,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     } catch {
       // Keep hasMoreHistory so the user can retry scrolling up.
     } finally {
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
+      if (loadingMoreTokenRef.current === loadingMoreToken) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }, [activeId, hasMoreHistory, messages, signedIn]);
 
@@ -1844,20 +1875,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                <Text style={{ color: activeAiTheme ? activeAiTheme.rxText : C.text, fontSize: 14, lineHeight: 21 }}>
-                  {parseChatMarkdown(message.content).map((segment, index) => (
-                    <Text
-                      key={`${message.id}-${index}`}
-                      style={[
-                        segment.bold ? { fontWeight: '800' } : null,
-                        segment.italic ? { fontStyle: 'italic' } : null,
-                        segment.code ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: activeAiTheme ? (activeAiTheme.isLight ? 'rgba(30,27,75,0.08)' : 'rgba(255,255,255,0.12)') : C.cardInner, fontSize: 13 } : null,
-                      ]}
-                    >
-                      {segment.text}
-                    </Text>
-                  ))}
-                </Text>
+                <CoachAssistantText content={message.content} messageId={message.id} activeAiTheme={activeAiTheme} themeMode={themeMode} />
               </View>
               {renderActionCard(message.id, actionCard)}
               <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>

@@ -82,15 +82,17 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const averageIntake = calories / confirmedDays.length; result.averageIntake = Math.round(averageIntake);
   const start = shiftDate(weekStart, isGain ? -21 : -14);
   const data = smoothWeightTrend(weights.filter(weight => weight.date >= start && weight.date <= weekStart));
+  const dataDays = new Array<number>(data.length);
+  for (let index = 0; index < data.length; index += 1) dataDays[index] = dayNumber(data[index]!.date);
   const first = data[0], last = data.at(-1);
-  if (data.length < (isGain ? 8 : 3) || !first || !last || dayNumber(last.date) - dayNumber(first.date) < (isGain ? 14 : 7) || dayNumber(weekStart) - dayNumber(last.date) > 3 ||
-      data.some((point, i) => i > 0 && dayNumber(point.date) - dayNumber(data[i - 1]!.date) > 7)) return result;
-  const firstDay = dayNumber(first.date);
+  if (data.length < (isGain ? 8 : 3) || !first || !last || dataDays[dataDays.length - 1]! - dataDays[0]! < (isGain ? 14 : 7) || dayNumber(weekStart) - dataDays[dataDays.length - 1]! > 3 ||
+      dataDays.some((day, i) => i > 0 && day - dataDays[i - 1]! > 7)) return result;
+  const firstDay = dataDays[0]!;
   const xs = new Array<number>(data.length);
   let sumX = 0;
   let sumY = 0;
   for (let index = 0; index < data.length; index += 1) {
-    const x = dayNumber(data[index]!.date) - firstDay;
+    const x = dataDays[index]! - firstDay;
     xs[index] = x;
     sumX += x;
     sumY += data[index]!.trend;

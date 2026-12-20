@@ -195,16 +195,20 @@ export default function ProgressScreen() {
   const focused = useIsFocused();
 
   const rangeStart = shiftDate(today, -range + 1);
+  const sortedWeights = useMemo(
+    () => n.weights.filter((item) => item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)),
+    [n.weights, today],
+  );
   const data = useMemo(
-    () => n.weights.filter((item) => item.date >= rangeStart && item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)),
-    [n.weights, rangeStart, today],
+    () => sortedWeights.filter((item) => item.date >= rangeStart),
+    [rangeStart, sortedWeights],
   );
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
   const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
   const week = useMemo(() => calculateWeeklySummary(n.logs, n.baseGoals, today), [n.baseGoals, n.logs, today]);
-  const latestWeight = useMemo(() => [...n.weights].filter((item) => item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights, today]);
+  const latestWeight = sortedWeights.at(-1);
   const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
   const weekLogs = useMemo(
     () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
@@ -217,10 +221,10 @@ export default function ProgressScreen() {
     [week.loggedDays, weekLogs],
   );
   const weightDeltaKg = useMemo(() => {
-    const weekWeights = [...n.weights].filter((item) => item.date >= shiftDate(today, -6) && item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date));
+    const weekWeights = sortedWeights.filter((item) => item.date >= shiftDate(today, -6));
     const distinctDays = new Set(weekWeights.map(item => item.date));
     return distinctDays.size > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
-  }, [n.weights, today]);
+  }, [sortedWeights, today]);
   const todayWater = useMemo(
     () => waterTotalMl(n.waterLogs, todayLogs, today),
     [n.waterLogs, todayLogs, today],
@@ -235,7 +239,14 @@ export default function ProgressScreen() {
   const weekWaterLitres = useMemo(() => {
     const dates = Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6));
     if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
-    return dates.reduce((sum, date) => sum + waterTotalMl(n.waterLogs, weekLogs.filter(log => log.date === date), date), 0) / 1000;
+    const logsByDate = new Map<string, typeof weekLogs>();
+    for (const log of weekLogs) {
+      const dayLogs = logsByDate.get(log.date);
+      if (dayLogs) dayLogs.push(log);
+      else logsByDate.set(log.date, [log]);
+    }
+    const weekWaterLogs = n.waterLogs.filter(log => log.date >= dates[0]! && log.date <= today);
+    return dates.reduce((sum, date) => sum + waterTotalMl(weekWaterLogs, logsByDate.get(date) ?? [], date), 0) / 1000;
   }, [n.waterLogs, today, weekLogs]);
 
   const badges = [
@@ -586,9 +597,21 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
   const [thigh, setThigh] = useState('');
   const [savingBody, setSavingBody] = useState(false);
   const savingBodyRef = useRef(false);
-  const latestBody = useMemo(() => [...d.bodyLogs]
-    .filter((item) => item.date <= today)
-    .sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.bodyLogs, today]);
+  const latestBody = useMemo(() => {
+    let latest: (typeof d.bodyLogs)[number] | undefined;
+    for (const item of d.bodyLogs) {
+      if (item.date > today) continue;
+      if (!latest || item.date > latest.date) latest = { ...item };
+      else if (item.date === latest.date) {
+        if (item.bodyFatPct !== undefined) latest.bodyFatPct = item.bodyFatPct;
+        if (item.waistCm !== undefined) latest.waistCm = item.waistCm;
+        if (item.chestCm !== undefined) latest.chestCm = item.chestCm;
+        if (item.armCm !== undefined) latest.armCm = item.armCm;
+        if (item.thighCm !== undefined) latest.thighCm = item.thighCm;
+      }
+    }
+    return latest;
+  }, [d.bodyLogs, today]);
   const validMeasure = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;
   return (
   <Card>
@@ -635,11 +658,11 @@ const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAd
 }) {
   useAppTheme();
   const d = useNutritionPick(['progressPhotos']);
-  const latestPhoto = useMemo(() => [...d.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.progressPhotos]);
   const recentPhotos = useMemo(
     () => [...d.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6),
     [d.progressPhotos],
   );
+  const latestPhoto = recentPhotos[0];
   return (
   <Card>
     <View style={s.row}>

@@ -259,10 +259,17 @@ export default function TodayScreen() {
 
   const entries = useMemo(() => n.logs.filter(l => l.date === today), [n.logs, today]);
   const total = useMemo(() => sumMacros(entries), [entries]);
-  const mealTotals = useMemo(() => MEALS.map(meal => {
-    const foods = entries.filter(entry => entry.meal === meal.id);
-    return { ...meal, count: foods.length, calories: sumMacros(foods).calories };
-  }), [entries]);
+  const mealTotals = useMemo(() => {
+    const totals = MEALS.map(meal => ({ ...meal, count: 0, calories: 0 }));
+    const byMeal = new Map(totals.map(meal => [meal.id, meal]));
+    for (const entry of entries) {
+      const meal = byMeal.get(entry.meal);
+      if (!meal) continue;
+      meal.count += 1;
+      if (Number.isFinite(entry.macros.calories)) meal.calories += entry.macros.calories;
+    }
+    return totals;
+  }, [entries]);
   const goal = n.goals;
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
   const waterFloor = waterIsFloor(entries);

@@ -608,16 +608,19 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
     const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
     return <>
       {!!recentMatches.length && <><Text style={s.label}>Recent meals with this name</Text>{recentMatches.map(item => renderFoodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
-      {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => <Card key={routine.id} style={{ padding: 16 }}>
+      {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => {
+        const routineMacros = sumMacros(routine.foods);
+        return <Card key={routine.id} style={{ padding: 16 }}>
         <View style={s.row}>
           {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={52} />}
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>{routine.name}</Text>
-            <Text style={s.sub}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {formatMacroGrams(sumMacros(routine.foods).protein)} · quantity 1.0</Text>
+            <Text style={s.sub}>{Math.round(routineMacros.calories)} kcal · P {formatMacroGrams(routineMacros.protein)} · quantity 1.0</Text>
           </View>
         </View>
         <Button title={'Add ' + routine.name} disabled={busy} onPress={() => onAddSaved(routine)} />
-      </Card>)}</>}
+      </Card>;
+      })}</>}
       <Text style={s.label}>Indian foods</Text>
       {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
       {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
@@ -1516,14 +1519,17 @@ export default function LogScreen() {
       emptyContent={<Deferred cacheKey="log-search-library" minHeight={640}>
         {!!n.savedFoods.length && <><Text style={s.label}>Saved meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
-            {n.savedFoods.slice(0, 10).map(routine => <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
+            {n.savedFoods.slice(0, 10).map(routine => {
+              const routineMacros = sumMacros(routine.foods);
+              return <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
               onLongPress={() => Alert.alert('Remove from Saved?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
-              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {formatMacroGrams(sumMacros(routine.foods).protein)}</Text>
-            </FeedbackPressable>)}
+              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(routineMacros.calories)} kcal · P {formatMacroGrams(routineMacros.protein)}</Text>
+            </FeedbackPressable>;
+            })}
           </ScrollView></>}
         {!!n.recentFoods.length && <><Text style={s.label}>Recent meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
@@ -1770,9 +1776,9 @@ export default function LogScreen() {
     );
   };
 
-  const fasting = mode === null ? (() => {
+  const fastingData = useMemo(() => {
     void fastTick;
-    if (!n.appSettings.fastingTracker) return null;
+    if (mode !== null || !n.appSettings.fastingTracker) return null;
     let hours: number | null = null;
     let note = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
     if (n.selectedDate === today) {
@@ -1787,6 +1793,10 @@ export default function LogScreen() {
         note = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
       }
     }
+    return { hours, note };
+  }, [fastTick, mode, n.appSettings.dayCutoffHour, n.appSettings.fastingTracker, n.logs, n.selectedDate, today]);
+  const fasting = fastingData ? (() => {
+    const { hours, note } = fastingData;
     return <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
       <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>

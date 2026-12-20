@@ -6,6 +6,9 @@ import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { backupPathExcluded } from './server-round8.mjs';
 import { backupRetentionDeletes, clampBackupRetentionDays } from './server-round10.mjs';
+import {
+  acquireFileLock, backupArchiveName, fsyncDirectorySync, fsyncFileSync,
+} from './server-round12.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -44,7 +47,7 @@ function runRetention() {
   const cutoff = Date.now() - RETENTION_DAYS * 86400000;
   const entries = [];
   for (const entry of fs.readdirSync(BACKUP_DIR)) {
-    if (!/^calorie-api-\d{8}T\d{6}Z\.tar\.gz(\.sha256)?$/.test(entry)) continue;
+    if (!/^calorie-api-\d{8}T\d{6}Z(-\d+)?\.tar\.gz(\.sha256)?$/.test(entry)) continue;
     try {
       entries.push({ name: entry, mtimeMs: fs.statSync(path.join(BACKUP_DIR, entry)).mtimeMs });
     } catch {}
@@ -56,7 +59,18 @@ function runRetention() {
 
 fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
 try { fs.chmodSync(BACKUP_DIR, 0o700); } catch {}
-const name = `calorie-api-${stamp()}`;
+const releaseLock = acquireFileLock(path.join(BACKUP_DIR, '.backup.lock'));
+if (!releaseLock) {
+  console.log('backup skipped another backup is running');
+  process.exit(0);
+}
+let name;
+try {
+  name = backupArchiveName(`calorie-api-${stamp()}`, entry => fs.existsSync(path.join(BACKUP_DIR, entry)));
+} catch (error) {
+  releaseLock();
+  throw error;
+}
 const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
 const tempArchive = `${archive}.tmp-${process.pid}`;
 let staging = null;
@@ -82,14 +96,19 @@ try {
   copyIncluded(CHAT_MEDIA_DIR, path.join(staging, 'chat-media'));
   await execFileAsync('/usr/bin/tar', ['-czf', tempArchive, '-C', staging, '.'], { timeout: 10 * 60 * 1000 });
   fs.chmodSync(tempArchive, 0o600);
+  fsyncFileSync(tempArchive);
   fs.renameSync(tempArchive, archive);
+  fsyncDirectorySync(BACKUP_DIR);
   const hasher = crypto.createHash('sha256');
   for await (const chunk of fs.createReadStream(archive)) hasher.update(chunk);
   const digest = hasher.digest('hex');
   fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600 });
+  fsyncFileSync(`${archive}.sha256`);
+  fsyncDirectorySync(BACKUP_DIR);
   console.log(`backup complete ${path.basename(archive)}`);
 } finally {
   try { fs.unlinkSync(tempArchive); } catch {}
   if (staging) fs.rmSync(staging, { recursive: true, force: true });
   try { runRetention(); } catch {}
+  releaseLock();
 }
