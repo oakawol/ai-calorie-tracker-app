@@ -6,6 +6,7 @@ import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
+import { healthExportKey, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
   bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
@@ -280,8 +281,78 @@ async function clearPendingDelete(id: string, accountId?: string): Promise<void>
   const remaining = (await readPendingDeletes(accountId)).filter(item => item !== id);
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(remaining));
 }
+// Exported fingerprints. Automatic sync used to rewrite ninety days of
+// meals and weights into the health store on every app open and every
+// foreground return. Unchanged records now skip the native write.
+const exportedKey = (accountId?: string) => `@reshape/health-exported/${scope(accountId)}/v1`;
+const healthOptInKey = (accountId?: string) => Platform.OS === 'android'
+  ? `@reshape/health-connect/${scope(accountId)}/v1`
+  : settingsKey(accountId);
+let exportedCache: { account: string; map: Record<string, string> } | null = null;
+let exportedPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let exportQueue: Promise<unknown> = Promise.resolve();
+function exportOrdered<T>(action: () => Promise<T>): Promise<T> {
+  const next = exportQueue.catch(() => undefined).then(action);
+  exportQueue = next;
+  return next;
+}
+async function loadExported(accountId?: string): Promise<Record<string, string>> {
+  const account = scope(accountId);
+  if (exportedCache?.account === account) return exportedCache.map;
+  let map: Record<string, string> = {};
+  try {
+    const raw = await AsyncStorage.getItem(exportedKey(accountId));
+    const parsed = raw ? JSON.parse(raw) as unknown : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === 'string') map[key] = value;
+      }
+    }
+  } catch { map = {}; }
+  exportedCache = { account, map };
+  return map;
+}
+function scheduleExportedPersist(accountId?: string) {
+  if (exportedPersistTimer) clearTimeout(exportedPersistTimer);
+  exportedPersistTimer = setTimeout(() => {
+    exportedPersistTimer = null;
+    const cache = exportedCache;
+    if (!cache || cache.account !== scope(accountId)) return;
+    void AsyncStorage.setItem(exportedKey(accountId), JSON.stringify(trimHealthExportMap(cache.map))).catch(() => undefined);
+  }, 600);
+}
+export interface HealthExportOptions { force?: boolean }
+async function writeWithFingerprint(
+  kind: 'meal' | 'weight',
+  id: string,
+  fingerprint: string,
+  accountId: string | undefined,
+  options: HealthExportOptions | undefined,
+  write: () => Promise<void>,
+): Promise<void> {
+  return exportOrdered(async () => {
+    // Never mark a record exported while health sync is off. Enabling
+    // it later must still export the full history.
+    const opted = await AsyncStorage.getItem(healthOptInKey(accountId)).catch(() => null) === 'true';
+    if (!opted) { await write(); return; }
+    const map = await loadExported(accountId);
+    const key = healthExportKey(kind, id);
+    if (!options?.force && map[key] === fingerprint) return;
+    await write();
+    // Refresh insertion order so trimming keeps recent records.
+    delete map[key];
+    map[key] = fingerprint;
+    scheduleExportedPersist(accountId);
+  });
+}
+async function forgetExported(kind: 'meal' | 'weight', id: string, accountId?: string): Promise<void> {
+  const map = await loadExported(accountId);
+  const key = healthExportKey(kind, id);
+  if (key in map) { delete map[key]; scheduleExportedPersist(accountId); }
+}
+
 /** Immutable diary IDs + stable sync versions make retries idempotent in HealthKit. */
-export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<void> {
+function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return writeMealToHealthConnect(log, accountId);
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
@@ -305,7 +376,7 @@ export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<voi
   });
 }
 /** Deletes only samples exported for this account and diary ID. */
-export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
+function removeMealNow(id: string, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return removeMealFromHealthConnect(id, accountId);
   return ordered(async () => {
     if (!await optedIn(accountId)) return;
@@ -331,7 +402,7 @@ export function flushHealthDeletes(accountId?: string): Promise<void> {
   });
 }
 /** Imported Health samples never get exported back into HealthKit. */
-export function writeWeightToHealth(log: WeightLog, accountId?: string): Promise<void> {
+function writeWeightNow(log: WeightLog, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return writeWeightToHealthConnect(log, accountId);
   return ordered(async () => {
     if (log.note?.startsWith('Imported from Apple Health (')) return;
@@ -343,4 +414,17 @@ export function writeWeightToHealth(log: WeightLog, accountId?: string): Promise
     const result = await module.saveQuantitySample(type, 'kg', log.weight, timestamp, timestamp, { HKSyncIdentifier: syncId('weight', log.date, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
     if (!result) throw new Error('Apple Health could not save this weight. Your weigh-in is saved in Oakawol Calorie Tracker.');
   });
+}
+
+export function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
+  return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
+}
+export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
+  return exportOrdered(async () => {
+    await forgetExported('meal', id, accountId);
+    await removeMealNow(id, accountId);
+  });
+}
+export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
+  return writeWithFingerprint('weight', log.date, weightExportFingerprint(log), accountId, options, () => writeWeightNow(log, accountId));
 }

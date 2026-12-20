@@ -28,7 +28,7 @@ function orbitStageIndex(state: CoachVoiceState): number {
   return 0;
 }
 
-export default function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300 }: Props) {
+export default function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300, active = true }: Props & { active?: boolean }) {
   const ring = useRef(new Animated.Value(0)).current;
   const sparkle = useRef(new Animated.Value(0)).current;
   const gaze = useRef(new Animated.Value(0)).current;
@@ -50,7 +50,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
   }, []);
 
   useEffect(() => {
-    if (reducedMotion || !appActive) {
+    if (reducedMotion || !appActive || !active) {
       ring.setValue(0.5);
       sparkle.setValue(0.7);
       gaze.setValue(state === 'thinking' ? 1 : 0);
@@ -67,7 +67,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
     ringLoop.start();
     if (Platform.OS !== 'android') sparkleLoop.start(); else sparkle.setValue(0.7);
     return () => { ringLoop.stop(); sparkleLoop.stop(); };
-  }, [appActive, gaze, reducedMotion, ring, sparkle, state]);
+  }, [active, appActive, gaze, reducedMotion, ring, sparkle, state]);
 
   useEffect(() => {
     Animated.timing(gaze, {

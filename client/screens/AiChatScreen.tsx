@@ -417,9 +417,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const dictationBusyRef = useRef(false);
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [contextNow, setContextNow] = useState(() => Date.now());
+  const [screenFocused, setScreenFocused] = useState(true);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
+    setScreenFocused(true);
     aiProcessing.setAiCoachChatOpen(true);
     setChatImmersive(true);
     setChatFullBleed(true);
@@ -427,6 +429,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const minuteTimer = setInterval(() => setContextNow(Date.now()), 60000);
     return () => {
       focusedRef.current = false;
+      setScreenFocused(false);
       clearInterval(minuteTimer);
       aiProcessing.setAiCoachChatOpen(false);
       setChatImmersive(false);
@@ -1646,7 +1649,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         ) : (
           <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
             <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.cardInner, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
-              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={38} />
+              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={false} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
@@ -1693,14 +1696,14 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
-      {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} />}
+      {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} paused={!screenFocused} />}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden' }}>
         {!activeAiTheme && <GuardedBlurView intensity={55} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />}
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
           <ArrowLeft size={21} color={headerTextColor} />
         </FeedbackPressable>
         <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} />
+          <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={screenFocused} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: headerTextColor, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
@@ -1754,7 +1757,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         ListHeaderComponent={!signedIn ? (
           <Card>
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={74} />
+              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={74} active={screenFocused} />
               <Text style={[s.label, { textAlign: 'center' }]}>Please sign in first</Text>
               <Text style={[s.sub, { textAlign: 'center' }]}>AI Coach uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
             </View>
@@ -1763,7 +1766,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           <View style={{ gap: 12 }}>
             {busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} />
+                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                   <Text style={s.sub}>Thinking</Text>
                   <ThinkingDots color={C.coral} />
@@ -1809,7 +1812,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           <View style={{ gap: 12 }}>
             {signedIn && busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} />
+                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                   <Text style={s.sub}>Thinking</Text>
                   <ThinkingDots color={C.coral} />
@@ -1910,7 +1913,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             <GuardedBlurView androidParentSurface intensity={70} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={46} />
+                <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={46} active={false} />
                 <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#7C3AED', borderWidth: 2, borderColor: C.bg, alignItems: 'center', justifyContent: 'center' }}>
                   <Sparkles size={8} color="#FFFFFF" />
                 </View>

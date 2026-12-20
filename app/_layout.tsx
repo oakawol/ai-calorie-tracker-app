@@ -88,7 +88,7 @@ function SplashOverlay() {
       }
       if (cancelled) return;
       const reducedMotion = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
-      const duration = reducedMotion ? 650 : firstLaunch ? 4000 : 1500;
+      const duration = reducedMotion ? 650 : firstLaunch ? 4000 : 950;
 
       if (Platform.OS === 'android') {
         if (!openHapticSuppressed) void hapticAppOpenStrong();

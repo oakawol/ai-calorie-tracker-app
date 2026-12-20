@@ -19,7 +19,7 @@ import { navigationBarLayout } from '../../shared/appSettingsLogic';
 import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
 import { getAppIconState } from '../../src/services/appIcon';
 import { subscribeSocialUnread } from '../../shared/socialUnread';
-import { listRooms } from '../../src/lib/roomChat';
+import { getUnreadTotal } from '../../src/lib/roomChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
@@ -140,7 +140,7 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
-  useEffect(() => { if (!n.user) { setSocialUnread(0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; void listRooms().then(result => { if (alive) setSocialUnread(result.rooms.reduce((sum, room) => sum + (room.unread || 0), 0)); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 60000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
+  useEffect(() => { if (!n.user) { setSocialUnread(0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; void getUnreadTotal().then(total => { if (alive) setSocialUnread(total); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 60000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;

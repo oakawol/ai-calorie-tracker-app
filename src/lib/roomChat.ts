@@ -252,6 +252,18 @@ export async function listRooms(): Promise<{ rooms: ChatRoom[]; me: string }> {
   return { rooms: (body.rooms as ChatRoom[]) ?? [], me: (body.me as { userId?: string })?.userId ?? '' };
 }
 
+/** Light badge count. Falls back to the full room list on an older server. */
+export async function getUnreadTotal(): Promise<number> {
+  try {
+    const body = await call('/rooms/unread-total');
+    return typeof body.unread === 'number' ? body.unread : 0;
+  } catch (error) {
+    if ((error as { status?: number })?.status !== 404) throw error;
+    const { rooms } = await listRooms();
+    return rooms.reduce((sum, room) => sum + (room.unread || 0), 0);
+  }
+}
+
 export async function createRoom(name: string, displayName: string, avatarId?: string): Promise<ChatRoom> {
   const body = await post('/rooms', { name, displayName, avatarId });
   return body.room as ChatRoom;

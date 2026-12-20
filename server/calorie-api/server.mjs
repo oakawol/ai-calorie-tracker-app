@@ -7405,6 +7405,16 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/rooms' || url.pathname.startsWith('/rooms/')) {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
       const online = foregroundUserIds();
+      if (req.method === 'GET' && url.pathname === '/rooms/unread-total') {
+        // Badge poll. One count query instead of a full room summary
+        // build for every room on every phone every minute.
+        const row = db.prepare(`SELECT COUNT(*) AS count FROM room_messages
+          JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
+          WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at
+            AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+          .get(user.id, user.id, user.id);
+        return json(res, 200, { unread: row?.count ?? 0 });
+      }
       if (req.method === 'GET' && url.pathname === '/rooms') {
         // The bridge refetches rooms for a background message too.
         // That fetch is not the person looking at the app.

@@ -1516,9 +1516,13 @@ test('chat rooms create join message media react and member only access', async 
   assert.equal(reacted.message.reactions.length, 1);
   const roomsForTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
   assert.ok(roomsForTwo.rooms[0].unread >= 1);
+  const unreadTotal = await (await fetch(`${base}/rooms/unread-total`, { headers: h2 })).json();
+  assert.equal(unreadTotal.unread, roomsForTwo.rooms.reduce((sum, item) => sum + item.unread, 0));
+  assert.equal((await fetch(`${base}/rooms/unread-total`)).status, 401);
   await fetch(`${base}/rooms/${room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
   const afterRead = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
   assert.equal(afterRead.rooms[0].unread, 0);
+  assert.equal((await (await fetch(`${base}/rooms/unread-total`, { headers: h2 })).json()).unread, 0);
   const edited = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}`, { method: 'PUT', headers: h1, body: JSON.stringify({ text: 'Protein pura?' }) })).json();
   assert.equal(edited.message.text, 'Protein pura?');
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}`, { method: 'DELETE', headers: h2 })).status, 403);

@@ -29,13 +29,13 @@ export default function WidgetSync() {
       snapshot.fiberValue = Math.round(Math.abs(snapshot.fiberGoal - snapshot.fiberEaten) * 10) / 10;
       syncWidgetSnapshot(snapshot);
     };
+    // Diary changes and foreground returns cover every real update.
+    // A minute timer only rewrote the same snapshot all day.
     sync();
-    const timer = setInterval(sync, 60_000);
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') sync();
     });
     return () => {
-      clearInterval(timer);
       listener.remove();
     };
   }, [mode, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
