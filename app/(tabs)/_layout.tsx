@@ -18,6 +18,9 @@ import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNa
 import { navigationBarLayout } from '../../shared/appSettingsLogic';
 import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
 import { getAppIconState } from '../../src/services/appIcon';
+import { subscribeSocialUnread } from '../../shared/socialUnread';
+import { listRooms } from '../../src/lib/roomChat';
+import { setSocialUnread } from '../../shared/socialUnread';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', accent: 'green', icon: Apple },
@@ -41,12 +44,12 @@ const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
  * Hidden loop animations gate themselves on focus instead. Switching back
  * to a visited tab is then a visibility flip, not a remount.
  */
-function renderTabNavItems(desktop: boolean, activeIndex: number, previewIndex: number | null, colors: AppPalette, onTabPress: (index: number, wasActive: boolean) => void) {
+function renderTabNavItems(desktop: boolean, activeIndex: number, previewIndex: number | null, colors: AppPalette, onTabPress: (index: number, wasActive: boolean) => void, socialUnread = 0) {
   return TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : activeIndex === index; const Icon = tab.icon; const accent = colors[tab.accent];
     return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => onTabPress(index, active)}
       style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }]}>
       {active && desktop && <View style={[styles.navIndicator, { backgroundColor: accent }]} />}
-      <PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>
+      <View style={{ position: 'relative' }}><PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>{tab.label === 'Social' && socialUnread > 0 && <View style={{ position: 'absolute', top: -8, right: -14, minWidth: 20, height: 20, borderRadius: 999, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F97316', shadowColor: '#F97316', shadowOpacity: 0.85, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 6 }}><Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{socialUnread > 99 ? '99+' : socialUnread}</Text></View>}</View>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ color: active ? accent : colors.muted, fontSize: desktop ? 13 : 10, lineHeight: desktop ? 17 : 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
     </FeedbackPressable>;
   });
@@ -59,11 +62,11 @@ type ProfileChromeProps = {
   localPhotoUri: string | undefined;
 };
 
-const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex, previewIndex, onTabPress, hasUser, iconSlug, displayName, userId, photoUpdatedAt, localPhotoUri }: {
+const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex, previewIndex, onTabPress, hasUser, iconSlug, displayName, userId, photoUpdatedAt, localPhotoUri, socialUnread }: { socialUnread: number;
   colors: AppPalette; activeIndex: number; previewIndex: number | null; iconSlug: AppIconSlug;
   onTabPress: (index: number, wasActive: boolean) => void; hasUser: boolean;
 } & ProfileChromeProps) {
-  const navigation = renderTabNavItems(true, activeIndex, previewIndex, colors, onTabPress);
+  const navigation = renderTabNavItems(true, activeIndex, previewIndex, colors, onTabPress, socialUnread);
   return <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.line }]}>
       <View style={styles.brand}><ThemeLogo size={34} iconSlug={iconSlug} /><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
       <Text style={[styles.tagline, { color: colors.muted }]}>NUTRITION, IN BALANCE.</Text>
@@ -89,7 +92,7 @@ const TabHeader = React.memo(function TabHeader({ desktop, tabletLandscape, widt
   </>;
 });
 
-const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors, isDark, immersive, immersiveAnim, pillX, tabWidth, activeIndex, previewIndex, onTabPress, panHandlers, onBarLayout, navClassic, navLeft, navRight, navBottom, navBorderRadius, navPadding, navPaddingBottom, tabletNavbarLeftValue, tabletNavbarWidthValue }: {
+const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors, isDark, immersive, immersiveAnim, pillX, tabWidth, activeIndex, previewIndex, onTabPress, panHandlers, onBarLayout, navClassic, navLeft, navRight, navBottom, navBorderRadius, navPadding, navPaddingBottom, tabletNavbarLeftValue, tabletNavbarWidthValue, socialUnread }: { socialUnread: number;
   tabletLandscape: boolean; colors: AppPalette; isDark: boolean; immersive: boolean;
   immersiveAnim: Animated.Value; pillX: Animated.Value; tabWidth: number;
   activeIndex: number; previewIndex: number | null;
@@ -102,7 +105,7 @@ const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors,
 }) {
   const navLayout = { classic: navClassic, left: navLeft, right: navRight, bottom: navBottom, borderRadius: navBorderRadius, padding: navPadding, paddingBottom: navPaddingBottom };
   const tabletNavbar = { left: tabletNavbarLeftValue, width: tabletNavbarWidthValue };
-  const navigation = renderTabNavItems(false, activeIndex, previewIndex, colors, onTabPress);
+  const navigation = renderTabNavItems(false, activeIndex, previewIndex, colors, onTabPress, socialUnread);
   return <Animated.View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} {...panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => onBarLayout(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: 1, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderBottomWidth: navLayout.classic ? 0 : 1, backgroundColor: 'transparent', borderColor: colors.line, overflow: 'hidden', opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }] }]}>
         <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={colors.card} />
         {tabWidth > 0 && (activeIndex >= 0 || previewIndex !== null) && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.07)', borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: navLayout.classic ? 18 : 24, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
@@ -135,6 +138,9 @@ export default function TabLayout() {
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = TABS.findIndex(tab => tab.path === cleanPath);
   const [barWidth, setBarWidth] = useState(0);
+  const [socialUnread, setSocialUnreadState] = useState(0);
+  useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
+  useEffect(() => { if (!n.user) { setSocialUnread(0); return; } let alive = true; const load = () => { void listRooms().then(result => { if (alive) setSocialUnread(result.rooms.reduce((sum, room) => sum + (room.unread || 0), 0)); }).catch(() => undefined); }; load(); const timer = setInterval(load, 30000); return () => { alive = false; clearInterval(timer); }; }, [n.user?.id]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;
@@ -253,7 +259,7 @@ export default function TabLayout() {
     localPhotoUri: n.profile.profilePhotoDataUri,
   };
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
-    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(n.user)} iconSlug={headerIconSlug} {...profileChrome} />}
+    {desktop && <DesktopSidebar socialUnread={socialUnread} colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(n.user)} iconSlug={headerIconSlug} {...profileChrome} />}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
       <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} iconSlug={headerIconSlug} {...profileChrome} />
       {n.error && <ErrorBannerRow message={n.error} onDismiss={n.dismissError} colors={colors} />}
@@ -270,7 +276,7 @@ export default function TabLayout() {
           </View>
         )}
       </View>
-      {!desktop && <MobileTabBar tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
+      {!desktop && <MobileTabBar socialUnread={socialUnread} tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}
     </View>
   </View>;

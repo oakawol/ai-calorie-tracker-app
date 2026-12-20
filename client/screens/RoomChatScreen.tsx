@@ -84,6 +84,7 @@ import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { countNotViewed, deriveUnreadAnchor, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
+import { setSocialUnread } from '../../shared/socialUnread';
 
 function isEmojiOnly(text: string): boolean {
   const trimmed = text.trim();
@@ -2204,6 +2205,7 @@ export default function RoomChatScreen() {
   const applyRooms = useCallback((next: ChatRoom[], nextMe?: string) => {
     roomsRef.current = next;
     setRooms(next);
+    setSocialUnread(next.reduce((sum, room) => sum + (room.unread || 0), 0));
     if (nextMe !== undefined) { meRef.current = nextMe; setMe(nextMe); }
     if (accountRef.current) void saveCachedRooms(accountRef.current, next, nextMe ?? meRef.current);
   }, []);
