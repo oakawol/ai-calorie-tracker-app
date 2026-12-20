@@ -13,6 +13,7 @@ import {
 } from './server-round9.mjs';
 
 const serverSource = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8');
+const round19Source = fs.readFileSync(new URL('./server-round19.mjs', import.meta.url), 'utf8');
 
 test('pending references protect shared keys until every holder releases', () => {
   const pending = new PendingReferences();
@@ -175,8 +176,10 @@ test('document preview quota is zero and transcription refund needs not ready', 
 });
 
 test('room counts are split capped and badge is once per member', () => {
-  assert.match(serverSource, /LIMIT 50/);
-  assert.match(serverSource, /HAVING COUNT\(\*\) >= 10/);
+  // The capped image count and large album reads live in the one
+  // room summary aggregate since round 19.
+  assert.match(round19Source, /LIMIT 50/);
+  assert.match(round19Source, /HAVING COUNT\(\*\) >= 10/);
   assert.match(serverSource, /room_message_hidden\.room_id = room_messages\.room_id AND room_message_hidden\.message_id = room_messages\.id/);
   const cache = new Map();
   let made = 0;

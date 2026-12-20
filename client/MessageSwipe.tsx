@@ -35,10 +35,12 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     onStartShouldSetPanResponderCapture: () => { axis.current = 'none'; touchStartAtRef.current = Date.now(); firstMoveAtRef.current = 0; return false; },
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
+      if (disabledRef.current) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
     onMoveShouldSetPanResponder: (_event, gesture) => {
+      if (disabledRef.current) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
@@ -52,6 +54,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       callbacks.current.onLockChange?.(true);
     },
     onPanResponderMove: (_event, gesture) => {
+      if (disabledRef.current) return;
       if (!firstMoveAtRef.current && Math.abs(gesture.dx) >= 8) firstMoveAtRef.current = Date.now();
       const distance = Math.abs(gesture.dx);
       const resisted = Math.sign(gesture.dx) * (distance <= MESSAGE_SWIPE_TRIGGER ? distance * 0.94 : Math.min(MESSAGE_SWIPE_MAX, MESSAGE_SWIPE_TRIGGER * 0.94 + (distance - MESSAGE_SWIPE_TRIGGER) * 0.34));
@@ -113,8 +116,10 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     reactShift: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, 0], outputRange: [0, 12], extrapolate: 'clamp' }),
   }), [translateX]);
 
-  if (disabled) return <>{children}</>;
-
+  // The outer tree never changes with disabled. Deleted and queued
+  // messages keep the same wrapper, icons and pan view, and the
+  // disabled guard lives inside the pan handlers above. Swapping the
+  // tree remounted the bubble and wobbled the row on Android.
   return (
     <View
       style={styles.wrap}

@@ -8,6 +8,9 @@ import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
 import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, secretNotificationData, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
+import { createPendingChatRoomStore, type PendingChatRoom } from '../../shared/pendingChatRoom';
+
+export type { PendingChatRoom };
 
 export { CHAT_DELIVERED_TASK, flushPendingDeliveredAcks } from './chatDeliveredTask';
 
@@ -20,7 +23,6 @@ let activeRoomId: string | null = null;
 // handler cannot match it to the open room. It only needs to know
 // a secret chat is open to keep the steps banner out of it.
 let activeRoomSecret = false;
-let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let lastRegisteredKey: string | null = null;
@@ -69,12 +71,28 @@ export function subscribeActiveChatRoom(listener: (roomId: string | null) => voi
   activeRoomListeners.add(listener);
   return () => { activeRoomListeners.delete(listener); };
 }
-export function setPendingChatRoom(roomId: string | null): void { pendingRoomId = roomId; }
-export function peekPendingChatRoom(): string | null { return pendingRoomId; }
+// Pending room from a tap or deep link. Setting it notifies Social
+// at once, so a tap while Social is already focused opens the room
+// immediately instead of waiting for the next focus or refresh. The
+// entry expires and carries its account when known. Secret taps
+// clear it and open Home, unchanged.
+const pendingChatRoomStore = createPendingChatRoomStore();
+export function setPendingChatRoom(roomId: string | null, accountId?: string | null): void {
+  pendingChatRoomStore.set(roomId, accountId);
+}
+export function peekPendingChatRoom(): string | null {
+  return pendingChatRoomStore.peek()?.roomId ?? null;
+}
+export function peekPendingChatRoomEntry(): PendingChatRoom | null {
+  return pendingChatRoomStore.peek();
+}
 export function consumePendingChatRoom(): string | null {
-  const roomId = pendingRoomId;
-  pendingRoomId = null;
-  return roomId;
+  return pendingChatRoomStore.consume()?.roomId ?? null;
+}
+export function subscribePendingChatRoom(
+  listener: (pending: PendingChatRoom | null) => void,
+): () => void {
+  return pendingChatRoomStore.subscribe(listener);
 }
 
 export async function refreshNtfyCompanionStatus(): Promise<boolean> {

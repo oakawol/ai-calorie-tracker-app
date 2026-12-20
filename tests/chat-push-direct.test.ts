@@ -57,7 +57,7 @@ describe('ntfy companion deep link', () => {
     const socket = readFileSync('src/lib/roomChat.ts', 'utf8');
     expect(bridge).toContain('Linking.getInitialURL');
     expect(bridge).toContain("Linking.addEventListener('url'");
-    expect(bridge).toContain('setPendingChatRoom(parsed.roomId)');
+    expect(bridge).toContain('setPendingChatRoom(parsed.roomId, ownerRef.current)');
     expect(bridge).toContain('sendPresenceState');
     expect(socket).toContain("type: 'presence_state'");
   });
@@ -128,6 +128,6 @@ describe('android closed app delivered receipt', () => {
     expect(push).toContain('fcmDeliveredPayload');
     expect(push).toContain('ackOnly');
     const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
-    expect(server).toContain('ackOnly: !alertAllowed(member)');
+    expect(server).toContain('ackOnly: !visible');
   });
 });

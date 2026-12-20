@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isValidDateString } from './server-guards.mjs';
+import { APP_LOGO_PDF } from './app-logo.mjs';
 
 let MICRO_CATALOGUE = { keys: [], foods: {} };
 try {
@@ -419,13 +420,11 @@ class Canvas {
     this.text(sub, cx, cy - 13, 8.5, false, C.muted, 'center');
     return this;
   }
-  apple(cx, cy, r) {
-    this.circle(cx - r * 0.42, cy - r * 0.1, r * 0.72, C.red);
-    this.circle(cx + r * 0.42, cy - r * 0.1, r * 0.72, C.red);
-    this.circle(cx, cy - r * 0.45, r * 0.78, C.red);
-    this.line(cx, cy + r * 0.35, cx + r * 0.18, cy + r * 0.95, C.woodDark, 3);
-    this.circle(cx + r * 0.55, cy + r * 0.82, r * 0.34, C.green);
-    this.circle(cx - r * 0.45, cy + r * 0.18, r * 0.2, [1, 0.75, 0.65]);
+  // The current app logo only, embedded as an image XObject from
+  // the assets/icon.png derivative in app-logo.mjs. No vector
+  // stand in logo is drawn anywhere in the report.
+  logo(x, y, size) {
+    this.ops.push(`q ${size} 0 0 ${size} ${x} ${y} cm /Logo Do Q`);
     return this;
   }
   stream() { return this.ops.join('\n'); }
@@ -441,7 +440,7 @@ function pageShell(report, title, pageNo, totalPages) {
   p.rect(0, 766, 595, 5, C.woodDark);
   for (let x = 0; x < 595; x += 74) p.line(x, 771, x, 842, [0.47, 0.3, 0.14], 1.4);
   p.rrect(34, 780, 48, 48, 10, C.cream, C.woodDark, 2);
-  p.apple(58, 802, 15);
+  p.logo(37, 783, 42);
   p.text('Oakawol Calorie Tracker', 96, 808, 19, true, C.white);
   p.text(`Weekly Report  |  ${prettyDate(report.range.start)} - ${prettyDate(report.range.end)}`, 96, 786, 11, false, C.cream);
   p.text(title.toUpperCase(), 561, 800, 13, true, C.cream, 'right');
@@ -490,8 +489,8 @@ function summaryPage(report, pageNo, total) {
   const p = pageShell(report, 'Summary', pageNo, total);
   const profile = report.profile;
   card(p, 34, 640, 527, 104);
-  p.circle(92, 692, 34, C.cream, C.border, 2);
-  p.apple(92, 690, 22);
+  p.rrect(58, 658, 68, 68, 14, C.cream, C.border, 2);
+  p.logo(62, 662, 60);
   p.text(report.name, 146, 712, 17, true);
   p.text(profile.goal === 'lose' ? 'Goal: Lose weight' : profile.goal === 'gain' ? 'Goal: Gain weight' : 'Goal: Maintain weight', 146, 690, 11, false, C.muted);
   p.text(`${report.loggedDays} of 7 days logged  |  ${report.meals} meals`, 146, 668, 11, true, C.green);
@@ -791,7 +790,7 @@ function nextWeekPage(report, pageNo, total) {
   const confidence = report.loggedDays >= 6 ? 'High' : report.loggedDays >= 4 ? 'Medium' : report.loggedDays >= 1 ? 'Low' : 'No data yet';
   p.wrap(`Report confidence: ${confidence}. Confidence rises with more logged days because averages stop guessing. Estimates can be inaccurate, so treat this as guidance, not medical advice.`,
     54, 126, 487, 10.5, false, C.muted, 16, 'center');
-  p.apple(297, 80, 15);
+  p.logo(279, 64, 36);
   p.text('Oakawol Calorie Tracker', 297, 52, 12, true, C.woodDark, 'center');
   return p;
 }
@@ -799,21 +798,29 @@ function nextWeekPage(report, pageNo, total) {
 export function makeReportPdf(report) {
   const builders = [summaryPage, nutritionPage, microPage, activityPage, progressPage, nextWeekPage];
   const streams = builders.map((build, i) => build(report, i + 1, builders.length).stream());
-  return assemblePdf(streams);
+  return assemblePdf(streams, { logo: true });
 }
 
-function assemblePdf(streams) {
+function assemblePdf(streams, { logo = false } = {}) {
   const objects = [];
   const add = body => { objects.push(body); return objects.length; };
   const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const boldId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  // One shared image XObject for every page: the 256 by 256 app
+  // logo derivative. Its IDAT bytes embed directly with PNG
+  // predictors, so the PDF carries the exact resized pixels.
+  let logoId = null;
+  if (logo) {
+    const idat = Buffer.from(APP_LOGO_PDF.idatBase64, 'base64');
+    logoId = add(`<< /Type /XObject /Subtype /Image /Width ${APP_LOGO_PDF.width} /Height ${APP_LOGO_PDF.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${APP_LOGO_PDF.width} >> /Length ${idat.length} >>\nstream\n${idat.toString('latin1')}\nendstream`);
+  }
   const pageIds = [];
   for (const stream of streams) {
     const streamId = add(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
     // Parent must be an indirect reference ("5 0 R"), not a bare number.
     // Desktop readers forgive a bare "/Parent 5", but iOS PDFKit rejects
     // the whole file with "something went wrong".
-    pageIds.push(add(`<< /Type /Page /Parent PAGES_ID /MediaBox [0 0 595 842] /Resources << /ProcSet [/PDF /Text] /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${streamId} 0 R >>`));
+    pageIds.push(add(`<< /Type /Page /Parent PAGES_ID /MediaBox [0 0 595 842] /Resources << /ProcSet [/PDF /Text /ImageC] /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >>${logoId ? ` /XObject << /Logo ${logoId} 0 R >>` : ''} >> /Contents ${streamId} 0 R >>`));
   }
   const pagesId = add(`<< /Type /Pages /Kids [${pageIds.map(id => id + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`);
   const catalogId = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);

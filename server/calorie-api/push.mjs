@@ -234,7 +234,9 @@ export function fcmPayload(message) {
           channel_id: channelId,
           sound: 'default',
           visibility: 'PUBLIC',
-          notification_count: cappedPushBadge(message.badge) || undefined,
+          // Badge rides the visible alert only. A silent ack wake
+          // must never move the tray badge by itself.
+          notification_count: message.ackOnly ? undefined : cappedPushBadge(message.badge) || undefined,
           // One tag per message. A room tag replaced the previous tray
           // notification, so a burst could hide every earlier alert.
           // Secret alerts get no tag at all, so no message id rides
@@ -317,7 +319,7 @@ export function apnsPayload(message) {
     aps: {
       alert: { title: visiblePushTitle(message), body: visiblePushBody(message) },
       sound: 'default',
-      badge: cappedPushBadge(message.badge),
+      badge: message.ackOnly ? undefined : cappedPushBadge(message.badge),
       category: message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
       'content-available': 1,
@@ -467,7 +469,9 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
             data: visiblePushData(message),
             ...(isSecretPush(message) ? { richContent: undefined } : {}),
           };
-          const capped = visible.badge === undefined ? visible : { ...visible, badge: cappedPushBadge(visible.badge) };
+          const capped = visible.badge === undefined || message.ackOnly
+            ? { ...visible, badge: undefined }
+            : { ...visible, badge: cappedPushBadge(visible.badge) };
           const ack = pushAckData({ ...message, ackRoomId, ackMessageId, ackCreatedAt });
           return ack.roomId && ack.createdAt ? { ...capped, _contentAvailable: true } : capped;
         })),
@@ -558,6 +562,15 @@ export async function sendPushMessages(messages, options = {}) {
         queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message), options.apnsConnect));
       }
     } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {
+      // Expo ack limitation, deliberate: a separate silent Expo
+      // data message is not sent for muted or foreground rooms.
+      // It cannot be proven from the server that Expo would keep
+      // such a message banner free on both platforms and never
+      // reveal a secret room through it, so ack identifiers ride
+      // only the native FCM and APNs silent wakes above. Expo
+      // token devices repair the delivered tick on next foreground
+      // sync instead. Do not add an Expo ack wake without device
+      // proof for secret and muted rooms.
       expoMessages.push(message);
     } else if (!message.ackOnly) {
       noteFailure(message.platform === 'android' ? 'FCM_NOT_CONFIGURED' : 'APNS_NOT_CONFIGURED');

@@ -59,7 +59,7 @@ describe('round 17 read mark gate', () => {
 
   it('a pending mark is dropped when the hole is known', () => {
     expect(screen).toContain('gatedViewedReadMark(');
-    expect(screen).toContain('anchorUnloaded > 0 && pendingReadRef.current?.roomId === roomId');
+    expect(screen).toContain('pendingReadBatchRef.current.clearIfRoom(roomId);');
   });
 });
 

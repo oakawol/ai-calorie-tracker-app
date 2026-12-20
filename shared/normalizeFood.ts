@@ -138,12 +138,23 @@ export function normalizeProduct(value: unknown): Food | null {
     ...(warnings.length ? { nutritionWarnings: warnings } : {}),
   };
 }
-export function dedupeFoods(foods: readonly Food[]): Food[] {
+export function dedupeFoods(foods: readonly Food[], correctedFoods?: ReadonlySet<Food>): Food[] {
   const seen = new Map<string, Food>();
   for (const food of foods) {
     const key = food.barcode || `${food.name.toLowerCase()}|${(food.brand ?? '').toLowerCase()}|${food.serving.toLowerCase()}`;
     const current = seen.get(key);
-    if (!current || (food.completeness ?? 0) > (current.completeness ?? 0)) seen.set(key, food);
+    if (!current) {
+      seen.set(key, food);
+      continue;
+    }
+    // A barcode the user corrected on this phone always wins over the
+    // Open Food Facts record for the same barcode, however complete that
+    // record claims to be. Uncorrected duplicates still keep whichever
+    // record is more complete.
+    const foodCorrected = Boolean(correctedFoods?.has(food));
+    const currentCorrected = Boolean(correctedFoods?.has(current));
+    if (foodCorrected && !currentCorrected) seen.set(key, food);
+    else if (!currentCorrected && (food.completeness ?? 0) > (current.completeness ?? 0)) seen.set(key, food);
   }
   return [...seen.values()];
 }

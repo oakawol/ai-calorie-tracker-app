@@ -3,12 +3,13 @@ import { AppState, InteractionManager, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
-import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
-import { getSocialUnreadRevision, isSocialUnreadHydrated, setSecretUnreadCount, subscribeSocialUnread } from '../shared/socialUnread';
-import { secretUnreadCount } from '../shared/secretChat';
+import { getSocialUnreadRevision, isSocialUnreadHydrated, setSocialUnread, subscribeSocialUnread } from '../shared/socialUnread';
+import { secretUnreadCount, socialUnreadTotal } from '../shared/secretChat';
+import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 import { roomDisplayTitle } from '../shared/chatProfile';
@@ -83,7 +84,12 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     let cancelled = false;
     let remove: () => void = () => undefined;
-    void addNotificationTapListener(url => router.navigate(url as never))
+    void addNotificationTapListener((url, roomId) => {
+        // Stamp the pending room with the signed in account. A secret
+        // tap carries no room, clears pending and opens Home only.
+        if (roomId) setPendingChatRoom(roomId, ownerRef.current);
+        router.navigate(url as never);
+      })
       .then(fn => {
         // Unmounted while the listener was loading: remove it now
         // instead of leaking a tap handler past cleanup.
@@ -100,7 +106,7 @@ export default function ChatNotificationBridge() {
       }
       const parsed = parseChatDeepLink(url);
       if (!parsed) return;
-      if (parsed.roomId) setPendingChatRoom(parsed.roomId);
+      if (parsed.roomId) setPendingChatRoom(parsed.roomId, ownerRef.current);
       router.navigate('/chat' as never);
     };
     void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
@@ -144,14 +150,35 @@ export default function ChatNotificationBridge() {
     const lookupRooms = async () => {
       const revision = getSocialUnreadRevision();
       const result = await listRooms();
-      // Keep the disguised count current while the person is on
-      // another tab. The revision guard drops this snapshot if a
-      // local room update landed while it was loading, so reading
-      // a secret room can never be undone by a stale lookup.
+      // One write carries the normal total and the secret count, so
+      // the Social tab total, the OS badge and the number beside AI
+      // Coach all stay live outside Social and the secret count is
+      // added exactly once. The revision guard drops this snapshot
+      // if a local room update landed while it was loading, so
+      // reading a secret room can never be undone by a stale lookup.
       if (ownerRef.current === capturedOwner && (!result.me || result.me === capturedOwner)) {
-        setSecretUnreadCount(secretUnreadCount(result.rooms), revision);
+        setSocialUnread(socialUnreadTotal(result.rooms), revision, secretUnreadCount(result.rooms));
       }
       return result;
+    };
+    // Banner and music lookups share one in flight room list and
+    // reuse it for half a second. The first banner is immediate and
+    // a twenty message burst is one full list, not twenty.
+    const roomLookup = createCoalescedLookup(lookupRooms);
+    // Light unread summary sync for badge changes that need no
+    // banner. First sync runs at once, a burst folds into one
+    // trailing sync, so twenty events are one or two light calls.
+    // Inside Social the screen already applies every room update
+    // locally, so the bridge sync only runs outside Social.
+    const badgeSync = createCoalescedSync(async () => {
+      if (pathnameRef.current === '/chat') return;
+      const revision = getSocialUnreadRevision();
+      const summary = await getUnreadSummary();
+      if (ownerRef.current !== capturedOwner) return;
+      setSocialUnread(summary.total, revision, summary.secretCount);
+    });
+    const scheduleBadgeSync = () => {
+      if (pathnameRef.current !== '/chat') badgeSync.request();
     };
     // Silent music invites arrive as a small suppress event just
     // before the music state. Remember those invite ids so the
@@ -171,13 +198,30 @@ export default function ChatNotificationBridge() {
       if (event.type === 'music') {
         const invite = event.music.invite;
         if (invite && !suppressedMusicInvites.has(invite.id)) {
-          void lookupRooms().then(({ rooms, me }) => {
+          void roomLookup.lookup().then(({ rooms, me }) => {
             if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
             const room = rooms.find(item => item.id === event.roomId);
             if (!room) return undefined;
             return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: room.muted, secret: room.secret });
           }).catch(() => undefined);
         }
+        return;
+      }
+      // Badge changes with no banner still sync outside Social,
+      // coalesced. My read on another device, a room turning secret
+      // or normal, a deleted or edited message and a hidden or
+      // restored message can all move the normal or secret count.
+      if (event.type === 'read') {
+        if (event.userId === capturedOwner) scheduleBadgeSync();
+        return;
+      }
+      if (event.type === 'room_secret') {
+        roomLookup.invalidate();
+        scheduleBadgeSync();
+        return;
+      }
+      if (event.type === 'message_update' || event.type === 'message_hidden') {
+        scheduleBadgeSync();
         return;
       }
       if (event.type !== 'message') return;
@@ -192,10 +236,18 @@ export default function ChatNotificationBridge() {
       queueRoomDelivered(event.roomId, event.message.createdAt);
       // Never banner my own message or a silent send. The server
       // marks silent live messages so this phone stays quiet too.
+      // A silent message still counts unread, so it syncs the badge.
       if (event.message.userId === capturedOwner) return;
-      if ((event.message as { suppressNotification?: boolean }).suppressNotification) return;
+      if ((event.message as { suppressNotification?: boolean }).suppressNotification) {
+        scheduleBadgeSync();
+        return;
+      }
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
-      void lookupRooms()
+      // The banner lookup writes both counts at once. One trailing
+      // light sync after the burst lands the exact final count, so
+      // messages that arrived after the lookup snapshot still count.
+      if (pathnameRef.current !== '/chat') badgeSync.requestTrailing();
+      void roomLookup.lookup()
         .then(({ rooms, me }) => {
           if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
           const room = rooms.find(item => item.id === event.roomId);
@@ -207,6 +259,7 @@ export default function ChatNotificationBridge() {
         .catch(() => undefined);
     }, live => {
       if (!live || ownerRef.current !== capturedOwner) return;
+      scheduleBadgeSync();
       void syncRoomDeliveryReceipts().catch(() => undefined);
       if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
       // Reconnect sends presence once. The server ping refreshes
@@ -236,6 +289,7 @@ export default function ChatNotificationBridge() {
     const subscription = AppState.addEventListener('change', state => {
       sendPresenceState();
       if (state === 'active') {
+        scheduleBadgeSync();
         void syncRoomDeliveryReceipts().catch(() => undefined);
         if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
         void registerChatNotifications({ ask: false }).catch(() => undefined);
@@ -243,6 +297,8 @@ export default function ChatNotificationBridge() {
       }
     });
     return () => {
+      badgeSync.dispose();
+      roomLookup.invalidate();
       subscription.remove();
       unsubscribeRoom();
       socketRef.current = null;

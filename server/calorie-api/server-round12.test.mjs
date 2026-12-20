@@ -302,7 +302,7 @@ test('server wiring uses the round twelve guards', () => {
   assert.match(serverSource, /room-library:/);
   assert.match(serverSource, /room-read:/);
   assert.match(serverSource, /room-delivered:/);
-  assert.match(serverSource, /imageCount >= 50 \|\| Boolean/);
+  assert.match(serverSource, /imageCount >= 50 \|\| aggregate\?\.large_album === 1/);
   assert.match(serverSource, /latestRoomSeqAt\(roomId\)/);
   assert.doesNotMatch(serverSource, /MAX\(rowid\) AS seq, MAX\(created_at\) AS at/);
 });

@@ -66,7 +66,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNutritionPick } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
-import { microSummary } from '../MicronutrientsCard';
+import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import { formatWaterMl, formatWaterPairMl, formatWeightKg } from '../../shared/appSettingsLogic';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
@@ -737,10 +737,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, [owner, signedIn, today]));
 
   const sleepHours = n.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
+  const catalogueReady = useFoodCatalogueReady();
+  // catalogueReady is a real dependency: microSummary reads the lazily
+  // loaded catalogue for fiber, so the coach summary must refresh once
+  // it lands instead of keeping the entries only fiber total.
   const todayMicro = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
     return { todayLogs, summary: microSummary(todayLogs) };
-  }, [n.logs, today]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.logs, today, catalogueReady]);
   const buildCurrentContext = () => buildChatContext({
     today, now: Date.now(), profile: n.profile, goals: n.goals,
     dynamicCalories: { enabled: n.dynamicCaloriesEnabled, baseCalories: n.baseGoals.calories, extraCalories: n.dynamicExtraCalories, baselineSteps: n.dynamicBaselineSteps, steps: n.dynamicSteps },

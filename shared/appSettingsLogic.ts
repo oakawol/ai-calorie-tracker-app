@@ -210,7 +210,19 @@ export function reminderPlan(wakingTime: string, frequency: number, sleepingTime
   let sleep = parseClockTime(sleepingTime, 23 * 60);
   if (sleep <= wake) sleep += 24 * 60;
   const start = wake + 30;
-  const end = Math.max(start, Math.min(sleep - 60, wake + 13 * 60, 21 * 60 + 30));
+  // A normal daytime schedule keeps the evening cap. An evening wake time
+  // shifts the whole day later, so reminders spread through the awake
+  // window instead of collapsing onto the cap. The window may cross
+  // midnight and the hour below wraps back into the next day.
+  const eveningWake = wake >= 17 * 60;
+  const windowEnd = eveningWake
+    ? Math.min(sleep - 60, wake + 13 * 60)
+    : Math.min(sleep - 60, wake + 13 * 60, 21 * 60 + 30);
+  // Keep every requested reminder on its own minute even when the awake
+  // window is short. Thirty minutes apart is the smallest real spread.
+  const end = eveningWake
+    ? Math.max(start, windowEnd, start + (count - 1) * 30)
+    : Math.max(start, windowEnd);
   const indexes = count === 1
     ? [2]
     : Array.from({ length: count }, (_, index) => Math.round(index * (REMINDER_COPY.length - 1) / (count - 1)));

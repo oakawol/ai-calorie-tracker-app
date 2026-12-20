@@ -11,6 +11,7 @@ import { publishNtfyMessage } from './ntfy.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverSource = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8');
+const round19Source = fs.readFileSync(new URL('./server-round19.mjs', import.meta.url), 'utf8');
 const TOKENS = ['secret-test-token-one', 'secret-test-token-two', 'secret-test-token-three'];
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -30,12 +31,16 @@ test('secret push game music and ntfy copy says only Check your steps', async ()
   assert.match(serverSource, /ackRoomId: room\.id, ackMessageId: message\.id/);
   assert.match(serverSource, /ackRoomId: room\.id, ackMessageId: messageId/);
   assert.match(serverSource, /richContent: !secret && cappedMusicThumbnailUrl/);
-  assert.equal((serverSource.match(/click: 'oakawol:\/\/\/',\n      secret: true,/g) || []).length, 3);
+  assert.equal((serverSource.match(/click: 'oakawol:\/\/\/',\n\s+secret: true,/g) || []).length, 3);
   // Normal unread excludes secret once. The secret count query and
   // the displayed push badge include secret, so the OS badge matches
   // the Social tab total with the source hidden.
   assert.equal((serverSource.match(/COALESCE\(rooms\.secret, 0\) = 0/g) || []).length, 1);
-  assert.equal((serverSource.match(/COALESCE\(rooms\.secret, 0\) = 1/g) || []).length, 2);
+  assert.equal(
+    (serverSource.match(/COALESCE\(rooms\.secret, 0\) = 1/g) || []).length
+      + (round19Source.match(/COALESCE\(rooms\.secret, 0\) = 1/g) || []).length,
+    2,
+  );
 
   // Even a leaking caller payload is forced to the exact copy, the
   // Home root click, footprints tag and Open app action by ntfy.

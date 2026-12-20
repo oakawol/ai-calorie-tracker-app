@@ -279,7 +279,34 @@ export function AnimatedRing({ size, radius, fraction, color, trackColor, stroke
 
 // Drop in Pressable with calm press feedback. Supports style objects,
 // style arrays and pressed style functions like the plain Pressable.
-export const FeedbackPressable = React.memo(function FeedbackPressable({ children, style, disabled, feedback = true, onPressIn, onPressOut, ...props }: Omit<PressableProps, 'style' | 'children'> & { children?: React.ReactNode; feedback?: boolean; style?: ViewStyle | (ViewStyle | false | null | undefined)[] | ((state: { pressed: boolean }) => ViewStyle | (ViewStyle | false | null | undefined)[]) }) {
+type FeedbackPressableProps = Omit<PressableProps, 'style' | 'children'> & {
+  children?: React.ReactNode;
+  feedback?: boolean;
+  style?: ViewStyle | (ViewStyle | false | null | undefined)[] | ((state: { pressed: boolean }) => ViewStyle | (ViewStyle | false | null | undefined)[]);
+};
+
+// feedback false renders a plain Pressable. Message bubbles use it:
+// no animated opacity, no scale and no press out animation, so a
+// long press or a scroll touch can never wobble the bubble on
+// Android. Ripple, long press, accessibility and style pass through
+// exactly as given, and a pressed style function is handled by the
+// plain Pressable itself with no state rerender.
+function PlainFeedbackPressable({ children, style, disabled, feedback: _feedback, ...props }: FeedbackPressableProps) {
+  return (
+    <Pressable
+      {...props}
+      disabled={disabled}
+      accessibilityRole={props.accessibilityRole ?? 'button'}
+      hitSlop={props.hitSlop ?? 6}
+      android_ripple={props.android_ripple ?? null}
+      style={style as PressableProps['style']}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function AnimatedFeedbackPressable({ children, style, disabled, feedback: _feedback, onPressIn, onPressOut, ...props }: FeedbackPressableProps) {
   const scale = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(1)).current;
   const [pressed, setPressed] = React.useState(false);
@@ -298,14 +325,20 @@ export const FeedbackPressable = React.memo(function FeedbackPressable({ childre
       disabled={disabled}
       accessibilityRole={props.accessibilityRole ?? 'button'}
       hitSlop={props.hitSlop ?? 6}
-      android_ripple={props.android_ripple ?? (feedback ? { color: 'rgba(127,127,127,0.16)', borderless: false } : null)}
-      onPressIn={event => { if (typeof style === 'function') setPressed(true); if (feedback && !disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
+      android_ripple={props.android_ripple ?? { color: 'rgba(127,127,127,0.16)', borderless: false }}
+      onPressIn={event => { if (typeof style === 'function') setPressed(true); if (!disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
       onPressOut={event => { if (typeof style === 'function') setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
       style={animatedStyle}
     >
       {children}
     </AnimatedPressable>
   );
+}
+
+export const FeedbackPressable = React.memo(function FeedbackPressable(props: FeedbackPressableProps) {
+  return props.feedback === false
+    ? <PlainFeedbackPressable {...props} />
+    : <AnimatedFeedbackPressable {...props} />;
 });
 
 export function ThinkingDots({ color }: { color: string }) {

@@ -109,7 +109,7 @@ export async function cacheBarcodeFood(food: Food, corrected = false, accountId?
   };
   await writeCache(cache);
 }
-export async function getCachedBarcodeFoods(accountId?: string): Promise<Food[]> {
+async function getCachedBarcodeEntries(accountId?: string): Promise<CacheEntry[]> {
   const cache = await readCache();
   const scope = cacheScope(accountId);
   const now = Date.now();
@@ -124,7 +124,28 @@ export async function getCachedBarcodeFoods(accountId?: string): Promise<Food[]>
       byBarcode.set(barcode, entry);
     }
   }
-  return [...byBarcode.values()].sort((a, b) => b.savedAt - a.savedAt).map(entry => entry.food);
+  return [...byBarcode.values()].sort((a, b) => b.savedAt - a.savedAt);
+}
+export async function getCachedBarcodeFoods(accountId?: string): Promise<Food[]> {
+  return (await getCachedBarcodeEntries(accountId)).map(entry => entry.food);
+}
+
+function retryDelay(ms: number, externalSignal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (externalSignal?.aborted) {
+      reject(new Error('Barcode lookup cancelled.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      externalSignal?.removeEventListener('abort', abortDelay);
+      resolve();
+    }, ms);
+    const abortDelay = () => {
+      clearTimeout(timer);
+      reject(new Error('Barcode lookup cancelled.'));
+    };
+    externalSignal?.addEventListener('abort', abortDelay, { once: true });
+  });
 }
 
 async function request(url: string, externalSignal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -140,7 +161,22 @@ async function request(url: string, externalSignal?: AbortSignal): Promise<Recor
         signal: controller.signal,
         headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
       });
-      if (response.ok) return await response.json();
+      if (response.ok) {
+        let data: unknown;
+        try {
+          data = await response.json();
+        } catch (error) {
+          if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
+          if (error instanceof Error && error.name === 'AbortError') {
+            throw new Error('Food lookup timed out. Check your connection and try again.');
+          }
+          throw new Error('Food lookup returned unreadable data. Please try again.');
+        }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('Food lookup returned unreadable data. Please try again.');
+        }
+        return data as Record<string, unknown>;
+      }
       lastError = new Error(`Food lookup is temporarily unavailable (${response.status}). Please try again.`);
       if (response.status !== 429 && response.status < 500) throw lastError;
     } catch (error) {
@@ -152,7 +188,8 @@ async function request(url: string, externalSignal?: AbortSignal): Promise<Recor
       if (!/temporarily unavailable \((429|5\d\d)\)/.test(lastError.message)) throw lastError;
     } finally { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); }
     if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
-    await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)));
+    // No sleep after the final attempt. That wait only delayed the error.
+    if (attempt < 2) await retryDelay(700 * (attempt + 1), externalSignal);
   }
   throw lastError ?? new Error('Food lookup failed. Please try again.');
 }
@@ -208,8 +245,10 @@ export function normalizeBarcodeForLookup(barcode: string, barcodeType?: string)
 export async function searchFoods(query: string, signal?: AbortSignal, accountId?: string): Promise<Food[]> {
   const clean = query.trim();
   if (clean.length < 2) return [];
-  const cached = (await getCachedBarcodeFoods(accountId)).filter(food =>
-    `${food.name} ${food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
+  const cachedEntries = (await getCachedBarcodeEntries(accountId)).filter(entry =>
+    `${entry.food.name} ${entry.food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
+  const cached = cachedEntries.map(entry => entry.food);
+  const correctedFoods = new Set(cachedEntries.filter(entry => entry.corrected).map(entry => entry.food));
   try {
     const params = new URLSearchParams({
       q: `${clean} countries:"en:india"`,
@@ -219,7 +258,7 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     const data = await request(`${SEARCH_BASE}/search?${params}`, signal);
     const hits = Array.isArray(data.hits) ? data.hits : [];
     const india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
-    if (india.length >= 5) return dedupeFoods([...cached, ...india]).slice(0, 30);
+    if (india.length >= 5) return dedupeFoods([...cached, ...india], correctedFoods).slice(0, 30);
     const globalParams = new URLSearchParams({
       search_terms: clean, search_simple: '1', action: 'process', json: '1',
       page_size: '30', fields: FIELDS,
@@ -227,7 +266,7 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     const global = await request(`${BASE}/cgi/search.pl?${globalParams}`, signal);
     const products = (Array.isArray(global.products) ? global.products : [])
       .map(normalizeProduct).filter((food): food is Food => food !== null);
-    return dedupeFoods([...cached, ...india, ...products]).slice(0, 30);
+    return dedupeFoods([...cached, ...india, ...products], correctedFoods).slice(0, 30);
   } catch (error) {
     if (signal?.aborted) throw error;
     if (cached.length) return cached;

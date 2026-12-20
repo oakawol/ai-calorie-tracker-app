@@ -18,9 +18,12 @@ import { pickOpenFoodFactsCandidate } from './packet-search.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'round5-session-token';
 const SECRET = 'round5-test-secret-with-enough-length-123456';
-const jpegBase64 = Buffer.concat([
-  Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(320, 8),
-]).toString('base64');
+// A real 128 by 96 JPEG. Scanner photos are transcoded server
+// side to a 768 WebP copy before any model call, so a fake JPEG
+// header no longer reaches the mocked upstream.
+const jpegBase64 =
+  '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgGBgcGBwgICAgICAkJCQoKCgkJCQkKCgoKCgoMDAwKCgoKCgoKDAwMDA0ODQ0NDA0ODg8PDxISEREVFRUZGR//xABYAAEBAQEBAQEAAAAAAAAAAAAABAEDBwIFAQEBAQEBAQAAAAAAAAAAAAAAAQIFBAYQAQEBAAAAAAAAAAAAAAAAAAACAREBAQAAAAAAAAAAAAAAAAAAAAH/wAARCABgAIADARIAAhIAAxIA/9oADAMBAAIRAxEAPwD8mCHzlWu4O8shilUUQQzSgolkMUqiiGSzSqKIZDFKookhmlB3khilUUQyGaVRRLIYpVFEslmlB0EFAAAAAAAAHmckO1SvOO8EMVao7wQxSgohkMVao7wQxSqKIZDNKqKIIYpVHeWQzSqKIIYpVFEMhmlUUQyWKUHUQUAAAAAAAAeZSyHapXnFEMhmlBRBDFWqKIZLFKoohkMVaoohkMUoKIIYq1R3ghilUd4IYq1RRDIYpVRRDIZpVHYxkUAAAAAAAAeYwyHbpXnRRLJYpVFEEM0qjvBDFKo7wSzSqKIZDFKCiGQzSqKJIYq1R3hkMUqimGQxVoKIZLFKo7YYyKNAAAAAAAB5hDJduledFEslmlUUSyGKVRRBDNKo7ySxSqjvBLNKoohkMUqiiWSzSqKJZDFKCiCGaVRRLJYq1R3lksCj6AAAAAAAB5fLJduleYUSyWaVRRDIYq1RRBDFKo7ySxVoO8EMUqiiGQzSqKJZLFKoolkM0oKIIYpVHeSWaVR3klhao+hAAAAAAAH/2Q==';
+
 
 test('provider json read caps bytes and cancels the stream', async () => {
   let cancelled = false;

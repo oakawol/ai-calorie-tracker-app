@@ -1308,11 +1308,11 @@ export default function LogScreen() {
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
       key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`),
-      title: 'Reading front & back + Google',
+      title: 'Reading front and back label',
       detail: 'Matching label numbers with product nutrition.',
       statuses: [
         'Hang tight. Reading the front pack.',
-        'Searching Google & reading back nutrition label.',
+        'Searching the web and reading the back label.',
         'Checking sodium, fiber, sugar and pack weight.',
       ],
       readyLabel: 'Packet result is ready',

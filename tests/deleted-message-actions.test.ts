@@ -5,9 +5,10 @@ const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
 
 describe('deleted room messages', () => {
-  it('does not attach swipe gestures to deleted messages', () => {
+  it('swipe gestures stay guarded off for deleted messages', () => {
     expect(roomChat).toContain('disabled={message.deleted || !!message.queued}');
-    expect(swipe).toContain('if (disabled) return <>{children}</>;');
+    expect(swipe).toContain('if (disabledRef.current) return false;');
+    expect(swipe).not.toContain('if (disabled) return');
   });
 
   it('does not open reply reactions or long press actions for deleted messages', () => {

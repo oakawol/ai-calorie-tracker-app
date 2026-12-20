@@ -5,12 +5,15 @@ import { localDate } from '../shared/dates';
 import { useNutritionPick } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { syncWidgetSnapshot } from '../src/services/widgetSync';
-import { microSummary } from './MicronutrientsCard';
+import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';
 
 export default function WidgetSync() {
   const n = useNutritionPick(['goals', 'logs', 'profile', 'ready', 'todayDate']);
   const { mode } = useAppTheme();
+  const catalogueReady = useFoodCatalogueReady();
 
+  // catalogueReady is a real dependency: microSummary reads the lazily
+  // loaded catalogue for fiber, so the widget must resync once it lands.
   useEffect(() => {
     if (!n.ready) return;
     const sync = () => {
@@ -38,7 +41,7 @@ export default function WidgetSync() {
     return () => {
       listener.remove();
     };
-  }, [mode, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
+  }, [catalogueReady, mode, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
 
   return null;
 }

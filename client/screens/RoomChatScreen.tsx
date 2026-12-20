@@ -50,7 +50,10 @@ import {
   markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
-import { consumePendingChatRoom, peekPendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
+import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
+import { pendingChatRoomForAccount } from '../../shared/pendingChatRoom';
+import { createPendingReadBatch } from '../../shared/pendingRead';
+import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
@@ -402,6 +405,19 @@ function SocialBreathingAura({ children }: { children: React.ReactNode }) {
   );
 }
 
+// The Coach card bot loops only while Social is focused and the app
+// is active. Social stays mounted behind other tabs, so an ungated
+// loop kept animating a hidden card. The hook lives in this small
+// wrapper so focus changes rerender the bot, not the whole screen.
+function FocusGatedCoachBot({ volume, reducedMotion, size }: {
+  volume: Animated.Value;
+  reducedMotion: boolean;
+  size: number;
+}) {
+  const active = useSocialAnimationActive();
+  return <OrbitCoachBot state="listening" volume={volume} reducedMotion={reducedMotion} size={size} active={active} />;
+}
+
 function StaggeredGlassRoom({ index, children }: { index: number; children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const anim = useRef(new Animated.Value(reduced || Platform.OS === 'android' || index >= 8 ? 1 : 0)).current;
@@ -518,8 +534,12 @@ const MemoSocialRow = React.memo(function MemoSocialRow({ room, index, actionsOp
   renderRowRef: React.MutableRefObject<SocialRowRender>;
 }) {
   void typers; void recorders; void me; void colors; void dm; void actionsOpen; void busy; void notificationBusy;
-  return <>{renderRowRef.current(room, index)}</>;
-});
+  // Index only sets the first mount stagger. Capture it once and let
+  // the compare ignore later index changes, so a reorder does not
+  // rerender every visible glass row.
+  const firstIndexRef = useRef(index);
+  return <>{renderRowRef.current(room, firstIndexRef.current)}</>;
+}, socialRowPropsEqual);
 
 function HeaderPresenceActionSlot({ progress, size, gap, leadingGap = 0, hidden, children }: {
   progress: Animated.Value;
@@ -1785,17 +1805,22 @@ function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
 function SlideInMessage({ fresh, children }: { fresh: boolean; children: React.ReactNode }) {
   const progress = useRef(new Animated.Value(fresh ? 0 : 1)).current;
   useEffect(() => {
-    if (!fresh) return;
+    if (!fresh) {
+      // Fresh expiry keeps the same wrapper and settles at full
+      // opacity. Children never remount when the fresh window ends.
+      progress.setValue(1);
+      return undefined;
+    }
     const animation = Animated.timing(progress, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [fresh, progress]);
-  if (!fresh) return <>{children}</>;
-  return (
-    <Animated.View style={{ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }}>
-      {children}
-    </Animated.View>
-  );
+  const style = useMemo(() => ({
+    opacity: progress,
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+  }), [progress]);
+  // Always the same wrapper, fresh or not, on Android and iOS alike.
+  return <Animated.View style={style}>{children}</Animated.View>;
 }
 
 
@@ -2141,9 +2166,9 @@ export default function RoomChatScreen() {
       secretHideCleanupRef.current(closeSecretRoom);
     }
   }, [clearSecretHideTimer]);
-  // Leaving a secret chat or the secret list keeps the unlock for
-  // ten minutes while the app stays open. Returning to the secret
-  // list or opening a secret chat again cancels the timer. The
+  // Leaving the secret list keeps the unlock for ten minutes while
+  // the app stays open. Returning to the secret list or opening a
+  // secret chat again cancels the timer. The
   // first leave starts the grace and later All, Unread or tab
   // moves never renew it, so the unlock cannot be kept forever
   // without going back into the secret list or chat. Expiry hides
@@ -2158,9 +2183,13 @@ export default function RoomChatScreen() {
   }, [hideSecretReveal]);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
+    // Leaving the secret list into AI Coach starts the ten minute
+    // grace. Opening Coach during a running grace never renews it.
+    // Coming back to the secret list inside the grace cancels it.
+    scheduleSecretHide();
     setAiInitialPrompt(prompt);
     setShowAiChat(true);
-  }, []);
+  }, [scheduleSecretHide]);
   const routeParams = useLocalSearchParams<{ coach?: string }>();
   useEffect(() => {
     if (routeParams.coach === '1') openAiCoach();
@@ -2314,25 +2343,41 @@ export default function RoomChatScreen() {
   const lastMarkedReadSeqRef = useRef<number | undefined>(undefined);
   const showRoomSearchRef = useRef(false);
   const lastViewableRef = useRef<{ roomId: string; info: { viewableItems: { item: ChatDisplayItem }[] } } | null>(null);
-  const readMarkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // A viewed read mark waits 450ms so scrolling batches into one
-  // request. Leaving or switching rooms inside that window used to
-  // drop it: the exit path cleared the timer, and the next room's
-  // viewable handler cleared it too. The pending mark is kept here
-  // and flushed on leave and on switch instead.
-  const pendingReadRef = useRef<{ roomId: string; at: number; seq?: number; prevReadAt: number; prevReadSeq?: number } | null>(null);
-  const flushPendingRead = useCallback(() => {
-    if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
-    const pending = pendingReadRef.current;
-    pendingReadRef.current = null;
-    if (!pending) return;
-    void markRoomRead(pending.roomId, pending.at, pending.seq).catch(() => {
-      // Only roll back the in-memory mark if this room is still open
-      // and nothing newer was marked since.
-      if (activeRoomRef.current === pending.roomId && lastMarkedReadRef.current === pending.at) {
-        lastMarkedReadRef.current = pending.prevReadAt;
-        lastMarkedReadSeqRef.current = pending.prevReadSeq;
+  // Read marks batch for 450ms into one request. Viewed messages
+  // and socket arrivals at the bottom queue through the same batch,
+  // so twenty arrivals are one request with the newest mark, not
+  // twenty. Leaving or switching rooms flushes at once. A failed
+  // send rolls the in memory mark back, only while this room is
+  // still open and nothing newer was marked since.
+  const pendingReadBatchRef = useRef(createPendingReadBatch({
+    send: mark => markRoomRead(mark.roomId, mark.at, mark.seq),
+    onRollback: mark => {
+      if (activeRoomRef.current === mark.roomId && lastMarkedReadRef.current === mark.at) {
+        lastMarkedReadRef.current = mark.prevReadAt;
+        lastMarkedReadSeqRef.current = mark.prevReadSeq;
       }
+    },
+  }));
+  const flushPendingRead = useCallback(() => {
+    pendingReadBatchRef.current.flush();
+  }, []);
+  const queuePendingRead = useCallback((roomId: string, at: number, seq?: number) => {
+    if (!(at > lastMarkedReadRef.current)
+      && !(typeof seq === 'number' && seq > (lastMarkedReadSeqRef.current ?? 0))) return;
+    const pending = pendingReadBatchRef.current.peek();
+    if (pending && pending.roomId !== roomId) pendingReadBatchRef.current.flush();
+    const prevReadAt = pending?.roomId === roomId ? pending.prevReadAt : lastMarkedReadRef.current;
+    const prevReadSeq = pending?.roomId === roomId ? pending.prevReadSeq : lastMarkedReadSeqRef.current;
+    lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, at);
+    if (typeof seq === 'number') {
+      lastMarkedReadSeqRef.current = Math.max(lastMarkedReadSeqRef.current ?? 0, seq);
+    }
+    pendingReadBatchRef.current.queue({
+      roomId,
+      at: lastMarkedReadRef.current,
+      seq: lastMarkedReadSeqRef.current,
+      prevReadAt,
+      prevReadSeq,
     });
   }, []);
   const positionedKeyRef = useRef('');
@@ -2969,7 +3014,18 @@ export default function RoomChatScreen() {
     const token = ++openRoomTokenRef.current;
     activeRoomRef.current = room.id;
     setActiveRoomId(room.id);
-    if (room.secret) clearSecretHideTimer();
+    if (room.secret) {
+      // Secret room return cancels the grace.
+      clearSecretHideTimer();
+    } else if (secretRevealedRef.current) {
+      // Leaving the secret list, or a secret room, into a normal
+      // room starts the ten minute grace and lands back on the
+      // normal list after. Later normal room moves never renew it
+      // because the revealed list is already hidden by then and a
+      // running timer is kept as is.
+      setSecretRevealed(false);
+      scheduleSecretHide();
+    }
     setDraft(draftsByRoomRef.current.get(room.id) ?? '');
     setHeavyDisplayLimit(25);
     setReplyTo(null);
@@ -3097,7 +3153,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, queuedToMessage, captureAccount, isCapturedAccountCurrent]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -3121,8 +3177,7 @@ export default function RoomChatScreen() {
       lastMarkedReadRef.current = 0;
       lastMarkedReadSeqRef.current = undefined;
       lastViewableRef.current = null;
-      if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
-      pendingReadRef.current = null;
+      pendingReadBatchRef.current.clear();
       if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
       typingActiveRef.current = false;
       typingRoomRef.current = null;
@@ -3270,10 +3325,18 @@ export default function RoomChatScreen() {
     };
   }, []);
 
+  const pendingRefreshKeyRef = useRef('');
   const tryOpenPendingRoom = useCallback(() => {
-    if (!signedIn || !roomsRef.current.length) return;
-    const pending = peekPendingChatRoom();
-    if (!pending) return;
+    if (!signedIn) return;
+    // Expiry lives in the store peek. A stale tap never opens late.
+    const entry = peekPendingChatRoomEntry();
+    if (!entry) return;
+    if (!pendingChatRoomForAccount(entry, accountId)) {
+      // A pending room from another account never opens here.
+      consumePendingChatRoom();
+      return;
+    }
+    const pending = entry.roomId;
     if (activeRoomRef.current === pending) { consumePendingChatRoom(); return; }
     const room = roomsRef.current.find(item => item.id === pending);
     if (room?.secret) {
@@ -3284,16 +3347,44 @@ export default function RoomChatScreen() {
     if (room) {
       consumePendingChatRoom();
       void openRoom(room);
-    } else {
-      // The tapped room is not in the loaded list yet. Refresh so
-      // it can open instead of silently doing nothing.
-      refreshForUnknownRoom();
+      return;
     }
-  }, [signedIn, openRoom, refreshForUnknownRoom]);
+    // The tapped room is not in the loaded list yet. Refresh once
+    // for this tap so a room joined on another device can open. If
+    // a fresh list still has no such room, it was deleted or left,
+    // so the pending entry drops instead of retrying until expiry.
+    // A failed refresh keeps the entry for a later retry.
+    const refreshKey = `${pending}:${entry.setAt}`;
+    if (pendingRefreshKeyRef.current === refreshKey) return;
+    pendingRefreshKeyRef.current = refreshKey;
+    const seqBefore = refreshRoomsSeqRef.current;
+    void refreshRooms().then(() => {
+      // A newer refresh is in flight and will retry through the
+      // rooms effect. Do not drop the entry on this stale result.
+      if (refreshRoomsSeqRef.current !== seqBefore + 1) return;
+      if (peekPendingChatRoomEntry()?.roomId !== pending) return;
+      const freshRoom = roomsRef.current.find(item => item.id === pending);
+      consumePendingChatRoom();
+      if (freshRoom && !freshRoom.secret) void openRoom(freshRoom);
+    }).catch(() => {
+      if (pendingRefreshKeyRef.current === refreshKey) pendingRefreshKeyRef.current = '';
+    });
+  }, [signedIn, accountId, openRoom, refreshRooms]);
+  const tryOpenPendingRoomRef = useRef(tryOpenPendingRoom);
+  tryOpenPendingRoomRef.current = tryOpenPendingRoom;
 
   useEffect(() => {
     tryOpenPendingRoom();
   }, [tryOpenPendingRoom, rooms]);
+
+  // A tap while Social is already focused opens at once. Setting
+  // the pending room notifies this listener synchronously, with no
+  // wait for the next focus, foreground or room list refresh. A
+  // secret tap clears pending and opens Home, so it lands here as
+  // an empty entry and does nothing.
+  useEffect(() => subscribePendingChatRoom(() => {
+    tryOpenPendingRoomRef.current();
+  }), []);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -3413,11 +3504,15 @@ export default function RoomChatScreen() {
             : 0;
           const seenAtBottom = !duplicateSocket && !staleSocket && atBottomRef.current && AppState.currentState === 'active' && !showRoomSearchRef.current && hole === 0;
           if (seenAtBottom) {
-            lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, event.message.createdAt);
-            if (typeof event.message.seq === 'number') {
-              lastMarkedReadSeqRef.current = Math.max(lastMarkedReadSeqRef.current ?? 0, event.message.seq);
+            // Own, system and deleted arrivals never mark read. The
+            // rest queue through the pending batch with rollback, so
+            // a burst at the bottom is one read request. The hole
+            // guard above is unchanged.
+            if (event.message.userId !== meRef.current
+              && event.message.kind !== 'system'
+              && !event.message.deleted) {
+              queuePendingRead(event.roomId, event.message.createdAt, event.message.seq);
             }
-            void markRoomRead(event.roomId, event.message.createdAt, event.message.seq).catch(() => undefined);
           } else if (isNewArrival && shouldCountNewBelow({
             atBottom: atBottomRef.current,
             appActive: AppState.currentState === 'active',
@@ -3841,9 +3936,8 @@ export default function RoomChatScreen() {
     // Unloaded unread is an unseen hole before the loaded page. The
     // read mark must not jump it, and a pending mark queued before
     // the hole was known must not flush over it either.
-    if (anchorUnloaded > 0 && pendingReadRef.current?.roomId === roomId) {
-      if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
-      pendingReadRef.current = null;
+    if (anchorUnloaded > 0) {
+      pendingReadBatchRef.current.clearIfRoom(roomId);
     }
     const mark = gatedViewedReadMark(
       messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current, lastMarkedReadSeqRef.current, anchorUnloaded,
@@ -3882,21 +3976,8 @@ export default function RoomChatScreen() {
         { unread: 'local' },
       );
     }
-    if (mark.at > lastMarkedReadRef.current
-      || (typeof mark.seq === 'number' && mark.seq > (lastMarkedReadSeqRef.current ?? 0))) {
-      const prevReadAt = pendingReadRef.current?.roomId === roomId
-        ? pendingReadRef.current.prevReadAt
-        : lastMarkedReadRef.current;
-      const prevReadSeq = pendingReadRef.current?.roomId === roomId
-        ? pendingReadRef.current.prevReadSeq
-        : lastMarkedReadSeqRef.current;
-      lastMarkedReadRef.current = mark.at;
-      if (typeof mark.seq === 'number') lastMarkedReadSeqRef.current = mark.seq;
-      pendingReadRef.current = { roomId, at: mark.at, seq: mark.seq, prevReadAt, prevReadSeq };
-      if (readMarkTimerRef.current) clearTimeout(readMarkTimerRef.current);
-      readMarkTimerRef.current = setTimeout(() => { flushPendingRead(); }, 450);
-    }
-  }, [flushPendingRead, setNewBelowCount]);
+    queuePendingRead(roomId, mark.at, mark.seq);
+  }, [queuePendingRead, setNewBelowCount]);
   const markMessagesViewed = useCallback((ids: string[]) => {
     const roomId = activeRoomRef.current;
     if (!roomId || AppState.currentState !== 'active') return;
@@ -6443,7 +6524,7 @@ export default function RoomChatScreen() {
           >
           <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
               <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
-                <OrbitCoachBot state="listening" volume={coachVolume} reducedMotion={reducedMotion} size={56} />
+                <FocusGatedCoachBot volume={coachVolume} reducedMotion={reducedMotion} size={56} />
                 <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -6489,15 +6570,21 @@ export default function RoomChatScreen() {
     );
   }
 
-  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); setAiInitialPrompt(undefined); }}><AiChatScreen onBack={leaveChat} initialPrompt={aiInitialPrompt} /></ChatTransition>;
+  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => {
+    // Back on the secret list inside the grace cancels the timer.
+    // If the grace expired inside Coach, the list is already normal.
+    if (secretRevealedRef.current) clearSecretHideTimer();
+    setShowAiChat(false); setLeavingChat(false); setAiInitialPrompt(undefined);
+  }}><AiChatScreen onBack={leaveChat} initialPrompt={aiInitialPrompt} /></ChatTransition>;
 
   if (!activeRoom) {
     const isOled = colors.bg === '#000000';
     const glassCardBg = Platform.OS === 'android' ? (isOled ? 'rgba(22,24,34,0.94)' : 'rgba(255,255,255,0.94)') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)';
     const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
-    // Latest row closure for MemoSocialRow. Memo compares room, index,
-    // actions, typing/recording slice and theme, so unrelated rerenders
-    // of this screen do not rerender every visible glass row.
+    // Latest row closure for MemoSocialRow. Memo compares room,
+    // actions, typing/recording slice and theme and ignores index
+    // after mount, so unrelated rerenders of this screen and list
+    // reorders do not rerender every visible glass row.
     socialRowRenderRef.current = (room, index) => {
             const other = room.members.find(member => member.userId !== me);
             const actionsOpen = expandedRoomActionsId === room.id;
@@ -6719,7 +6806,7 @@ export default function RoomChatScreen() {
                 >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                    <OrbitCoachBot state="listening" volume={coachVolume} reducedMotion={reducedMotion} size={50} />
+                    <FocusGatedCoachBot volume={coachVolume} reducedMotion={reducedMotion} size={50} />
                     <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -6964,19 +7051,22 @@ export default function RoomChatScreen() {
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
-      // Leaving an unlocked secret chat lands on the secret list
-      // and starts the ten minute grace. Leaving a normal chat
-      // during that grace lands on the normal list and never
+      // Leaving an unlocked secret chat lands on the secret list.
+      // The grace does not start while the secret list is showing.
+      // It starts when leaving that list into a normal room, AI
+      // Coach, the normal list or another tab. Leaving a normal
+      // chat during the grace lands on the normal list and never
       // renews it. A chat made secret without an unlock stays
       // hidden in the normal list until the triple tap.
       if (secretTapRef.current.revealed) {
         if (secretActiveRoomRef.current) {
           setRoomFilter('all');
           setSecretRevealed(true);
+          clearSecretHideTimer();
         } else {
           setSecretRevealed(false);
+          scheduleSecretHide();
         }
-        scheduleSecretHide();
       }
       openRoomTokenRef.current += 1;
       flushPendingRead();

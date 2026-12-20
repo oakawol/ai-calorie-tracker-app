@@ -312,6 +312,16 @@ function foodHistoryIndex(foodHistory: readonly FoodHistoryEntry[]): Map<string,
  * bounded edit distance of a variant. candidateMarks checks exactly those
  * shapes against each distinct word, so no scoring food is ever dropped.
  *
+ * With exactly two non numeric terms the candidate set is the intersection
+ * of the two per term sets plus phrase substring candidates. One matched
+ * term alone tops out at 70 plus 20 over 2 minus the 9 point unmatched
+ * penalty, which is 71 and relevance needs above 72, so a food scoring
+ * through term matching must match both terms. A food scoring through
+ * exact, prefix, phrase or substring relevance contains the whole query
+ * text in some name, which the phrase candidates add back after checking
+ * the name really contains it. Three or more terms keep the union set.
+ * Candidates still score in catalogue order, so relevance order is kept.
+ *
  * Keyed by the foods array itself, like the name and history caches: the
  * bundled catalogue is one stable array for the whole session. Small lists
  * skip the index and score directly.
@@ -350,53 +360,101 @@ function foodWordPostings(foods: readonly IndianFood[]): FoodWordPosting[] {
  */
 const CANDIDATE_MARKS_CACHE = new WeakMap<readonly IndianFood[], Map<string, Uint8Array>>();
 const CANDIDATE_MARKS_CACHE_MAX = 64;
+
+interface VariantShape { variant: string; stemmed: string; maxEdits: number }
+function variantShapes(term: string): VariantShape[] {
+  return [term, ...(SYNONYMS[term] ?? [])].map(variant => ({
+    variant,
+    stemmed: stemCached(variant),
+    maxEdits: variant.length >= 6 ? 2 : 1,
+  }));
+}
+function wordMatchesVariantShapes(word: string, stemmed: string, shapes: readonly VariantShape[]): boolean {
+  for (const { variant, stemmed: stemmedVariant, maxEdits } of shapes) {
+    if (variant.length === 1) {
+      // One letter can only match as the first letter of a word
+      if (word.startsWith(variant)) return true;
+      continue;
+    }
+    if (
+      word.startsWith(variant)
+      || (word.length >= 3 && variant.startsWith(word))
+      || stemmed === stemmedVariant
+      || stemmed.startsWith(stemmedVariant)
+      || (variant.length >= 3
+        && Math.abs(stemmedVariant.length - stemmed.length) <= maxEdits
+        && distance(stemmedVariant, stemmed) <= maxEdits)
+    ) return true;
+  }
+  return false;
+}
+
 function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8Array {
   let byQuery = CANDIDATE_MARKS_CACHE.get(foods);
   if (!byQuery) { byQuery = new Map(); CANDIDATE_MARKS_CACHE.set(foods, byQuery); }
   const cached = byQuery.get(effective);
   if (cached) return cached;
   const marks = new Uint8Array(foods.length);
-  const terms = [...new Set(effective.split(' '))];
-  // Every variant termMatches would try, deduplicated across terms.
-  const variants = new Map<string, { stemmed: string; maxEdits: number }>();
-  for (const term of terms) {
-    if (/^\d+(?:\.\d+)?$/.test(term)) continue;
-    for (const variant of [term, ...(SYNONYMS[term] ?? [])]) {
-      if (!variants.has(variant)) {
-        variants.set(variant, { stemmed: stemCached(variant), maxEdits: variant.length >= 6 ? 2 : 1 });
+  const tokens = effective.split(' ');
+  const nonNumericTerms = tokens.filter(term => !/^\d+(?:\.\d+)?$/.test(term));
+  if (nonNumericTerms.length === 2) {
+    const shapes = nonNumericTerms.map(variantShapes);
+    const termMarks = [new Uint8Array(foods.length), new Uint8Array(foods.length)];
+    const phraseStartMarks = new Uint8Array(foods.length);
+    const phraseEndMarks = new Uint8Array(foods.length);
+    const firstToken = tokens[0]!;
+    const lastToken = tokens[tokens.length - 1]!;
+    for (const posting of foodWordPostings(foods)) {
+      const { word, stemmed } = posting;
+      const matched = [
+        wordMatchesVariantShapes(word, stemmed, shapes[0]!),
+        wordMatchesVariantShapes(word, stemmed, shapes[1]!),
+      ];
+      // A name holding the whole query has a word ending with the first
+      // token and a word starting with the last token. Both together keep
+      // the phrase check below to a small set of foods.
+      const phraseStart = word.endsWith(firstToken);
+      const phraseEnd = word.startsWith(lastToken);
+      if (!matched[0] && !matched[1] && !phraseStart && !phraseEnd) continue;
+      for (const index of posting.foods) {
+        if (matched[0]) termMarks[0]![index] = 1;
+        if (matched[1]) termMarks[1]![index] = 1;
+        if (phraseStart) phraseStartMarks[index] = 1;
+        if (phraseEnd) phraseEndMarks[index] = 1;
       }
     }
-  }
-  const variantList = [...variants];
-  const firstTerm = terms[0]!;
-  const phrase = effective.includes(' ');
-  for (const posting of foodWordPostings(foods)) {
-    const { word, stemmed } = posting;
-    // Query text inside a name means the first term sits inside one word.
-    // In a phrase the space after it ends that word, so the word must end
-    // with the first term. Later terms add nothing here because a name
-    // holding the whole query already passes this check and a name that
-    // only matches a later term is caught by the variant checks below.
-    let candidate = phrase ? word.endsWith(firstTerm) : word.includes(firstTerm);
-    if (!candidate) {
-      for (const [variant, { stemmed: stemmedVariant, maxEdits }] of variantList) {
-        if (variant.length === 1) {
-          // One letter can only match as the first letter of a word
-          if (word.startsWith(variant)) { candidate = true; break; }
-          continue;
-        }
-        if (
-          word.startsWith(variant)
-          || (word.length >= 3 && variant.startsWith(word))
-          || stemmed === stemmedVariant
-          || stemmed.startsWith(stemmedVariant)
-          || (variant.length >= 3
-            && Math.abs(stemmedVariant.length - stemmed.length) <= maxEdits
-            && distance(stemmedVariant, stemmed) <= maxEdits)
-        ) { candidate = true; break; }
+    for (let index = 0; index < foods.length; index++) {
+      if (termMarks[0]![index] && termMarks[1]![index]) {
+        marks[index] = 1;
+      } else if (phraseStartMarks[index] && phraseEndMarks[index]
+        && foodNames(foods[index]!).some(name => name.includes(effective))) {
+        marks[index] = 1;
       }
     }
-    if (candidate) for (const index of posting.foods) marks[index] = 1;
+  } else {
+    const terms = [...new Set(tokens)];
+    // Every variant termMatches would try, deduplicated across terms.
+    const variants = new Map<string, VariantShape>();
+    for (const term of terms) {
+      if (/^\d+(?:\.\d+)?$/.test(term)) continue;
+      for (const shape of variantShapes(term)) {
+        if (!variants.has(shape.variant)) variants.set(shape.variant, shape);
+      }
+    }
+    const variantList = [...variants.values()];
+    const firstTerm = terms[0]!;
+    const phrase = effective.includes(' ');
+    for (const posting of foodWordPostings(foods)) {
+      const { word, stemmed } = posting;
+      // Query text inside a name means the first term sits inside one word.
+      // In a phrase the space after it ends that word, so the word must end
+      // with the first term. Later terms add nothing here because a name
+      // holding the whole query already passes this check and a name that
+      // only matches a later term is caught by the variant checks below.
+      const candidate = (phrase ? word.endsWith(firstTerm) : word.includes(firstTerm))
+        || wordMatchesVariantShapes(word, stemmed, variantList);
+      if (candidate) for (const index of posting.foods) marks[index] = 1;
+    }
   }
   if (byQuery.size >= CANDIDATE_MARKS_CACHE_MAX) byQuery.clear();
   byQuery.set(effective, marks);

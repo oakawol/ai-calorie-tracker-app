@@ -28,7 +28,7 @@ describe('round 18 secret unlock and grace', () => {
     expect(SECRET_REVEAL_GRACE_MS).toBe(10 * 60 * 1000);
   });
 
-  it('leaveChat does not kill the grace and exit starts it from a secret room', () => {
+  it('leaveChat does not kill the grace and secret list return cancels it', () => {
     const leaveChat = screen.slice(
       screen.indexOf('const leaveChat = useCallback'),
       screen.indexOf('secretHideCleanupRef.current ='),
@@ -36,7 +36,7 @@ describe('round 18 secret unlock and grace', () => {
     expect(leaveChat).not.toContain('hideSecretReveal');
     expect(screen).toContain('if (secretActiveRoomRef.current) {');
     expect(screen).toContain("setRoomFilter('all');\n          setSecretRevealed(true);");
-    expect(screen).toContain('scheduleSecretHide();\n      }\n      openRoomTokenRef.current += 1;');
+    expect(screen).toContain('setSecretRevealed(true);\n          clearSecretHideTimer();');
   });
 
   it('first leave starts grace and All or Unread never renew it', () => {
@@ -273,7 +273,7 @@ describe('round 18 secret unread badge disguise', () => {
     expect(screen).toContain('>Secret chat</Text>');
     // Bridge lookup is revision guarded.
     expect(bridge).toContain('const revision = getSocialUnreadRevision();');
-    expect(bridge).toContain('setSecretUnreadCount(secretUnreadCount(result.rooms), revision);');
+    expect(bridge).toContain('setSocialUnread(socialUnreadTotal(result.rooms), revision, secretUnreadCount(result.rooms));');
     expect(bridge.indexOf('const revision = getSocialUnreadRevision();'))
       .toBeLessThan(bridge.indexOf('const result = await listRooms();'));
     // Client summary keeps normal and secret apart.

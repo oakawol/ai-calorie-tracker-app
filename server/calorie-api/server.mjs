@@ -123,6 +123,12 @@ import {
   safeDimension, safeDurationMs, safeLimit, scrubMessageReplyQuote,
 } from './server-round18.mjs';
 import {
+  ROOM_SUMMARY_AGGREGATE_SQL, SCANNER_IMAGE_COPY, SECRET_UNREAD_SQL,
+  dedupedMessageBody, deliverableIosUserIds, groupRowsByUser,
+  prepareScannerImageCopies, scannerImageCopyArgs,
+  unsubscribeFormAction,
+} from './server-round19.mjs';
+import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
   audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
@@ -1275,6 +1281,51 @@ function decodeScannerMedia(base64, label, kind = 'image') {
   }
 }
 
+// One server made scanner copy per photo, made before the first
+// model attempt and reused by Luna and every fallback: longest
+// side at most 768, WebP, quality 82. The client 1280 JPEG is
+// never sent to a model and the saved diary photo is not touched.
+// If the copy cannot be made the scan stops with a clear error.
+// The original large photo is never sent as a silent fallback.
+async function transcodeScannerImageCopy(image) {
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[image.mimeType];
+  if (!extension || typeof image.imageBase64 !== 'string') {
+    throw new ScannerError(422, 'That photo could not be prepared for scanning. Please try again with a clearer photo.', 'scanner_image_copy_failed');
+  }
+  const stamp = crypto.randomUUID();
+  const inputPath = path.join(CHAT_MEDIA_DIR, `.scanner-${stamp}.${extension}`);
+  const outputPath = path.join(CHAT_MEDIA_DIR, `.scanner-${stamp}.webp`);
+  try {
+    fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(inputPath, Buffer.from(image.imageBase64, 'base64'), { mode: 0o600 });
+    await runFfmpeg(scannerImageCopyArgs(inputPath, outputPath), 20000);
+    const buffer = fs.readFileSync(outputPath);
+    if (!buffer.length) throw new Error('empty scanner copy');
+    return { mimeType: SCANNER_IMAGE_COPY.mimeType, buffer, imageBase64: buffer.toString('base64') };
+  } catch (error) {
+    if (error instanceof ScannerError) throw error;
+    if (error?.code === 'ffmpeg_busy') {
+      const busy = new ScannerError(503, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_busy');
+      busy.scannerBusy = true;
+      throw busy;
+    }
+    throw new ScannerError(422, 'That photo could not be prepared for scanning. Please try again with a clearer photo.', 'scanner_image_copy_failed');
+  } finally {
+    try { fs.unlinkSync(inputPath); } catch {}
+    try { fs.unlinkSync(outputPath); } catch {}
+  }
+}
+async function scannerImageCopies(images) {
+  try {
+    const prepared = await prepareScannerImageCopies(images, transcodeScannerImageCopy);
+    throwIfScannerDeadline();
+    return prepared;
+  } catch (error) {
+    if (error instanceof ScannerError) throw error;
+    throw new ScannerError(422, 'That photo could not be prepared for scanning. Please try again with a clearer photo.', 'scanner_image_copy_failed');
+  }
+}
+
 async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   let response;
   try {
@@ -1316,58 +1367,6 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   }
   return estimate;
 }
-async function geminiGroundedPacketSearch(estimate, parts, kind) {
-  if (!GEMINI_API_KEY) return null;
-  const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'].filter(Boolean))];
-  for (const model of models) {
-   for (let attempt = 0; attempt < 2; attempt += 1) {
-    throwIfScannerDeadline();
-    try {
-      const response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [...parts, { text: packetSearchPrompt(estimate, kind) }] }],
-          tools: [{ google_search: {} }],
-          generationConfig: { temperature: 0, maxOutputTokens: 2000 },
-        }),
-      });
-      if (!response.ok) {
-        cancelProviderBody(response);
-        console.log(`packet search provider=google model=${model} status=${response.status}`);
-        break;
-      }
-      let payload;
-      try { payload = await readProviderJson(response, 262144); } catch { continue; }
-      const candidate = Array.isArray(payload?.candidates) ? payload.candidates[0] : null;
-      const answer = (candidate?.content?.parts || [])
-        .filter(part => part && part.thought !== true && typeof part.text === 'string')
-        .map(part => part.text).join('').trim()
-        .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      let parsed;
-      try { parsed = JSON.parse(answer); } catch {
-        const match = answer.match(/\{[\s\S]*\}/);
-        parsed = match ? JSON.parse(match[0]) : null;
-      }
-      const grounding = candidate?.groundingMetadata || {};
-      const chunks = grounding.groundingChunks || [];
-      const sources = chunks.map(chunk => chunk?.web).filter(Boolean);
-      const searchQueries = Array.isArray(grounding.webSearchQueries) ? grounding.webSearchQueries : [];
-      const searchEvidence = sources.length > 0 || searchQueries.length > 0 || Boolean(grounding.searchEntryPoint?.renderedContent);
-      if (!searchEvidence) continue;
-      const clean = cleanPacketSearchCandidate(parsed, sources);
-      if (clean && (sources.length > 0 || clean.confidence === 'high') && packetIdentityMatches(estimate, clean)) {
-        console.log(`packet search provider=google model=${model} confidence=${clean.confidence} sources=${sources.length} queries=${searchQueries.length}`);
-        return clean;
-      }
-      console.log(`packet search provider=google model=${model} rejected exact=${parsed?.exact_match === true} confidence=${parsed?.confidence || 'none'} sources=${sources.length} queries=${searchQueries.length}`);
-    } catch { /* exact search is optional and unknown stays unknown */ }
-   }
-  }
-  return null;
-}
-
 const PACKET_SEARCH_SCHEMA = {
   type: 'object',
   properties: {
@@ -2336,7 +2335,8 @@ function cleanScannerIdentity(value) {
     confidence: ['high', 'medium', 'low'].includes(value.confidence) ? value.confidence : 'medium',
   };
 }
-async function photoIdentity(images) {
+async function photoIdentity(rawImages) {
+  const images = await scannerImageCopies(rawImages);
   const parts = [
     { text: SCANNER_IDENTITY_PROMPT },
     ...images.flatMap((image, index) => [
@@ -2424,7 +2424,11 @@ async function packetIdentityRescue(images, kind) {
     throw error;
   }
 }
-async function photoEstimate(prompt, images, kind = 'photo') {
+async function photoEstimate(prompt, rawImages, kind = 'photo') {
+  // Meal photo, packet front, back label and barcode label all
+  // arrive here. One 768 WebP quality 82 copy each, reused by
+  // Luna, every fallback and the identity rescue below.
+  const images = await scannerImageCopies(rawImages);
   const parts = [
     { text: prompt },
     ...images.flatMap((image, index) => [
@@ -4939,6 +4943,39 @@ function pinnedMessageIds(roomId, userId = null) {
   return db.prepare(`SELECT message_id FROM room_pins WHERE room_id = ? ${userId ? 'AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_pins.room_id AND room_message_hidden.message_id = room_pins.message_id AND room_message_hidden.user_id = ?)' : ''} ORDER BY created_at ASC, rowid ASC`).all(...(userId ? [roomId, userId] : [roomId]))
     .map(row => row.message_id);
 }
+// Pinned ids for every room in the list in chunked batched reads
+// instead of one query per room. Per room order stays pin order,
+// and pins the viewer hid for themselves stay out, same as the
+// single room read above.
+function pinnedMessageIdsByRoom(roomIds, userId) {
+  const byRoom = new Map(roomIds.map(roomId => [roomId, []]));
+  for (let start = 0; start < roomIds.length; start += 400) {
+    const chunk = roomIds.slice(start, start + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT room_id, message_id FROM room_pins
+      WHERE room_id IN (${placeholders})
+        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_pins.room_id AND room_message_hidden.message_id = room_pins.message_id AND room_message_hidden.user_id = ?)
+      ORDER BY room_id ASC, created_at ASC, rowid ASC`).all(...chunk, userId);
+    for (const row of rows) byRoom.get(row.room_id)?.push(row.message_id);
+  }
+  return byRoom;
+}
+// Recent pinned rows for every room in the list, batched by message
+// id. roomSummary still checks the row belongs to its room.
+function pinnedRowsByIdForRooms(pinnedByRoom) {
+  const recentIds = [...new Set(
+    [...pinnedByRoom.values()].flatMap(ids => ids.slice(-10)),
+  )];
+  const byId = new Map();
+  for (let start = 0; start < recentIds.length; start += 400) {
+    const chunk = recentIds.slice(start, start + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    for (const row of db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE id IN (${placeholders})`).all(...chunk)) {
+      byId.set(row.id, row);
+    }
+  }
+  return byId;
+}
 function roomWallpaperPath(roomId, mimeType) {
   return path.join(CHAT_MEDIA_DIR, `wallpaper-${roomId}.${ROOM_ASSET_IMAGE_TYPES[mimeType] || 'bin'}`);
 }
@@ -5024,37 +5061,34 @@ function roomSummary(room, userId, onlineIds, prefetch = null) {
       LIMIT ${ROOM_SUMMARY_UNREAD_CAP + 1}
     )`)
     .get(`%"${userId}"%`, room.id, userId, lastReadSeq, userId);
-  const imageCount = db.prepare(`SELECT COUNT(*) AS count FROM (
-      SELECT 1 FROM room_messages
-      WHERE room_id = ? AND kind = 'image' AND deleted = 0
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-      LIMIT 50
-    )`).get(room.id, userId).count;
   const unread = Math.min(ROOM_SUMMARY_UNREAD_CAP, counts?.unread ?? 0);
   const unreadCapped = (counts?.unread ?? 0) > ROOM_SUMMARY_UNREAD_CAP;
   const mentionUnread = Math.min(ROOM_SUMMARY_UNREAD_CAP, counts?.mentionUnread ?? 0);
   const lastReadAt = me?.last_read_at ?? 0;
-  const firstUnread = unread > 0
-    ? db.prepare('SELECT rowid AS seq, id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid ASC LIMIT 1')
-        .get(room.id, userId, lastReadSeq, userId)
+  // One aggregate replaces the separate image count, large album
+  // and first unread reads. Same predicates as before, including
+  // the delete for me exclusion, so secret and hidden summaries
+  // keep their exact shape.
+  const aggregate = db.prepare(ROOM_SUMMARY_AGGREGATE_SQL)
+    .get(room.id, userId, room.id, userId, room.id, userId, lastReadSeq, userId);
+  const imageCount = aggregate?.image_count ?? 0;
+  const firstUnread = unread > 0 && aggregate?.first_unread_id
+    ? { id: aggregate.first_unread_id, created_at: aggregate.first_unread_at, seq: aggregate.first_unread_seq }
     : null;
-  const pinIds = pinnedMessageIds(room.id, userId);
+  const pinIds = prefetch?.pinnedByRoom?.get(room.id) ?? pinnedMessageIds(room.id, userId);
   const recentPinIds = pinIds.slice(-10);
-  const pinnedRowById = new Map();
-  if (recentPinIds.length) {
+  const pinnedRowById = prefetch?.pinnedRowsById ?? new Map();
+  if (!prefetch?.pinnedRowsById && recentPinIds.length) {
     const placeholders = recentPinIds.map(() => '?').join(',');
     for (const pRow of db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(room.id, ...recentPinIds)) {
       pinnedRowById.set(pRow.id, pRow);
     }
   }
-  const pinnedRows = recentPinIds.map(id => pinnedRowById.get(id)).filter(Boolean);
+  const pinnedRows = recentPinIds
+    .map(id => pinnedRowById.get(id))
+    .filter(row => row && row.room_id === room.id);
   const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId, prefetch?.avatarMap ?? null);
-  const largeAlbumExists = imageCount >= 50 || Boolean(db.prepare(`SELECT 1 AS found FROM room_messages
-      WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-      GROUP BY album_id
-      HAVING COUNT(*) >= 10
-      LIMIT 1`).get(room.id, userId));
+  const largeAlbumExists = imageCount >= 50 || aggregate?.large_album === 1;
   const avatarMap = prefetch?.avatarMap ?? avatarMapForMembers(members);
   return {
     id: room.id, name: room.name, inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, ownerId: room.owner_id,
@@ -5157,10 +5191,37 @@ function closeRoomSockets(userId, sessionHash = null) {
     }
   }
 }
+// Who hid which of these messages for themselves, in one read.
+// Used to scrub reply quotes and to skip members who deleted the
+// broadcast message itself for themselves.
+function hiddenViewerIdsByMessage(roomId, messageIds) {
+  const ids = [...new Set((messageIds || []).filter(Boolean))];
+  const byMessage = new Map(ids.map(id => [id, new Set()]));
+  if (!ids.length) return byMessage;
+  const placeholders = ids.map(() => '?').join(',');
+  for (const row of db.prepare(`SELECT message_id, user_id FROM room_message_hidden WHERE room_id = ? AND message_id IN (${placeholders})`).all(roomId, ...ids)) {
+    byMessage.get(row.message_id)?.add(row.user_id);
+  }
+  return byMessage;
+}
+function messageHiddenForViewer(roomId, messageId, userId) {
+  return Boolean(db.prepare('SELECT 1 FROM room_message_hidden WHERE room_id = ? AND message_id = ? AND user_id = ?')
+    .get(roomId, messageId, userId));
+}
+// A deduped retry returns the existing message serialized for
+// this viewer, so a reply quote they hid stays collapsed. When
+// they hid the existing message itself, only its id and room go
+// back, never the full content again.
+function existingMessageBody(roomId, row, userId) {
+  const hidden = messageHiddenForViewer(roomId, row.id, userId);
+  return dedupedMessageBody(
+    roomId, row, hidden,
+    hidden ? null : serializeRoomMessage(row, roomMembers(roomId), userId),
+  );
+}
 function replyHiddenViewerIds(roomId, message) {
   if (!message?.replyTo?.id || message.replyTo.deleted) return new Set();
-  return new Set(db.prepare('SELECT user_id FROM room_message_hidden WHERE room_id = ? AND message_id = ?')
-    .all(roomId, message.replyTo.id).map(row => row.user_id));
+  return hiddenViewerIdsByMessage(roomId, [message.replyTo.id]).get(message.replyTo.id) || new Set();
 }
 function broadcastRoomMessage(roomId, message, senderId) {
   const reached = broadcastToRoom(roomId, { type: 'message', roomId, message }, senderId);
@@ -5184,13 +5245,29 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
   // A shared frame would hand the reply quote back to a member who
   // deleted the target for themselves. Those members get a second
   // frame with the quote collapsed. Everyone else shares one frame.
-  const hiddenViewers = payload?.message ? replyHiddenViewerIds(roomId, payload.message) : new Set();
+  const hiddenByMessage = payload?.message
+    ? hiddenViewerIdsByMessage(roomId, [
+      payload.message.id,
+      payload.message.replyTo && !payload.message.replyTo.deleted ? payload.message.replyTo.id : null,
+    ])
+    : new Map();
+  const hiddenViewers = payload?.message?.replyTo?.id
+    ? hiddenByMessage.get(payload.message.replyTo.id) || new Set()
+    : new Set();
+  // A member who deleted this message for themselves never gets
+  // it back through a later update broadcast. The undo event is
+  // the one exception and it is sent only to that user directly,
+  // never through this room broadcast.
+  const hiddenSelfViewers = payload?.message?.id && payload.type !== 'message_hidden'
+    ? hiddenByMessage.get(payload.message.id) || new Set()
+    : new Set();
   const scrubbedFrame = hiddenViewers.size
     ? wsEncodeFrame({ ...payload, message: scrubMessageReplyQuote(payload.message) })
     : null;
   const reached = [];
   for (const member of members) {
     if (member.user_id === exceptUserId) continue;
+    if (hiddenSelfViewers.has(member.user_id)) continue;
     const memberFrame = scrubbedFrame && hiddenViewers.has(member.user_id) ? scrubbedFrame : frame;
     let sent = false;
     for (const socket of roomSockets.get(member.user_id) || []) sent = wsSendRaw(socket, memberFrame) || sent;
@@ -5227,12 +5304,16 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
   // No viewer on the shared context. Each member payload is
   // scrubbed below when that member deleted the reply target.
   const messageCtx = buildRoomMessageContext(roomId, [broadcastRow], members);
+  const hiddenByMessage = hiddenViewerIdsByMessage(roomId, [broadcastRow.id, broadcastRow.reply_to]);
   const hiddenViewers = broadcastRow.reply_to
-    ? new Set(db.prepare('SELECT user_id FROM room_message_hidden WHERE room_id = ? AND message_id = ?')
-      .all(roomId, broadcastRow.reply_to).map(row => row.user_id))
+    ? hiddenByMessage.get(broadcastRow.reply_to) || new Set()
     : new Set();
+  const hiddenSelfViewers = hiddenByMessage.get(broadcastRow.id) || new Set();
   const reached = [];
   for (const member of members) {
+    // Same delete for me rule as normal broadcasts: a member who
+    // hid this game message does not get it back on later moves.
+    if (hiddenSelfViewers.has(member.user_id)) continue;
     const sockets = roomSockets.get(member.user_id);
     if (!sockets?.size) continue;
     const serialized = serializeRoomMessage(broadcastRow, members, member.user_id, messageCtx);
@@ -5884,11 +5965,43 @@ async function disconnectNtfyCompanion(userId) {
     return true;
   });
 }
-function hasDeliverableIosPush(userId) {
+// One push fanout context for a whole room send: pushConfigured
+// once, push tokens for every member in chunked batched reads,
+// ntfy companion rows batched the same way, and the deliverable
+// iOS set computed from those two reads. The old shape queried
+// tokens, iOS deliverability and the ntfy row again per member.
+function pushTokensByUserIds(userIds) {
+  const ids = [...new Set(userIds || [])];
+  const rows = [];
+  for (let start = 0; start < ids.length; start += 400) {
+    const chunk = ids.slice(start, start + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    rows.push(...db.prepare(`SELECT user_id, token, platform, token_type FROM push_tokens WHERE user_id IN (${placeholders})`).all(...chunk));
+  }
+  return groupRowsByUser(rows);
+}
+function ntfyCompanionRowsByUserIds(userIds) {
+  const ids = [...new Set(userIds || [])];
+  const byUser = new Map();
+  if (!NTFY_CONFIG.configured) return byUser;
+  for (let start = 0; start < ids.length; start += 400) {
+    const chunk = ids.slice(start, start + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    for (const row of db.prepare(`SELECT user_id, credentials_encrypted, enabled, created_at, updated_at, last_test_at FROM ntfy_companions WHERE user_id IN (${placeholders})`).all(...chunk)) {
+      byUser.set(row.user_id, row);
+    }
+  }
+  return byUser;
+}
+function pushFanoutContext(userIds) {
   const configured = pushConfigured();
-  const rows = db.prepare("SELECT token_type FROM push_tokens WHERE user_id = ? AND platform = 'ios'").all(userId);
-  return rows.some(row => (configured.iosDirect && row.token_type === 'native')
-    || (configured.expoFallback && row.token_type !== 'native'));
+  const tokensByUser = pushTokensByUserIds(userIds);
+  return {
+    configured,
+    tokensByUser,
+    ntfyRowsByUser: ntfyCompanionRowsByUserIds(userIds),
+    deliverableIos: deliverableIosUserIds(tokensByUser, configured),
+  };
 }
 function isRoomOpenInForeground(userId, roomId) {
   const cutoff = now() - 45000;
@@ -5900,13 +6013,22 @@ function isRoomOpenInForeground(userId, roomId) {
 }
 async function sendNtfyCompanion(userId, payload, options = {}) {
   if (!NTFY_CONFIG.configured) return false;
-  if (!options.force && hasDeliverableIosPush(userId)) return false;
+  const fanout = options.fanout || pushFanoutContext([userId]);
+  if (!options.force && fanout.deliverableIos.has(userId)) return false;
   if (options.roomId && isRoomOpenInForeground(userId, options.roomId)) return false;
-  const row = ntfyCompanionRow(userId);
+  const row = fanout.ntfyRowsByUser.get(userId) || null;
   if (!row || row.enabled !== 1) return false;
   const credentials = ntfyCredentialsForRow(row);
   if (!credentials) return false;
   return publishNtfyMessage(NTFY_CONFIG, credentials.topic, payload);
+}
+// Companion alerts for a whole fanout share the one batched
+// context. Payloads are built by the caller, so secret copy and
+// Home click stay exactly as each send defines them.
+function sendNtfyCompanions(entries, fanout, roomId) {
+  return Promise.all(entries.map(entry => sendNtfyCompanion(
+    entry.userId, entry.payload, { roomId, fanout },
+  )));
 }
 // The fresh row wins over a room object fetched before a member
 // toggled the room secret.
@@ -5943,9 +6065,10 @@ async function sendMusicInvitePush(room, invite, song) {
   const allMembers = roomMembers(room.id);
   if (allMembers.find(member => member.user_id === invite.host_user_id)?.send_silently === 1) return 0;
   const members = allMembers.filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
+  const fanout = pushFanoutContext(members.map(member => member.user_id));
   const messages = [];
   for (const member of members) {
-    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+    for (const row of fanout.tokensByUser.get(member.user_id) || []) {
       messages.push({
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${song.title}`.slice(0, 120),
@@ -5963,16 +6086,19 @@ async function sendMusicInvitePush(room, invite, song) {
   }
   const [result] = await Promise.all([
     sendPush(messages),
-    ...members.map(member => sendNtfyCompanion(member.user_id, secret ? {
-      title: SECRET_NOTIFICATION_TEXT,
-      body: SECRET_NOTIFICATION_TEXT,
-      click: 'oakawol:///',
-      secret: true,
-    } : {
-      title: `🎵 ${song.title}`.slice(0, 120),
-      body: `${invite.host_name} is requesting that you listen to this song together`,
-      click: ntfyChatClickUrl(room.id),
-    }, { roomId: room.id })),
+    sendNtfyCompanions(members.map(member => ({
+      userId: member.user_id,
+      payload: secret ? {
+        title: SECRET_NOTIFICATION_TEXT,
+        body: SECRET_NOTIFICATION_TEXT,
+        click: 'oakawol:///',
+        secret: true,
+      } : {
+        title: `🎵 ${song.title}`.slice(0, 120),
+        body: `${invite.host_name} is requesting that you listen to this song together`,
+        click: ntfyChatClickUrl(room.id),
+      },
+    })), fanout, room.id),
   ]);
   return result.attempted;
 }
@@ -8677,10 +8803,11 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
   if (!targets.length) return;
   const badgeCache = new Map();
   const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
+  const fanout = pushFanoutContext(targets.map(member => member.user_id));
   const messages = [];
   for (const member of targets) {
     if (isRoomOpenInForeground(member.user_id, room.id)) continue;
-    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+    for (const row of fanout.tokensByUser.get(member.user_id) || []) {
       messages.push({
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: secret ? SECRET_NOTIFICATION_TEXT : `🎮 ${room.name}`,
@@ -8698,16 +8825,19 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
   }
   await Promise.all([
     sendPush(messages),
-    ...targets.map(member => sendNtfyCompanion(member.user_id, secret ? {
-      title: SECRET_NOTIFICATION_TEXT,
-      body: SECRET_NOTIFICATION_TEXT,
-      click: 'oakawol:///',
-      secret: true,
-    } : {
-      title: `🎮 ${room.name}`,
-      body: notice.text,
-      click: ntfyChatClickUrl(room.id),
-    }, { roomId: room.id })),
+    sendNtfyCompanions(targets.map(member => ({
+      userId: member.user_id,
+      payload: secret ? {
+        title: SECRET_NOTIFICATION_TEXT,
+        body: SECRET_NOTIFICATION_TEXT,
+        click: 'oakawol:///',
+        secret: true,
+      } : {
+        title: `🎮 ${room.name}`,
+        body: notice.text,
+        click: ntfyChatClickUrl(room.id),
+      },
+    })), fanout, room.id),
   ]);
 }
 async function sendRoomPush(room, message) {
@@ -8727,21 +8857,26 @@ async function sendRoomPush(room, message) {
     : message.kind === 'steps' ? '👣 Steps shared'
     : message.kind === 'game' ? '🎮 Game invite'
     : preview;
+  const fanout = pushFanoutContext(members.map(member => member.user_id));
   const messages = [];
   for (const member of members) {
     const inForeground = isRoomOpenInForeground(member.user_id, room.id);
-    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+    const visible = alertAllowed(member) && !inForeground;
+    for (const row of fanout.tokensByUser.get(member.user_id) || []) {
       const nativePush = (row.platform === 'android' || row.platform === 'ios') && (row.token_type || 'expo') === 'native';
       // Muted native devices still get a silent delivered wake with no
       // banner. Other muted routes stay silent as before.
-      if ((!alertAllowed(member) || inForeground) && !nativePush) continue;
+      if (!visible && !nativePush) continue;
       messages.push({
-        ackOnly: !alertAllowed(member) || inForeground,
+        ackOnly: !visible,
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: secret ? SECRET_NOTIFICATION_TEXT : mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
         body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: secret ? 'oakawol-health' : 'oakawol-chat',
-        channelId: secret ? 'oakawol-steps' : 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
+        channelId: secret ? 'oakawol-steps' : 'oakawol-chat',
+        // Badge is computed and sent only for a visible alert.
+        // A silent ack wake never moves the badge by itself.
+        badge: visible ? badgeFor(member.user_id) : undefined, mutableContent: true,
         // Secret data is Home plus the flag only. Ack identifiers
         // stay outside the visible data and ride the silent wake,
         // so the double tick still lands with no room named.
@@ -8754,17 +8889,20 @@ async function sendRoomPush(room, message) {
   }
   await Promise.all([
     sendPush(messages),
-    ...members.filter(alertAllowed).map(member => sendNtfyCompanion(member.user_id, secret ? {
-      title: SECRET_NOTIFICATION_TEXT,
-      body: SECRET_NOTIFICATION_TEXT,
-      click: 'oakawol:///',
-      secret: true,
-    } : {
-      title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
-      body: `${message.senderName || message.sender_name || 'Friend'}: ${companionPreview}`,
-      click: ntfyChatClickUrl(room.id),
-      mentioned: mentioned.has(member.user_id),
-    }, { roomId: room.id })),
+    sendNtfyCompanions(members.filter(alertAllowed).map(member => ({
+      userId: member.user_id,
+      payload: secret ? {
+        title: SECRET_NOTIFICATION_TEXT,
+        body: SECRET_NOTIFICATION_TEXT,
+        click: 'oakawol:///',
+        secret: true,
+      } : {
+        title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
+        body: `${message.senderName || message.sender_name || 'Friend'}: ${companionPreview}`,
+        click: ntfyChatClickUrl(room.id),
+        mentioned: mentioned.has(member.user_id),
+      },
+    })), fanout, room.id),
   ]);
 }
 function normalizeRoomImageMimeType(value) {
@@ -9489,7 +9627,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, publicHealthPayload());
       }
       if (healthCache && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
-      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: Boolean(EXA_API_KEY), scannerPacketSearchModel: POLLINATIONS_MODEL, scannerPacketSearchFallbackModel: AI_GATEWAY_MODEL, scannerPacketSearchModels: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL], scannerPacketSearchChain: [POLLINATIONS_MODEL, EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'open_food_facts'].filter(Boolean), scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), payload: healthPayload };
       return json(res, 200, healthPayload);
     }
@@ -9689,7 +9827,10 @@ const server = http.createServer(async (req, res) => {
         && db.prepare('SELECT id FROM users WHERE id = ?').get(uid));
       if (!ok) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<h1>Link not valid</h1><p>Open Profile in the app to change weekly report emails.</p>'); }
       if (req.method === 'GET') {
-        const action = `/reports/unsubscribe?u=${encodeURIComponent(uid)}&t=${encodeURIComponent(token)}`;
+        // Relative query only: the form posts back to the exact
+        // public unsubscribe path from the email link, prefix and
+        // all, instead of a bare server path that loses it.
+        const action = unsubscribeFormAction(uid, token);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(`<h1>Turn off weekly report emails?</h1><p>Nothing has changed yet.</p><form method="post" action="${action}"><button type="submit">Turn off weekly report emails</button></form>`);
       }
@@ -9720,16 +9861,13 @@ const server = http.createServer(async (req, res) => {
             LIMIT 100
           )`)
           .get(user.id, user.id, `%"${user.id}"%`, user.id);
-        // Exact secret unread count for the disguised badge. Count
-        // only, never a room id, name or text. It stays out of the
+        // Secret unread count for the disguised badge, exact up
+        // to the 1000 row cap in SECRET_UNREAD_SQL. Count only,
+        // never a room id, name or text. It stays out of the
         // normal unread field above, and the client adds it exactly
         // once for display. Reading the secret room clears it. The
         // boolean stays for older app builds still showing a lock.
-        const secretRow = db.prepare(`SELECT COUNT(*) AS count FROM room_messages
-            JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-            JOIN rooms ON rooms.id = room_messages.room_id
-            WHERE COALESCE(rooms.secret, 0) = 1 AND room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
-              AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+        const secretRow = db.prepare(SECRET_UNREAD_SQL)
           .get(user.id, user.id, user.id);
         const secretCount = secretRow?.count ?? 0;
         return json(res, 200, { unread: row?.count ?? 0, secretCount, secretUnread: secretCount > 0 });
@@ -9750,7 +9888,11 @@ const server = http.createServer(async (req, res) => {
         const avatarMap = avatarMapForUserIds(
           [...membersGrouped.values()].flatMap(members => members.map(member => member.user_id)),
         );
-        const prefetch = { membersByRoom: membersGrouped, avatarMap };
+        const pinnedByRoom = pinnedMessageIdsByRoom(rooms.map(room => room.id), user.id);
+        const prefetch = {
+          membersByRoom: membersGrouped, avatarMap,
+          pinnedByRoom, pinnedRowsById: pinnedRowsByIdForRooms(pinnedByRoom),
+        };
         return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online, prefetch)), me: { userId: user.id } });
       }
       if (req.method === 'POST' && url.pathname === '/rooms') {
@@ -9977,7 +10119,7 @@ const server = http.createServer(async (req, res) => {
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         const imageQuota = roomMediaQuotaDenied(roomId, user.id, declared > 0 ? declared : ROOM_IMAGE_MAX_BYTES);
@@ -10064,7 +10206,7 @@ const server = http.createServer(async (req, res) => {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
             deleteRoomMediaFiles(row);
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         row.created_at = now();
@@ -10116,7 +10258,7 @@ const server = http.createServer(async (req, res) => {
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         let replyTo = null;
@@ -10167,7 +10309,7 @@ const server = http.createServer(async (req, res) => {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
             try { fs.unlinkSync(tempPath); } catch {}
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         if (!sessionStillExists(user)) {
@@ -10223,7 +10365,7 @@ const server = http.createServer(async (req, res) => {
         const existingMessage = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
         if (existingMessage) {
-          return json(res, 200, { ok: true, state: 'complete', message: serializeRoomMessage(existingMessage, roomMembers(roomId)) });
+          return json(res, 200, { ok: true, state: 'complete', ...existingMessageBody(roomId, existingMessage, user.id) });
         }
         let upload = db.prepare('SELECT * FROM room_video_uploads WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
@@ -10288,7 +10430,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, {
             ok: true,
             ...videoUploadStatus(upload),
-            message: message ? serializeRoomMessage(message, roomMembers(roomId)) : undefined,
+            message: message ? existingMessageBody(roomId, message, user.id).message : undefined,
           });
         }
         if (req.method === 'DELETE') {
@@ -10304,7 +10446,7 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, {
               ok: true,
               ...videoUploadStatus(freshUpload),
-              message: serializeRoomMessage(messageRow, roomMembers(roomId)),
+              message: existingMessageBody(roomId, messageRow, user.id).message,
             });
           } catch (error) {
             if (error?.code === 'upload_incomplete' || videoCompleteRetryable(error)) {
@@ -10333,7 +10475,7 @@ const server = http.createServer(async (req, res) => {
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         const admissionBytes = declared > 0 ? declared : ROOM_VIDEO_SOURCE_MAX_BYTES;
@@ -10411,7 +10553,7 @@ const server = http.createServer(async (req, res) => {
           if (existing) {
             try { fs.unlinkSync(tempPath); } catch {}
             if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         if (!sessionStillExists(user)) {
@@ -10466,7 +10608,7 @@ const server = http.createServer(async (req, res) => {
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         let replyTo = null;
@@ -10518,7 +10660,7 @@ const server = http.createServer(async (req, res) => {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
             try { fs.unlinkSync(tempPath); } catch {}
-            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
         if (!sessionStillExists(user)) {
@@ -11061,7 +11203,7 @@ const server = http.createServer(async (req, res) => {
         const clientMessageId = cleanClientMessageId(body.clientMessageId);
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
-          if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId), user.id), deduped: true });
+          if (existing) return json(res, 200, existingMessageBody(roomId, existing, user.id));
         }
         let game;
         try {
@@ -11194,7 +11336,7 @@ const server = http.createServer(async (req, res) => {
         const clientMessageId = cleanClientMessageId(body.clientMessageId);
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
-          if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          if (existing) return json(res, 200, existingMessageBody(roomId, existing, user.id));
         }
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
         if ((kind === 'image' || kind === 'voice') && !uploadSlotHeld) {
@@ -11671,7 +11813,7 @@ const server = http.createServer(async (req, res) => {
           const clientMessageId = cleanClientMessageId(body.clientMessageId);
           if (clientMessageId) {
             const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(targetRoomId, user.id, clientMessageId);
-            if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(targetRoomId)), deduped: true });
+            if (existing) return json(res, 200, existingMessageBody(targetRoomId, existing, user.id));
           }
           let releaseForward = null;
           let forwardReservation = null;
@@ -11738,7 +11880,7 @@ const server = http.createServer(async (req, res) => {
               const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(targetRoomId, user.id, clientMessageId);
               if (existing) {
                 deleteRoomMediaFiles(copy);
-                return { status: 200, body: { message: serializeRoomMessage(existing, roomMembers(targetRoomId)), deduped: true } };
+                return { status: 200, body: existingMessageBody(targetRoomId, existing, user.id) };
               }
             }
             if (row.mime_type) {
@@ -11755,7 +11897,7 @@ const server = http.createServer(async (req, res) => {
               deleteRoomMediaFiles(copy);
               if (clientMessageId) {
                 const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(targetRoomId, user.id, clientMessageId);
-                if (existing) return { status: 200, body: { message: serializeRoomMessage(existing, roomMembers(targetRoomId)), deduped: true } };
+                if (existing) return { status: 200, body: existingMessageBody(targetRoomId, existing, user.id) };
               }
               throw error;
             }
@@ -12282,7 +12424,7 @@ const server = http.createServer(async (req, res) => {
           () => photoIdentity([{ mimeType: media.mimeType, imageBase64: media.base64 }]));
         return json(res, 200, identity ?? { foodName: '', description: '', confidence: 'low' });
       } catch (error) {
-        if (!providerStarted || error?.scannerBusy) refundRateBuckets(identityKeys);
+        if (!providerStarted || error?.scannerBusy || error?.code === 'scanner_image_copy_failed') refundRateBuckets(identityKeys);
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo.', code: 'scanner_request_too_large' });
         if (error?.message === 'bad json') return json(res, 400, { error: 'Send a JSON meal scan request.', code: 'scanner_bad_json' });
@@ -12411,7 +12553,7 @@ const server = http.createServer(async (req, res) => {
           throw error;
         }
       } catch (error) {
-        if (!providerStarted || error?.scannerBusy) refundScannerBucketsOnce();
+        if (!providerStarted || error?.scannerBusy || error?.code === 'scanner_image_copy_failed') refundScannerBucketsOnce();
         if (error?.scannerBusy && !transcriptDone) refundTranscriptOnce();
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo or a recording under 3 minutes.', code: 'scanner_request_too_large' });

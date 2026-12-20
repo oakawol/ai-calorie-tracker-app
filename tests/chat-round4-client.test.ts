@@ -48,11 +48,11 @@ describe('system unread clear', () => {
 
 describe('pending read flush on leave and switch', () => {
   it('keeps the pending mark and flushes it on leave, exit and room switch', () => {
-    expect(screen).toContain('pendingReadRef.current = { roomId, at: mark.at, seq: mark.seq, prevReadAt, prevReadSeq };');
+    expect(screen).toContain('queuePendingRead(roomId, mark.at, mark.seq);');
     expect(screen).toContain('const flushPendingRead = useCallback(() => {');
     // leaveChat, openRoom and the exit transition all flush.
     expect(screen.match(/flushPendingRead\(\);/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(screen).not.toContain("if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }\n      if (typingTimer.current)");
+    expect(screen).not.toContain('pendingReadRef');
   });
 });
 

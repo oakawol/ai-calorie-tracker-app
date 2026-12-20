@@ -14,6 +14,11 @@ const UPDATE_ID = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'test-session-token';
 const TOKEN2 = 'test-session-token-two';
 const TOKEN3 = 'test-session-token-three';
+// A real 128 by 96 JPEG. Scanner photos are transcoded server
+// side to a 768 WebP copy before any model call, so a fake JPEG
+// header no longer reaches the mocked upstream.
+const REAL_SCANNER_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgGBgcGBwgICAgICAkJCQoKCgkJCQkKCgoKCgoMDAwKCgoKCgoKDAwMDA0ODQ0NDA0ODg8PDxISEREVFRUZGR//xABYAAEBAQEBAQEAAAAAAAAAAAAABAEDBwIFAQEBAQEBAQAAAAAAAAAAAAAAAQIFBAYQAQEBAAAAAAAAAAAAAAAAAAACAREBAQAAAAAAAAAAAAAAAAAAAAH/wAARCABgAIADARIAAhIAAxIA/9oADAMBAAIRAxEAPwD8mCHzlWu4O8shilUUQQzSgolkMUqiiGSzSqKIZDFKookhmlB3khilUUQyGaVRRLIYpVFEslmlB0EFAAAAAAAAHmckO1SvOO8EMVao7wQxSgohkMVao7wQxSqKIZDNKqKIIYpVHeWQzSqKIIYpVFEMhmlUUQyWKUHUQUAAAAAAAAeZSyHapXnFEMhmlBRBDFWqKIZLFKoohkMVaoohkMUoKIIYq1R3ghilUd4IYq1RRDIYpVRRDIZpVHYxkUAAAAAAAAeYwyHbpXnRRLJYpVFEEM0qjvBDFKo7wSzSqKIZDFKCiGQzSqKJIYq1R3hkMUqimGQxVoKIZLFKo7YYyKNAAAAAAAB5hDJduledFEslmlUUSyGKVRRBDNKo7ySxSqjvBLNKoohkMUqiiWSzSqKJZDFKCiCGaVRRLJYq1R3lksCj6AAAAAAAB5fLJduleYUSyWaVRRDIYq1RRBDFKo7ySxVoO8EMUqiiGQzSqKJZLFKoolkM0oKIIYpVHeSWaVR3klhao+hAAAAAAAH/2Q==';
 let cachedVoiceBase64 = '';
 async function realVoiceBase64() {
   if (cachedVoiceBase64) return cachedVoiceBase64;
@@ -392,7 +397,8 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   });
   // Declared stream lengths must match the real stream bytes on all pages.
   const streamMatches = [...text.matchAll(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/g)];
-  assert.equal(streamMatches.length, 6, 'six designed pages');
+  // Six designed page streams plus the shared app logo image stream.
+  assert.equal(streamMatches.length, 7, 'six designed pages plus logo image');
   for (const streamMatch of streamMatches) {
     assert.equal(Number(streamMatch[1]), Buffer.byteLength(streamMatch[2], 'latin1'));
   }
@@ -674,7 +680,7 @@ test('food photo and label go straight to Gemini', async t => {
     GEMINI_API_KEY: 'test-key', GEMINI_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const imageBase64 = REAL_SCANNER_JPEG_BASE64;
   const first = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
   assert.equal(first.food_name, 'Gemini Apple');
   const second = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64, kind: 'label' }) })).json();
@@ -718,7 +724,7 @@ test('meal photo without Qwen key starts with Gemini then Command', async t => {
     CLOUDFLARE_AI_BASE_URL: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const imageBase64 = REAL_SCANNER_JPEG_BASE64;
   const response = await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Command Apple');
@@ -756,7 +762,7 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const imageBase64 = REAL_SCANNER_JPEG_BASE64;
   const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
   assert.equal(result.food_name, 'No!ce Salted Tapioca Chips No Palm Oil');
   assert.equal(result.needs_pack_weight, true);
@@ -803,7 +809,7 @@ test('front only Kurkure returns unknown pack without Google grounding', async t
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) })).json();
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }) })).json();
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.pack_weight_grams, undefined);
   assert.equal(result.fiber_g, undefined);
@@ -856,7 +862,7 @@ test('configured Google Search API runs before Gemini built in search', async t 
     GOOGLE_SEARCH_API_BASE: `${upstreamBase}/customsearch`, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) })).json();
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }) })).json();
   assert.equal(calls.length, 3);
   assert.match(calls[0], /gemini-3.5-flash-lite/);
   assert.match(calls[1], /^\/customsearch\?/);
@@ -916,7 +922,7 @@ test('configured Exa search runs first and exact packet result is cached', async
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const request = () => fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) }).then(response => response.json());
+  const request = () => fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }) }).then(response => response.json());
   const first = await request();
   assert.equal(calls.length, 3);
   assert.match(calls[0], /gemini-3.5-flash-lite/);
@@ -991,7 +997,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1065,7 +1071,7 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
   assert.equal(health.scannerProvider, 'pollinations');
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1141,7 +1147,7 @@ test('GPT-6 Luna mixed meal searches packet component once and preserves home fo
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1223,7 +1229,7 @@ test('GPT-6 Luna home meal never searches and mixed search failure preserves mea
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const request = () => fetch(`${base}/scanner/photo`, {
     method: 'POST', headers,
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   }).then(response => response.json());
 
   const homeResult = await request();
@@ -1285,7 +1291,7 @@ test('GPT-6 Luna invalid JSON falls back to Qwen3.7 Vercel', async t => {
   });
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Dal and chapati');
@@ -1334,7 +1340,7 @@ test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
   assert.equal(health.vercelGatewayConfigured, true);
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1393,7 +1399,7 @@ test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => 
   });
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1535,8 +1541,8 @@ test('packet scan sends front and back label together to Gemini 3.5 Flash Lite',
     GEMINI_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const front = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
-  const back = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(320, 8)]).toString('base64');
+  const front = REAL_SCANNER_JPEG_BASE64;
+  const back = REAL_SCANNER_JPEG_BASE64;
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers,
@@ -1619,8 +1625,8 @@ test('packet scan sends both photos to Gemini and unknown values stay unknown', 
     body: JSON.stringify({
       kind: 'packet',
       images: [
-        { imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64'), mimeType: 'image/jpeg', role: 'front' },
-        { imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(320, 8)]).toString('base64'), mimeType: 'image/jpeg', role: 'back_label' },
+        { imageBase64: REAL_SCANNER_JPEG_BASE64, mimeType: 'image/jpeg', role: 'front' },
+        { imageBase64: REAL_SCANNER_JPEG_BASE64, mimeType: 'image/jpeg', role: 'back_label' },
       ],
     }),
   })).json();
@@ -4372,7 +4378,7 @@ test('round4 scanner sniff optional strings and not food voting', async t => {
     AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const jpeg = REAL_SCANNER_JPEG_BASE64;
   const scan = imageBase64 => fetch(`${base}/scanner/photo`, {
     method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }),
   });
@@ -4428,7 +4434,7 @@ test('round4 printed complete label skips packet search', async t => {
     POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
     EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
   });
-  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const jpeg = REAL_SCANNER_JPEG_BASE64;
   const res = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
