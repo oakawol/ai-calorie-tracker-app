@@ -1571,6 +1571,7 @@ function SlideInMessage({ fresh, children }: { fresh: boolean; children: React.R
 
 type RoomComposerHandle = {
   setText: (value: string) => void;
+  focus: () => void;
 };
 
 function mentionQueryForDraft(value: string): string | null {
@@ -1596,6 +1597,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   onChangeText, onSend, onRecord, onAttach,
 }, ref) {
   const [text, setText] = useState(initialValue);
+  const inputRef = useRef<TextInput | null>(null);
   const reducedMotion = useReducedMotion();
   const plusTurn = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -1607,6 +1609,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }, [attachOpen, plusTurn, reducedMotion]);
   useImperativeHandle(ref, () => ({
     setText: value => setText(value),
+    focus: () => inputRef.current?.focus(),
   }), []);
   const hasText = text.trim().length > 0;
   return (
@@ -1618,6 +1621,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         </Animated.View>
       </FeedbackPressable>
       <TextInput
+        ref={inputRef}
         accessibilityLabel="Type a message"
         value={text}
         multiline
@@ -4383,7 +4387,7 @@ export default function RoomChatScreen() {
           {message.senderName}
         </Text>
       )}
-      <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
+      <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); composerRef.current?.focus(); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
           <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
@@ -5758,7 +5762,7 @@ export default function RoomChatScreen() {
               setError(e instanceof Error ? e.message : 'Reaction could not be updated.');
             });
         }}
-        onReply={() => { if (actionFor && !actionFor.deleted) { setReplyTo(actionFor); setEditing(null); } setActionFor(null); }}
+        onReply={() => { if (actionFor && !actionFor.deleted) { setReplyTo(actionFor); setEditing(null); setTimeout(() => composerRef.current?.focus(), 60); } setActionFor(null); }}
         onSaveVideo={() => { if (actionFor && !actionFor.deleted) openFullVideo(actionFor, true); }}
         onOpenLink={url => { setActionFor(null); void Linking.openURL(url).catch(() => showToast('Link could not be opened.')); }}
         onCopyLink={url => { setActionFor(null); void copyClipboardText(url).then(ok => showToast(ok ? 'Link copied' : 'Link could not be copied.')); }}
