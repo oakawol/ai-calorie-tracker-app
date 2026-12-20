@@ -53,6 +53,7 @@ import {
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
 import { pendingChatRoomForAccount } from '../../shared/pendingChatRoom';
 import { createPendingReadBatch } from '../../shared/pendingRead';
+import { cachedPhotoBubbleSize, cachedPhotoBubbleUri, clearPhotoBubbleCache, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri } from '../../shared/photoBubbleCache';
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
@@ -120,6 +121,14 @@ import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, app
 import { anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
+
+// Nested pressables inside a message bubble render plain, with no
+// scale or opacity animation, so pressing a photo, album tile,
+// video, document, link card, reply card, reaction chip or avatar
+// never wobbles inside the bubble. The ripple stays exactly the
+// animated default, and long press and accessibility pass through.
+// Small voice buttons keep their animated feedback.
+const BUBBLE_NESTED_RIPPLE = { color: 'rgba(127,127,127,0.16)', borderless: false };
 
 function useDebouncedSearchText(value: string, onChange: (next: string) => void, resetKey: string) {
   const [text, setText] = useState(value);
@@ -796,7 +805,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   if (status === 'loading') {
     return (
       <FeedbackPressable
-        accessibilityLabel={`Loading preview for ${preview.host}`}
+        feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`Loading preview for ${preview.host}`}
         onPress={open}
         onLongPress={onLongPress}
         delayLongPress={350}
@@ -817,7 +826,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   if (status === 'fallback') {
     return (
       <FeedbackPressable
-        accessibilityLabel={`Open link ${preview.host}`}
+        feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`Open link ${preview.host}`}
         onPress={open}
         onLongPress={onLongPress}
         delayLongPress={350}
@@ -836,7 +845,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   }
   return (
     <FeedbackPressable
-      accessibilityLabel={`Open link ${preview.host}`}
+      feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`Open link ${preview.host}`}
       onPress={open}
       onLongPress={onLongPress}
       delayLongPress={350}
@@ -1287,7 +1296,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
   };
   return (
     <>
-      <FeedbackPressable accessibilityLabel={`Open safe preview for ${message.fileName || 'document'}`} onPress={() => void openPreview()} onLongPress={onLongPress} delayLongPress={350} style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
+      <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`Open safe preview for ${message.fileName || 'document'}`} onPress={() => void openPreview()} onLongPress={onLongPress} delayLongPress={350} style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface, alignItems: 'center', justifyContent: 'center' }}>
             <FileText size={23} color={own ? '#FFFFFF' : dm.accent} />
@@ -1300,7 +1309,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
               {ext} · {formatFileSize(message.originalBytes || message.bytes)} · Safe preview · Download{state === 'saved' ? ' · Saved' : ''}
             </Text>
           </View>
-          <FeedbackPressable accessibilityLabel={`Download original ${message.fileName || 'document'}`} accessibilityState={{ disabled: state === 'busy', busy: state === 'busy' }} disabled={state === 'busy'} onPress={() => void download()} hitSlop={8} style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center', opacity: state === 'busy' ? 0.55 : 1 }}>
+          <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`Download original ${message.fileName || 'document'}`} accessibilityState={{ disabled: state === 'busy', busy: state === 'busy' }} disabled={state === 'busy'} onPress={() => void download()} hitSlop={8} style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center', opacity: state === 'busy' ? 0.55 : 1 }}>
             {state === 'busy'
               ? <ActivityIndicator color={own ? '#FFFFFF' : dm.accent} />
               : <Download size={20} color={own ? '#FFFFFF' : dm.accent} />}
@@ -1364,71 +1373,123 @@ function localPhotoNeedsOrientedDisplay(message: RoomMessage): boolean {
   return Boolean(message.localUri && ['image/jpeg', 'image/heic', 'image/heif'].includes(message.originalMimeType || message.mimeType || ''));
 }
 
+function initialPhotoBubbleUri(roomId: string, message: RoomMessage, identity: string, localNeedsPreview: boolean, localNeedsOrientation: boolean): string | null {
+  if (localNeedsPreview) return null;
+  if (message.localUri && !localNeedsOrientation) return message.localUri;
+  if (message.localUri) return cachedPhotoBubbleUri(roomId, identity);
+  return roomMediaThumbCachedUriSync(roomId, message)
+    ?? cachedPhotoBubbleUri(roomId, identity);
+}
+
 function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
   const dm = dmChatTheme(useColorScheme());
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
-  const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
-  const [failed, setFailed] = useState(false);
-  const [probedSize, setProbedSize] = useState<{ width: number; height: number } | null>(null);
+  // Identity bridges the local queued photo and the server message
+  // that replaces it. Size and shown uri cache per message, so a
+  // remount paints the real shape and the same image at once, with
+  // no square placeholder, height jump or spinner flash.
+  const identity = photoBubbleIdentity(message);
+  const [shown, setShown] = useState<{ identity: string; uri: string | null }>(() => ({
+    identity,
+    uri: initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation),
+  }));
+  const uri = shown.identity === identity
+    ? shown.uri
+    : initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation);
+  const [failedState, setFailedState] = useState<{ identity: string; failed: boolean }>({ identity, failed: false });
+  const failed = failedState.identity === identity && failedState.failed;
+  const [probed, setProbed] = useState<{ identity: string; size: { width: number; height: number } | null }>(() => ({
+    identity,
+    size: cachedPhotoBubbleSize(roomId, identity),
+  }));
+  const probedSize = probed.identity === identity ? probed.size : cachedPhotoBubbleSize(roomId, identity);
   const bubbleSize = chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height);
   const bubbleBox = { width: bubbleSize.width, aspectRatio: bubbleSize.width / bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: dm.surfaceStrong };
   useEffect(() => {
-    // Older photos may have no stored dimensions. Probe the thumbnail
-    // shape once so a wide screenshot is not forced into a square.
-    if ((message.width && message.height) || !uri) return;
+    rememberPhotoBubbleSize(roomId, identity, message.width, message.height);
+  }, [roomId, identity, message.width, message.height]);
+  useEffect(() => {
+    // Older photos may have no stored dimensions. Probe the shape
+    // once per message and cache it, so a wide screenshot is not
+    // forced into a square and a remount never jumps height.
+    if ((message.width && message.height) || probedSize || !uri) return;
     let alive = true;
-    Image.getSize(uri, (width, height) => { if (alive && width > 0 && height > 0) setProbedSize({ width, height }); }, () => undefined);
+    Image.getSize(uri, (width, height) => {
+      if (!alive || width <= 0 || height <= 0) return;
+      rememberPhotoBubbleSize(roomId, identity, width, height);
+      setProbed({ identity, size: { width, height } });
+    }, () => undefined);
     return () => { alive = false; };
-  }, [message.width, message.height, uri]);
+  }, [roomId, identity, message.width, message.height, probedSize, uri]);
   useEffect(() => {
     let alive = true;
-    setFailed(false);
+    const show = (value: string | null) => {
+      if (!alive) return;
+      if (value) rememberPhotoBubbleUri(roomId, identity, value);
+      setShown(current => (
+        current.identity === identity && current.uri === value ? current : { identity, uri: value }
+      ));
+    };
+    const fail = () => {
+      // A thumbnail failure never replaces a photo already on
+      // screen. Only a bubble with nothing shown falls back.
+      if (alive && !initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation)) {
+        setFailedState({ identity, failed: true });
+      }
+    };
     if (message.localUri) {
-      if (localNeedsPreview) { setUri(null); return () => { alive = false; }; }
+      if (localNeedsPreview) { show(null); return () => { alive = false; }; }
       if (localNeedsOrientation) {
-        setUri(null);
+        const oriented = cachedPhotoBubbleUri(roomId, identity);
+        if (oriented) { show(oriented); return () => { alive = false; }; }
         orientedPhotoDisplayUri(message.localUri, { maxSide: 1080, quality: 0.94 })
-          .then(value => { if (alive) setUri(value); })
-          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+          .then(value => show(value))
+          .catch(() => show(message.localUri ?? null));
         return () => { alive = false; };
       }
-      setUri(message.localUri);
+      show(message.localUri);
       return () => { alive = false; };
     }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
-    if (saved) { setFailed(false); setUri(saved); return () => { alive = false; }; }
-    setUri(null);
+    if (saved) { setFailedState({ identity, failed: false }); show(saved); return () => { alive = false; }; }
+    // Keep showing the local uri until the replacement thumbnail
+    // is ready, then swap once. Clearing it here flashed a
+    // spinner over a photo that was already on screen.
+    const kept = cachedPhotoBubbleUri(roomId, identity);
+    if (kept) setShown(current => (
+      current.identity === identity && current.uri ? current : { identity, uri: kept }
+    ));
     // Bubble shows the 720px thumbnail. Tap opens the original.
     roomImageThumbDataUri(roomId, message.id, message)
-      .then(value => { if (!alive) return; if (value) setUri(value); else setFailed(true); })
-      .catch(() => { if (alive) setFailed(true); });
+      .then(value => { if (value) show(value); else fail(); })
+      .catch(fail);
     return () => { alive = false; };
-  }, [roomId, message.id, message.localUri, safeMode]);
+  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, safeMode]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
-      {!!uri && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" />}
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
+      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
   // A failed thumbnail must not dead-end the photo. The original is
   // usually still fine, so the bubble stays tappable like an album tile.
-  if (failed || localNeedsPreview) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+  if ((failed && !uri) || localNeedsPreview) return (
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text>
       <Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>{localNeedsPreview ? (message.formatLabel || 'Photo') : 'Tap to view photo'}</Text>
     </FeedbackPressable>
   );
   if (!uri) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <ActivityIndicator />
       <Text style={{ color: dm.text, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{message.formatLabel || 'Photo'} preview</Text>
     </FeedbackPressable>
   );
   return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
-      <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" />
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
+      <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1441,36 +1502,65 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
 
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
-  const [uri, setUri] = useState<string | null>(() => localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
-  const [failed, setFailed] = useState(false);
+  const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
+  // Same per message cache as the single photo bubble. The tile
+  // key changes from the local id to the server id on upload, so
+  // the remounted tile paints the local image from cache and
+  // keeps it until the replacement thumbnail is ready.
+  const identity = photoBubbleIdentity(message);
+  const [shown, setShown] = useState<{ identity: string; uri: string | null }>(() => ({
+    identity,
+    uri: initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation),
+  }));
+  const uri = shown.identity === identity
+    ? shown.uri
+    : initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation);
+  const [failedState, setFailedState] = useState<{ identity: string; failed: boolean }>({ identity, failed: false });
+  const failed = failedState.identity === identity && failedState.failed;
   useEffect(() => {
     let alive = true;
+    const show = (value: string | null) => {
+      if (!alive) return;
+      if (value) rememberPhotoBubbleUri(roomId, identity, value);
+      setShown(current => (
+        current.identity === identity && current.uri === value ? current : { identity, uri: value }
+      ));
+    };
+    const fail = () => {
+      if (alive && !initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation)) {
+        setFailedState({ identity, failed: true });
+      }
+    };
     if (message.localUri) {
+      if (localNeedsPreview) { show(null); return () => { alive = false; }; }
       if (localNeedsOrientation) {
-        setUri(null);
+        const oriented = cachedPhotoBubbleUri(roomId, identity);
+        if (oriented) { show(oriented); return () => { alive = false; }; }
         orientedPhotoDisplayUri(message.localUri, { maxSide: 1080, quality: 0.92 })
-          .then(value => { if (alive) setUri(value); })
-          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+          .then(value => show(value))
+          .catch(() => show(message.localUri ?? null));
         return () => { alive = false; };
       }
-      setUri(message.localUri);
+      show(message.localUri);
       return () => { alive = false; };
     }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
-    if (saved) { setFailed(false); setUri(saved); return () => { alive = false; }; }
-    setUri(null);
-    setFailed(false);
+    if (saved) { setFailedState({ identity, failed: false }); show(saved); return () => { alive = false; }; }
+    const kept = cachedPhotoBubbleUri(roomId, identity);
+    if (kept) setShown(current => (
+      current.identity === identity && current.uri ? current : { identity, uri: kept }
+    ));
     roomImageThumbDataUri(roomId, message.id, message)
-      .then(value => { if (alive) { setUri(value); if (!value) setFailed(true); } })
-      .catch(() => { if (alive) setFailed(true); });
+      .then(value => { if (value) show(value); else fail(); })
+      .catch(fail);
     return () => { alive = false; };
-  }, [roomId, message.id, message.localUri]);
+  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation]);
   return (
-    <FeedbackPressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-          {(failed && !message.localUri) || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) ? (
+          {(failed && !uri) || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) ? (
             <>
               <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 24 }}>📷</Text>
               <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{message.localUri ? (message.formatLabel || 'Photo') : 'Tap to view'}</Text>
@@ -1579,7 +1669,7 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
     return <Text style={{ color: colors.danger, fontSize: 13 }}>Video could not be processed. Please send it again.</Text>;
   }
   return (
-    <FeedbackPressable accessibilityLabel="Open video full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={onLongPress ? () => onLongPress(message) : undefined} delayLongPress={350} style={styles.imageBox}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open video full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={onLongPress ? () => onLongPress(message) : undefined} delayLongPress={350} style={styles.imageBox}>
       {thumb
         ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
@@ -2140,6 +2230,11 @@ export default function RoomChatScreen() {
   // expiry must still close it to the list. This ref is refreshed
   // from the open room on every render below.
   const secretActiveRoomRef = useRef(false);
+  // True only while the secret list itself is on screen. Grace
+  // expiry uses it to tell a secret surface from a normal room,
+  // AI Coach or the normal list, where expiry must touch nothing
+  // but the secret tap state. Refreshed from render below.
+  const secretListShowingRef = useRef(false);
   // Sheets, actions, search and the open secret room itself are
   // cleared through this ref. It is registered below once every
   // setter it needs exists, and hide or expiry call the latest one.
@@ -2148,12 +2243,13 @@ export default function RoomChatScreen() {
     if (secretHideTimerRef.current) clearTimeout(secretHideTimerRef.current);
     secretHideTimerRef.current = null;
   }, []);
-  // Backgrounding, closing or grace expiry hides and resets at
-  // once. An open secret chat closes back to the normal list, and
-  // every sheet, expanded action and search that could still name
-  // a secret room clears with it. A normal open room stays open.
-  // Inactive never calls this: a banner or call screen over the
-  // app is not leaving.
+  // Backgrounding or closing hides and resets at once, with the
+  // full cleanup. An open secret chat closes back to the normal
+  // list, and every sheet, expanded action and search that could
+  // still name a secret room clears with it. A normal open room
+  // stays open. Inactive never calls this: a banner or call
+  // screen over the app is not leaving. Grace expiry below is
+  // narrower: it only runs this full cleanup on a secret surface.
   const hideSecretReveal = useCallback(() => {
     clearSecretHideTimer();
     const wasRevealed = secretTapRef.current.revealed || secretRevealedRef.current;
@@ -2166,6 +2262,21 @@ export default function RoomChatScreen() {
       secretHideCleanupRef.current(closeSecretRoom);
     }
   }, [clearSecretHideTimer]);
+  // Grace expiry in a normal room, in AI Coach or on the normal
+  // list resets only the secret tap state. Reply, edit, sheets,
+  // the open photo and an album draft there belong to normal work
+  // and must survive the timer. Full cleanup runs only while the
+  // secret list is showing or a secret room is open, where those
+  // surfaces can still name a secret room.
+  const expireSecretGrace = useCallback(() => {
+    if (secretActiveRoomRef.current || secretListShowingRef.current) {
+      hideSecretReveal();
+      return;
+    }
+    secretTapRef.current = hiddenSecretRevealTapState();
+    secretRevealedRef.current = false;
+    setSecretRevealed(false);
+  }, [hideSecretReveal]);
   // Leaving the secret list keeps the unlock for ten minutes while
   // the app stays open. Returning to the secret list or opening a
   // secret chat again cancels the timer. The
@@ -2178,9 +2289,9 @@ export default function RoomChatScreen() {
     if (secretHideTimerRef.current) return;
     secretHideTimerRef.current = setTimeout(() => {
       secretHideTimerRef.current = null;
-      hideSecretReveal();
+      expireSecretGrace();
     }, SECRET_REVEAL_GRACE_MS);
-  }, [hideSecretReveal]);
+  }, [expireSecretGrace]);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
     // Leaving the secret list into AI Coach starts the ten minute
@@ -2610,6 +2721,7 @@ export default function RoomChatScreen() {
     });
   }, [signedIn, activeRoomId, showAiChat, captureAccount, isCapturedAccountCurrent]);
   secretActiveRoomRef.current = activeRoom?.secret === true;
+  secretListShowingRef.current = secretRevealed && !activeRoomId && !showAiChat;
   useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
   // Back is instant with no reverse animation. The back button, swipe back
@@ -3162,6 +3274,7 @@ export default function RoomChatScreen() {
       void clearRoomCache(previous);
       clearChatMediaCache(previous);
       clearRoomThumbCache();
+      clearPhotoBubbleCache();
       void clearRoomDownloadsForAccount(previous);
       openRoomTokenRef.current += 1;
       refreshRoomsSeqRef.current += 1;
@@ -3332,8 +3445,10 @@ export default function RoomChatScreen() {
     const entry = peekPendingChatRoomEntry();
     if (!entry) return;
     if (!pendingChatRoomForAccount(entry, accountId)) {
-      // A pending room from another account never opens here.
-      consumePendingChatRoom();
+      // An unstamped cold start hold waits for the bridge to stamp
+      // the loaded account. A pending room stamped for another
+      // account never opens here and drops at once.
+      if (entry.accountId) consumePendingChatRoom();
       return;
     }
     const pending = entry.roomId;
@@ -3362,7 +3477,16 @@ export default function RoomChatScreen() {
       // A newer refresh is in flight and will retry through the
       // rooms effect. Do not drop the entry on this stale result.
       if (refreshRoomsSeqRef.current !== seqBefore + 1) return;
-      if (peekPendingChatRoomEntry()?.roomId !== pending) return;
+      // Recheck the exact entry and the account now signed in. An
+      // account switch during the refresh, or a newer tap replacing
+      // this entry, must never open the room under the new account
+      // from the stale completion.
+      const currentEntry = peekPendingChatRoomEntry();
+      if (!currentEntry || currentEntry.roomId !== pending || currentEntry.setAt !== entry.setAt) return;
+      if (!pendingChatRoomForAccount(currentEntry, generationAccountRef.current)) {
+        if (currentEntry.accountId) consumePendingChatRoom();
+        return;
+      }
       const freshRoom = roomsRef.current.find(item => item.id === pending);
       consumePendingChatRoom();
       if (freshRoom && !freshRoom.secret) void openRoom(freshRoom);
@@ -6332,7 +6456,7 @@ export default function RoomChatScreen() {
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
           <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
-            {lastOfRun && <FeedbackPressable accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
+            {lastOfRun && <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
           </View>
         )}
         <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
@@ -6354,6 +6478,8 @@ export default function RoomChatScreen() {
           )}
           {hasReply && message.replyTo && (
             <FeedbackPressable
+              feedback={false}
+              android_ripple={BUBBLE_NESTED_RIPPLE}
               accessibilityLabel="Go to original message"
               onPress={() => message.replyTo && openReplyTarget(message.replyTo)}
               style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
@@ -6379,7 +6505,7 @@ export default function RoomChatScreen() {
           ) : message.kind === 'image' ? (
             <View>
               <ImageBubble safeMode={heavyChat} roomId={room.id} message={message} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
-              {!!message.text && <View style={{ marginTop: 6, maxWidth: chatImageBubbleSize(message.width, message.height).width, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+              {!!message.text && <View style={{ marginTop: 6, maxWidth: chatImageBubbleSize(message.width ?? cachedPhotoBubbleSize(room.id, photoBubbleIdentity(message))?.width, message.height ?? cachedPhotoBubbleSize(room.id, photoBubbleIdentity(message))?.height).width, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
             </View>
           ) : message.kind === 'video' ? (
             <View>
@@ -6420,6 +6546,8 @@ export default function RoomChatScreen() {
                 style={{ position: 'absolute', bottom: anchor.bottom, zIndex: 3, elevation: 4, transformOrigin: anchor.transformOrigin, ...(anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }) }}
               >
                 <FeedbackPressable
+                  feedback={false}
+                  android_ripple={BUBBLE_NESTED_RIPPLE}
                   accessibilityLabel="Message reactions"
                   accessibilityRole="button"
                   hitSlop={10}
@@ -6760,8 +6888,8 @@ export default function RoomChatScreen() {
                     // Normal list now. The first leave starts the
                     // ten minute grace, so one Groups tap inside it
                     // shows secret chats again. Later All or Unread
-                    // taps never renew that grace. Expiry resets
-                    // the count and clears sheets, actions, search.
+                    // taps never renew that grace. Expiry here
+                    // resets only the secret tap state.
                     setSecretRevealed(false);
                     scheduleSecretHide();
                     setRoomFilter(tab.id);

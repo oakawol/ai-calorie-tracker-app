@@ -16,6 +16,7 @@ struct OakawolSnapshot: Codable {
   var fiberGoal: Double
   var fiberEaten: Double
   var fiberOver: Bool
+  var fiberKnown: Bool?
   var theme: String
   var avatarId: String
   var updatedAt: String
@@ -23,7 +24,7 @@ struct OakawolSnapshot: Codable {
   static let placeholder = OakawolSnapshot(
     date: "", caloriesLeft: 714, caloriesGoal: 1873, caloriesEaten: 1159,
     proteinLeft: 62.6, proteinGoal: 110, proteinEaten: 47.4,
-    fiberValue: 7.1, fiberGoal: 30, fiberEaten: 37.1, fiberOver: true,
+    fiberValue: 7.1, fiberGoal: 30, fiberEaten: 37.1, fiberOver: true, fiberKnown: true,
     theme: "pure_dark", avatarId: "male-01", updatedAt: ""
   )
 
@@ -36,6 +37,7 @@ struct OakawolSnapshot: Codable {
     copy.fiberEaten = 0
     copy.fiberValue = copy.fiberGoal
     copy.fiberOver = false
+    copy.fiberKnown = true
     return copy
   }
 }
@@ -264,7 +266,7 @@ struct OakawolWidgetView: View {
         HStack(spacing: 12) {
           NutrientRing(label: "Calories", value: String(Int(snap.caloriesLeft.rounded())), state: snap.caloriesEaten > snap.caloriesGoal ? "OVER" : "LEFT", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: false)
           NutrientRing(label: "Protein", value: oneDecimal(snap.proteinLeft) + "g", state: snap.proteinEaten > snap.proteinGoal ? "OVER" : "LEFT", fraction: fraction(snap.proteinEaten, snap.proteinGoal), color: Color(red: 0.98, green: 0.72, blue: 0.42), theme: theme, compact: false)
-          NutrientRing(label: "Fiber", value: oneDecimal(snap.fiberValue) + "g", state: snap.fiberOver ? "OVER" : "LEFT", fraction: fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
+          NutrientRing(label: "Fiber", value: snap.fiberKnown == false ? "?" : oneDecimal(snap.fiberValue) + "g", state: snap.fiberKnown == false ? "UNKNOWN" : snap.fiberOver ? "OVER" : "LEFT", fraction: snap.fiberKnown == false ? 0 : fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
         }
       }
       HStack(spacing: 7) {

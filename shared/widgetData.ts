@@ -14,6 +14,7 @@ export interface WidgetSnapshot {
   fiberGoal: number;
   fiberEaten: number;
   fiberOver: boolean;
+  fiberKnown: boolean;
   theme: string;
   avatarId: string;
   updatedAt: string;
@@ -28,6 +29,8 @@ export function buildWidgetSnapshot(input: {
   theme?: string;
   date?: string;
   now?: Date;
+  fiberEaten?: number;
+  fiberKnown?: boolean;
 }): WidgetSnapshot {
   const date = input.date ?? localDate(input.now);
   const entries = input.logs.filter(log => log.date === date);
@@ -36,7 +39,16 @@ export function buildWidgetSnapshot(input: {
   if (!fiberGoal) {
     try { fiberGoal = fiberGoalG(input.profile); } catch { fiberGoal = 30; }
   }
-  const fiberEaten = round1(entries.reduce((sum, entry) => sum + Math.max(0, entry.fiber ?? 0), 0));
+  const derivedFiberEaten = entries.reduce((sum, entry) => sum + Math.max(0, entry.fiber ?? entry.micronutrients?.fiber_g ?? 0), 0);
+  const fiberEaten = round1(input.fiberEaten !== undefined && Number.isFinite(input.fiberEaten)
+    ? Math.max(0, input.fiberEaten)
+    : derivedFiberEaten);
+  // False means fiber is unknown, not zero. No entries means zero is known.
+  const fiberKnown = input.fiberKnown ?? (entries.length === 0
+    || entries.some(entry => {
+      const value = entry.fiber ?? entry.micronutrients?.fiber_g;
+      return value !== undefined && Number.isFinite(value) && value >= 0;
+    }));
   const caloriesGoal = Math.max(1, Math.round(input.goals.calories || 2000));
   const proteinGoal = Math.max(1, round1(input.goals.protein || 100));
   fiberGoal = Math.max(1, round1(fiberGoal));
@@ -51,7 +63,8 @@ export function buildWidgetSnapshot(input: {
     fiberValue: round1(Math.abs(fiberGoal - fiberEaten)),
     fiberGoal,
     fiberEaten,
-    fiberOver: fiberEaten > fiberGoal,
+    fiberOver: fiberKnown && fiberEaten > fiberGoal,
+    fiberKnown,
     theme: input.theme === 'light' ? 'light' : 'pure_dark',
     avatarId: 'male-01',
     updatedAt: (input.now ?? new Date()).toISOString(),

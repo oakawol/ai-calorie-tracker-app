@@ -155,15 +155,48 @@ function decodeSvgAttributeEntities(value) {
     .replace(/&amp;/gi, '&');
 }
 
+// One SVG size cap everywhere. The streaming image route reads
+// only a 256 KiB head, so it must refuse an SVG bigger than this
+// instead of trusting a safe looking head with anything after it.
+export const SVG_MAX_BYTES = 256 * 1024;
+
+const SVG_DATA_IMAGE_TYPES = new Set([
+  'png', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif',
+  'tiff', 'x-icon', 'vnd.microsoft.icon',
+]);
+
+function svgDataImageUnsafe(value) {
+  const match = /^data:image\/([a-z0-9.+-]+)((?:;[^,]*)?),(.*)$/is.exec(value);
+  if (!match) return /^data:image\//i.test(value);
+  const [, subtype, params, payload] = match;
+  // A nested SVG is a whole second document inside the first. It
+  // never went through this check, so it is refused outright
+  // instead of trusting the outer file to vouch for it.
+  if (!SVG_DATA_IMAGE_TYPES.has(subtype.toLowerCase())) return true;
+  // Raster data stays, but only with a decoded size inside the
+  // same cap as the SVG itself.
+  if (/;base64(?:;|$)/i.test(`${params};`)) {
+    const clean = payload.replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return true;
+    const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    const decodedBytes = Math.floor(clean.length * 3 / 4) - padding;
+    return decodedBytes > SVG_MAX_BYTES;
+  }
+  let decoded;
+  try { decoded = decodeURIComponent(payload); } catch { return true; }
+  return Buffer.byteLength(decoded, 'utf8') > SVG_MAX_BYTES;
+}
+
 function svgReferenceUnsafe(rawValue) {
   const value = decodeSvgAttributeEntities(rawValue)
     .replace(/[\t\n\r]/g, '')
     .replace(/^[\u0000-\u0020]+/, '');
-  return /^(?:javascript:|data:text\/html|file:|https?:|[\\/]{2})/i.test(value);
+  if (/^(?:javascript:|data:text\/html|data:application\/xhtml\+xml|file:|https?:|[\\/]{2})/i.test(value)) return true;
+  return svgDataImageUnsafe(value);
 }
 
 export function isSafeSvg(buffer) {
-  if (buffer.length > 256 * 1024) return false;
+  if (buffer.length > SVG_MAX_BYTES) return false;
   const text = buffer.toString('utf8');
   // Canvas cap: 20000 a side and 100 megapixels, same as raster
   // images. A huge declared canvas must never reach the preview
@@ -174,11 +207,15 @@ export function isSafeSvg(buffer) {
   // keep references inside the document.
   if (!svgUseExpansionSafe(text)) return false;
   const clean = text.replace(/^\uFEFF/, '').trimStart();
-  if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(clean)) return false;
+  // Local names decide, with or without a namespace prefix. A
+  // prefixed script, foreignObject or animate is the same element
+  // to a renderer as the plain spelling, so every check below
+  // allows one prefix before the local name.
+  if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:[A-Za-z_][\w.-]*:)?svg(?:\s|>)/i.test(clean)) return false;
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;
-  if (/<\s*(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
-  if (/\son[a-z]+\s*=/i.test(text)) return false;
-  if (/<\s*(?:animate|set)\b[^>]*\battributeName\s*=\s*["']?\s*(?:xlink:)?(?:href|src)\b/i.test(text)) return false;
+  if (/<\s*(?:[A-Za-z_][\w.-]*:)?(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
+  if (/\s(?:[A-Za-z_][\w.-]*:)?on[a-z]+\s*=/i.test(text)) return false;
+  if (/<\s*(?:[A-Za-z_][\w.-]*:)?(?:animate|set)\b[^>]*\b(?:[A-Za-z_][\w.-]*:)?attributeName\s*=\s*["']?\s*(?:[A-Za-z_][\w.-]*:)?(?:href|src)\b/i.test(text)) return false;
   const attributePattern = /(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
   for (const match of text.matchAll(attributePattern)) {
     if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;

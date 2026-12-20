@@ -66,18 +66,19 @@ describe('round 18 secret unlock and grace', () => {
     expect(screen).toContain('cancelDeferredFocus(); scheduleSecretHide(); socket.close()');
     expect(screen).not.toContain('if (!activeRoomRef.current) scheduleSecretHide()');
     expect(screen).toContain('if (secretRevealedRef.current || secretActiveRoomRef.current) clearSecretHideTimer();');
-    // Expiry runs the same hide, which closes a secret room still
-    // open behind the tab and lands on the normal list.
+    // Expiry closes a secret room still open behind the tab and
+    // lands on the normal list. Round 20: in a normal room or
+    // Coach it resets only the secret tap state.
     const schedule = screen.slice(
       screen.indexOf('const scheduleSecretHide = useCallback'),
       screen.indexOf('const [expandedRoomActionsId'),
     );
-    expect(schedule).toContain('hideSecretReveal();');
+    expect(schedule).toContain('expireSecretGrace();');
     expect(screen).toContain('setActiveRoomId(null);');
     expect(screen).toContain("setRoomFilter('all');");
   });
 
-  it('hide and expiry clear sheets, actions and search', () => {
+  it('full hide clears sheets, actions and search', () => {
     const cleanup = screen.slice(
       screen.indexOf('secretHideCleanupRef.current ='),
       screen.indexOf('useEffect(() => {\n    if (!activeRoomId && !showAiChat) return;'),

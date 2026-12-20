@@ -19,17 +19,16 @@ export default function WidgetSync() {
     const sync = () => {
       const date = n.todayDate;
       const entries = n.logs.filter(log => log.date === date);
-      const fiberEaten = microSummary(entries).fiberG;
+      const summary = microSummary(entries);
       const snapshot = buildWidgetSnapshot({
         logs: entries.map(entry => ({ ...entry, fiber: undefined })),
         goals: n.goals,
         profile: n.profile,
         theme: mode,
         date,
+        fiberEaten: summary.fiberG,
+        fiberKnown: summary.rows.find(row => row.key === 'fiber_g')?.known ?? entries.length === 0,
       });
-      snapshot.fiberEaten = Math.round(fiberEaten * 10) / 10;
-      snapshot.fiberOver = snapshot.fiberEaten > snapshot.fiberGoal;
-      snapshot.fiberValue = Math.round(Math.abs(snapshot.fiberGoal - snapshot.fiberEaten) * 10) / 10;
       syncWidgetSnapshot(snapshot);
     };
     // Diary changes and foreground returns cover every real update.

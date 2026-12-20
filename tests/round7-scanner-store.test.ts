@@ -153,7 +153,7 @@ describe('round seven scanner owner and confirm wiring', () => {
     const logScreen = read('client/screens/LogScreen.tsx');
     expect(logScreen).toContain('recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)');
     expect(logScreen).toContain('nutritionChanged ? undefined : food.nutritionPer100g');
-    expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar)');
+    expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat)');
     expect(logScreen).toContain('cannot be more than the food weight');
     expect(logScreen).toContain('must be up to 3000 g');
     expect(logScreen).toContain('Sugar cannot be more than total carbs');

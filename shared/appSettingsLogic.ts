@@ -218,11 +218,16 @@ export function reminderPlan(wakingTime: string, frequency: number, sleepingTime
   const windowEnd = eveningWake
     ? Math.min(sleep - 60, wake + 13 * 60)
     : Math.min(sleep - 60, wake + 13 * 60, 21 * 60 + 30);
-  // Keep every requested reminder on its own minute even when the awake
-  // window is short. Thirty minutes apart is the smallest real spread.
-  const end = eveningWake
-    ? Math.max(start, windowEnd, start + (count - 1) * 30)
-    : Math.max(start, windowEnd);
+  // No reminder may land at or after sleeping time. A normal window keeps
+  // its exact old end. A short window spreads over every minute left
+  // before sleep, and extra reminders drop when distinct minutes run out.
+  if (start >= sleep) return [];
+  const desiredEnd = eveningWake
+    ? Math.max(windowEnd, start + (count - 1) * 30)
+    : windowEnd;
+  const end = desiredEnd >= start && desiredEnd < sleep && (count === 1 || desiredEnd - start >= count - 1)
+    ? desiredEnd
+    : count === 1 ? start : sleep - 1;
   const indexes = count === 1
     ? [2]
     : Array.from({ length: count }, (_, index) => Math.round(index * (REMINDER_COPY.length - 1) / (count - 1)));

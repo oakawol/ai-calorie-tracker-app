@@ -82,7 +82,7 @@ export class FfmpegSemaphore {
       if (next) {
         // Hand the slot straight to the next waiter. Active stays the
         // same, so a new arrival can never steal a freed slot.
-        clearTimeout(next.timer);
+        next.settle();
         next.resolve(this.makeRelease());
       } else {
         this.active = Math.max(0, this.active - 1);
@@ -90,7 +90,15 @@ export class FfmpegSemaphore {
     };
   }
 
-  acquire() {
+  // A caller with its own deadline passes its abort signal and the
+  // time it can still afford to wait. The wait then ends at that
+  // deadline instead of the full queue timeout, the waiter leaves
+  // the queue at once, and the rejection is the same typed busy
+  // error a queue timeout gives, so callers refund and retry the
+  // same way. A dead waiter never receives a slot later.
+  acquire(options = {}) {
+    const signal = options.signal || null;
+    if (signal?.aborted) return Promise.reject(new FfmpegBusyError());
     if (this.active < this.maxActive && this.waiters.length === 0) {
       this.active += 1;
       return Promise.resolve(this.makeRelease());
@@ -98,19 +106,40 @@ export class FfmpegSemaphore {
     if (this.waiters.length >= this.maxWaiters) {
       return Promise.reject(new FfmpegBusyError());
     }
+    const requestedWaitMs = Number(options.waitTimeoutMs);
+    const waitMs = Number.isFinite(requestedWaitMs) && requestedWaitMs > 0
+      ? Math.min(this.waitTimeoutMs, requestedWaitMs)
+      : this.waitTimeoutMs;
     return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject, timer: null };
-      waiter.timer = setTimeout(() => {
+      const waiter = { resolve, reject, timer: null, settle: null };
+      const leaveQueue = () => {
         const index = this.waiters.indexOf(waiter);
         if (index >= 0) this.waiters.splice(index, 1);
+      };
+      const onAbort = () => {
+        leaveQueue();
+        waiter.settle();
         reject(new FfmpegBusyError());
-      }, this.waitTimeoutMs);
+      };
+      waiter.settle = () => {
+        clearTimeout(waiter.timer);
+        signal?.removeEventListener?.('abort', onAbort);
+      };
+      waiter.timer = setTimeout(() => {
+        leaveQueue();
+        waiter.settle();
+        reject(new FfmpegBusyError());
+      }, waitMs);
+      signal?.addEventListener?.('abort', onAbort, { once: true });
       this.waiters.push(waiter);
+      // The signal may have fired between the check above and the
+      // listener landing. Never queue a waiter that is already gone.
+      if (signal?.aborted) onAbort();
     });
   }
 
-  async run(task) {
-    const release = await this.acquire();
+  async run(task, options = {}) {
+    const release = await this.acquire(options);
     try {
       return await task();
     } finally {

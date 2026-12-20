@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { dedupeFoods, normalizeProduct } from '../../shared/normalizeFood';
+import { canonicalBarcode, dedupeFoods, normalizeProduct } from '../../shared/normalizeFood';
 import type { Food } from '../../shared/types';
 
 const BASE = 'https://world.openfoodfacts.org';
@@ -37,10 +37,10 @@ function cacheScope(accountId?: string): string {
   return clean ? clean : 'guest';
 }
 function normalCacheKey(barcode: string): string {
-  return barcode;
+  return canonicalBarcode(barcode);
 }
 function correctedCacheKey(barcode: string, accountId?: string): string {
-  return `corrected:${cacheScope(accountId)}:${barcode}`;
+  return `corrected:${cacheScope(accountId)}:${canonicalBarcode(barcode)}`;
 }
 function cacheEntryFresh(entry: CacheEntry | undefined, now = Date.now()): entry is CacheEntry {
   return Boolean(entry && Number.isFinite(entry.savedAt) && now - entry.savedAt < CACHE_MS && entry.food?.barcode);
@@ -66,7 +66,27 @@ async function readCache(): Promise<Cache> {
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? parsed as Cache : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    // Legacy entries may key a 13 digit leading zero EAN. Read them under
+    // the canonical 12 digit UPC so the next write stores one form only.
+    const cache: Cache = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const entry = value as CacheEntry | null;
+      if (!entry || typeof entry !== 'object' || !entry.food?.barcode) {
+        cache[key] = value as CacheEntry;
+        continue;
+      }
+      const barcode = canonicalBarcode(entry.food.barcode);
+      const canonicalEntry: CacheEntry = { ...entry, food: { ...entry.food, barcode } };
+      const canonicalKey = entry.corrected
+        ? entry.accountId ? correctedCacheKey(barcode, entry.accountId) : key
+        : normalCacheKey(barcode);
+      const existing = cache[canonicalKey];
+      if (!existing || (canonicalEntry.savedAt ?? 0) >= (existing.savedAt ?? 0)) {
+        cache[canonicalKey] = canonicalEntry;
+      }
+    }
+    return cache;
   } catch { return {}; }
 }
 async function writeCache(cache: Cache): Promise<void> {
@@ -81,27 +101,28 @@ async function writeCache(cache: Cache): Promise<void> {
   } catch { return; }
 }
 export async function cacheBarcodeFood(food: Food, corrected = false, accountId?: string): Promise<void> {
-  if (!food.barcode) return;
+  const barcode = canonicalBarcode(food.barcode);
+  if (!barcode) return;
   const cache = await readCache();
   const { image, ...rest } = food;
   const keepImage = image && !image.startsWith('data:') ? { image } : {};
-  const stored: Food = { ...rest, ...keepImage, source: 'barcode' };
+  const stored: Food = { ...rest, ...keepImage, barcode, source: 'barcode' };
   if (!corrected) {
-    cache[normalCacheKey(food.barcode)] = { food: stored, savedAt: Date.now(), corrected: false };
+    cache[normalCacheKey(barcode)] = { food: stored, savedAt: Date.now(), corrected: false };
     await writeCache(cache);
     return;
   }
-  const normal = cache[normalCacheKey(food.barcode)];
-  const existingCorrected = cache[correctedCacheKey(food.barcode, accountId)];
+  const normal = cache[normalCacheKey(barcode)];
+  const existingCorrected = cache[correctedCacheKey(barcode, accountId)];
   if (cacheEntryFresh(normal) && !normal.corrected && coreBarcodeFood(normal.food) === coreBarcodeFood(stored)) {
-    delete cache[correctedCacheKey(food.barcode, accountId)];
+    delete cache[correctedCacheKey(barcode, accountId)];
     await writeCache(cache);
     return;
   }
   if (cacheEntryFresh(existingCorrected) && coreBarcodeFood(existingCorrected.food) === coreBarcodeFood(stored)) {
     return;
   }
-  cache[correctedCacheKey(food.barcode, accountId)] = {
+  cache[correctedCacheKey(barcode, accountId)] = {
     food: stored,
     savedAt: Date.now(),
     corrected: true,
@@ -116,12 +137,13 @@ async function getCachedBarcodeEntries(accountId?: string): Promise<CacheEntry[]
   const byBarcode = new Map<string, CacheEntry>();
   for (const [key, entry] of Object.entries(cache)) {
     if (!cacheEntryFresh(entry, now)) continue;
-    const barcode = entry.food.barcode!;
+    const barcode = canonicalBarcode(entry.food.barcode);
+    const canonicalEntry = entry.food.barcode === barcode ? entry : { ...entry, food: { ...entry.food, barcode } };
     if (entry.corrected) {
       if (key !== correctedCacheKey(barcode, accountId) || entry.accountId !== scope) continue;
-      byBarcode.set(barcode, entry);
+      byBarcode.set(barcode, canonicalEntry);
     } else if (key === normalCacheKey(barcode) && !byBarcode.has(barcode)) {
-      byBarcode.set(barcode, entry);
+      byBarcode.set(barcode, canonicalEntry);
     }
   }
   return [...byBarcode.values()].sort((a, b) => b.savedAt - a.savedAt);
@@ -148,6 +170,20 @@ function retryDelay(ms: number, externalSignal?: AbortSignal): Promise<void> {
   });
 }
 
+const RETRY_AFTER_CAP_MS = 5000;
+
+function retryAfterMs(response: Response): number | null {
+  try {
+    const value = response.headers?.get?.('Retry-After')?.trim();
+    if (!value) return null;
+    if (/^\d+(?:\.\d+)?$/.test(value)) return Math.round(Number(value) * 1000);
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function request(url: string, externalSignal?: AbortSignal): Promise<Record<string, unknown>> {
   let lastError: Error | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -156,6 +192,8 @@ async function request(url: string, externalSignal?: AbortSignal): Promise<Recor
     const abortFromCaller = () => controller.abort();
     if (externalSignal?.aborted) controller.abort();
     else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+    let retryable = false;
+    let delayMs = 700 * (attempt + 1);
     try {
       const response = await fetch(url, {
         signal: controller.signal,
@@ -170,26 +208,43 @@ async function request(url: string, externalSignal?: AbortSignal): Promise<Recor
           if (error instanceof Error && error.name === 'AbortError') {
             throw new Error('Food lookup timed out. Check your connection and try again.');
           }
-          throw new Error('Food lookup returned unreadable data. Please try again.');
+          lastError = new Error('Food lookup returned unreadable data. Please try again.');
+          retryable = true;
         }
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-          throw new Error('Food lookup returned unreadable data. Please try again.');
+        if (!retryable) {
+          if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            lastError = new Error('Food lookup returned unreadable data. Please try again.');
+            retryable = true;
+          } else {
+            return data as Record<string, unknown>;
+          }
         }
-        return data as Record<string, unknown>;
+      } else {
+        lastError = new Error(`Food lookup is temporarily unavailable (${response.status}). Please try again.`);
+        if (response.status !== 429 && response.status < 500) throw lastError;
+        const retryAfter = retryAfterMs(response);
+        // A long server wait fails fast instead of holding the scan open.
+        if (retryAfter !== null && retryAfter > RETRY_AFTER_CAP_MS) throw lastError;
+        if (retryAfter !== null) delayMs = retryAfter;
+        retryable = true;
       }
-      lastError = new Error(`Food lookup is temporarily unavailable (${response.status}). Please try again.`);
-      if (response.status !== 429 && response.status < 500) throw lastError;
     } catch (error) {
       if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('Food lookup timed out. Check your connection and try again.');
       }
-      lastError = error instanceof Error ? error : new Error('Food lookup failed.');
-      if (!/temporarily unavailable \((429|5\d\d)\)/.test(lastError.message)) throw lastError;
+      if (error === lastError) throw error;
+      if (error instanceof TypeError) {
+        lastError = new Error('Food lookup could not reach the network. Please try again.');
+        retryable = true;
+      } else {
+        throw error;
+      }
     } finally { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); }
     if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
+    if (!retryable) throw lastError ?? new Error('Food lookup failed. Please try again.');
     // No sleep after the final attempt. That wait only delayed the error.
-    if (attempt < 2) await retryDelay(700 * (attempt + 1), externalSignal);
+    if (attempt < 2) await retryDelay(delayMs, externalSignal);
   }
   throw lastError ?? new Error('Food lookup failed. Please try again.');
 }
@@ -239,16 +294,30 @@ export function normalizeBarcodeForLookup(barcode: string, barcodeType?: string)
   const clean = barcode.replace(/[\s-]/g, '').trim();
   if (type === 'upce') return expandUpcE(clean);
   if (!/^\d{8,14}$/.test(clean)) throw new Error('Enter a valid 8 to 14 digit product barcode.');
-  return clean;
+  return canonicalBarcode(clean);
 }
 
 export async function searchFoods(query: string, signal?: AbortSignal, accountId?: string): Promise<Food[]> {
   const clean = query.trim();
   if (clean.length < 2) return [];
-  const cachedEntries = (await getCachedBarcodeEntries(accountId)).filter(entry =>
+  const allCachedEntries = await getCachedBarcodeEntries(accountId);
+  const cachedEntries = allCachedEntries.filter(entry =>
     `${entry.food.name} ${entry.food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
   const cached = cachedEntries.map(entry => entry.food);
-  const correctedFoods = new Set(cachedEntries.filter(entry => entry.corrected).map(entry => entry.food));
+  // Every corrected entry for this account is in the pool. It is shown
+  // when the query matches it or when its barcode is in the OFF results,
+  // even if the corrected name no longer matches the query words.
+  const correctedEntries = allCachedEntries.filter(entry => entry.corrected);
+  const correctedFoods = new Set(correctedEntries.map(entry => entry.food));
+  const shownCached = (offFoods: readonly Food[]): Food[] => {
+    const offBarcodes = new Set(offFoods.map(food => canonicalBarcode(food.barcode)).filter(Boolean));
+    const shown = new Map<Food, Food>();
+    for (const entry of correctedEntries) {
+      if (offBarcodes.has(canonicalBarcode(entry.food.barcode))) shown.set(entry.food, entry.food);
+    }
+    for (const entry of cachedEntries) shown.set(entry.food, entry.food);
+    return [...shown.values()];
+  };
   try {
     const params = new URLSearchParams({
       q: `${clean} countries:"en:india"`,
@@ -258,7 +327,7 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     const data = await request(`${SEARCH_BASE}/search?${params}`, signal);
     const hits = Array.isArray(data.hits) ? data.hits : [];
     const india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
-    if (india.length >= 5) return dedupeFoods([...cached, ...india], correctedFoods).slice(0, 30);
+    if (india.length >= 5) return dedupeFoods([...shownCached(india), ...india], correctedFoods).slice(0, 30);
     const globalParams = new URLSearchParams({
       search_terms: clean, search_simple: '1', action: 'process', json: '1',
       page_size: '30', fields: FIELDS,
@@ -266,7 +335,7 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     const global = await request(`${BASE}/cgi/search.pl?${globalParams}`, signal);
     const products = (Array.isArray(global.products) ? global.products : [])
       .map(normalizeProduct).filter((food): food is Food => food !== null);
-    return dedupeFoods([...cached, ...india, ...products], correctedFoods).slice(0, 30);
+    return dedupeFoods([...shownCached([...india, ...products]), ...india, ...products], correctedFoods).slice(0, 30);
   } catch (error) {
     if (signal?.aborted) throw error;
     if (cached.length) return cached;

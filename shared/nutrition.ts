@@ -250,6 +250,33 @@ export function scaleMacros(macros: Macros, multiplier: number): Macros {
   return { calories: Math.round(macros.calories * multiplier), protein: Math.round(macros.protein * multiplier * 10) / 10,
     carbs: Math.round(macros.carbs * multiplier * 10) / 10, fat: Math.round(macros.fat * multiplier * 10) / 10 };
 }
+
+/** Label rounding tolerance for a nutrient that is part of a larger total. */
+export const CARB_PART_TOLERANCE_G = 0.5;
+export const SATURATED_FAT_TOLERANCE_G = 0.1;
+
+/** Fiber is part of total carbs, so it cannot pass carbs beyond rounding. */
+export function fiberExceedsCarbs(fiber: number | undefined, carbs: number): boolean {
+  return fiber !== undefined && Number.isFinite(fiber) && Number.isFinite(carbs)
+    && fiber > carbs + CARB_PART_TOLERANCE_G;
+}
+
+/**
+ * Saturated fat after total fat was edited. When the edited fat no longer
+ * covers the old saturated value, saturated becomes unknown. It is never
+ * clamped to the new fat and never turned into zero.
+ */
+export function saturatedFatAfterFatEdit(
+  saturatedFat: number | undefined,
+  editedFat: number,
+  fatWasEdited: boolean,
+): number | undefined {
+  if (saturatedFat === undefined || !fatWasEdited) return saturatedFat;
+  return Number.isFinite(saturatedFat) && Number.isFinite(editedFat)
+    && saturatedFat <= editedFat + SATURATED_FAT_TOLERANCE_G
+    ? saturatedFat
+    : undefined;
+}
 function adherence(actual: number, goal: number): number {
   return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : 0;
 }

@@ -106,7 +106,10 @@ function svgTagAttributes(tag) {
   const attributes = {};
   const pattern = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/g;
   for (const match of tag.matchAll(pattern)) {
-    attributes[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? '';
+    // Namespace prefixes do not change what an attribute means to
+    // the rasteriser, so keep only the local name.
+    const localName = match[1].toLowerCase().split(':').pop();
+    attributes[localName] = match[2] ?? match[3] ?? match[4] ?? '';
   }
   return attributes;
 }
@@ -160,7 +163,8 @@ export function svgCanvasDimensions(attributes) {
 
 export function svgDimensionsSafe(text) {
   const source = String(text || '');
-  const tagPattern = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  // A namespace prefixed svg element is still an svg viewport.
+  const tagPattern = /<(?:[A-Za-z_][\w.-]*:)?svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   let found = false;
   for (const match of source.matchAll(tagPattern)) {
     found = true;

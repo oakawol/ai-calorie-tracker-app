@@ -74,8 +74,9 @@ export function subscribeActiveChatRoom(listener: (roomId: string | null) => voi
 // Pending room from a tap or deep link. Setting it notifies Social
 // at once, so a tap while Social is already focused opens the room
 // immediately instead of waiting for the next focus or refresh. The
-// entry expires and carries its account when known. Secret taps
-// clear it and open Home, unchanged.
+// entry expires and carries the account the bridge stamped. An
+// unstamped cold start hold never opens. Secret taps clear it and
+// open Home, unchanged.
 const pendingChatRoomStore = createPendingChatRoomStore();
 export function setPendingChatRoom(roomId: string | null, accountId?: string | null): void {
   pendingChatRoomStore.set(roomId, accountId);
@@ -650,7 +651,11 @@ export async function addNotificationTapListener(onTap: (url: string, roomId?: s
       }
       const roomId = notificationTapRoomId(data);
       const url = notificationTapUrl(data);
-      if (roomId) setPendingChatRoom(roomId);
+      // Never set the pending room here. An unstamped set notified
+      // Social at once and opened the room for whichever account
+      // was signed in, before the bridge could stamp the account
+      // the tap belongs to. The bridge stamps first, then the
+      // listener opens it.
       if (url) onTap(url, roomId);
     };
     const initial = await module.getLastNotificationResponseAsync().catch(() => null);

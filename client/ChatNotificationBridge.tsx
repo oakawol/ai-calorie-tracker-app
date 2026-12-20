@@ -6,7 +6,7 @@ import { useNutritionPick } from '../src/store';
 import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
 import { getSocialUnreadRevision, isSocialUnreadHydrated, setSocialUnread, subscribeSocialUnread } from '../shared/socialUnread';
 import { secretUnreadCount, socialUnreadTotal } from '../shared/secretChat';
 import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync';
@@ -67,6 +67,8 @@ export default function ChatNotificationBridge() {
   const owner = n.user?.id;
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
+  const readyRef = useRef(n.ready);
+  readyRef.current = n.ready;
   const previousOwnerRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const previous = previousOwnerRef.current;
@@ -79,15 +81,37 @@ export default function ChatNotificationBridge() {
     }
     previousOwnerRef.current = owner;
   }, [owner]);
+  // A cold start tap can land before the account loads. The room
+  // is held unstamped, which the account guard never opens, and
+  // stamped here the moment the loaded account is known. A ready
+  // signed out state clears the hold, so signing in as someone
+  // else later can never open the tapped room.
+  useEffect(() => {
+    if (owner) {
+      const entry = peekPendingChatRoomEntry();
+      if (entry && !entry.accountId) setPendingChatRoom(entry.roomId, owner);
+    } else if (n.ready && peekPendingChatRoomEntry()) {
+      setPendingChatRoom(null);
+    }
+  }, [owner, n.ready]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
 
   useEffect(() => {
     let cancelled = false;
     let remove: () => void = () => undefined;
+    // Stamp the pending room with the signed in account before any
+    // listener can open it. The tap handler sets nothing itself.
+    // While the account still loads the room is held unstamped and
+    // cannot open. Once ready and signed out it clears instead. A
+    // secret tap carries no room, clears pending in the handler
+    // and opens Home only.
+    const stampPendingRoom = (roomId: string) => {
+      if (ownerRef.current) setPendingChatRoom(roomId, ownerRef.current);
+      else if (!readyRef.current) setPendingChatRoom(roomId);
+      else setPendingChatRoom(null);
+    };
     void addNotificationTapListener((url, roomId) => {
-        // Stamp the pending room with the signed in account. A secret
-        // tap carries no room, clears pending and opens Home only.
-        if (roomId) setPendingChatRoom(roomId, ownerRef.current);
+        if (roomId) stampPendingRoom(roomId);
         router.navigate(url as never);
       })
       .then(fn => {
@@ -106,7 +130,7 @@ export default function ChatNotificationBridge() {
       }
       const parsed = parseChatDeepLink(url);
       if (!parsed) return;
-      if (parsed.roomId) setPendingChatRoom(parsed.roomId, ownerRef.current);
+      if (parsed.roomId) stampPendingRoom(parsed.roomId);
       router.navigate('/chat' as never);
     };
     void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
@@ -298,7 +322,7 @@ export default function ChatNotificationBridge() {
     });
     return () => {
       badgeSync.dispose();
-      roomLookup.invalidate();
+      roomLookup.dispose();
       subscription.remove();
       unsubscribeRoom();
       socketRef.current = null;

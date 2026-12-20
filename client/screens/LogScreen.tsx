@@ -40,7 +40,7 @@ import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberGoalG, mealForNow, resolveWaterGoalMl, scaleMacros, sumMacros } from '../../shared/nutrition';
+import { fiberExceedsCarbs, fiberGoalG, mealForNow, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -247,7 +247,7 @@ function canonicalMissingNutrients(keys: readonly string[] | undefined): Set<str
       : key === 'fiber_g' ? 'fiber' : key === 'sugar_g' ? 'sugar' : key));
 }
 
-function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar: number | undefined): string[] | undefined {
+function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar: number | undefined, saturatedFat: number | undefined = food.saturatedFat): string[] | undefined {
   const missing = canonicalMissingNutrients(food.missingNutrients);
   const packaged = isPackagedFood(food);
   if (fiber === undefined && (packaged || food.fiber !== undefined || missing.has('fiber'))) missing.add('fiber');
@@ -256,8 +256,8 @@ function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar:
   if (sugar !== undefined) missing.delete('sugar');
   if (food.sodiumMg === undefined && (packaged || missing.has('sodium'))) missing.add('sodium');
   if (food.sodiumMg !== undefined) missing.delete('sodium');
-  if (food.saturatedFat === undefined && (packaged || missing.has('saturated fat'))) missing.add('saturated fat');
-  if (food.saturatedFat !== undefined) missing.delete('saturated fat');
+  if (saturatedFat === undefined && (packaged || food.saturatedFat !== undefined || missing.has('saturated fat'))) missing.add('saturated fat');
+  if (saturatedFat !== undefined) missing.delete('saturated fat');
   return missing.size ? [...missing] : undefined;
 }
 
@@ -1036,12 +1036,18 @@ export default function LogScreen() {
       || baseMacros.fat !== food.macros.fat
       || baseExtras.fiber !== food.fiber
       || baseExtras.sugar !== food.sugar;
+    const missingBeforeEdit = canonicalMissingNutrients(food.missingNutrients);
+    const rawSaturatedFat = food.saturatedFat ?? (missingBeforeEdit.has('saturated fat') ? undefined : food.micronutrients?.saturated_fat_g);
+    const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, baseMacros.fat, baseMacros.fat !== food.macros.fat);
+    const micronutrients = { ...(food.micronutrients ?? {}) };
+    if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
+    else micronutrients.saturated_fat_g = saturatedFat;
     const per100 = food.servingGrams
       ? recalculatedPer100g(baseMacros, {
         fiber: baseExtras.fiber,
         sugar: baseExtras.sugar,
         sodiumMg: food.sodiumMg,
-        saturatedFat: food.saturatedFat,
+        saturatedFat,
       }, food.servingGrams)
       : nutritionChanged ? undefined : food.nutritionPer100g;
     return {
@@ -1050,7 +1056,9 @@ export default function LogScreen() {
       macros: baseMacros,
       fiber: baseExtras.fiber,
       sugar: baseExtras.sugar,
-      missingNutrients: missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar),
+      saturatedFat,
+      ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
+      missingNutrients: missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat),
       source: 'barcode',
       nutritionPer100g: per100,
     };
@@ -1081,6 +1089,10 @@ export default function LogScreen() {
         return label + ' cannot be more than the food weight (' + finalGrams + ' g). Lower ' + key + ' or increase quantity.';
       }
     }
+    const fiberValue = macroInputs.fiber.trim() ? Number(macroInputs.fiber) : undefined;
+    if (scaled && fiberExceedsCarbs(fiberValue, scaled.carbs)) {
+      return 'Fiber cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower fiber or raise carbs.';
+    }
     const sugarValue = macroInputs.sugar.trim() ? Number(macroInputs.sugar) : undefined;
     if (sugarValue !== undefined && scaled && sugarValue > scaled.carbs + 0.5) {
       return 'Sugar cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower sugar or raise carbs.';
@@ -1110,7 +1122,12 @@ export default function LogScreen() {
     const baseGrams = baseQuantity.grams;
     const finalGrams = baseGrams ? exactUntouched && food.servingGrams !== undefined ? food.servingGrams : Math.round(baseGrams * multiplier * 10) / 10 : undefined;
     const sodiumMg = food.sodiumMg !== undefined ? exactUntouched ? food.sodiumMg : Math.round(food.sodiumMg * multiplier) : undefined;
-    const saturatedFat = food.saturatedFat !== undefined ? exactUntouched ? food.saturatedFat : Math.round(food.saturatedFat * multiplier * 10) / 10 : undefined;
+    const rawSaturatedFat = food.saturatedFat !== undefined
+      ? exactUntouched ? food.saturatedFat : Math.round(food.saturatedFat * multiplier * 10) / 10
+      : micronutrients.saturated_fat_g;
+    const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat);
+    if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
+    else micronutrients.saturated_fat_g = saturatedFat;
     const exactMacros = exactUntouched ? {
       calories: baseMacros.calories === food.macros.calories ? food.macros.calories : scaled.calories,
       protein: baseMacros.protein === food.macros.protein ? food.macros.protein : scaled.protein,
@@ -1131,7 +1148,7 @@ export default function LogScreen() {
       : corrected
         ? corrected.nutritionPer100g
         : nutritionChanged ? undefined : food.nutritionPer100g;
-    const missingNutrients = missingNutrientsAfterEdit(food, fiber, sugar);
+    const missingNutrients = missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat);
     const nutritionWarnings = packWeightChecked
       ? food.nutritionWarnings?.filter(warning => !/pack weight/i.test(warning))
       : food.nutritionWarnings;
@@ -1377,9 +1394,11 @@ export default function LogScreen() {
       macroPreview: macroPreviewFromEstimate,
       // AI label reading is the last barcode fallback. It runs only after the
       // saved list and Open Food Facts had no usable record for this barcode.
-      task: withFastIdentity(base64, signal => readingLabel
-        ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
-        : scanMealPhoto(base64, 'image/jpeg', hint, signal)),
+      // A back label gets one model call only. Fast identity stays for a
+      // meal photo and for the front photo of a packet.
+      task: readingLabel
+        ? (signal: AbortSignal) => scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
+        : withFastIdentity(base64, signal => scanMealPhoto(base64, 'image/jpeg', hint, signal)),
       onResult: estimate => {
         if (accountOwnerRef.current !== jobOwner) return;
         const item = foodFromEstimate(estimate, {
@@ -1634,6 +1653,9 @@ export default function LogScreen() {
         }
         if (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > Number(quick.fat) + 0.1) {
           setMessage('Saturated fat cannot be more than total fat.'); return;
+        }
+        if (fiberExceedsCarbs(optionalValues.fiber, Number(quick.carbs))) {
+          setMessage('Fiber cannot be more than total carbs (' + quick.carbs + ' g). Lower fiber or raise carbs.'); return;
         }
         if (optionalValues.sugar !== undefined && optionalValues.sugar > Number(quick.carbs) + 0.5) {
           setMessage('Sugar cannot be more than total carbs (' + quick.carbs + ' g). Lower sugar or raise carbs.'); return;
@@ -1963,13 +1985,23 @@ export default function LogScreen() {
   const lockedScanTarget = food && scanTarget?.foodId === food.id ? scanTarget : null;
   const confirmMeal = lockedScanTarget?.meal ?? meal;
   const confirmDate = lockedScanTarget?.date ?? n.selectedDate;
+  const previewSaturatedFat = food && scaled
+    ? saturatedFatAfterFatEdit(
+      food.saturatedFat === undefined ? undefined : Math.round(food.saturatedFat * multiplier * 10) / 10,
+      scaled.fat,
+      baseMacros.fat !== food.macros.fat,
+    )
+    : undefined;
+  const displayMissingNutrients = food
+    ? missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, previewSaturatedFat)
+    : undefined;
   const displayPer100 = food && scaled
     ? baseQuantity.grams
       ? recalculatedPer100g(scaled, {
         fiber: baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10,
         sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
         sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
-        saturatedFat: food.saturatedFat === undefined ? undefined : Math.round(food.saturatedFat * multiplier * 10) / 10,
+        saturatedFat: previewSaturatedFat,
       }, Math.round(baseQuantity.grams * multiplier * 10) / 10)
       : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
           && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
@@ -2184,12 +2216,12 @@ export default function LogScreen() {
                 });
               }} />
             </View>}
-            {!!food && (displayPer100 || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
+            {!!food && (displayPer100 || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || previewSaturatedFat !== undefined || displayMissingNutrients?.length || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
               {!!displayPer100 && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {displayPer100.calories} kcal · Protein {displayPer100.protein} g · Carbs {displayPer100.carbs} g · Fat {displayPer100.fat} g{displayPer100.fiber !== undefined ? ' · Fiber ' + displayPer100.fiber + ' g' : ''}{displayPer100.sugar !== undefined ? ' · Sugar ' + displayPer100.sugar + ' g' : ''}{displayPer100.sodiumMg !== undefined ? ' · Sodium ' + displayPer100.sodiumMg + ' mg' : ''}{displayPer100.saturatedFat !== undefined ? ' · Saturated fat ' + displayPer100.saturatedFat + ' g' : ''}</Text>}
-              {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This quantity:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
+              {(food.sodiumMg !== undefined || previewSaturatedFat !== undefined) && <Text style={s.sub}>This quantity:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && previewSaturatedFat !== undefined ? ' ·' : ''}{previewSaturatedFat !== undefined ? ' Saturated fat ' + previewSaturatedFat + ' g' : ''}</Text>}
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.scanSourceConfidence ? ' · ' + food.scanSourceConfidence + ' confidence' : ''}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
-              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {[...canonicalMissingNutrients(food.missingNutrients)].join(', ')}. These stay blank, not zero.</Text>}
+              {!!displayMissingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {[...canonicalMissingNutrients(displayMissingNutrients)].join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
             </View>}
             {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>

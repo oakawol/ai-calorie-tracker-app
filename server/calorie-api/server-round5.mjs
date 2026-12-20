@@ -108,11 +108,13 @@ export class KeyedSemaphore {
 // with their own shorter attempt timeout.
 export function createRequestDeadline({ timeoutMs, onDisconnect } = {}) {
   const controller = new AbortController();
+  const budgetMs = Math.max(1, timeoutMs || 85000);
+  const expiresAt = Date.now() + budgetMs;
   let reason = '';
   const timer = setTimeout(() => {
     reason = 'deadline';
     controller.abort(new Error('scanner deadline'));
-  }, Math.max(1, timeoutMs || 85000));
+  }, budgetMs);
   timer.unref?.();
   const disconnect = () => {
     if (controller.signal.aborted) return;
@@ -122,6 +124,10 @@ export function createRequestDeadline({ timeoutMs, onDisconnect } = {}) {
   if (onDisconnect) onDisconnect(disconnect);
   return {
     signal: controller.signal,
+    expiresAt,
+    // Queue waits and child processes get what is left of this
+    // request budget, never a fresh full timeout of their own.
+    remainingMs: () => Math.max(0, expiresAt - Date.now()),
     get reason() { return reason; },
     expired: () => controller.signal.aborted,
     attemptSignal(attemptTimeoutMs) {

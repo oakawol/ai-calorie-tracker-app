@@ -247,7 +247,8 @@ describe('round 19 finding 4 pending room listener', () => {
     expect(pendingChatRoomForAccount(entry, 'account1')).toBe(true);
     expect(pendingChatRoomForAccount(entry, 'account2')).toBe(false);
     expect(pendingChatRoomForAccount(entry, '')).toBe(false);
-    expect(pendingChatRoomForAccount({ roomId: 'room1', setAt: 1000 }, 'account2')).toBe(true);
+    // Round 20: an unstamped hold never opens for any account.
+    expect(pendingChatRoomForAccount({ roomId: 'room1', setAt: 1000 }, 'account2')).toBe(false);
     expect(pendingChatRoomForAccount(null, 'account1')).toBe(false);
   });
 
@@ -261,8 +262,9 @@ describe('round 19 finding 4 pending room listener', () => {
     // Secret room pending still drops, secret tap still clears.
     expect(screen).toContain('if (room?.secret) {');
     expect(notifications).toContain('setPendingChatRoom(null);');
+    expect(bridge).toContain('if (roomId) stampPendingRoom(roomId);');
+    expect(bridge).toContain('if (parsed.roomId) stampPendingRoom(parsed.roomId);');
     expect(bridge).toContain('setPendingChatRoom(roomId, ownerRef.current);');
-    expect(bridge).toContain('setPendingChatRoom(parsed.roomId, ownerRef.current);');
   });
 });
 

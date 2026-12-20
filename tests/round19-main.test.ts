@@ -235,17 +235,23 @@ describe('round 19 main fixes', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('Open Food Facts invalid JSON gives a clean English error', async () => {
+  it('Open Food Facts invalid JSON retries then gives a clean English error', async () => {
+    vi.useFakeTimers();
     const fetchMock = vi.fn(async () => ({
       ok: true,
       status: 200,
       json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); },
     }));
     vi.stubGlobal('fetch', fetchMock);
-    await expect(getFoodByBarcode('8901234567890')).rejects.toThrow(
+    const promise = getFoodByBarcode('8901234567890');
+    const assertion = expect(promise).rejects.toThrow(
       'Food lookup returned unreadable data. Please try again.',
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(700);
+    await vi.advanceTimersByTimeAsync(1400);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('Open Food Facts abort is immediate during the retry delay', async () => {

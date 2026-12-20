@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { weeklyReportPdf } from './report.mjs';
 import { loginCodeEmailHtml } from './email-template.mjs';
 import {
-  ROOM_MEDIA_FORMATS, classifyRoomMediaFile, cleanRoomMediaMimeType,
+  ROOM_MEDIA_FORMATS, SVG_MAX_BYTES, classifyRoomMediaFile, cleanRoomMediaMimeType,
   detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead,
   roomDocumentPreviewFromBuffer, roomMediaExtensionForMime, roomMediaFormatForMime,
   roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
@@ -81,7 +81,7 @@ import {
 } from './server-round8.mjs';
 import {
   Coalescer, EventBuckets, PendingReferences, QuotaReservations, TrySemaphore,
-  assetVariantFileName, drainRequest, linkCacheEvictions, memoizeOnce,
+  assetVariantFileName, drainRequest, linkCacheEvictions,
   needsUploadSlotBeforeBuffer, quotaPreviewBytes, remainingUploadBytes,
   retainedUploadBytes, streamRequestToFile, sweepStaleTempFiles,
   transcriptionRefundable, videoCompleteRetryable,
@@ -128,6 +128,10 @@ import {
   prepareScannerImageCopies, scannerImageCopyArgs,
   unsubscribeFormAction,
 } from './server-round19.mjs';
+import {
+  UNSUBSCRIBE_IP_RATE_LIMIT, UNSUBSCRIBE_IP_RATE_WINDOW_MS,
+  packetSearchHealth, unreadBadgesFor, unsubscribePageHtml,
+} from './server-round20.mjs';
 import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
@@ -1295,16 +1299,27 @@ async function transcodeScannerImageCopy(image) {
   const stamp = crypto.randomUUID();
   const inputPath = path.join(CHAT_MEDIA_DIR, `.scanner-${stamp}.${extension}`);
   const outputPath = path.join(CHAT_MEDIA_DIR, `.scanner-${stamp}.webp`);
+  // The copy shares the request deadline: 14 seconds for identity,
+  // 85 for a photo scan. Queue wait and the encode itself get only
+  // what is left of that budget. A wait that runs out, or a client
+  // disconnect, removes the waiter and answers scanner_busy, so
+  // the caller refunds the scan buckets and the phone can retry
+  // instead of paying for a scan that never reached a model.
+  const deadline = scannerDeadline();
   try {
     fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
     fs.writeFileSync(inputPath, Buffer.from(image.imageBase64, 'base64'), { mode: 0o600 });
-    await runFfmpeg(scannerImageCopyArgs(inputPath, outputPath), 20000);
+    await runFfmpeg(scannerImageCopyArgs(inputPath, outputPath), 20000, {
+      signal: deadline?.signal,
+      waitTimeoutMs: deadline?.remainingMs(),
+      remainingMs: deadline ? () => deadline.remainingMs() : null,
+    });
     const buffer = fs.readFileSync(outputPath);
     if (!buffer.length) throw new Error('empty scanner copy');
     return { mimeType: SCANNER_IMAGE_COPY.mimeType, buffer, imageBase64: buffer.toString('base64') };
   } catch (error) {
     if (error instanceof ScannerError) throw error;
-    if (error?.code === 'ffmpeg_busy') {
+    if (error?.code === 'ffmpeg_busy' || deadline?.expired()) {
       const busy = new ScannerError(503, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_busy');
       busy.scannerBusy = true;
       throw busy;
@@ -6060,11 +6075,12 @@ function unreadBadgeFor(userId) {
 }
 async function sendMusicInvitePush(room, invite, song) {
   const secret = roomIsSecret(room);
-  const badgeCache = new Map();
-  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
   const allMembers = roomMembers(room.id);
   if (allMembers.find(member => member.user_id === invite.host_user_id)?.send_silently === 1) return 0;
   const members = allMembers.filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
+  // One batched badge read for every recipient, not one per member.
+  const badgeCache = unreadBadgesFor(db, members.map(member => member.user_id));
+  const badgeFor = memberId => badgeCache.get(memberId) ?? unreadBadgeFor(memberId);
   const fanout = pushFanoutContext(members.map(member => member.user_id));
   const messages = [];
   for (const member of members) {
@@ -6104,22 +6120,40 @@ async function sendMusicInvitePush(room, invite, song) {
 }
 // All ffmpeg work shares one semaphore: 3 running, 32 waiting, and
 // a waiter deadline of 120 seconds after which the caller gets a
-// typed 503 (ffmpeg_busy) instead of queueing forever.
+// typed 503 (ffmpeg_busy) instead of queueing forever. A caller
+// with a shorter request deadline passes its signal and remaining
+// time: the wait ends at that deadline, the waiter is removed,
+// and the encode timeout shrinks to whatever is left when the
+// slot actually starts, so queue time is never free extra time.
 const ffmpegSemaphore = new FfmpegSemaphore();
-function runFfmpegOnce(args, timeoutMs) {
+function runFfmpegOnce(args, timeoutMs, signal = null) {
   return new Promise((resolve, reject) => {
-    execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, error => error ? reject(error) : resolve());
+    execFile('ffmpeg', args, {
+      timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024,
+      ...(signal ? { signal } : {}),
+    }, error => error ? reject(error) : resolve());
   });
 }
-async function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
+async function runFfmpeg(args, timeoutMs = 15 * 60 * 1000, options = {}) {
   return ffmpegSemaphore.run(async () => {
-    try { await runFfmpegOnce(args, timeoutMs); }
+    const effectiveTimeoutMs = () => {
+      const remaining = options.remainingMs ? options.remainingMs() : null;
+      return remaining === null ? timeoutMs : Math.min(timeoutMs, remaining);
+    };
+    if (effectiveTimeoutMs() <= 0) {
+      const busy = new Error('Media processing is busy. Please try again shortly.');
+      busy.code = 'ffmpeg_busy';
+      busy.status = 503;
+      throw busy;
+    }
+    try { await runFfmpegOnce(args, effectiveTimeoutMs(), options.signal); }
     catch (error) {
       const i = args.indexOf('-autorotate');
-      if (i < 0 || args[i + 1] !== '1') throw error;
-      await runFfmpegOnce([...args.slice(0, i + 1), ...args.slice(i + 2)], timeoutMs);
+      if (i < 0 || args[i + 1] !== '1' || options.signal?.aborted) throw error;
+      if (effectiveTimeoutMs() <= 0) throw error;
+      await runFfmpegOnce([...args.slice(0, i + 1), ...args.slice(i + 2)], effectiveTimeoutMs(), options.signal);
     }
-  });
+  }, options);
 }
 function runFfmpegBuffer(args, timeoutMs = 120000, maxBuffer = 64 * 1024 * 1024) {
   // Buffered ffmpeg (voice waveform) goes through the same semaphore
@@ -8801,8 +8835,8 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
   if (actorId && allMembers.find(member => member.user_id === actorId)?.send_silently === 1) return;
   const targets = allMembers.filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
   if (!targets.length) return;
-  const badgeCache = new Map();
-  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
+  const badgeCache = unreadBadgesFor(db, targets.map(member => member.user_id));
+  const badgeFor = memberId => badgeCache.get(memberId) ?? unreadBadgeFor(memberId);
   const fanout = pushFanoutContext(targets.map(member => member.user_id));
   const messages = [];
   for (const member of targets) {
@@ -8849,8 +8883,9 @@ async function sendRoomPush(room, message) {
   const senderSilent = sender?.send_silently === 1;
   const members = allMembers.filter(member => member.user_id !== senderId);
   if (!members.length) return;
-  const badgeCache = new Map();
-  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
+  // One batched badge read for every recipient, not one per member.
+  const badgeCache = unreadBadgesFor(db, members.map(member => member.user_id));
+  const badgeFor = memberId => badgeCache.get(memberId) ?? unreadBadgeFor(memberId);
   const alertAllowed = member => !senderSilent && (member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0));
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.kind === 'game' ? String(message.text || '🎮 Game invite') : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
@@ -9627,7 +9662,21 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, publicHealthPayload());
       }
       if (healthCache && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
-      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: Boolean(EXA_API_KEY), scannerPacketSearchModel: POLLINATIONS_MODEL, scannerPacketSearchFallbackModel: AI_GATEWAY_MODEL, scannerPacketSearchModels: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL], scannerPacketSearchChain: [POLLINATIONS_MODEL, EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'open_food_facts'].filter(Boolean), scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
+      // Packet chain from the keys that actually exist. Exa,
+      // Google Programmable Search and Open Food Facts all count
+      // as packet search, not Exa alone.
+      const packetHealth = packetSearchHealth({
+        pollinationsKey: POLLINATIONS_API_KEY,
+        aiGatewayKey: AI_GATEWAY_API_KEY,
+        geminiKey: GEMINI_API_KEY,
+        exaKey: EXA_API_KEY,
+        googleSearchKey: GOOGLE_SEARCH_API_KEY,
+        googleSearchCx: GOOGLE_SEARCH_CX,
+        pollinationsModel: POLLINATIONS_MODEL,
+        aiGatewayModel: AI_GATEWAY_MODEL,
+        geminiModel: GEMINI_MODEL,
+      });
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: packetHealth.configured, scannerPacketSearchModel: packetHealth.model, scannerPacketSearchFallbackModel: packetHealth.models[1] || null, scannerPacketSearchModels: packetHealth.models, scannerPacketSearchChain: packetHealth.chain, scannerPacketSearchSources: packetHealth.sources, scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), payload: healthPayload };
       return json(res, 200, healthPayload);
     }
@@ -9815,6 +9864,15 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { token, user });
     }
     if ((req.method === 'GET' || req.method === 'POST') && url.pathname === '/reports/unsubscribe') {
+      // Public link, so cap each IP before any token or database
+      // work. A real tap is one GET and one POST, far under this.
+      if (!memoryRateLimit(`unsubscribe-ip:${ip}`, UNSUBSCRIBE_IP_RATE_LIMIT, UNSUBSCRIBE_IP_RATE_WINDOW_MS)) {
+        res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60' });
+        return res.end(unsubscribePageHtml({
+          title: 'Too many tries',
+          message: 'Wait a minute and open the link from your email again. Nothing has changed yet.',
+        }));
+      }
       const uid = url.searchParams.get('u') || '';
       const token = url.searchParams.get('t') || '';
       const match = token.match(/^v2\.(\d{10,16})\.(\d{1,9})\.([a-f0-9]{64})$/);
@@ -9825,21 +9883,34 @@ const server = http.createServer(async (req, res) => {
       const ok = Boolean(match && expiry > now() && Number(match[2]) === version
         && crypto.timingSafeEqual(Buffer.from(match[3]), Buffer.from(expected))
         && db.prepare('SELECT id FROM users WHERE id = ?').get(uid));
-      if (!ok) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<h1>Link not valid</h1><p>Open Profile in the app to change weekly report emails.</p>'); }
+      if (!ok) {
+        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(unsubscribePageHtml({
+          title: 'Link not valid',
+          message: 'Open Profile in the app to change weekly report emails.',
+        }));
+      }
       if (req.method === 'GET') {
         // Relative query only: the form posts back to the exact
         // public unsubscribe path from the email link, prefix and
         // all, instead of a bare server path that loses it.
         const action = unsubscribeFormAction(uid, token);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(`<h1>Turn off weekly report emails?</h1><p>Nothing has changed yet.</p><form method="post" action="${action}"><button type="submit">Turn off weekly report emails</button></form>`);
+        return res.end(unsubscribePageHtml({
+          title: 'Turn off weekly report emails?',
+          message: 'Nothing has changed yet.',
+          action,
+        }));
       }
       db.prepare(`INSERT INTO report_prefs (user_id, weekly_enabled, unsubscribe_version, updated_at)
         VALUES (?, 0, 1, ?)
         ON CONFLICT(user_id) DO UPDATE SET weekly_enabled = 0,
           unsubscribe_version = unsubscribe_version + 1, updated_at = excluded.updated_at`).run(uid, now());
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end('<h1>Weekly report emails off</h1><p>You will not get the weekly PDF report. You can turn it back on in Profile.</p>');
+      return res.end(unsubscribePageHtml({
+        title: 'Weekly report emails off',
+        message: 'You will not get the weekly PDF report. You can turn it back on in Profile.',
+      }));
     }
     const user = sessionUser(req);
     if (url.pathname === '/rooms' || url.pathname.startsWith('/rooms/')) {
@@ -10165,6 +10236,14 @@ const server = http.createServer(async (req, res) => {
         }
         const imageHead = received > 0 ? readRoomMediaHead(tempPath) : null;
         const detectedImage = imageHead ? detectRoomMediaFormat(imageHead, null, null, 'image') || detectRoomMediaFormat(imageHead, mimeType, imageFileName, 'image') : null;
+        // The head read is only 256 KiB. An SVG bigger than that
+        // was never fully checked, so a safe head could hide a
+        // script past the cut. Refuse it at the same cap the full
+        // SVG check applies, instead of trusting the head alone.
+        if (detectedImage?.mimeType === 'image/svg+xml' && received > SVG_MAX_BYTES) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'That SVG photo is too large. Send an SVG under 256 KB.' });
+        }
         if (!detectedImage || !await scanRoomMediaFile(tempPath)) {
           try { fs.unlinkSync(tempPath); } catch {}
           return json(res, 400, { error: 'That photo file does not match a safe supported format. Please send the original photo again.' });

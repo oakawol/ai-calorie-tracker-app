@@ -57,7 +57,7 @@ describe('ntfy companion deep link', () => {
     const socket = readFileSync('src/lib/roomChat.ts', 'utf8');
     expect(bridge).toContain('Linking.getInitialURL');
     expect(bridge).toContain("Linking.addEventListener('url'");
-    expect(bridge).toContain('setPendingChatRoom(parsed.roomId, ownerRef.current)');
+    expect(bridge).toContain('if (parsed.roomId) stampPendingRoom(parsed.roomId)');
     expect(bridge).toContain('sendPresenceState');
     expect(socket).toContain("type: 'presence_state'");
   });

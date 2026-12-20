@@ -15,6 +15,15 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 const round1 = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * A 13 digit EAN with a leading zero is the same product as the 12 digit
+ * UPC inside it. One canonical form keeps cache, lookup and dedupe equal.
+ */
+export function canonicalBarcode(barcode: string | undefined | null): string {
+  const clean = String(barcode ?? '').replace(/[\s-]/g, '').trim();
+  return /^0\d{12}$/.test(clean) ? clean.slice(1) : clean;
+}
 function macrosFor(nutrients: ProductRecord, basis: '100g' | 'serving'): Macros | null {
   let calories = nutrient(nutrients[`energy-kcal_${basis}`]);
   if (calories === null) {
@@ -111,7 +120,8 @@ export function normalizeProduct(value: unknown): Food | null {
     .filter(key => extra[key] === undefined)
     .map(key => key === 'sodiumMg' ? 'sodium' : key === 'saturatedFat' ? 'saturated fat' : key);
   if (missingNutrients.length) warnings.push(`Missing on label data: ${missingNutrients.join(', ')}.`);
-  const code = text(product.code) || text(product._id);
+  const rawCode = text(product.code) || text(product._id);
+  const code = canonicalBarcode(rawCode);
   const image = text(product.image_front_small_url) || text(product.image_small_url) ||
     text(product.image_front_url) || text(product.image_url);
   const brand = text(product.brands).replace(/^xx:/, '');
@@ -132,7 +142,7 @@ export function normalizeProduct(value: unknown): Food | null {
     ...extra,
     ...(per100 ? { nutritionPer100g: { ...per100, ...per100Extra } } : {}),
     sourceName: 'Open Food Facts',
-    ...(code ? { sourceUrl: `https://world.openfoodfacts.org/product/${code}` } : {}),
+    ...(rawCode ? { sourceUrl: `https://world.openfoodfacts.org/product/${rawCode}` } : {}),
     ...(completeness !== null ? { completeness: Math.min(1, completeness) } : {}),
     ...(missingNutrients.length ? { missingNutrients } : {}),
     ...(warnings.length ? { nutritionWarnings: warnings } : {}),
@@ -141,7 +151,7 @@ export function normalizeProduct(value: unknown): Food | null {
 export function dedupeFoods(foods: readonly Food[], correctedFoods?: ReadonlySet<Food>): Food[] {
   const seen = new Map<string, Food>();
   for (const food of foods) {
-    const key = food.barcode || `${food.name.toLowerCase()}|${(food.brand ?? '').toLowerCase()}|${food.serving.toLowerCase()}`;
+    const key = canonicalBarcode(food.barcode) || `${food.name.toLowerCase()}|${(food.brand ?? '').toLowerCase()}|${food.serving.toLowerCase()}`;
     const current = seen.get(key);
     if (!current) {
       seen.set(key, food);

@@ -11,6 +11,10 @@
 // result for half a second, so the first banner is immediate and the
 // rest of the burst reuses the same room list for mute and secret
 // state. The trailing badge sync then lands the exact final count.
+// Invalidate detaches the in flight fetch at once. A room turning
+// secret during a slow list fetch must never let that stale list
+// banner the real title and text, so waiters on the detached fetch
+// read a fresh list instead of the pre toggle snapshot.
 
 export const BADGE_SYNC_TRAILING_MS = 450;
 export const BADGE_SYNC_MAX_WAIT_MS = 2000;
@@ -113,6 +117,7 @@ export function createCoalescedSync(
 export interface CoalescedLookup<T> {
   lookup: () => Promise<T>;
   invalidate: () => void;
+  dispose: () => void;
 }
 
 export function createCoalescedLookup<T>(
@@ -122,33 +127,61 @@ export function createCoalescedLookup<T>(
   let inFlight: Promise<T> | null = null;
   let cached: { value: T; at: number } | null = null;
   let generation = 0;
+  let disposed = false;
+
+  const lookup = (): Promise<T> => {
+    if (disposed) return Promise.reject(new Error('lookup disposed'));
+    if (cached && Date.now() - cached.at < reuseMs) {
+      return Promise.resolve(cached.value);
+    }
+    if (inFlight) return inFlight;
+    const startedGeneration = generation;
+    let fetched: Promise<T>;
+    try {
+      fetched = fetchValue();
+    } catch (error) {
+      fetched = Promise.reject(error);
+    }
+    const job = fetched.then(
+      value => {
+        // Invalidated while this fetch ran: room state changed
+        // under it, for example a room turning secret. The stale
+        // snapshot is dropped and every waiter reads fresh state,
+        // joining the fetch a later lookup already started when
+        // there is one. Only a current generation result is cached.
+        if (!disposed && generation !== startedGeneration) return lookup();
+        if (!disposed) cached = { value, at: Date.now() };
+        return value;
+      },
+      error => {
+        if (!disposed && generation !== startedGeneration) return lookup();
+        throw error;
+      },
+    );
+    inFlight = job;
+    const clear = () => {
+      if (inFlight === job) inFlight = null;
+    };
+    void job.then(clear, clear);
+    return job;
+  };
 
   return {
-    lookup() {
-      if (cached && Date.now() - cached.at < reuseMs) {
-        return Promise.resolve(cached.value);
-      }
-      if (inFlight) return inFlight;
-      const startedGeneration = generation;
-      const job = fetchValue().then(value => {
-        // An invalidate during the fetch means room state changed
-        // under it. The waiters still get this value, but it is not
-        // reused for the next banner.
-        if (generation === startedGeneration) {
-          cached = { value, at: Date.now() };
-        }
-        return value;
-      });
-      inFlight = job;
-      const clear = () => {
-        if (inFlight === job) inFlight = null;
-      };
-      void job.then(clear, clear);
-      return job;
-    },
+    lookup,
     invalidate() {
       generation += 1;
       cached = null;
+      // Detach, do not just mark stale. The next lookup starts a
+      // fresh fetch instead of joining the pre toggle one, and the
+      // detached waiters above refetch rather than banner stale
+      // mute or secret state.
+      inFlight = null;
+    },
+    dispose() {
+      disposed = true;
+      generation += 1;
+      cached = null;
+      inFlight = null;
     },
   };
 }

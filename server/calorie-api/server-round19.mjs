@@ -30,8 +30,11 @@ function decodeSvgEntities(value) {
 }
 
 function svgAttribute(attrs, name) {
+  // Any namespace prefix on the attribute still names the same
+  // local attribute, so xlink:href and a:href both read as href.
+  const prefix = name.includes(':') ? '' : '(?:[A-Za-z_][\\w.-]*:)?';
   const pattern = new RegExp(
-    `(?:^|\\s)${name.replace(':', '\\:')}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'\\\`=<>]+))`,
+    `(?:^|\\s)${prefix}${name.replace(':', '\\:')}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'\\\`=<>]+))`,
     'i',
   );
   const match = String(attrs || '').match(pattern);
@@ -61,7 +64,9 @@ export function svgUseExpansionSafe(text, maxExpanded = SVG_USE_EXPANSION_MAX) {
   const tagPattern = /<(\/?)([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
   for (const match of clean.matchAll(tagPattern)) {
     const [, closing, rawName, attrs, selfClosing] = match;
-    const name = rawName.toLowerCase();
+    // Compare local names only: a prefixed use clones exactly like
+    // a plain use, and a prefixed closer closes its opener.
+    const name = rawName.toLowerCase().split(':').pop();
     if (closing) {
       // Pop to the matching open tag. Unmatched closers are ignored
       // here; the XML parser downstream still sees the real file.
@@ -279,19 +284,31 @@ export const SECRET_UNREAD_SQL = `SELECT COUNT(*) AS count FROM (
 // same as before, including the delete for me exclusion, so secret
 // and hidden summaries keep their exact shape. The bare id and
 // created_at columns ride the MIN(rowid) row in SQLite.
-export const ROOM_SUMMARY_AGGREGATE_SQL = `SELECT
-    (SELECT COUNT(*) FROM (
+//
+// The large album scan only runs while the capped image count is
+// under 50. At 50 the summary is already a large album, so the
+// GROUP BY album scan over every image in the room would be pure
+// waste. SQLite CASE short circuits, so the ELSE subquery never
+// runs once the count reaches 50, and large_album reads 1 exactly
+// as the summary OR with image_count >= 50 produced before.
+export const ROOM_SUMMARY_AGGREGATE_SQL = `WITH image_totals AS MATERIALIZED (
+    SELECT COUNT(*) AS image_count FROM (
       SELECT 1 FROM room_messages
       WHERE room_id = ? AND kind = 'image' AND deleted = 0
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
       LIMIT 50
-    )) AS image_count,
-    EXISTS (SELECT 1 FROM room_messages
-      WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-      GROUP BY album_id
-      HAVING COUNT(*) >= 10
-      LIMIT 1) AS large_album,
+    )
+  )
+  SELECT
+    (SELECT image_count FROM image_totals) AS image_count,
+    CASE WHEN (SELECT image_count FROM image_totals) >= 50 THEN 1
+      ELSE EXISTS (SELECT 1 FROM room_messages
+        WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
+        GROUP BY album_id
+        HAVING COUNT(*) >= 10
+        LIMIT 1)
+    END AS large_album,
     MIN(rowid) AS first_unread_seq,
     id AS first_unread_id,
     created_at AS first_unread_at

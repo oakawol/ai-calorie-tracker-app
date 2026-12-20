@@ -1,7 +1,9 @@
 // Warm yellow email style shared by weekly report and login code mail.
 // Table layout with inline styles so mail apps render it the same way.
 
-const LOGO_URL = 'https://oakawol.online/email-logo.png';
+// The one app logo asset. Email and the unsubscribe page share it.
+export const EMAIL_LOGO_URL = 'https://oakawol.online/email-logo.png';
+const LOGO_URL = EMAIL_LOGO_URL;
 
 function escapeHtml(value) {
   return String(value ?? '')

@@ -315,8 +315,8 @@ test('packet prompt and health chain name Luna Exa and Open Food Facts', () => {
   assert.match(prompt, /copied exactly from a provided search result link/);
   assert.doesNotMatch(prompt, /Google Search|grounded/);
   assert.doesNotMatch(serverSource, /geminiGroundedPacketSearch|google_search: \{\}/);
-  assert.match(serverSource, /scannerPacketSearchModel: POLLINATIONS_MODEL/);
-  assert.match(serverSource, /scannerPacketSearchChain: \[POLLINATIONS_MODEL, EXA_API_KEY \? 'exa_search'/);
+  assert.match(serverSource, /scannerPacketSearchModel: packetHealth\.model/);
+  assert.match(serverSource, /scannerPacketSearchChain: packetHealth\.chain/);
   assert.doesNotMatch(serverSource, /scannerPacketSearchSources: \[[^\]]*'google_search'/);
   // Home meal still never searches and printed label still wins:
   // those guards stay in the enrich path.

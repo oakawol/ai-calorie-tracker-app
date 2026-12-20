@@ -1,0 +1,97 @@
+// Photo bubble size and shown image cache, per message.
+//
+// A photo row remounts when it scrolls back, when an album tile key
+// changes from the local id to the server id, and when the list
+// recycles. Without this cache an older photo with no stored
+// dimensions probed its shape again on every remount, starting from
+// the square placeholder and jumping to the real height, and a
+// just sent photo dropped its local image for a spinner while the
+// server thumbnail loaded.
+//
+// Identity is the client message id when there is one, so the local
+// queued photo and the server message that replaces it share one
+// entry. The shown uri is the last image actually on screen for
+// that message: the local file, its oriented display copy, or the
+// thumbnail. It stays on screen until a replacement thumbnail is
+// ready, then swaps once with no spinner flash. Memory only, bounded,
+// and cleared on account switch with the other chat media caches.
+
+export interface PhotoBubbleSize {
+  width: number;
+  height: number;
+}
+
+const PHOTO_BUBBLE_CACHE_MAX = 300;
+
+const sizes = new Map<string, PhotoBubbleSize>();
+const shownUris = new Map<string, string>();
+
+export function photoBubbleIdentity(message: {
+  id: string;
+  clientMessageId?: string;
+}): string {
+  return message.clientMessageId || message.id;
+}
+
+function cacheKey(roomId: string, identity: string): string {
+  return `${roomId}|${identity}`;
+}
+
+function touch<T>(map: Map<string, T>, key: string): T | null {
+  const value = map.get(key);
+  if (value === undefined) return null;
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function remember<T>(map: Map<string, T>, key: string, value: T): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > PHOTO_BUBBLE_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+export function cachedPhotoBubbleSize(
+  roomId: string,
+  identity: string,
+): PhotoBubbleSize | null {
+  return touch(sizes, cacheKey(roomId, identity));
+}
+
+export function rememberPhotoBubbleSize(
+  roomId: string,
+  identity: string,
+  width: number | null | undefined,
+  height: number | null | undefined,
+): void {
+  if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height)) return;
+  if (width <= 0 || height <= 0) return;
+  remember(sizes, cacheKey(roomId, identity), { width, height });
+}
+
+export function cachedPhotoBubbleUri(
+  roomId: string,
+  identity: string,
+): string | null {
+  return touch(shownUris, cacheKey(roomId, identity));
+}
+
+export function rememberPhotoBubbleUri(
+  roomId: string,
+  identity: string,
+  uri: string | null | undefined,
+): void {
+  if (!uri) return;
+  // A web data uri can be the whole file. Never retain a large one.
+  if (uri.startsWith('data:') && uri.length > 1_500_000) return;
+  remember(shownUris, cacheKey(roomId, identity), uri);
+}
+
+export function clearPhotoBubbleCache(): void {
+  sizes.clear();
+  shownUris.clear();
+}
