@@ -18,6 +18,8 @@ describe('chat list stability', () => {
   it('anchors to the bottom when keyboard or content height changes', () => {
     expect(room).toContain('onContentSizeChange');
     expect(room).toContain('onLayout');
-    expect(room).toContain('atBottomRef.current) listRef.current?.scrollToEnd');
+    expect(room).toContain('scrollChatToEndIfNeeded');
+    expect(room).toContain('contentHeight <= layoutHeight + 1');
+    expect(room).toContain("bounces={Platform.OS !== 'android'}");
   });
 });

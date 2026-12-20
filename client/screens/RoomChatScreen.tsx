@@ -516,7 +516,12 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
     <View
       pointerEvents="none"
       style={{
-        alignSelf: 'stretch',
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 20,
+        elevation: 20,
         minHeight: compact ? 60 : 68,
         justifyContent: 'flex-end',
         paddingHorizontal: 14,
@@ -1954,6 +1959,9 @@ export default function RoomChatScreen() {
     setMusic(next);
   }, []);
   const listRef = useRef<FlatList<ChatDisplayItem>>(null);
+  const listLayoutHeightRef = useRef(0);
+  const listContentHeightRef = useRef(0);
+  const listOffsetYRef = useRef(0);
   const atBottomRef = useRef(true);
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
@@ -2036,7 +2044,7 @@ export default function RoomChatScreen() {
   useEffect(() => {
     const animation = Animated.timing(composerBottom, {
       toValue: composerBottomTarget,
-      duration: keyboardDurationRef.current,
+      duration: Platform.OS === 'android' ? 0 : keyboardDurationRef.current,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     });
@@ -2612,6 +2620,15 @@ export default function RoomChatScreen() {
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
+  const scrollChatToEndIfNeeded = useCallback((animated: boolean) => {
+    if (!atBottomRef.current) return;
+    const layoutHeight = listLayoutHeightRef.current;
+    const contentHeight = listContentHeightRef.current;
+    if (!layoutHeight || contentHeight <= layoutHeight + 1) return;
+    if (contentHeight - layoutHeight - listOffsetYRef.current < 2) return;
+    listRef.current?.scrollToEnd({ animated });
+  }, []);
+
   // Opening position. Unread chats land on the New messages divider.
   // Read chats land at the bottom. Runs once per room open.
   useEffect(() => {
@@ -3138,6 +3155,32 @@ export default function RoomChatScreen() {
     setReplyTo(null);
     setShowEmoji(false);
     setStickerMode(false);
+  });
+
+  const sendSteps = () => act(async () => {
+    if (!activeRoom) return;
+    const status = await getHealthStatus(n.user?.id).catch(() => null);
+    if (!status?.enabled) throw new Error(`Connect ${HEALTH_PROVIDER_NAME} first to send your steps.`);
+    const date = localDate();
+    const summary = await readHealthSummary(date, n.user?.id);
+    if (summary.steps === null) throw new Error('Steps could not be read. Please try again.');
+    const steps = Math.round(summary.steps);
+    const snapshot = {
+      steps,
+      goal: n.profile.dailyStepsGoal ?? 10000,
+      distanceKm: stepsDistanceKm(steps, n.profile.height),
+      burnKcal: stepsKcal(steps, n.profile.weight),
+      date,
+      capturedAt: Date.now(),
+      source: HEALTH_PROVIDER_NAME,
+    };
+    await enqueueMessage({
+      clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'steps',
+      text: stepsSnapshotText(snapshot), steps: snapshot,
+      replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
+    });
+    setReplyTo(null);
+    setShowAttach(false);
   });
 
   const pickGalleryAssets = async (limit: number, mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => {
@@ -4866,7 +4909,7 @@ export default function RoomChatScreen() {
         <FlatList
           onScroll={roomListScroll}
           scrollEventThrottle={64}
-          bounces
+          bounces={Platform.OS !== 'android'}
           initialNumToRender={Platform.OS === 'android' ? 6 : 8}
           maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}
           windowSize={3}
@@ -5209,6 +5252,9 @@ export default function RoomChatScreen() {
           messageScroll(event);
           if (!positionedKeyRef.current) return;
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          listOffsetYRef.current = contentOffset.y;
+          listContentHeightRef.current = contentSize.height;
+          listLayoutHeightRef.current = layoutMeasurement.height;
           atBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
           if (atBottomRef.current) setNewBelowCount(current => current === 0 ? current : 0);
         }}
@@ -5224,8 +5270,8 @@ export default function RoomChatScreen() {
         maxToRenderPerBatch={8}
         updateCellsBatchingPeriod={16}
         windowSize={7}
-        onContentSizeChange={() => { if (atBottomRef.current) listRef.current?.scrollToEnd({ animated: false }); }}
-        onLayout={() => { if (atBottomRef.current) listRef.current?.scrollToEnd({ animated: false }); }}
+        onContentSizeChange={(_width, height) => { listContentHeightRef.current = height; scrollChatToEndIfNeeded(false); }}
+        onLayout={event => { listLayoutHeightRef.current = event.nativeEvent.layout.height; scrollChatToEndIfNeeded(false); }}
         removeClippedSubviews={false}
         ref={listRef}
         data={visibleDisplayItems}
@@ -5343,6 +5389,12 @@ export default function RoomChatScreen() {
           </View>
         );
       })()}
+      <ChatPresenceLane
+        recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
+        typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
+        members={activeRoom.members}
+        colors={colors}
+      />
       </View>
       {(replyTo || editing) && (
         <ReplyComposerCard
@@ -5474,12 +5526,6 @@ export default function RoomChatScreen() {
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↓ {unreadAnchor ? `${newBelowCount} more new` : `${newBelowCount} new messages`}</Text>
         </FeedbackPressable>
       )}
-      <ChatPresenceLane
-        recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
-        typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
-        members={activeRoom.members}
-        colors={colors}
-      />
       {attachMounted && !recording && !voicePreview && (
         <Animated.View
           accessibilityLabel="Add to chat"
@@ -5515,7 +5561,7 @@ export default function RoomChatScreen() {
             <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.22)' : 'rgba(255,255,255,0.32)' }} />
             <View>
               <Text style={{ color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.3 }}>Add to chat</Text>
-              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>Photos, videos and documents together</Text>
+              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>Media and more together</Text>
             </View>
             {attachPanel === 'main' && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -5523,6 +5569,7 @@ export default function RoomChatScreen() {
                   { label: 'Media', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
                   { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
                   { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); setCameraSession(value => value + 1); setTimeout(() => setShowCamera(true), 350); } },
+                  { label: 'Steps', color: '#22C55E', Icon: Footprints, onPress: () => void sendSteps() },
                   { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
                 ] as const).map(({ label, color, Icon, onPress }) => (
                   <FeedbackPressable
