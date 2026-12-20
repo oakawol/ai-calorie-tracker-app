@@ -52,9 +52,9 @@ describe('unread chat opening', () => {
     expect(remainingUnread(3, 9)).toBe(0);
   });
 
-  it('renders the New messages divider with count and a more new scroll badge', () => {
+  it('renders the New messages divider with unread and new below pills', () => {
     expect(roomChat).toContain('New messages');
-    expect(roomChat).toContain('more new');
+    expect(roomChat).toContain('unread messages above. Tap to jump to new messages');
     expect(roomChat).toContain('new messages');
     expect(roomChat).toContain('onViewableItemsChanged');
     expect(roomChat).toContain('deriveUnreadAnchor');

@@ -114,6 +114,28 @@ async function clearTokenIfSame(usedToken: string | null): Promise<void> {
   tokenWriteQueue = pending;
   await pending.catch(() => undefined);
 }
+// Session expiry hook. A 401 used to clear the token first, so the
+// push unregister that ran after it had no session left to delete
+// the device token with and the server kept pushing to a signed
+// out phone. The chat notification service registers here and runs
+// with the expiring token before the clear. Bounded so a hung
+// unregister never hangs the request that found the expiry.
+let sessionExpiredHandler: ((token: string) => Promise<void>) | null = null;
+export function onOracleSessionExpired(handler: ((token: string) => Promise<void>) | null): void {
+  sessionExpiredHandler = handler;
+}
+async function runSessionExpiredHandler(token: string | null): Promise<void> {
+  if (!token || !sessionExpiredHandler) return;
+  // A newer token in memory means this expiry is for a dead session
+  // and the live session must keep its push registration.
+  if (cachedToken !== undefined && cachedToken !== token) return;
+  try {
+    await Promise.race([
+      sessionExpiredHandler(token),
+      new Promise<void>(resolve => setTimeout(resolve, 2500)),
+    ]);
+  } catch { /* expiry clear still proceeds */ }
+}
 try {
   AppState?.addEventListener?.('change', state => {
     if (state === 'active') return;
@@ -145,7 +167,10 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
-    if (auth && response.status === 401) await clearTokenIfSame(usedToken);
+    if (auth && response.status === 401) {
+      await runSessionExpiredHandler(usedToken);
+      await clearTokenIfSame(usedToken);
+    }
     const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number };
     error.status = response.status;
     throw error;

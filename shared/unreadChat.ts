@@ -203,3 +203,70 @@ export function remainingMentionUnread(
   if (unloadedCount <= 0) return known;
   return Math.min(Math.max(0, previousMentionUnread), known + unloadedCount);
 }
+
+// The anchor count is the total known when it was derived. When a
+// fresh server count arrives, the unloaded part is whatever loaded
+// unread rows cannot account for. Recompute it instead of keeping
+// the stale estimate from open time.
+export function recomputeUnreadUnloaded(
+  anchor: UnreadAnchor & { unloadedCount?: number },
+  messages: UnreadMessageLike[],
+  me: string,
+  freshCount?: number,
+): UnreadAnchor & { unloadedCount: number } {
+  const loaded = unreadMessageIds(messages, me, anchor).length;
+  const count = Math.max(freshCount ?? anchor.count, loaded);
+  return { ...anchor, count, unloadedCount: Math.max(0, count - loaded) };
+}
+
+// Loading an older page moves unread rows from unloaded to loaded.
+// Only the newly loaded unread rows shrink the unloaded estimate;
+// a fresh arrival at the bottom must never shrink it.
+export function anchorAfterLoadingOlder<T extends UnreadAnchor & { unloadedCount?: number }>(
+  anchor: T,
+  newlyLoaded: UnreadMessageLike[],
+  me: string,
+): T & { unloadedCount: number } {
+  const moved = newlyLoaded.filter(message => (
+    message.userId !== me && !message.deleted && isAtOrAfterUnreadAnchor(message, anchor)
+  )).length;
+  const current = anchor.unloadedCount ?? Math.max(0, anchor.count - moved);
+  return { ...anchor, unloadedCount: Math.max(0, current - moved) };
+}
+
+// The new below pill counts only arrivals the user missed while
+// scrolled up. Arrivals at the bottom, in search, in background, or
+// from me never join it; unread above the divider is separate.
+export function shouldCountNewBelow(options: {
+  atBottom: boolean;
+  appActive: boolean;
+  searchOpen: boolean;
+  own: boolean;
+  deleted: boolean;
+  duplicate: boolean;
+  stale: boolean;
+}): boolean {
+  return !options.atBottom && options.appActive && !options.searchOpen
+    && !options.own && !options.deleted && !options.duplicate && !options.stale;
+}
+
+// With no opening anchor, arrivals while scrolled up still raise the
+// room badge. Viewing them must clear it again: count loaded unread
+// rows past the read mark that were never viewed.
+export function unviewedUnreadAfterMark(
+  messages: UnreadMessageLike[],
+  me: string,
+  viewedIds: ReadonlySet<string>,
+  lastReadAt: number,
+  lastReadSeq?: number,
+): { count: number; mentions: number } {
+  let count = 0;
+  let mentions = 0;
+  for (const message of messages) {
+    if (message.userId === me || message.deleted || viewedIds.has(message.id)) continue;
+    if (!isUnreadMessage(message, me, lastReadAt, lastReadSeq)) continue;
+    count += 1;
+    if (message.mentions?.includes(me)) mentions += 1;
+  }
+  return { count, mentions };
+}

@@ -35,7 +35,7 @@ describe('OTA optimizations', () => {
 
   it('list batch tuning for cheap Android', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
-    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
-    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}");
+    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
+    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 6}");
   });
 });

@@ -7,6 +7,7 @@ import { messageSwipeAxis } from '../src/lib/messageSwipeAxis';
 import type { MessageSwipeAxis } from '../src/lib/messageSwipeAxis';
 
 export const MESSAGE_SWIPE_TRIGGER = 18;
+export const MESSAGE_LONG_PRESS_DELAY = 350;
 export const MESSAGE_SWIPE_MAX = 44;
 
 export default function MessageSwipe({ disabled = false, onReply, onReact, onLockChange, iconColor, iconBackground, children }: {
@@ -66,7 +67,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       // after that must not also fire Reply or Reactions behind the menu.
       const heldBeforeDrag = firstMoveAtRef.current > 0
         && touchStartAtRef.current > 0
-        && firstMoveAtRef.current - touchStartAtRef.current > 450;
+        && firstMoveAtRef.current - touchStartAtRef.current >= MESSAGE_LONG_PRESS_DELAY;
       if (!disabledRef.current && !heldBeforeDrag) {
         if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
         else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();

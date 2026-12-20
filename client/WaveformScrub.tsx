@@ -75,9 +75,10 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
       }}
       onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
       {...pan.panHandlers}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 1.5, flex: 1, minWidth: 0, height: 30, overflow: 'hidden' }}
+      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flex: 1, minWidth: 0, height: 30, overflow: 'hidden' }}
     >
-      {bars.map((level, i) => {
+      {bars.map((rawLevel, i) => {
+        const level = Math.min(1, Math.max(0, Number.isFinite(rawLevel) ? rawLevel : 0));
         const played = i < playedCount;
         const even = i % 2 === 0;
         const scaleY = pulse.interpolate({
@@ -89,7 +90,14 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
             key={i}
             pointerEvents="none"
             style={{
-              width: 2.5,
+              // Bars share the real row width. A fixed bar width clipped
+              // the tail in narrow bubbles and left wide previews short,
+              // so the seek fraction never matched the bars on screen.
+              flexGrow: 1,
+              flexShrink: 1,
+              flexBasis: 0,
+              minWidth: 1,
+              maxWidth: 3,
               height: 5 + Math.round(level * 16),
               borderRadius: 2,
               backgroundColor: played ? (own ? '#FFFFFF' : dm.accent) : own ? 'rgba(255,255,255,0.55)' : dm.muted,

@@ -32,15 +32,24 @@ import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';
 import { FeedbackPressable } from './Motion';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { localDate } from '../shared/dates';
+import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../shared/roomMediaFormats';
+import { roomImageMimeType } from '../shared/roomImage';
 
-export type ChatCameraPhotoResult = {
+export type ChatCameraMediaMeta = {
+  width?: number;
+  height?: number;
+  fileSize?: number;
+  fileName?: string;
+};
+
+export type ChatCameraPhotoResult = ChatCameraMediaMeta & {
   uri: string;
   mimeType: string;
   caption: string;
   createdAt?: string;
 };
 
-export type ChatCameraVideoResult = {
+export type ChatCameraVideoResult = ChatCameraMediaMeta & {
   uri: string;
   mimeType: string;
   durationMs: number;
@@ -70,10 +79,10 @@ type Mode = 'photo' | 'video';
 type CaptureMode = 'normal' | 'create' | 'boomerang' | 'layout' | 'handsfree';
 type TimerSeconds = 0 | 3 | 10;
 type Preview =
-  | { kind: 'photo'; uri: string; displayUri?: string; mimeType: string; createdAt?: string }
-  | { kind: 'video'; uri: string; mimeType: string; durationMs: number }
+  | ({ kind: 'photo'; uri: string; displayUri?: string; mimeType: string; createdAt?: string } & ChatCameraMediaMeta)
+  | ({ kind: 'video'; uri: string; mimeType: string; durationMs: number } & ChatCameraMediaMeta)
   | { kind: 'text'; text: string; background: string }
-  | { kind: 'layout'; photos: { uri: string; displayUri?: string; mimeType: string; createdAt?: string }[] };
+  | { kind: 'layout'; photos: ({ uri: string; displayUri?: string; mimeType: string; createdAt?: string } & ChatCameraMediaMeta)[] };
 
 const FLASH_ORDER: FlashMode[] = ['off', 'on', 'auto'];
 const TIMER_ORDER: TimerSeconds[] = [0, 3, 10];
@@ -124,7 +133,90 @@ function videoMimeType(uri: string): string {
   if (clean.endsWith('.mov')) return 'video/quicktime';
   if (clean.endsWith('.webm')) return 'video/webm';
   if (clean.endsWith('.m4v')) return 'video/x-m4v';
+  if (clean.endsWith('.mkv')) return 'video/x-matroska';
+  if (clean.endsWith('.avi')) return 'video/x-msvideo';
+  if (clean.endsWith('.3gp') || clean.endsWith('.3gpp')) return 'video/3gpp';
   return 'video/mp4';
+}
+
+const MAX_GALLERY_VIDEO_MS = 10 * 60 * 1000;
+
+function cleanDimension(value: number | null | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : undefined;
+}
+
+function cleanFileSize(value: number | null | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : undefined;
+}
+
+// The extension must match the real mime type. A HEIC original named
+// camera.jpg makes later format checks read the wrong format, while
+// the original base name is worth keeping when the gallery gave one.
+export function correctChatCameraFileName(
+  fileName: string | null | undefined,
+  extension: string,
+  fallbackBase: string,
+): string {
+  const raw = String(fileName || '').split(/[\\/]/).pop()?.trim() || '';
+  const base = raw.replace(/\.[^.]+$/, '').trim() || fallbackBase;
+  return `${base}.${extension}`;
+}
+
+export function chatCameraPhotoProblem(meta: {
+  mimeType: string;
+  width?: number;
+  height?: number;
+  fileSize?: number;
+}): string | null {
+  const format = classifyRoomMediaFile(meta.mimeType, null);
+  if (!format || format.kind !== 'image') {
+    return 'This photo format is not supported. Please choose another photo.';
+  }
+  if (meta.fileSize !== undefined && meta.fileSize > ROOM_MEDIA_LIMITS.image) {
+    return 'This photo is larger than 25 MB. Please choose a smaller photo.';
+  }
+  const width = cleanDimension(meta.width);
+  const height = cleanDimension(meta.height);
+  if ((width && width > 20000) || (height && height > 20000)
+    || (width && height && width * height > 100000000)) {
+    return 'This photo is too large to preview safely. Please choose another photo.';
+  }
+  return null;
+}
+
+export function chatCameraVideoProblem(meta: {
+  mimeType: string;
+  durationMs: number;
+  fileSize?: number;
+}): string | null {
+  const format = classifyRoomMediaFile(meta.mimeType, null);
+  if (!format || format.kind !== 'video') {
+    return 'This video format is not supported. Please choose another video.';
+  }
+  if (meta.fileSize !== undefined && meta.fileSize > ROOM_MEDIA_LIMITS.video) {
+    return 'This video is larger than 500 MB. Please send a smaller video.';
+  }
+  if (meta.durationMs > MAX_GALLERY_VIDEO_MS) {
+    return 'This video is longer than 10 minutes. Please send a shorter video.';
+  }
+  return null;
+}
+
+async function localFileSize(uri: string): Promise<number | undefined> {
+  try {
+    const fileSystem = await import('expo-file-system') as unknown as {
+      File?: new (uri: string) => { exists?: boolean; size?: number | null };
+    };
+    if (!fileSystem.File) return undefined;
+    const file = new fileSystem.File(uri);
+    return file.exists === false ? undefined : cleanFileSize(file.size);
+  } catch {
+    return undefined;
+  }
 }
 
 function formatClock(totalSeconds: number): string {
@@ -200,7 +292,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const [flash, setFlash] = useState<FlashMode>('off');
   const [timerSeconds, setTimerSeconds] = useState<TimerSeconds>(0);
   const [mode, setMode] = useState<Mode>('photo');
-  const [layoutPhotos, setLayoutPhotos] = useState<{ uri: string; mimeType: string; createdAt?: string }[]>([]);
+  const [layoutPhotos, setLayoutPhotos] = useState<({ uri: string; mimeType: string; createdAt?: string } & ChatCameraMediaMeta)[]>([]);
   const longVideoRef = useRef(false);
   const pendingLongVideoRef = useRef(false);
   const sendingPreviewRef = useRef(false);
@@ -423,9 +515,22 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         setMessage('Photo could not be taken. Press the shutter again.');
         return;
       }
+      const mimeType = photo.format === 'png' ? 'image/png' : 'image/jpeg';
+      const meta: ChatCameraMediaMeta = {
+        width: cleanDimension(photo.width),
+        height: cleanDimension(photo.height),
+        fileSize: await localFileSize(photo.uri),
+        fileName: correctChatCameraFileName(null, classifyRoomMediaFile(mimeType, null)?.extension || 'jpg', 'camera'),
+      };
+      const problem = chatCameraPhotoProblem({ mimeType, ...meta });
+      if (problem) {
+        setMessage(problem);
+        return;
+      }
       const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 2048, quality: 0.94 }).catch(() => photo.uri);
       setLastCaptureUri(displayUri);
-      const captured = { uri: photo.uri, displayUri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg', createdAt: localDate() };
+      // Send the untouched original uri. displayUri is preview only.
+      const captured = { uri: photo.uri, displayUri, mimeType, createdAt: localDate(), ...meta };
       if (false) {
         const next = [...layoutPhotos, captured].slice(0, 4);
         setLayoutPhotos(next);
@@ -486,12 +591,23 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         setMessage('Video could not be recorded. Please record again.');
         return;
       }
+      const mimeType = videoMimeType(video.uri);
+      const meta: ChatCameraMediaMeta = {
+        fileSize: await localFileSize(video.uri),
+        fileName: correctChatCameraFileName(null, classifyRoomMediaFile(mimeType, null)?.extension || 'mp4', 'video'),
+      };
+      const problem = chatCameraVideoProblem({ mimeType, durationMs, fileSize: meta.fileSize });
+      if (problem) {
+        setMessage(problem);
+        return;
+      }
       setLastCaptureUri(video.uri);
       setPreview({
         kind: 'video',
         uri: video.uri,
-        mimeType: videoMimeType(video.uri),
+        mimeType,
         durationMs,
+        ...meta,
       });
     } catch {
       if (!suppressVideoRef.current) setMessage('Video could not be recorded. Please record again.');
@@ -538,29 +654,62 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         quality: 1,
+        allowsEditing: false,
+        allowsMultipleSelection: false,
+        selectionLimit: 1,
         exif: true,
+        // Current keeps the original file, for example HEIC stays HEIC
+        // instead of becoming a converted copy with a wrong name.
         preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
       });
       const asset = picked.assets?.[0];
       if (picked.canceled || !asset) return;
-      const displayUri = asset.type === 'video'
-        ? asset.uri
-        : await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 2048, quality: 0.94 }).catch(() => asset.uri);
-      setLastCaptureUri(displayUri);
-      if (asset.type === 'video') {
+      const isVideo = asset.type === 'video' || asset.type === 'pairedVideo';
+      const fileSize = cleanFileSize(asset.fileSize) ?? await localFileSize(asset.uri);
+      const dimensions: ChatCameraMediaMeta = {
+        width: cleanDimension(asset.width),
+        height: cleanDimension(asset.height),
+        fileSize,
+      };
+      if (isVideo) {
+        const format = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
+        const mimeType = format?.kind === 'video' ? format.mimeType : videoMimeType(asset.uri);
+        const durationMs = Math.max(0, Math.round(asset.duration ?? 0));
+        const problem = chatCameraVideoProblem({ mimeType, durationMs, fileSize });
+        if (problem) {
+          setMessage(problem);
+          return;
+        }
+        setLastCaptureUri(asset.uri);
         setPreview({
           kind: 'video',
           uri: asset.uri,
-          mimeType: asset.mimeType ?? videoMimeType(asset.uri),
-          durationMs: asset.duration ?? 0,
+          mimeType,
+          durationMs,
+          ...dimensions,
+          fileName: correctChatCameraFileName(asset.fileName, format?.extension || classifyRoomMediaFile(mimeType, null)?.extension || 'mp4', 'video'),
         });
       } else {
+        const mimeType = roomImageMimeType(asset.mimeType, asset.fileName || asset.uri);
+        if (!mimeType) {
+          setMessage('This photo format is not supported. Please choose another photo.');
+          return;
+        }
+        const problem = chatCameraPhotoProblem({ mimeType, ...dimensions });
+        if (problem) {
+          setMessage(problem);
+          return;
+        }
+        const displayUri = await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 2048, quality: 0.94 }).catch(() => asset.uri);
+        setLastCaptureUri(displayUri);
         const createdAt = await galleryAssetCreationDate(asset);
         setPreview({
           kind: 'photo',
           uri: asset.uri,
           displayUri,
-          mimeType: asset.mimeType ?? 'image/jpeg',
+          mimeType,
+          ...dimensions,
+          fileName: correctChatCameraFileName(asset.fileName, classifyRoomMediaFile(mimeType, null)?.extension || 'jpg', 'photo'),
           ...(createdAt ? { createdAt } : {}),
         });
       }
@@ -579,17 +728,33 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         if (onText) onText(preview.text);
         else onPhoto({ uri: '', mimeType: 'image/jpeg', caption: preview.text });
       } else if (preview.kind === 'layout') {
-        const results = preview.photos.map((photo, index) => ({ ...photo, caption: index === 0 ? caption.trim() : '' }));
+        const results = preview.photos.map((photo, index) => {
+          const { displayUri: _displayUri, ...original } = photo;
+          return { ...original, caption: index === 0 ? caption.trim() : '' };
+        });
         if (onPhotos) onPhotos(results);
         else results.forEach(onPhoto);
       } else if (preview.kind === 'photo') {
-        onPhoto({ uri: preview.uri, mimeType: preview.mimeType, caption: caption.trim(), ...(preview.createdAt ? { createdAt: preview.createdAt } : {}) });
+        onPhoto({
+          uri: preview.uri,
+          mimeType: preview.mimeType,
+          caption: caption.trim(),
+          width: preview.width,
+          height: preview.height,
+          fileSize: preview.fileSize,
+          fileName: preview.fileName,
+          ...(preview.createdAt ? { createdAt: preview.createdAt } : {}),
+        });
       } else {
         onVideo({
           uri: preview.uri,
           mimeType: preview.mimeType,
           durationMs: preview.durationMs,
           caption: caption.trim(),
+          width: preview.width,
+          height: preview.height,
+          fileSize: preview.fileSize,
+          fileName: preview.fileName,
         });
       }
     } catch {

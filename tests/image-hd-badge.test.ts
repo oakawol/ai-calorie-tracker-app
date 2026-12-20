@@ -6,7 +6,7 @@ const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 describe('chat image HD badge', () => {
   it('shows one HD badge without size inside chat', () => {
     expect(roomChat).toContain("isHdRoomImage(message) && !sticker");
-    expect(roomChat).toContain("right: 8, bottom: 8");
+    expect(roomChat).toContain("right: 8, top: 8");
     expect(roomChat).not.toContain('roomImageSizeLabel(message.bytes)');
     expect(roomChat.match(/>HD<\/Text>/g)).toHaveLength(2);
   });

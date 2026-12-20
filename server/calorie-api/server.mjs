@@ -76,7 +76,7 @@ import {
   normalizeLinkUrl,
 } from './link-preview.mjs';
 import {
-  KeyedLock, MemoryRateLimiter, StatementCache, foodSpriteEvictions, makeInviteCode, nicknameProblem,
+  KeyedLock, MemoryRateLimiter, StatementCache, foodSpriteEvictions, makeInviteCode,
 } from './server-round8.mjs';
 import {
   Coalescer, EventBuckets, PendingReferences, QuotaReservations, TrySemaphore,
@@ -104,6 +104,10 @@ import {
 import {
   SESSION_MAX_PER_USER, SESSION_PRUNE_SQL, roomJoinDenied,
 } from './server-round14.mjs';
+import {
+  earliestRemainingMember, nicknameCollisionProblem, normalizeChatName,
+  profileNameProblem, shouldDeletePushTokensOnExpiry, typingEventAllowed,
+} from './server-round16.mjs';
 import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
@@ -588,7 +592,21 @@ function sessionUser(req) {
   if (!auth.startsWith('Bearer ')) return null;
   const tokenHash = sha(auth.slice(7));
   const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(tokenHash);
-  if (!row || row.expires_at < now()) return null;
+  if (!row) return null;
+  if (row.expires_at < now()) {
+    // Expired session found. Drop it, and when no valid session is
+    // left on any device, drop the push tokens too. Otherwise the
+    // server kept pushing chat alerts to a signed out phone, and
+    // the client could no longer unregister after clearing its
+    // token. A still valid session on another device keeps tokens.
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    const otherValidSessions = db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND expires_at >= ?').get(row.id, now()).count;
+    if (shouldDeletePushTokensOnExpiry({ expired: true, otherValidSessions })) {
+      db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(row.id);
+      db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), row.id);
+    }
+    return null;
+  }
   return { id: row.id, email: row.email, tokenHash };
 }
 
@@ -4602,7 +4620,7 @@ function cleanRoomName(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
 }
 function cleanDisplayName(value, email) {
-  const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  const name = typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
   return name || String(email || 'Friend').split('@')[0].slice(0, 40) || 'Friend';
 }
 function cleanAvatarId(value) {
@@ -4735,7 +4753,7 @@ function buildRoomMessageContext(roomId, rows, members, viewerId = null) {
   if (replyIds.size) {
     const list = [...replyIds];
     const placeholders = list.map(() => '?').join(',');
-    for (const target of db.prepare(`SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(roomId, ...list)) {
+    for (const target of db.prepare(`SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name, mime_type, media_width, media_height, media_original_mime, media_original_bytes FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(roomId, ...list)) {
       repliesById.set(target.id, target);
       if (target.user_id) userIds.add(target.user_id);
     }
@@ -4793,10 +4811,24 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
   const delivered = read || (others.length > 0 && others.every(memberDelivered));
   let reply = null;
   if (row.reply_to) {
-    const target = ctx ? ctx.repliesById.get(row.reply_to) : db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
+    const target = ctx ? ctx.repliesById.get(row.reply_to) : db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name, mime_type, media_width, media_height, media_original_mime, media_original_bytes FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
     if (target) {
       const replySender = memberLookup(target.user_id);
-      reply = { id: target.id, userId: target.user_id, senderName: replySender ? memberName(replySender) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1, durationMs: target.duration_ms || 0, bytes: target.bytes || 0, fileName: target.media_name || undefined };
+      const replyDeleted = target.deleted === 1;
+      reply = {
+        id: target.id, userId: target.user_id,
+        senderName: replySender ? memberName(replySender) : target.sender_name,
+        kind: target.kind, text: replyDeleted ? '' : target.text.slice(0, 200),
+        deleted: replyDeleted, durationMs: target.duration_ms || 0, bytes: target.bytes || 0,
+        fileName: target.media_name || undefined,
+        // Media shape for the reply quote thumbnail. Deleted targets
+        // keep no media fields, matching the cleared text above.
+        mimeType: replyDeleted ? undefined : (target.kind === 'image' ? normalizeRoomImageMimeType(target.mime_type) || target.mime_type : target.mime_type) || undefined,
+        originalMimeType: replyDeleted ? undefined : (target.kind === 'image' ? normalizeRoomImageMimeType(target.media_original_mime) || target.media_original_mime || normalizeRoomImageMimeType(target.mime_type) || target.mime_type : target.media_original_mime || target.mime_type) || undefined,
+        originalBytes: replyDeleted ? undefined : target.media_original_bytes || target.bytes || undefined,
+        width: replyDeleted ? undefined : target.media_width || undefined,
+        height: replyDeleted ? undefined : target.media_height || undefined,
+      };
     }
   }
   const sender = memberLookup(row.user_id);
@@ -5139,6 +5171,13 @@ function broadcastPresence(roomId) {
     broadcastToRoom(roomId, { type: 'presence', roomId, members: serializeMembers(roomMembers(roomId), online) });
   });
 }
+// Profile name and photo live on every room member row. A change
+// must reach every room the person is in, not just the open one.
+function broadcastPresenceAllRooms(userId) {
+  for (const row of db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(userId)) {
+    broadcastPresence(row.room_id);
+  }
+}
 // Last seen only ever moves forward. Disconnect writes the final value
 // so a long online session never shows the old sign in time.
 function touchLastSeen(userId, at = now()) {
@@ -5414,6 +5453,10 @@ function repairMusicSession(room, ctx = musicContext(room)) {
     || !memberIds.includes(invite.host_user_id))) {
     db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE id = ?').run(invite.id);
     ctx.inviteRow = null;
+    // The invite leaving the payload is a state change. Without
+    // this the version stayed put and clients that ignore a repeat
+    // version kept showing the dead invite.
+    changed = true;
     if (inviteRecipients === 0 && state.status === 'playing') {
       state.positionMs = musicPositionAt(state, serverNow);
       state.status = 'paused';
@@ -5483,6 +5526,19 @@ function canControlMusic(room, state, userId) {
 function cleanupRoomUserExit(room, userId) {
   const members = roomMembers(room.id).filter(member => member.user_id !== userId);
   const memberIds = members.map(member => member.user_id);
+  // Owner leaving transfers ownership to the earliest remaining
+  // member. The room used to keep pointing at the person who left,
+  // so invite controls and music host fallback named a non member.
+  let ownerChanged = false;
+  if (room.owner_id === userId && members.length) {
+    const ordered = db.prepare('SELECT user_id, joined_at FROM room_members WHERE room_id = ? AND user_id != ? ORDER BY joined_at ASC, rowid ASC').all(room.id, userId);
+    const nextOwner = earliestRemainingMember(ordered, userId);
+    if (nextOwner) {
+      db.prepare('UPDATE rooms SET owner_id = ? WHERE id = ?').run(nextOwner.user_id, room.id);
+      room.owner_id = nextOwner.user_id;
+      ownerChanged = true;
+    }
+  }
   const state = musicStateShape(musicStateRow(room.id));
   let musicChanged = false;
   const inviteResult = db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
@@ -5522,13 +5578,18 @@ function cleanupRoomUserExit(room, userId) {
       .run(updated.text, updated.game_json, row.id, room.id);
     gameRows.push(updated);
   }
-  return { musicChanged, gameRows, memberCount: members.length };
+  return { musicChanged, gameRows, memberCount: members.length, ownerChanged, ownerId: room.owner_id };
 }
 function broadcastRoomUserExit(room, cleanup, options = {}) {
   if (!roomMembers(room.id).length) return;
   broadcastPresence(room.id);
+  if (cleanup.ownerChanged) {
+    broadcastToRoom(room.id, { type: 'room_owner', roomId: room.id, ownerId: room.owner_id });
+  }
   for (const row of cleanup.gameRows) broadcastGameMessage(room.id, row);
-  if (cleanup.musicChanged || options.forceMusic) broadcastMusic(room);
+  // Music payload carries ownerId, so an owner change refreshes it
+  // even when playback itself did not change.
+  if (cleanup.musicChanged || cleanup.ownerChanged || options.forceMusic) broadcastMusic(room);
 }
 async function addMusicSong(room, member, input, songOverride = null, user = null) {
   repairMusicSession(room);
@@ -5863,32 +5924,74 @@ function probeRoomMedia(filePath) {
   return new Promise(resolve => {
     execFile('ffprobe', [
       '-v', 'error', '-show_entries',
-      'stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,duration:stream_tags=rotate:format=duration,format_name,size',
+      'stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,duration:stream_tags=rotate:stream_side_data=rotation:format=duration,format_name,size',
       '-of', 'json', filePath,
     ], { timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) return resolve(null);
+      let parsed;
       try {
-        const parsed = JSON.parse(String(stdout || '{}'));
-        const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
-        const video = streams.find(stream => stream.codec_type === 'video') || null;
-        const audio = streams.find(stream => stream.codec_type === 'audio') || null;
-        const seconds = Number.parseFloat(parsed.format?.duration || video?.duration || audio?.duration || '');
-        const rotation = Math.abs(Number(video?.tags?.rotate || 0)) % 180;
-        const rawWidth = Number(video?.width || 0);
-        const rawHeight = Number(video?.height || 0);
+        parsed = JSON.parse(String(stdout || '{}'));
+      } catch {
+        return resolve(null);
+      }
+      const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+      const video = streams.find(stream => stream.codec_type === 'video') || null;
+      const audio = streams.find(stream => stream.codec_type === 'audio') || null;
+      const seconds = Number.parseFloat(parsed.format?.duration || video?.duration || audio?.duration || '');
+      const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
+      const formatName = String(parsed.format?.format_name || '');
+      const rawWidth = Number(video?.width || 0);
+      const rawHeight = Number(video?.height || 0);
+      const finish = rotationValue => {
+        // Display dimensions, not coded dimensions. EXIF orientation
+        // 5 to 8 and container display matrices turn the picture a
+        // quarter turn, so width and height swap. The thumbnail and
+        // preview already bake that rotation into pixels, and the
+        // stored size must describe the same upright picture.
+        const rotation = Math.abs(Number(rotationValue || 0)) % 180;
+        const swapped = rotation === 90;
         resolve({
           streams,
           video,
           audio,
-          durationMs: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0,
-          width: rotation === 90 ? rawHeight : rawWidth,
-          height: rotation === 90 ? rawWidth : rawHeight,
+          durationMs,
+          width: swapped ? rawHeight : rawWidth,
+          height: swapped ? rawWidth : rawHeight,
+          rotation: Number.isFinite(Number(rotationValue)) ? Number(rotationValue) : 0,
           fps: parseFrameRate(video?.avg_frame_rate || video?.r_frame_rate),
-          formatName: String(parsed.format?.format_name || ''),
+          formatName,
         });
-      } catch {
-        resolve(null);
-      }
+      };
+      const sideRotation = (Array.isArray(video?.side_data_list) ? video.side_data_list : [])
+        .map(item => Number(item?.rotation))
+        .find(value => Number.isFinite(value) && value !== 0);
+      if (sideRotation !== undefined) return finish(sideRotation);
+      // Still photos hide EXIF rotation in frame side data, not in
+      // stream tags. Probe one frame only for still image formats so
+      // normal video and audio probing never decodes anything.
+      const stillImage = /(^|,)(jpeg_pipe|png_pipe|webp_pipe|bmp_pipe|tiff_pipe|gif|heif|avif|image2)(,|$)/.test(formatName)
+        || (video && !durationMs);
+      if (!video || !stillImage) return finish(video?.tags?.rotate || 0);
+      execFile('ffprobe', [
+        '-v', 'error', '-read_intervals', '%+#1', '-show_entries',
+        'frame=media_type:frame_side_data=rotation',
+        '-of', 'json', filePath,
+      ], { timeout: 60000, maxBuffer: 1024 * 1024 }, (frameError, frameStdout) => {
+        let frameRotation;
+        if (!frameError) {
+          try {
+            const frames = JSON.parse(String(frameStdout || '{}')).frames;
+            for (const frame of Array.isArray(frames) ? frames : []) {
+              if (frame?.media_type !== 'video') continue;
+              frameRotation = (Array.isArray(frame.side_data_list) ? frame.side_data_list : [])
+                .map(item => Number(item?.rotation))
+                .find(value => Number.isFinite(value) && value !== 0);
+              if (frameRotation !== undefined) break;
+            }
+          } catch {}
+        }
+        finish(frameRotation !== undefined ? frameRotation : video?.tags?.rotate || 0);
+      });
     });
   });
 }
@@ -8006,12 +8109,16 @@ function handleRoomSocket(req, socket) {
         }
       }
       if (event?.type === 'typing' && typeof event.roomId === 'string'
-        && (event.typing === true
-          ? now() - (socket.oakawolLastTypingAt || 0) >= 400
-          : socket.oakawolLastTypingValue !== false || now() - (socket.oakawolLastTypingAt || 0) >= 400)
+        && typingEventAllowed({
+          typing: event.typing, roomId: event.roomId,
+          lastValue: socket.oakawolLastTypingValue,
+          lastRoomId: socket.oakawolLastTypingRoomId,
+          lastAt: socket.oakawolLastTypingAt, now: now(),
+        })
         && roomMember(event.roomId, user.id)) {
         socket.oakawolLastTypingAt = now();
         socket.oakawolLastTypingValue = event.typing === true;
+        socket.oakawolLastTypingRoomId = event.roomId;
         const member = roomMember(event.roomId, user.id);
         broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: memberName(member), avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
       }
@@ -9064,10 +9171,11 @@ const server = http.createServer(async (req, res) => {
             JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
             JOIN rooms ON rooms.id = room_messages.room_id
             WHERE COALESCE(rooms.secret, 0) = 0 AND room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
+              AND (room_members.muted = 0 OR (room_members.mention_notifications != 0 AND room_messages.mentions_json LIKE ?))
               AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
             LIMIT 100
           )`)
-          .get(user.id, user.id, user.id);
+          .get(user.id, user.id, `%"${user.id}"%`, user.id);
         return json(res, 200, { unread: row?.count ?? 0 });
       }
       if (req.method === 'GET' && url.pathname === '/rooms') {
@@ -9142,8 +9250,24 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
         if (!rateLimit(`room-profile:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many profile changes. Wait a while.' });
         const body = await readBody(req);
+        const displayName = cleanDisplayName(body.displayName, user.email);
+        const avatarId = cleanAvatarId(body.avatarId);
+        const ownRows = db.prepare('SELECT room_id, display_name, avatar_id FROM room_members WHERE user_id = ?').all(user.id);
+        const nameUnchanged = ownRows.length > 0
+          && ownRows.every(row => normalizeChatName(row.display_name) === normalizeChatName(displayName));
+        if (!nameUnchanged) {
+          // One profile name lands in every room. Reject a name
+          // another member is already shown as, or the reserved
+          // mention name, instead of creating ambiguous senders.
+          const roomMemberLists = ownRows.map(row => roomMembers(row.room_id));
+          const problem = profileNameProblem(displayName, roomMemberLists, user.id);
+          if (problem === 'reserved') return json(res, 400, { error: 'That name is reserved. Choose another name.' });
+          if (problem === 'duplicate') return json(res, 409, { error: 'That name is already used in one of your rooms. Choose another name.' });
+        }
+        const changed = ownRows.some(row => row.display_name !== displayName || (row.avatar_id || null) !== avatarId);
         db.prepare('UPDATE room_members SET display_name = ?, avatar_id = ? WHERE user_id = ?')
-          .run(cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), user.id);
+          .run(displayName, avatarId, user.id);
+        if (changed) broadcastPresenceAllRooms(user.id);
         return json(res, 200, { ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/push-token') {
@@ -9902,7 +10026,13 @@ const server = http.createServer(async (req, res) => {
           db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ? AND queue_id = ?)').run(musicRoomId, musicQueueId);
           db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
           db.prepare('DELETE FROM room_music_queue WHERE id = ? AND room_id = ?').run(musicQueueId, musicRoomId);
+          // The delete above bound the queue id as the room id too,
+          // so no row ever matched and removal silently did nothing.
+          // Removing a non current song also left repaired.changed
+          // false and the version unmoved. Every removal now deletes
+          // the row and bumps the version exactly once.
           if (repaired.changed) saveMusicState(musicRoomId, repaired.state);
+          else bumpMusicVersion(musicRoomId);
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'request' && req.method === 'POST') {
@@ -9930,6 +10060,9 @@ const server = http.createServer(async (req, res) => {
           const recipientCount = musicRecipientCount(musicRoomId, user.id);
           if (recipientCount === 0) {
             const notice = 'You are the only person in this room right now. The song is playing for you. Invite everyone again when a friend joins.';
+            // Old invites were superseded after the state save, so
+            // bump again or clients keep the superseded invite.
+            bumpMusicVersion(musicRoomId);
             const music = { ...broadcastMusic(room), recipientCount: 0, notice };
             return json(res, 201, { music, inviteId: null, recipientCount: 0, notice, pushAttempted: false, pushTokenCount: 0 });
           }
@@ -9945,6 +10078,11 @@ const server = http.createServer(async (req, res) => {
           if (member.send_silently === 1) {
             broadcastToRoom(musicRoomId, { type: 'suppress_music_invite', roomId: musicRoomId, inviteId: invite.id }, user.id);
           }
+          // Superseding the old invite and adding this one happened
+          // after the state save. Bump so the invite change carries
+          // a fresh version, not the playback version clients may
+          // already have applied.
+          bumpMusicVersion(musicRoomId);
           const music = broadcastMusic(room);
           const pushTokens = await sendMusicInvitePush(room, invite, song);
           return json(res, 201, { music, inviteId: invite.id, recipientCount, notice: null, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
@@ -9990,6 +10128,10 @@ const server = http.createServer(async (req, res) => {
           const hostOnline = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
           if (state.hostUserId && state.hostUserId !== user.id && hostOnline && room.owner_id !== user.id) {
             return json(res, 409, { error: 'The host is online right now.' });
+          }
+          if (state.hostUserId && state.hostUserId !== user.id) {
+            db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
+              .run(musicRoomId, state.hostUserId);
           }
           state.hostUserId = user.id;
           saveMusicState(musicRoomId, state);
@@ -10177,7 +10319,7 @@ const server = http.createServer(async (req, res) => {
         const nickname = body.nickname.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
         if (nickname.length > 40) return json(res, 400, { error: 'Nickname must be 40 characters or less.' });
         if (!roomMember(roomId, user.id) || !roomMember(roomId, messageId)) return json(res, 404, { error: 'Member not found.' });
-        const problem = nicknameProblem(nickname, roomMembers(roomId), messageId);
+        const problem = nicknameCollisionProblem(nickname, roomMembers(roomId), messageId);
         if (problem === 'reserved') return json(res, 400, { error: 'That nickname is reserved. Choose another name.' });
         if (problem === 'duplicate') return json(res, 409, { error: 'That nickname is already used in this room. Choose another name.' });
         db.prepare('UPDATE room_members SET nickname = ? WHERE room_id = ? AND user_id = ?')
@@ -10289,7 +10431,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { ok: true, roomKept: false, roomDeleted: true });
         }
         broadcastRoomUserExit(room, cleanup);
-        return json(res, 200, { ok: true, roomKept: true });
+        return json(res, 200, { ok: true, roomKept: true, ownerId: room.owner_id });
       }
       if (req.method === 'GET' && section === 'members' && !messageId) {
         if (!memoryRateLimit(`room-members:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many member checks. Please wait a moment.' });
@@ -10419,8 +10561,26 @@ const server = http.createServer(async (req, res) => {
         if (query && !memoryRateLimit(`room-search:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many searches. Please wait a moment.' });
         const like = `%${query.replace(/[\\%_]/g, value => `\\${value}`)}%`;
         const fetchLimit = limit + 1;
+        // Search matches the sender current nickname and display
+        // name too, not only the name snapshot on the message, so
+        // searching a nickname finds that person messages. The
+        // before cursor pages search exactly like history, and the
+        // total counts every match, not just this page.
+        const searchWhere = `room_messages.room_id = ? AND room_messages.deleted = 0 AND ${hiddenClause}
+          AND (room_messages.text LIKE ? ESCAPE '\\' OR room_messages.sender_name LIKE ? ESCAPE '\\'
+            OR room_messages.media_name LIKE ? ESCAPE '\\'
+            OR sender_member.nickname LIKE ? ESCAPE '\\' OR sender_member.display_name LIKE ? ESCAPE '\\')`;
+        const searchJoin = 'LEFT JOIN room_members AS sender_member ON sender_member.room_id = room_messages.room_id AND sender_member.user_id = room_messages.user_id';
+        const searchCursor = before > 0
+          ? ' AND (room_messages.created_at < ? OR (? > 0 AND room_messages.created_at = ? AND room_messages.rowid < ?))'
+          : '';
+        const searchCursorArgs = before > 0 ? [before, beforeSeq, before, beforeSeq] : [];
+        const searchTotal = query
+          ? db.prepare(`SELECT COUNT(*) AS count FROM room_messages ${searchJoin} WHERE ${searchWhere}`)
+            .get(roomId, user.id, like, like, like, like, like).count
+          : undefined;
         const rows = query
-          ? db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND deleted = 0 AND ${hiddenClause} AND (text LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\' OR media_name LIKE ? ESCAPE '\\') ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, like, like, like, fetchLimit)
+          ? db.prepare(`SELECT room_messages.rowid AS _seq, room_messages.* FROM room_messages ${searchJoin} WHERE ${searchWhere}${searchCursor} ORDER BY room_messages.created_at DESC, room_messages.rowid DESC LIMIT ?`).all(roomId, user.id, like, like, like, like, like, ...searchCursorArgs, fetchLimit)
           : before > 0
             ? db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at < ? OR (? > 0 AND created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, before, beforeSeq, before, beforeSeq, fetchLimit)
             : db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, fetchLimit);
@@ -10433,7 +10593,15 @@ const server = http.createServer(async (req, res) => {
         const pageRows = rows.slice(0, limit).reverse();
         for (const row of pageRows) maybeQueueStaleLinkPreview(row);
         const messagesCtx = buildRoomMessageContext(roomId, pageRows, members, user.id);
-        return json(res, 200, { messages: pageRows.map(row => serializeRoomMessage(row, members, user.id, messagesCtx)), hasMore, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
+        const oldestPageRow = pageRows[0];
+        return json(res, 200, {
+          messages: pageRows.map(row => serializeRoomMessage(row, members, user.id, messagesCtx)),
+          hasMore,
+          ...(query ? { searchTotal } : {}),
+          nextCursor: hasMore && oldestPageRow ? `${oldestPageRow.created_at}:${oldestPageRow._seq}` : null,
+          pinnedMessageIds: pinnedMessageIds(roomId, user.id),
+          ...unreadInfo(roomId, user.id),
+        });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         // Coarse limit before buffering a large body. The strict
@@ -11839,6 +12007,7 @@ const server = http.createServer(async (req, res) => {
           db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
           try { fs.unlinkSync(profilePhotoPath(user.id)); } catch {}
         });
+        broadcastPresenceAllRooms(user.id);
         return json(res, 200, { ok: true });
       }
       if (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000)) {
@@ -11895,6 +12064,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
         return { status: 201, body: { ok: true, updatedAt } };
       });
+      if (profileOutcome.status === 201) broadcastPresenceAllRooms(user.id);
       return json(res, profileOutcome.status, profileOutcome.body);
     }
     const profilePhotoMatch = url.pathname.match(/^\/profile-photo\/([^/]+)$/);

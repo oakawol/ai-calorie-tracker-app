@@ -26,7 +26,7 @@ import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNa
 import { navigationBarLayout } from '../../shared/appSettingsLogic';
 import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
 import { getAppIconState, subscribeAppIconState } from '../../src/services/appIcon';
-import { getSocialUnreadRevision, setSocialUnread, subscribeSocialUnread } from '../../shared/socialUnread';
+import { getSocialUnreadRevision, resetSocialUnread, setSocialUnread, subscribeSocialUnread } from '../../shared/socialUnread';
 import { getUnreadTotal } from '../../src/lib/roomChat';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
@@ -147,7 +147,7 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
-  useEffect(() => { if (!n.user) { setSocialUnread(0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadTotal().then(total => { if (alive) setSocialUnread(total, revision); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
+  useEffect(() => { resetSocialUnread(); if (!n.user) { setSocialUnread(0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadTotal().then(total => { if (alive) setSocialUnread(total, revision); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;

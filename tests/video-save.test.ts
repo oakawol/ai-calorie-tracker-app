@@ -39,7 +39,8 @@ describe('chat video save', () => {
     expect(roomProfile).toContain('<RoomVideoModal');
     expect(modal).not.toContain('Original stored video');
     expect(modal).not.toContain('>Save to Gallery</Text>');
-    expect(modal).toContain('contentFit="cover"');
+    expect(modal).toContain('contentFit="contain"');
+    expect(modal).not.toContain('contentFit="cover"');
     expect(modal).toContain('nativeControls={false}');
     expect(modal).toContain('accessibilityLabel={`Video speed ${speed}x`}');
     expect(modal).toContain('nextRoomVideoSpeed(speedRef.current)');

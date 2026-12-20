@@ -3,11 +3,11 @@ import { AppState, InteractionManager, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
-import { clearRoomDownloadsForAccount, connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
-import { subscribeSocialUnread } from '../shared/socialUnread';
+import { isSocialUnreadHydrated, subscribeSocialUnread } from '../shared/socialUnread';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 import { roomDisplayTitle } from '../shared/chatProfile';
@@ -118,7 +118,10 @@ export default function ChatNotificationBridge() {
     let alive = true;
     let lastSent = -1;
     const unsubscribe = subscribeSocialUnread(total => {
-      if (!alive || total === lastSent) return;
+      // Before the first real total lands the value is a starting
+      // zero, not a read state. Writing it would clear the OS badge
+      // on every cold start before the unread poll returns.
+      if (!alive || !isSocialUnreadHydrated() || total === lastSent) return;
       lastSent = total;
       void import('expo-notifications')
         .then(module => module.setBadgeCountAsync(total))
@@ -131,6 +134,10 @@ export default function ChatNotificationBridge() {
     if (!signedIn) return;
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void refreshNtfyCompanionStatus().catch(() => undefined);
+    // Cold start and sign in flush the saved offline queue here in
+    // the bridge. It used to wait until the Social screen mounted,
+    // so a queued message sat unsent while the person used Home.
+    if (owner) void flushRoomOfflineQueue(owner).catch(() => undefined);
     const lookupRooms = () => listRooms();
     // Silent music invites arrive as a small suppress event just
     // before the music state. Remember those invite ids so the
@@ -188,6 +195,7 @@ export default function ChatNotificationBridge() {
     }, live => {
       if (!live || ownerRef.current !== capturedOwner) return;
       void syncRoomDeliveryReceipts().catch(() => undefined);
+      if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
       // Reconnect sends presence once. The server ping refreshes
       // it after that so no repeating presence timer runs.
       const foreground = appForeground();
@@ -216,6 +224,7 @@ export default function ChatNotificationBridge() {
       sendPresenceState();
       if (state === 'active') {
         void syncRoomDeliveryReceipts().catch(() => undefined);
+        if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
         void registerChatNotifications({ ask: false }).catch(() => undefined);
         void refreshNtfyCompanionStatus().catch(() => undefined);
       }

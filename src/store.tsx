@@ -14,7 +14,7 @@ import { unregisterChatNotifications } from './services/chatNotifications';
 import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
-import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { base64ToBytes, hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds, stripJpegMetadataBase64 } from '../shared/mealPhoto';
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
@@ -459,13 +459,21 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     oracleSyncTimer.current = null;
     diaryBaseKnownRef.current = false;
     diaryBaseLoadTurnRef.current = null;
+    // Unregister push before any session state is cleared, with the
+    // expiring token captured first. Clearing first left no session
+    // to delete the device token with on the server. The 401 hook
+    // in oracleAuth usually beat us here; this is the second path
+    // for expiry found outside that call helper.
+    const expiringToken = await oracleSessionToken().catch(() => null);
+    if (sessionExpiredOwnerRef.current !== owner || userRef.current?.id !== owner) return;
+    await unregisterChatNotifications(expiringToken ?? undefined).catch(() => undefined);
+    if (userRef.current?.id !== owner) return;
     setAuthKind('guest');
     setUser(null);
     setSyncStatus('error');
     setError('Your session expired. Your diary is safe on this device. Sign in again from Profile to resume sync.');
     await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
     await clearAllScannerSettings().catch(() => undefined);
-    await unregisterChatNotifications().catch(() => undefined);
   }, [setAuthKind, setSyncStatus]);
   const oracleSyncRunning = useRef(false);
   const oracleSyncPending = useRef(false);

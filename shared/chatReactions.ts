@@ -80,3 +80,38 @@ export function reactionChipSummary(reactions: readonly ChatReactionLike[]) {
     label: count > 1 ? `${shown.join(' ')} ${count}` : shown.join(' '),
   };
 }
+
+export interface AlbumReactionTargetLike extends AlbumMessageLike {
+  albumId?: string;
+  albumCount?: number;
+  deleted?: boolean;
+}
+
+// Changing my reaction updates the photo that already holds it, even
+// when that is not the canonical photo and even for a burst. Adding
+// a second copy on the canonical photo left the old emoji winning
+// the aggregate, so the change never showed.
+export function resolveAlbumReaction<T extends AlbumReactionTargetLike>(
+  messages: readonly T[],
+  target: T,
+  me: string,
+  emoji: string,
+  burst: boolean,
+): { targetId: string; mine: boolean; previousReactions: readonly ChatReactionLike[]; existingEmoji: string | null } {
+  const group = target.albumId && (target.albumCount ?? 0) > 1
+    ? messages.filter(message => message.albumId === target.albumId && !message.deleted)
+    : messages.filter(message => message.id === target.id);
+  const existing = group.find(message => message.reactions?.some(
+    reaction => reaction.userId === me && reaction.emoji,
+  ));
+  const existingEmoji = existing?.reactions?.find(
+    reaction => reaction.userId === me && reaction.emoji,
+  )?.emoji ?? null;
+  const actual = existing ?? albumCanonicalMessage(group) ?? target;
+  return {
+    targetId: actual.id,
+    mine: Boolean(existing && !burst && existingEmoji === emoji),
+    previousReactions: actual.reactions ?? [],
+    existingEmoji,
+  };
+}

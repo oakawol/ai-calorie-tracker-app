@@ -19,6 +19,10 @@ import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus
 import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
 import { socialUnreadTotal } from '../../shared/secretChat';
+import {
+  loadRoomQueue, nextQueuedEntry, queueRetryDelayMs, queuedFileBase64, saveRoomQueue,
+  type QueuedRoomEntry,
+} from './roomOfflineQueue';
 
 export type { FaceLensSpec, FaceLensTrack };
 export type { StepsSnapshot };
@@ -71,7 +75,7 @@ export interface RoomMessage {
   senderAvatar?: string;
   kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'steps' | 'game' | 'deleted' | 'system';
   text: string;
-  replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean; durationMs?: number; bytes?: number; fileName?: string } | null;
+  replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean; durationMs?: number; bytes?: number; fileName?: string; mimeType?: string; originalMimeType?: string; originalBytes?: number; width?: number; height?: number } | null;
   mimeType?: string;
   bytes: number;
   originalMimeType?: string;
@@ -217,6 +221,7 @@ export type RoomSocketEvent =
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
   | { type: 'room_secret'; roomId: string; secret: boolean }
+  | { type: 'room_owner'; roomId: string; ownerId: string }
   | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
   | { type: 'music'; roomId: string; music: RoomMusicState }
   | { type: 'pong' }
@@ -414,10 +419,12 @@ export interface RoomUnreadInfo {
   lastReadSeq?: number;
 }
 
-export async function roomMessages(roomId: string, before?: number | string, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] } & RoomUnreadInfo> {
+export async function roomMessages(roomId: string, before?: number | string, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[]; searchTotal?: number; nextCursor?: string | null } & RoomUnreadInfo> {
   const pageSize = search?.trim() ? 50 : before ? Math.max(limit, 50) : limit;
+  // Search pages with the same before cursor as history. It used to
+  // drop the cursor, so search could never pass the first page.
   const query = search?.trim()
-    ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}`
+    ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}${before ? `&before=${encodeURIComponent(String(before))}` : ''}`
     : before ? `?before=${before}&limit=${pageSize}` : `?limit=${pageSize}`;
   const { token, key } = await accountKey();
   return dedupeGet(`messages:${key}:${roomId}${query}`, async () => {
@@ -426,6 +433,8 @@ export async function roomMessages(roomId: string, before?: number | string, sea
     messages: (body.messages as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,
     pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
+    searchTotal: typeof body.searchTotal === 'number' ? body.searchTotal : undefined,
+    nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null,
     unread: typeof body.unread === 'number' ? body.unread : undefined,
     firstUnreadId: (body.firstUnreadId as string | null) ?? null,
     firstUnreadAt: (body.firstUnreadAt as number | null) ?? null,
@@ -2391,4 +2400,147 @@ export async function roomMessagesAround(roomId: string, messageId: string): Pro
     hasMore: body.hasMore === true,
     pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
   };
+}
+
+// Headless offline queue flush for the notification bridge. The chat
+// screen owns the queue UI, error copy and file cleanup, but it only
+// mounts when Social opens. A message queued offline then sat unsent
+// through a cold start on Home until the person visited Social. The
+// bridge now flushes on cold start, sign in, socket live and
+// foreground through this path.
+//
+// Safety with the screen flush running at the same time: the server
+// dedupes by client message id, this path never deletes queued
+// files (the screen may be uploading that exact file), and it never
+// drops an entry on failure. It only removes a sent entry from the
+// saved snapshot and backs failures off in memory. The screen still
+// sees its in memory copy, sends the deduped message, and cleans up.
+const offlineFlushInFlight = new Map<string, Promise<number>>();
+const offlineFlushFailures = new Map<string, { failures: number; retryAt: number }>();
+
+async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<void> {
+  const noopProgress = () => undefined;
+  if (entry.kind === 'text') {
+    await sendRoomMessage(entry.roomId, {
+      kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
+    });
+    return;
+  }
+  if (entry.kind === 'steps') {
+    if (!entry.steps) throw new Error('Steps could not be read. Please try again.');
+    await sendRoomMessage(entry.roomId, {
+      kind: 'steps', text: entry.text, steps: entry.steps,
+      replyTo: entry.replyTo, clientMessageId: entry.clientId,
+    });
+    return;
+  }
+  if (!entry.fileUri) throw new Error('Media file not found.');
+  if (entry.kind === 'document') {
+    await uploadRoomDocument(
+      entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
+      entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
+    );
+    return;
+  }
+  if (entry.kind === 'image') {
+    await uploadRoomImage(
+      entry.roomId, entry.fileUri, entry.mimeType || 'image/jpeg',
+      entry.text, entry.replyTo, noopProgress,
+      {
+        filter: entry.filter as RoomMediaFilter | undefined,
+        filterIntensity: entry.filterIntensity,
+        lensSpec: entry.lensSpec,
+        lensOverlayBase64: entry.lensOverlayUri ? await queuedFileBase64(entry.lensOverlayUri) : undefined,
+        clientMessageId: entry.clientId,
+        width: entry.width,
+        height: entry.height,
+        original: entry.original,
+        albumId: entry.albumId,
+        albumIndex: entry.albumIndex,
+        albumCount: entry.albumCount,
+        fileName: entry.fileName,
+      },
+    );
+    return;
+  }
+  if (entry.kind === 'voice' && entry.audioFile) {
+    await uploadRoomAudio(
+      entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
+      entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
+    );
+    return;
+  }
+  if (entry.kind === 'video') {
+    await uploadRoomVideo(
+      entry.roomId, entry.fileUri, entry.mimeType || 'video/mp4',
+      entry.text, entry.durationMs || 0, entry.replyTo, noopProgress,
+      { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
+    );
+    return;
+  }
+  const dataBase64 = await queuedFileBase64(entry.fileUri);
+  await sendRoomMessage(entry.roomId, {
+    kind: entry.kind,
+    text: entry.text || undefined,
+    replyTo: entry.replyTo,
+    mimeType: entry.mimeType,
+    dataBase64,
+    durationMs: entry.durationMs,
+    waveform: entry.waveform,
+    width: entry.width,
+    height: entry.height,
+    original: entry.original,
+    filter: entry.filter as RoomMediaFilter | undefined,
+    filterIntensity: entry.filterIntensity,
+    clientMessageId: entry.clientId,
+    fileName: entry.fileName,
+  });
+}
+
+export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
+  if (!ownerId) return Promise.resolve(0);
+  const existing = offlineFlushInFlight.get(ownerId);
+  if (existing) return existing;
+  const job = (async (): Promise<number> => {
+    const token = await oracleSessionToken().catch(() => null);
+    if (!token) return 0;
+    let sent = 0;
+    for (;;) {
+      // Account switch mid flush: stop. Entries stay saved under
+      // the old account and never ride the new session.
+      if (await oracleSessionToken().catch(() => null) !== token) break;
+      const entries = await loadRoomQueue(ownerId);
+      if (!entries.length) break;
+      const retryAtByClientId = new Map(
+        entries.map(entry => [
+          entry.clientId,
+          offlineFlushFailures.get(`${ownerId}:${entry.clientId}`)?.retryAt ?? 0,
+        ]),
+      );
+      const entry = nextQueuedEntry(entries, retryAtByClientId, Date.now());
+      if (!entry) break;
+      try {
+        await sendQueuedEntryHeadless(entry);
+      } catch (error) {
+        const key = `${ownerId}:${entry.clientId}`;
+        const failures = (offlineFlushFailures.get(key)?.failures ?? 0) + 1;
+        const status = (error as { status?: number } | null)?.status;
+        const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
+        offlineFlushFailures.set(key, { failures, retryAt: Date.now() + delay });
+        if (status === 429) break;
+        continue;
+      }
+      offlineFlushFailures.delete(`${ownerId}:${entry.clientId}`);
+      sent += 1;
+      // Reload before removing so entries the screen added or
+      // cancelled while this send ran are never overwritten.
+      const fresh = await loadRoomQueue(ownerId);
+      await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+    }
+    return sent;
+  })().finally(() => {
+    if (offlineFlushInFlight.get(ownerId) === job) offlineFlushInFlight.delete(ownerId);
+  });
+  offlineFlushInFlight.set(ownerId, job);
+  return job;
 }

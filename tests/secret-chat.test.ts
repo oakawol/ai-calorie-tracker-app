@@ -150,7 +150,7 @@ describe('secret chat wiring', () => {
   it('reveals from Groups, exits from All and Unread, and resets on every exit', () => {
     expect(screen).toContain('nextSecretRevealTap(secretTapRef.current, Date.now())');
     expect(screen).toContain('hideSecretReveal();\n                    setRoomFilter(tab.id);');
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state !== 'active') hideSecretReveal();");
     expect(screen).toContain('cancelDeferredFocus(); hideSecretReveal();');
     expect(screen).toContain('hideSecretReveal();\n      setRoomFilter(\'all\');');
     expect(screen).toContain('flushPendingRead();\n    hideSecretReveal();');

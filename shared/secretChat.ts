@@ -8,6 +8,9 @@ export const SECRET_REVEAL_TAP_WINDOW_MS = 800;
 export interface SecretRoomLike {
   secret?: boolean;
   unread?: number;
+  mentionUnread?: number;
+  muted?: boolean;
+  mentionNotifications?: boolean;
 }
 
 export function secretChatCommand(text: string): boolean | null {
@@ -31,13 +34,24 @@ export function visibleSocialRooms<T extends SecretRoomLike>(rooms: T[], secretR
   return rooms.filter(room => roomVisibleInSocial(room, secretRevealed));
 }
 
-// Secret unread never reaches the Social tab badge or the OS badge.
+// Badge rule, one place for the Social tab, the OS badge and the
+// server push badge: secret rooms never count. A muted room counts
+// only its unread mentions, and only while mention alerts are on.
+// The room row itself still shows the exact unread count.
+export function badgeUnreadForRoom(room: SecretRoomLike): number {
+  if (isSecretRoom(room)) return 0;
+  const unread = Math.max(0, Math.floor(room.unread || 0));
+  if (!room.muted) return unread;
+  if (room.mentionNotifications === false) return 0;
+  return Math.min(unread, Math.max(0, Math.floor(room.mentionUnread || 0)));
+}
+
 export function socialUnreadTotal(rooms: SecretRoomLike[]): number {
-  return rooms.reduce((sum, room) => sum + (isSecretRoom(room) ? 0 : Math.max(0, room.unread || 0)), 0);
+  return rooms.reduce((sum, room) => sum + badgeUnreadForRoom(room), 0);
 }
 
 export function socialUnreadRoomCount(rooms: SecretRoomLike[]): number {
-  return rooms.filter(room => !isSecretRoom(room) && (room.unread || 0) > 0).length;
+  return rooms.filter(room => badgeUnreadForRoom(room) > 0).length;
 }
 
 export interface SecretRevealTapState {

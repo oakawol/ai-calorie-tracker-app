@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Animated, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Copy from 'lucide-react-native/icons/copy';
 import Download from 'lucide-react-native/icons/download';
 import ExternalLink from 'lucide-react-native/icons/external-link';
@@ -128,12 +129,12 @@ function HoldableReactionButton({
       }}
       style={({ pressed }) => [buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}
     >
-      <Text style={emojiStyle}>{emoji}</Text>
+      <Text maxFontSizeMultiplier={1.1} style={emojiStyle}>{emoji}</Text>
     </FeedbackPressable>
   );
 }
 
-export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onCancelSending, onSaveVideo, onOpenLink, onCopyLink, onShareLink }: {
+export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onCancelSending, onSaveVideo, onSavePhoto, onSharePhoto, onCopyPhoto, onOpenLink, onCopyLink, onShareLink }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
@@ -146,11 +147,15 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   onDeleteForMe: () => void;
   onUnsend: () => void;
   onSaveVideo?: () => void;
+  onSavePhoto?: () => void;
+  onSharePhoto?: () => void;
+  onCopyPhoto?: () => void;
   onOpenLink?: (url: string) => void;
   onCopyLink?: (url: string) => void;
   onShareLink?: (url: string) => void;
 }) {
   const scheme = useColorScheme();
+  const insets = useSafeAreaInsets();
   const dm = dmChatTheme(scheme);
   const dark = scheme !== 'light';
   const progress = useRef(new Animated.Value(0)).current;
@@ -182,6 +187,10 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const recentRef = useRef<string[]>([]);
   recentRef.current = recentReactions;
   const visible = !!message && !message.deleted && !(reactionsOnly && message.queued);
+
+  useEffect(() => {
+    if (visible) Keyboard.dismiss();
+  }, [visible, message?.id]);
 
   useEffect(() => {
     reactionClaimedRef.current = false;
@@ -281,7 +290,12 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         feedback={false}
         accessibilityLabel="Close message options"
         onPress={onClose}
-        style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}
+        style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }, !pickerOpen && {
+          paddingTop: Math.max(18, insets.top + 12),
+          paddingBottom: Math.max(18, insets.bottom + 12),
+          paddingLeft: Math.max(18, insets.left + 12),
+          paddingRight: Math.max(18, insets.right + 12),
+        }]}
       >
         <GuardedBlurView androidParentSurface intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
         {pickerOpen ? (
@@ -309,6 +323,15 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             )}
           </KeyboardAvoidingView>
         ) : (
+        <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={styles.contentAvoider}>
+        <ScrollView
+          style={styles.contentScroll}
+          contentContainerStyle={styles.contentScrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          bounces={false}
+          overScrollMode="never"
+        >
         <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
           {!queued && <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView androidParentSurface intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
@@ -330,9 +353,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           </View>}
 
           {!reactionsOnly && <View style={[styles.selectedBubble, { alignSelf: align, backgroundColor: own ? dm.own : dm.other, shadowColor: dark ? '#000000' : '#888888' }]}>
-            {!own && <Text numberOfLines={1} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
-            <Text numberOfLines={5} style={[styles.preview, { color: own ? dm.ownText : dm.otherText }]}>{previewLabel(message)}</Text>
-            <Text style={[styles.time, { color: own ? dm.ownMeta : dm.otherMeta }]}>
+            {!own && <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
+            <Text numberOfLines={5} maxFontSizeMultiplier={1.3} style={[styles.preview, { color: own ? dm.ownText : dm.otherText }]}>{previewLabel(message)}</Text>
+            <Text maxFontSizeMultiplier={1.15} style={[styles.time, { color: own ? dm.ownMeta : dm.otherMeta }]}>
               {new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
             </Text>
           </View>}
@@ -342,47 +365,67 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             {!queued && message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
               <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
-                <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
+              </FeedbackPressable>
+            )}
+            {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSavePhoto && (
+              <FeedbackPressable accessibilityLabel="Save photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onSavePhoto(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+                <Download size={25} color="#2D1E05" strokeWidth={2.4} />
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save photo</Text>
+              </FeedbackPressable>
+            )}
+            {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSharePhoto && (
+              <FeedbackPressable accessibilityLabel="Share photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onSharePhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+                <Share2 size={24} color={textColor} strokeWidth={2.1} />
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Share photo</Text>
+              </FeedbackPressable>
+            )}
+            {!queued && message.kind === 'image' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onCopyPhoto && (
+              <FeedbackPressable accessibilityLabel="Copy photo" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onClose(); onCopyPhoto(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+                <Copy size={24} color={textColor} strokeWidth={2.1} />
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Copy photo</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onOpenLink && (
               <FeedbackPressable accessibilityLabel="Open link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
-                <Text style={[styles.menuText, { color: textColor }]}>Open link</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Open link</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onCopyLink && (
               <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
-                <Text style={[styles.menuText, { color: textColor }]}>Copy link</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Copy link</Text>
               </FeedbackPressable>
             )}
             {!queued && !!linkUrl && onShareLink && (
               <FeedbackPressable accessibilityLabel="Share link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
-                <Text style={[styles.menuText, { color: textColor }]}>Share link</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Share link</Text>
               </FeedbackPressable>
             )}
             {queued && onCancelSending && (
               <FeedbackPressable accessibilityLabel="Cancel sending" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onCancelSending(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
                 <XCircle size={24} color="#FF5C73" strokeWidth={2.1} />
-                <Text style={[styles.menuText, { color: '#FF5C73' }]}>Cancel sending</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#FF5C73' }]}>Cancel sending</Text>
               </FeedbackPressable>
             )}
             {!queued && <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
-              <Text style={[styles.menuText, { color: textColor }]}>Reply</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>Reply</Text>
             </FeedbackPressable>}
             {!queued && <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               {pinned ? <PinOff size={24} color={textColor} strokeWidth={2.1} /> : <Pin size={24} color={textColor} strokeWidth={2.1} />}
-              <Text style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
             </FeedbackPressable>}
             {!queued && <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
               {own ? <RotateCcw size={24} color="#FF5C73" strokeWidth={2.1} /> : <Trash2 size={24} color="#FF5C73" strokeWidth={2.1} />}
-              <Text style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
             </FeedbackPressable>}
           </View>}
         </Animated.View>
+        </ScrollView>
+        </KeyboardAvoidingView>
         )}
         <ReactionBurstOverlay chargingEmoji={chargingEmoji} />
       </FeedbackPressable>
@@ -391,11 +434,14 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 34 },
-  backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
+  backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 18 },
+  backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
   pickerAvoider: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   pickerPlaceholder: { width: '100%', maxWidth: 560, alignSelf: 'center', height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30 },
-  content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
+  contentAvoider: { flex: 1, width: '100%' },
+  contentScroll: { flex: 1, width: '100%', maxWidth: 430, alignSelf: 'center' },
+  contentScrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 10 },
+  content: { width: '100%', gap: 12 },
   reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: Platform.OS === 'android' ? 2 : 8 },
   reactionButton: { flex: 1, maxWidth: 48, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   reactionEmoji: { fontSize: 29, lineHeight: 36 },
@@ -403,8 +449,8 @@ const styles = StyleSheet.create({
   sender: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginBottom: 3 },
   preview: { fontSize: 17, lineHeight: 23 },
   time: { alignSelf: 'flex-end', fontSize: 11, lineHeight: 15, marginTop: 5, fontVariant: ['tabular-nums'] },
-  menu: { width: 238, maxWidth: '76%', borderRadius: 25, paddingVertical: 8, overflow: 'hidden', shadowOpacity: 0.26, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: Platform.OS === 'android' ? 2 : 9 },
-  menuRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 17, paddingHorizontal: 22 },
-  menuText: { fontSize: 18, lineHeight: 24, fontWeight: '500' },
+  menu: { width: 238, maxWidth: '82%', borderRadius: 25, paddingVertical: 8, overflow: 'hidden', shadowOpacity: 0.26, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: Platform.OS === 'android' ? 2 : 9 },
+  menuRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20 },
+  menuText: { flex: 1, flexShrink: 1, minWidth: 0, fontSize: 18, lineHeight: 24, fontWeight: '500' },
   pressed: { transform: [{ scale: 0.92 }], opacity: 0.78 },
 });

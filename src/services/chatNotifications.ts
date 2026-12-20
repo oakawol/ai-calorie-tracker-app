@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
-import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
+import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
@@ -20,6 +20,30 @@ let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let lastRegisteredKey: string | null = null;
+let lastRegisteredAt = 0;
+// The same token is reposted on this cadence even when nothing
+// changed. The server can lose the row (prune, dead token cleanup,
+// restore) while this process still believes it is registered, and
+// the old short circuit then never repaired it. Foreground calls
+// from the bridge drive the repost, so no timer runs.
+export const PUSH_TOKEN_REPOST_MS = 6 * 60 * 60 * 1000;
+// A local banner stays quiet only while the push registration is
+// fresh. Past this age the server row may be gone, so the banner
+// speaks again instead of trusting a stale registration forever.
+export const PUSH_BANNER_SUPPRESS_MS = 24 * 60 * 60 * 1000;
+export function pushTokenRepostDue(registeredAt: number, now: number): boolean {
+  return !registeredAt || now - registeredAt >= PUSH_TOKEN_REPOST_MS;
+}
+export function pushRegistrationSuppressesBanner(
+  token: string | null,
+  registeredAt: number,
+  now: number,
+): boolean {
+  return Boolean(token) && registeredAt > 0 && now - registeredAt < PUSH_BANNER_SUPPRESS_MS;
+}
+function localBannerSuppressedByPush(): boolean {
+  return pushRegistrationSuppressesBanner(lastRegisteredToken, lastRegisteredAt, Date.now());
+}
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 
@@ -297,7 +321,7 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
     const session = await oracleSessionToken().catch(() => null);
     if (!token || !session) return { permission: true, push: false, reason: 'no-session' };
     const registrationKey = sha256(`${session}:${Platform.OS}:${tokenType}:${token}`);
-    if (registrationKey === lastRegisteredKey) {
+    if (registrationKey === lastRegisteredKey && !pushTokenRepostDue(lastRegisteredAt, Date.now())) {
       return { permission: true, push: true, reason: 'registered' };
     }
     if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
@@ -311,6 +335,7 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
       lastRegisteredToken = token;
       lastRegisteredTokenType = tokenType;
       lastRegisteredKey = registrationKey;
+      lastRegisteredAt = Date.now();
       if (!tokenListenerStarted) {
         tokenListenerStarted = true;
         module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
@@ -357,7 +382,7 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
   }
 }
 
-export async function unregisterChatNotifications(): Promise<void> {
+export async function unregisterChatNotifications(knownSession?: string): Promise<void> {
   registerGeneration += 1;
   registerInFlight = null;
   seenMusicInvites.clear();
@@ -367,6 +392,7 @@ export async function unregisterChatNotifications(): Promise<void> {
   lastRegisteredToken = null;
   lastRegisteredTokenType = null;
   lastRegisteredKey = null;
+  lastRegisteredAt = 0;
   if (!token && Platform.OS !== 'web') {
     try {
       const module = await notifications();
@@ -386,7 +412,10 @@ export async function unregisterChatNotifications(): Promise<void> {
     } catch { /* server logout still closes the session */ }
   }
   if (!token) return;
-  const session = await oracleSessionToken().catch(() => null);
+  // Session expiry passes the expiring token in before it is
+  // cleared. Reading storage here would find nothing and the
+  // server would keep this device token for a signed out account.
+  const session = knownSession ?? await oracleSessionToken().catch(() => null);
   if (!session) return;
   await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
     method: 'DELETE',
@@ -394,6 +423,11 @@ export async function unregisterChatNotifications(): Promise<void> {
     body: JSON.stringify({ token, tokenType }),
   }).catch(() => null);
 }
+
+// Runs inside the 401 path before the session token is cleared.
+onOracleSessionExpired(async token => {
+  await unregisterChatNotifications(token);
+});
 
 /** Sends a real server push to this account devices. Honest result only. */
 export async function sendTestChatPush(): Promise<{ attempted: number; accepted: number; reason: string; failures?: Record<string, number> }> {
@@ -419,7 +453,7 @@ export async function clearChatBadge(): Promise<void> {
 export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean; secret?: boolean }): Promise<void> {
   const mentionedEarly = !!me && (message.mentions ?? []).includes(me);
   if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
-  if (lastRegisteredToken) return;
+  if (localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === message.roomId || isNtfyCompanionConnected()) return;
   try {
     const module = await notifications();
@@ -452,7 +486,7 @@ const seenMusicInvites = new Set<string>();
 // Closed app delivery uses the server push path when a token exists.
 // The in room card works either way once the room is opened.
 export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string, options?: { muted?: boolean; secret?: boolean }): Promise<void> {
-  if (options?.muted || lastRegisteredToken) return;
+  if (options?.muted || localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   if (myUserId && invite.hostUserId === myUserId) return;
   if (myUserId && [...invite.accepted, ...invite.declined].some(person => person.userId === myUserId)) return;

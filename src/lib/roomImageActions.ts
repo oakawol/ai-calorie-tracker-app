@@ -49,16 +49,27 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
 }
 
 export async function shareRoomImage(fileUri: string, mimeType: string): Promise<void> {
+  if (!fileUri) throw new Error('Photo file is not ready yet. Please try again.');
   if (hasNativeModule('ExpoSharing')) {
-      const sharing = await import('expo-sharing').catch(() => null);
+    const sharing = await import('expo-sharing').catch(() => null);
     if (sharing?.shareAsync && await sharing.isAvailableAsync().catch(() => false)) {
       await sharing.shareAsync(fileUri, { mimeType, dialogTitle: 'Share photo' });
       return;
     }
+    if (Platform.OS === 'android') {
+      throw new Error('Sharing is not available on this phone right now. Please try again.');
+    }
   }
-  await Share.share(Platform.OS === 'ios'
-    ? { url: fileUri }
-    : { message: 'Oakawol chat photo' });
+  if (Platform.OS === 'ios') {
+    await Share.share({ url: fileUri });
+    return;
+  }
+  // Android Share.share cannot attach a file. Sharing plain text here
+  // would look like the photo was sent when it was not, so older app
+  // builds without the sharing module get a clear update message.
+  throw new Error(Platform.OS === 'web'
+    ? 'Sharing photo files is not available here. Please use the app.'
+    : 'You need the latest app update to share this photo as a file.');
 }
 
 export async function copyRoomImage(base64: string): Promise<boolean> {

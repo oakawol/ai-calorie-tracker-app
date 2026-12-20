@@ -66,8 +66,8 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('setHeavyDisplayLimit(25)');
     expect(roomChat).toContain('displayItems.slice(-heavyDisplayLimit)');
     expect(roomChat).toContain('<MessageSwipe');
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 8}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
   });
 });
 
@@ -85,8 +85,9 @@ describe('Android chat header and pinned bar guards', () => {
 
   it('reserves full pinned bar clearance above the first bubble', () => {
     expect(roomChat).toContain('const PINNED_BAR_CLEARANCE = 64;');
-    expect(roomChat).toContain('paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)');
-    expect(roomChat).toContain('viewOffset: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)');
+    expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);');
+    expect(roomChat).toContain('paddingTop: chatTopClearance');
+    expect(roomChat).toContain('viewOffset: chatTopClearance');
     expect(roomChat).not.toContain('(pinnedIds.length ? 52 : 0)');
   });
 });

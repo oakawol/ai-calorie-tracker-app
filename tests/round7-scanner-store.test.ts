@@ -198,7 +198,7 @@ describe('round seven store and auth wiring', () => {
     const auth = read('src/lib/oracleAuth.ts');
     expect(auth).toContain('tokenWriteQueue');
     expect(auth).toContain('await readToken() === usedToken');
-    expect(auth).toContain('if (auth && response.status === 401) await clearTokenIfSame(usedToken)');
+    expect(auth).toContain('if (auth && response.status === 401) {');
     expect(auth).not.toContain('await setToken(null)');
   });
 });

@@ -27,8 +27,6 @@ import { stepsPercent, stepsProgress, stepsRemaining, type StepsSnapshot } from 
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 const RING_SIZE = 112;
-const RING_RADIUS = 48;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const CONFETTI_COLORS = ['#F59E0B', '#FBBF24', '#22C55E', '#FEF3C7', '#F97316'];
 const AMBER = '#F59E0B';
 const AMBER_SOFT = 'rgba(245,158,11,0.13)';
@@ -93,13 +91,24 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   senderName: string;
   maxWidthRatio?: number;
 }) {
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const ratio = stepsProgress(snapshot);
   const percent = stepsPercent(snapshot);
   const remaining = stepsRemaining(snapshot);
   const goalDone = snapshot.steps >= snapshot.goal;
-  const cardWidth = Math.min(340, (width - 24) * maxWidthRatio);
+  const cardWidth = Math.min(340, Math.max(0, (width - 24) * maxWidthRatio));
+  // Narrow cards and large system fonts shrink the ring and padding so
+  // the stat column keeps readable room. Warm Amber colours stay exact.
+  const compact = cardWidth < 300;
+  const ringSize = cardWidth < 252 || fontScale > 1.45 ? 86 : compact || fontScale > 1.25 ? 98 : RING_SIZE;
+  const ringRadius = ringSize / 2 - 8;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const cardPadding = compact ? 12 : 16;
+  // A tiny goal with huge steps can reach six figures. The badge caps
+  // at 999+% so it never squeezes the title out; the accessibility
+  // label below still speaks the real percent.
+  const badgePercent = percent > 999 ? '999+%' : `${percent}%`;
   const gradientId = useMemo(() => `stepsRing${messageId.replace(/[^a-zA-Z0-9]/g, '').slice(-18)}`, [messageId]);
   const progress = useSharedValue(reducedMotion ? ratio : 0);
   const entrance = useSharedValue(reducedMotion ? 1 : 0);
@@ -110,7 +119,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   const lastDisplaySteps = useSharedValue(reducedMotion ? snapshot.steps : 0);
   const countStep = Math.max(1, Math.ceil(snapshot.steps / 90));
   const stepsText = NUMBER_FORMAT.format(displaySteps);
-  const stepsFontSize = stepsText.length >= 7 ? 19 : stepsText.length >= 6 ? 22 : 26;
+  const stepsFontSize = Math.round((stepsText.length >= 7 ? 19 : stepsText.length >= 6 ? 22 : 26) * ringSize / RING_SIZE);
 
   useAnimatedReaction(
     () => progress.value,
@@ -174,11 +183,11 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
     shadowOpacity: Platform.OS === 'android' ? 0 : glow.value * 0.42,
   }));
   const ringProps = useAnimatedProps(() => ({
-    strokeDashoffset: RING_CIRCUMFERENCE * (1 - progress.value),
+    strokeDashoffset: ringCircumference * (1 - progress.value),
   }));
   const glowProps = useAnimatedProps(() => ({
     opacity: glow.value * 0.34,
-    strokeDashoffset: RING_CIRCUMFERENCE * (1 - progress.value),
+    strokeDashoffset: ringCircumference * (1 - progress.value),
   }));
   const barStyle = useAnimatedStyle(() => ({
     transform: [{ scaleX: Math.max(progress.value > 0 ? 0.03 : 0, progress.value) }],
@@ -223,26 +232,26 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
         <ConfettiPiece key={index} index={index} burst={burst} reducedMotion={reducedMotion} />
       ))}
 
-      <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-          <View style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: AMBER }}>
+      <View style={{ paddingHorizontal: cardPadding, paddingTop: cardPadding, paddingBottom: compact ? 12 : 14 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 7 : 9 }}>
+          <View style={{ width: compact ? 34 : 38, height: compact ? 34 : 38, flexShrink: 0, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: AMBER }}>
             <Footprints size={20} color="#1A120B" fill="#1A120B" strokeWidth={2.2} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: CREAM, fontSize: 17, lineHeight: 21, fontWeight: '900' }}>My steps today</Text>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: CREAM_MUTED, fontSize: 11.5, lineHeight: 16, fontWeight: '700' }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={{ color: CREAM, fontSize: compact ? 15.5 : 17, lineHeight: 21, fontWeight: '900' }}>My steps today</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: CREAM_MUTED, fontSize: 11.5, lineHeight: 16, fontWeight: '700' }}>
               {dateLabel} · {timeLabel}
             </Text>
           </View>
-          <Reanimated.View style={[{ paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999, backgroundColor: AMBER, flexDirection: 'row', alignItems: 'center', gap: 4 }, badgeStyle]}>
+          <Reanimated.View style={[{ paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999, backgroundColor: AMBER, flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, maxWidth: 104 }, badgeStyle]}>
             {goalDone ? <Check size={13} color="#1A120B" strokeWidth={3.2} /> : <Sparkles size={13} color="#1A120B" strokeWidth={2.6} />}
-            <Text style={{ color: '#1A120B', fontSize: 11, fontWeight: '900' }}>{percent}%</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ color: '#1A120B', fontSize: 11, fontWeight: '900', flexShrink: 1, minWidth: 0 }}>{badgePercent}</Text>
           </Reanimated.View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 12 }}>
-          <View style={{ width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' }}>
-            <Svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} style={{ position: 'absolute' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 10 : 13, marginTop: compact ? 10 : 12 }}>
+          <View style={{ width: ringSize, height: ringSize, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+            <Svg width={ringSize} height={ringSize} viewBox={`0 0 ${ringSize} ${ringSize}`} style={{ position: 'absolute' }}>
               <Defs>
                 <LinearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
                   <Stop offset="0" stopColor="#FBBF24" />
@@ -250,42 +259,42 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
                   <Stop offset="1" stopColor="#D97706" />
                 </LinearGradient>
               </Defs>
-              <Circle cx={56} cy={56} r={RING_RADIUS} fill="none" stroke="rgba(245,158,11,0.18)" strokeWidth={11} />
-              <G transform="rotate(-90 56 56)">
-                <AnimatedCircle cx={56} cy={56} r={RING_RADIUS} fill="none" stroke={AMBER} strokeWidth={18} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={glowProps} />
-                <AnimatedCircle cx={56} cy={56} r={RING_RADIUS} fill="none" stroke={`url(#${gradientId})`} strokeWidth={11} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={ringProps} />
+              <Circle cx={ringSize / 2} cy={ringSize / 2} r={ringRadius} fill="none" stroke="rgba(245,158,11,0.18)" strokeWidth={compact ? 10 : 11} />
+              <G transform={`rotate(-90 ${ringSize / 2} ${ringSize / 2})`}>
+                <AnimatedCircle cx={ringSize / 2} cy={ringSize / 2} r={ringRadius} fill="none" stroke={AMBER} strokeWidth={compact ? 16 : 18} strokeLinecap="round" strokeDasharray={String(ringCircumference)} animatedProps={glowProps} />
+                <AnimatedCircle cx={ringSize / 2} cy={ringSize / 2} r={ringRadius} fill="none" stroke={`url(#${gradientId})`} strokeWidth={compact ? 10 : 11} strokeLinecap="round" strokeDasharray={String(ringCircumference)} animatedProps={ringProps} />
               </G>
             </Svg>
-            <View style={{ width: RING_SIZE - 30, alignItems: 'center' }}>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ width: '100%', textAlign: 'center', color: AMBER, fontSize: stepsFontSize, lineHeight: stepsFontSize + 4, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+            <View style={{ width: ringSize - 28, alignItems: 'center' }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.1} style={{ width: '100%', textAlign: 'center', color: AMBER, fontSize: stepsFontSize, lineHeight: stepsFontSize + 4, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                 {stepsText}
               </Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ width: '100%', textAlign: 'center', color: CREAM_MUTED, fontSize: 10, lineHeight: 14, fontWeight: '800' }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.1} style={{ width: '100%', textAlign: 'center', color: CREAM_MUTED, fontSize: 10, lineHeight: 14, fontWeight: '800' }}>
                 of {goalText} steps
               </Text>
             </View>
           </View>
 
-          <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
-            <View style={{ borderRadius: 15, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
+          <View style={{ flex: 1, minWidth: 0, gap: compact ? 7 : 8 }}>
+            <View style={{ borderRadius: 15, paddingHorizontal: compact ? 8 : 10, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <Target size={14} color={'#22C55E'} strokeWidth={2.7} />
-                <Text numberOfLines={1} style={{ color: CREAM_MUTED, fontSize: 10, fontWeight: '900', letterSpacing: 0.7 }}>GOAL</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ flex: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 10, fontWeight: '900', letterSpacing: 0.7 }}>GOAL</Text>
               </View>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} style={{ color: '#22C55E', fontSize: 15, lineHeight: 20, fontWeight: '900', marginTop: 2 }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, color: '#22C55E', fontSize: compact ? 14 : 15, lineHeight: 20, fontWeight: '900', marginTop: 2 }}>
                 {goalDone ? 'Goal complete' : `${NUMBER_FORMAT.format(remaining)} left`}
               </Text>
             </View>
             <View style={{ flexDirection: 'row', gap: 7 }}>
-              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>DISTANCE</Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: CREAM, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
+              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: compact ? 7 : 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ flexShrink: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>DISTANCE</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, color: CREAM, fontSize: compact ? 14 : 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
                   {snapshot.distanceKm.toFixed(1)} km
                 </Text>
               </View>
-              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
-                <Text numberOfLines={1} style={{ color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>BURN</Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: AMBER, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
+              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: compact ? 7 : 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ flexShrink: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>BURN</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, color: AMBER, fontSize: compact ? 14 : 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
                   {burnText} kcal
                 </Text>
               </View>
@@ -299,11 +308,11 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
           </Reanimated.View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 7 }}>
-          <Text style={{ color: CREAM_MUTED, fontSize: 10.5, fontWeight: '700' }}>0%</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, color: CREAM_MUTED, fontSize: 10.5, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>
+          <Text maxFontSizeMultiplier={1.15} style={{ flexShrink: 0, color: CREAM_MUTED, fontSize: 10.5, fontWeight: '700' }}>0%</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 10.5, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>
             Real steps from {snapshot.source}
           </Text>
-          <Text style={{ color: CREAM_MUTED, fontSize: 10.5, fontWeight: '700' }}>100%</Text>
+          <Text maxFontSizeMultiplier={1.15} style={{ flexShrink: 0, color: CREAM_MUTED, fontSize: 10.5, fontWeight: '700' }}>100%</Text>
         </View>
       </View>
     </Reanimated.View>

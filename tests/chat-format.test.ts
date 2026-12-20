@@ -8,7 +8,7 @@ describe('approved chat formatting', () => {
   it('keeps the steps card compact with one line labels', () => {
     expect(steps).toContain('maxWidthRatio = 0.82');
     expect(steps).toContain('const RING_SIZE = 112');
-    expect(steps).toContain('const RING_RADIUS = 48');
+    expect(steps).toContain('const ringRadius = ringSize / 2 - 8');
     expect(steps).toContain('>DISTANCE</Text>');
     expect(steps).not.toContain('FootprintStep');
     expect(steps).toContain('Real steps from {snapshot.source}');

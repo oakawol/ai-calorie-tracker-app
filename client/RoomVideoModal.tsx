@@ -190,7 +190,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       <VideoView
         player={player}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
-        contentFit="cover"
+        contentFit="contain"
         nativeControls={false}
         requiresLinearPlayback={false}
       />

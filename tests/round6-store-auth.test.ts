@@ -87,7 +87,7 @@ describe('round six store auth wiring', () => {
     expect(store).toContain('handleSessionExpired');
     expect(store).toContain('Your session expired. Your diary is safe on this device. Sign in again from Profile to resume sync.');
     expect(store).toContain('await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY)');
-    expect(read('src/lib/oracleAuth.ts')).toContain('if (auth && response.status === 401) await clearTokenIfSame(usedToken)');
+    expect(read('src/lib/oracleAuth.ts')).toContain('if (auth && response.status === 401) {');
   });
 
   it('scanner secrets clear on logout and delete and switch', () => {
