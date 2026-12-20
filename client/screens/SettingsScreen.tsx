@@ -194,6 +194,9 @@ export default function SettingsScreen() {
   const ageSyncRef = useRef('');
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
+  const [savingPersonal, setSavingPersonal] = useState(false);
+  const savingPersonalRef = useRef(false);
+  const savingBodyFatRef = useRef(false);
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
 
   useEffect(() => {
@@ -288,8 +291,8 @@ export default function SettingsScreen() {
     prevFormSourceRef.current = source;
   }, [bodyFat, bodyFatTouched, heightInput, heightUnit, n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, name, pendingBasis, pendingSex]);
 
-  const saveLocal = async (nextPhone: string, nextDob: string) => {
-    await AsyncStorage.setItem(localKey(n.user?.id), JSON.stringify({ phone: nextPhone, dob: nextDob }));
+  const saveLocal = async (nextPhone: string, nextDob: string, owner: string | undefined) => {
+    await AsyncStorage.setItem(localKey(owner), JSON.stringify({ phone: nextPhone, dob: nextDob }));
   };
 
   const sections = useMemo(() => [
@@ -431,7 +434,8 @@ export default function SettingsScreen() {
                 }}
               />
               <Field label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'} value={heightInput} onChange={setHeightInput} keyboardType="decimal-pad" />
-              <Button title="Save personal info" onPress={() => {
+              <Button title="Save personal info" disabled={savingPersonal} onPress={() => {
+                if (savingPersonalRef.current) return;
                 const heightChanged = heightInput !== formatHeightInput(n.profile.height, heightUnit);
                 const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'in' ? 'imperial' : 'metric') * 10) / 10;
                 if (heightChanged && (heightCm < 100 || heightCm > 250)) { setMessage('Height should be between 100 and 250 cm.'); return; }
@@ -448,6 +452,9 @@ export default function SettingsScreen() {
                 if (dobAge !== null && (dobAge < 18 || dobAge > 100)) {
                   setMessage('Date of birth should give an age between 18 and 100 years.'); return;
                 }
+                const ownerAtTap = n.user?.id;
+                savingPersonalRef.current = true;
+                setSavingPersonal(true);
                 void (async () => {
                   let profileSaved = false;
                   try {
@@ -459,13 +466,18 @@ export default function SettingsScreen() {
                     if (dobAge !== null && dobAge !== n.profile.age) patch.age = dobAge;
                     if (Object.keys(patch).length) await n.updateProfile(patch);
                     profileSaved = true;
-                    await saveLocal(cleanPhone, cleanDob);
+                    await saveLocal(cleanPhone, cleanDob, ownerAtTap);
+                    if (latestAccountRef.current !== ownerAtTap) return;
                     setPhone(cleanPhone);
                     setDob(cleanDob);
                     setMessage('Personal info saved. Phone and date of birth stay on this device.', 'success');
                   } catch (error) {
+                    if (latestAccountRef.current !== ownerAtTap) return;
                     const detail = error instanceof Error ? error.message : 'Could not save personal info.';
                     setMessage(profileSaved ? `Profile saved, but phone and date of birth could not save on this device. ${detail}` : detail, profileSaved ? 'info' : 'error');
+                  } finally {
+                    savingPersonalRef.current = false;
+                    setSavingPersonal(false);
                   }
                 })();
               }} />
@@ -523,10 +535,12 @@ export default function SettingsScreen() {
                 detail="Adjusts your eating target with daily steps and activity."
                 value={n.dynamicCaloriesEnabled}
                 onChange={(dynamicCalories) => {
+                  const ownerAtTap = n.user?.id;
                   void (async () => {
                     await n.updateProfile({ dynamicCalories });
+                    if (latestAccountRef.current !== ownerAtTap) return;
                     await n.updateAppSettings({ dynamicCalories });
-                  })().catch((error) => setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'));
+                  })().catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); });
                 }}
               />
               <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => void n.updateAppSettings({ fastingTracker })} />
@@ -658,8 +672,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
               <SegmentSlider label="Body fat" value={bodyFat} min={5} max={60} step={1} format={(value) => `${!bodyFatTouched && n.profile.bodyFatPct !== undefined ? n.profile.bodyFatPct : value}%`} onChange={(value) => { setBodyFatTouched(true); setBodyFat(value); }} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
-              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } if (!bodyFatTouched) { setMessage(n.profile.bodyFatPct === undefined ? 'Move the body fat slider first, then save.' : `Body fat already saved at ${n.profile.bodyFatPct}%.`, n.profile.bodyFatPct === undefined ? 'error' : 'success'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => { setBodyFatTouched(false); setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`, 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
-              <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setBodyFatTouched(false); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
+              <Button title="Save body fat" onPress={() => { if (savingBodyFatRef.current) return; if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } if (!bodyFatTouched) { setMessage(n.profile.bodyFatPct === undefined ? 'Move the body fat slider first, then save.' : `Body fat already saved at ${n.profile.bodyFatPct}%.`, n.profile.bodyFatPct === undefined ? 'error' : 'success'); return; } const ownerAtTap = n.user?.id; const valueAtTap = bodyFat; savingBodyFatRef.current = true; void n.updateProfile({ bodyFatPct: valueAtTap }).then(() => { if (latestAccountRef.current !== ownerAtTap) return; setBodyFatTouched(false); setMessage(`Body fat saved at ${valueAtTap}%. Katch-McArdle now guides your burn estimate.`, 'success'); }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Body fat could not save.'); }).finally(() => { savingBodyFatRef.current = false; }); }} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => { if (savingBodyFatRef.current) return; const ownerAtTap = n.user?.id; savingBodyFatRef.current = true; void n.updateProfile({ bodyFatPct: undefined }).then(() => { if (latestAccountRef.current !== ownerAtTap) return; setBodyFat(null); setBodyFatTouched(false); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'); }).finally(() => { savingBodyFatRef.current = false; }); }} />
             </>
           )}
         </Card>

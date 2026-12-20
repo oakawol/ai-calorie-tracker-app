@@ -338,6 +338,14 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
   }), []);
   return <View {...pan.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Quantity slider"
     accessibilityValue={{ min, max, now: value }}
+    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+    onAccessibilityAction={event => {
+      const st = stateRef.current;
+      const direction = event.nativeEvent.actionName === 'increment' ? 1 : -1;
+      const next = Math.round(Math.max(st.min, Math.min(st.max, st.value + direction * st.step)) * 100) / 100;
+      animatedFraction.setValue(st.max > st.min ? (next - st.min) / (st.max - st.min) : 0);
+      commit(next, true);
+    }}
     onLayout={event => setWidth(event.nativeEvent.layout.width)}
     style={{ height: 48, justifyContent: 'center' }}>
     <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>

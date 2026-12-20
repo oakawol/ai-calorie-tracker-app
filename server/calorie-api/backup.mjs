@@ -5,13 +5,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { backupPathExcluded } from './server-round8.mjs';
+import { backupRetentionDeletes, clampBackupRetentionDays } from './server-round10.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
 const PHOTO_DIR = process.env.PHOTO_DIR || './data/photos';
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const BACKUP_DIR = process.env.BACKUP_DIR || '/home/ubuntu/backups/calorie-api';
-const RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 14);
+const RETENTION_DAYS = clampBackupRetentionDays(process.env.BACKUP_RETENTION_DAYS || 14);
 
 function stamp(date = new Date()) {
   return date.toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z');
@@ -41,12 +42,15 @@ function copyIncluded(source, target) {
 
 function runRetention() {
   const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  const entries = [];
   for (const entry of fs.readdirSync(BACKUP_DIR)) {
     if (!/^calorie-api-\d{8}T\d{6}Z\.tar\.gz(\.sha256)?$/.test(entry)) continue;
-    const file = path.join(BACKUP_DIR, entry);
     try {
-      if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+      entries.push({ name: entry, mtimeMs: fs.statSync(path.join(BACKUP_DIR, entry)).mtimeMs });
     } catch {}
+  }
+  for (const entry of backupRetentionDeletes(entries, cutoff)) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, entry)); } catch {}
   }
 }
 

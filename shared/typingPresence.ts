@@ -13,11 +13,16 @@ export function applyTypingEvent(
   event: { roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean },
   at = Date.now(),
 ): TypersByRoom {
+  const existing = current[event.roomId]?.[event.userId];
+  const displayName = event.displayName.trim() || 'Friend';
+  if (!event.typing && !existing) return current;
+  if (event.typing && existing && existing.displayName === displayName
+    && existing.avatarId === event.avatarId && existing.expiresAt - at > 2200) return current;
   const room = { ...(current[event.roomId] ?? {}) };
   if (event.typing) {
     room[event.userId] = {
       userId: event.userId,
-      displayName: event.displayName.trim() || 'Friend',
+      displayName,
       avatarId: event.avatarId,
       expiresAt: at + TYPING_TIMEOUT_MS,
     };

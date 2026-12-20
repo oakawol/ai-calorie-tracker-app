@@ -71,39 +71,50 @@ export function extractFirstUrl(text: string): string | null {
 }
 
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {
-  const names = [...new Set([...memberNames, 'everyone'].map(name => name.trim()).filter(Boolean))]
-    .sort((a, b) => b.length - a.length);
+  const source = String(text || '');
+  if (!source) return [];
+  const needles = [...new Set([...memberNames, 'everyone'].map(name => name.trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+    .map(name => `@${name}`.toLowerCase());
+  const lower = source.toLowerCase();
+  const urlPattern = /https?:\/\/[^\s<>"']+/gi;
   const segments: RichTextSegment[] = [];
-  let rest = String(text || '');
-  while (rest.length > 0) {
-    const url = extractFirstUrl(rest);
-    const urlIndex = url ? rest.indexOf(url) : -1;
+  let offset = 0;
+  while (offset < source.length) {
+    urlPattern.lastIndex = offset;
+    const urlMatch = urlPattern.exec(source);
+    const urlIndex = urlMatch ? urlMatch.index : -1;
+    const urlText = urlMatch ? urlMatch[0].replace(/[)\].,!?;:]+$/, '') : '';
     let mentionIndex = -1;
-    let mentionText = '';
-    for (const name of names) {
-      const needle = `@${name}`;
-      const index = rest.toLowerCase().indexOf(needle.toLowerCase());
-      if (index < 0) continue;
-      const after = rest[index + needle.length];
-      if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
-      if (mentionIndex < 0 || index < mentionIndex || (index === mentionIndex && needle.length > mentionText.length)) {
-        mentionIndex = index;
-        mentionText = rest.slice(index, index + needle.length);
+    let mentionLength = 0;
+    const mentionSearchEnd = urlIndex >= 0 ? urlIndex : source.length;
+    let atIndex = lower.indexOf('@', offset);
+    while (atIndex >= 0 && atIndex < mentionSearchEnd && mentionIndex < 0) {
+      for (const needle of needles) {
+        if (!lower.startsWith(needle, atIndex)) continue;
+        const after = source[atIndex + needle.length];
+        if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
+        mentionIndex = atIndex;
+        mentionLength = needle.length;
+        break;
       }
+      if (mentionIndex < 0) atIndex = lower.indexOf('@', atIndex + 1);
     }
-    const candidates = [
-      url && urlIndex >= 0 ? { index: urlIndex, text: url, url } : null,
-      mentionIndex >= 0 ? { index: mentionIndex, text: mentionText, mention: true } : null,
-    ].filter(Boolean) as Array<{ index: number; text: string; url?: string; mention?: boolean }>;
-    if (!candidates.length) {
-      segments.push({ text: rest });
+    const useUrl = urlIndex >= 0 && (mentionIndex < 0 || urlIndex < mentionIndex
+      || (urlIndex === mentionIndex && urlText.length > mentionLength));
+    const nextIndex = useUrl ? urlIndex : mentionIndex;
+    if (nextIndex < 0) {
+      segments.push({ text: source.slice(offset) });
       break;
     }
-    candidates.sort((a, b) => a.index - b.index || b.text.length - a.text.length);
-    const next = candidates[0]!;
-    if (next.index > 0) segments.push({ text: rest.slice(0, next.index) });
-    segments.push({ text: next.text, mention: next.mention, url: next.url });
-    rest = rest.slice(next.index + next.text.length);
+    if (nextIndex > offset) segments.push({ text: source.slice(offset, nextIndex) });
+    if (useUrl) {
+      segments.push({ text: urlText, url: urlText });
+      offset = urlIndex + urlText.length;
+    } else {
+      segments.push({ text: source.slice(mentionIndex, mentionIndex + mentionLength), mention: true });
+      offset = mentionIndex + mentionLength;
+    }
   }
   return segments.filter(segment => segment.text.length > 0);
 }

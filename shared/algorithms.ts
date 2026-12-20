@@ -1,4 +1,4 @@
-import { localDate, parseLocalDate, shiftDate } from './dates';
+import { calendarDayNumber as dayNumber, localDate, shiftDate } from './dates';
 import { calculateGoals, calculateTdee, calculateTargetsForTdee } from './nutrition';
 import type { FoodLog, Goals, Macros, Profile, WeightLog, Streak } from './types';
 
@@ -16,12 +16,6 @@ export interface AdaptiveTdeeResult {
   days: number; completeDays: number;
 }
 
-/** UTC calendar arithmetic avoids daylight-saving changes and local time offsets. */
-function dayNumber(date: string): number {
-  parseLocalDate(date);
-  const [year, month, day] = date.split('-').map(Number);
-  return Date.UTC(year!, month! - 1, day!) / 86400000;
-}
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be finite and positive.`);
 }
@@ -43,10 +37,14 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
     date, weight: values.sort((a, b) => a - b).reduce((sum, weight) => sum + weight, 0) / values.length,
   }));
   let previous: WeightTrendPoint | undefined;
+  let previousDay = 0;
   return daily.map(point => {
-    const alpha = previous ? 1 - Math.pow(2, -(dayNumber(point.date) - dayNumber(previous.date)) / halfLifeDays) : 1;
+    const day = dayNumber(point.date);
+    const alpha = previous ? 1 - Math.pow(2, -(day - previousDay) / halfLifeDays) : 1;
     const trend = previous ? previous.trend + alpha * (point.weight - previous.trend) : point.weight;
-    previous = { ...point, trend }; return previous;
+    previous = { ...point, trend };
+    previousDay = day;
+    return previous;
   });
 }
 
@@ -225,7 +223,13 @@ export function completedIntakeFromLogs(
   confirmedDates: readonly string[], asOfDate = localDate(),
 ): DailyIntake[] {
   dayNumber(asOfDate);
-  return [...new Set(confirmedDates)].sort().filter(date => { dayNumber(date); return date < asOfDate; }).map(date => ({
-    date, complete: true, calories: logs.filter(log => log.date === date).reduce((sum, log) => sum + log.macros.calories, 0),
-  }));
+  const dates = [...new Set(confirmedDates)].sort().filter(date => { dayNumber(date); return date < asOfDate; });
+  const wanted = new Set(dates);
+  const caloriesByDate = new Map<string, number>();
+  for (const log of logs) {
+    if (wanted.has(log.date)) {
+      caloriesByDate.set(log.date, (caloriesByDate.get(log.date) ?? 0) + log.macros.calories);
+    }
+  }
+  return dates.map(date => ({ date, complete: true, calories: caloriesByDate.get(date) ?? 0 }));
 }

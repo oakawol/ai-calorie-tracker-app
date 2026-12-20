@@ -14,11 +14,16 @@ export function applyVoiceRecordingEvent(
   event: { roomId: string; userId: string; displayName: string; recording: boolean },
   at = Date.now(),
 ): VoiceRecordersByRoom {
+  const existing = current[event.roomId]?.[event.userId];
+  const displayName = event.displayName.trim() || 'Friend';
+  if (!event.recording && !existing) return current;
+  if (event.recording && existing && existing.displayName === displayName
+    && existing.expiresAt - at > 6000) return current;
   const room = { ...(current[event.roomId] ?? {}) };
   if (event.recording) {
     room[event.userId] = {
       userId: event.userId,
-      displayName: event.displayName.trim() || 'Friend',
+      displayName,
       expiresAt: at + VOICE_RECORDING_TIMEOUT_MS,
     };
   } else {

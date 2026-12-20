@@ -1,5 +1,5 @@
 import { smoothWeightTrend } from './algorithms';
-import { parseLocalDate, shiftDate } from './dates';
+import { calendarDayNumber as dayNumber, parseLocalDate, shiftDate } from './dates';
 import { calculateMacrosForCalories, calculateTdee } from './nutrition';
 import { effectivePacePlan } from './pace';
 import { calorieFloor } from './gender';
@@ -15,11 +15,6 @@ export interface WeeklyCoachResult extends CoachCheckin {
 
 /** Calendar Sunday, with local noon preventing daylight-saving midnight ambiguity. */
 export function sundayWeekStart(date: string): string { return shiftDate(date, -parseLocalDate(date).getDay()); }
-function dayNumber(date: string): number {
-  parseLocalDate(date);
-  const [year, month, day] = date.split('-').map(Number);
-  return Date.UTC(year!, month! - 1, day!) / 86400000;
-}
 
 /**
  * Conservative feedback heuristic, not a metabolic measurement. Loss and
@@ -52,12 +47,21 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const confirmed = new Set(completedDays);
   const confirmedDays = days.filter(date => confirmed.has(date));
   if (isGain ? confirmedDays.length < 17 : confirmedDays.length !== 7) return result;
+  const confirmedSet = new Set(confirmedDays);
+  const byDate = new Map<string, { count: number; total: number; negative: boolean }>();
+  for (const log of logs) {
+    if (!confirmedSet.has(log.date)) continue;
+    const day = byDate.get(log.date) ?? { count: 0, total: 0, negative: false };
+    day.count += 1;
+    day.total += log.macros.calories;
+    if (log.macros.calories < 0) day.negative = true;
+    byDate.set(log.date, day);
+  }
   let calories = 0;
   for (const date of confirmedDays) {
-    const entries = logs.filter(log => log.date === date);
-    const total = entries.reduce((sum, log) => sum + log.macros.calories, 0);
-    if (!entries.length || !Number.isFinite(total) || total <= 0 || total > 20000 || entries.some(log => log.macros.calories < 0)) return result;
-    calories += total;
+    const day = byDate.get(date);
+    if (!day || !Number.isFinite(day.total) || day.total <= 0 || day.total > 20000 || day.negative) return result;
+    calories += day.total;
   }
   const averageIntake = calories / confirmedDays.length; result.averageIntake = Math.round(averageIntake);
   const start = shiftDate(weekStart, isGain ? -21 : -14);

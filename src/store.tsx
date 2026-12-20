@@ -1027,6 +1027,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const owner = userRef.current?.id; const turn = revision.current;
     const before = dataRef.current;
     const next = change(before);
+    if (next === before) {
+      const pending = mutationQueue.current.catch(() => {}).then(() => ({ before, next: before }));
+      mutationQueue.current = pending;
+      return await pending;
+    }
     // Apply in the tap frame. Phone storage and cloud sync finish behind it.
     apply(next);
     setError(null);
@@ -1302,8 +1307,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       });
       if (duplicate) throw new Error('That routine is already saved.');
     },
-    async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
-    async deleteRoutine(routineId) { await mutate(current => ({ ...current, routines: current.routines.filter(r => r.id !== routineId) })); },
+    async toggleRoutine(routineId, date) { await mutate(current => current.routines.some(r => r.id === routineId) ? ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) }) : current); },
+    async deleteRoutine(routineId) { await mutate(current => current.routines.some(r => r.id === routineId) ? ({ ...current, routines: current.routines.filter(r => r.id !== routineId) }) : current); },
     async addMilestone(milestone) { await mutate(current => ({ ...current, milestones: [{ ...milestone, id: id(), likes: 0, comments: [] }, ...current.milestones] })); },
     async toggleMilestoneLike(milestoneId) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, liked: !m.liked, likes: Math.max(0, m.likes + (m.liked ? -1 : 1)) } : m) })); },
     async commentMilestone(milestoneId, text) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, comments: [...m.comments, text] } : m) })); },
@@ -1311,6 +1316,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
     async updateAppSettings(patch) {
+      if (ready && diaryLoadedRef.current && !diaryBlockedRef.current
+        && Object.entries(patch).every(([key, value]) => Object.is(dataRef.current.appSettings[key as keyof AppSettingsState], value))) return;
       await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } }));
       const settings = dataRef.current.appSettings;
       setSoundSettings(settings.soundEffects, settings.soundVolume);
@@ -1376,8 +1383,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       return entry;
     },
     async deleteWater(entryId) {
-      const result = await mutate(current => ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) }));
-      if (result) void hapticRingTick();
+      const result = await mutate(current => current.waterLogs.some(entry => entry.id === entryId)
+        ? ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) })
+        : current);
+      if (result && result.before !== result.next) void hapticRingTick();
     },
     async syncHealth() { await syncHealthInternal(true); },
     async refreshData() { await refreshDataInternal(); },
@@ -1450,25 +1459,32 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async attachGeneratedFoodImage(logId, key) {
       const target = dataRef.current.logs.find(log => log.id === logId);
       if (!target || target.photoId || target.image) return;
+      if (!target.generatedImagePending && (key === null || target.generatedSpriteKey === key)) return;
       await mutate(current => {
         const logs = current.logs.map(log => log.id === logId && !log.photoId && !log.image
-          ? { ...log, generatedSpriteKey: key ?? undefined, generatedImagePending: false }
+          ? { ...log, generatedSpriteKey: key ?? log.generatedSpriteKey, generatedImagePending: false }
           : log);
         const historyId = foodSnapshot(target).id;
         const foodHistory = current.foodHistory.map(entry => entry.id === historyId && !entry.photoId && !entry.image
           ? { ...entry, generatedSpriteKey: key ?? entry.generatedSpriteKey, generatedImagePending: false }
           : entry);
-        const savedFoods = current.savedFoods.map(routine => ({
-          ...routine,
-          foods: routine.foods.map(food => food.name === target.name && food.serving === target.serving && !food.photoId && !food.image
-            ? { ...food, generatedSpriteKey: key ?? food.generatedSpriteKey, generatedImagePending: false }
-            : food),
-        }));
+        const savedFoods = current.savedFoods.map(routine => {
+          let changed = false;
+          const foods = routine.foods.map(food => {
+            if (food.name !== target.name || food.serving !== target.serving || food.photoId || food.image) return food;
+            const generatedSpriteKey = key ?? food.generatedSpriteKey;
+            if (food.generatedSpriteKey === generatedSpriteKey && !food.generatedImagePending) return food;
+            changed = true;
+            return { ...food, generatedSpriteKey, generatedImagePending: false };
+          });
+          return changed ? { ...routine, foods } : routine;
+        });
         return { ...current, logs, foodHistory, savedFoods };
       });
     },
     async deleteFood(logId) {
       const pending = mutate(current => {
+        if (!current.logs.some(log => log.id === logId)) return current;
         const logs = current.logs.filter(log => log.id !== logId);
         const used = new Set<string>();
         logs.forEach(log => { if (log.photoId) used.add(log.photoId); });
@@ -1498,7 +1514,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         }
         throw error;
       }
-      if (result) {
+      if (result && result.before !== result.next) {
         cleanupOrphanPhotos(result.before, result.next);
         void hapticDelete();
         const owner = userRef.current?.id;
@@ -1527,8 +1543,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       });
     },
     async removeSavedFood(routineId) {
-      const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }));
-      if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
+      const result = await mutate(current => current.savedFoods.some(food => food.id === routineId)
+        ? ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) })
+        : current);
+      if (result && result.before !== result.next) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
     },
     async addSavedFood(routineId: string, dateOrOptions: string | AddSavedFoodOptions = selectedDate, maybeOptions?: AddSavedFoodOptions) {
       const date = typeof dateOrOptions === 'string' ? dateOrOptions : selectedDate;

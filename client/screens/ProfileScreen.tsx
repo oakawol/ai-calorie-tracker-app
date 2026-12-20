@@ -97,6 +97,8 @@ export default function ProfileScreen() {
   const sectionOffsets = useRef<Record<string, number>>({});
   const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
+  const accountRef = useRef<string | undefined>(n.user?.id);
+  accountRef.current = n.user?.id;
   const [rawFields, setRawFields] = useState<Record<string, string>>({});
   const rawValue = (key: string, computed: string) => rawFields[key] ?? computed;
   const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
@@ -420,10 +422,12 @@ export default function ProfileScreen() {
             value={dynamicOn}
             onValueChange={(value) => {
               void hapticStrongSelection();
+              const ownerAtTap = n.user?.id;
               void (async () => {
                 await n.updateProfile({ dynamicCalories: value });
+                if (accountRef.current !== ownerAtTap) return;
                 await n.updateAppSettings({ dynamicCalories: value });
-              })().catch((error) => { setMessageIsError(true); setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); });
+              })().catch((error) => { if (accountRef.current === ownerAtTap) { setMessageIsError(true); setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); } });
             }}
             trackColor={{ true: C.green, false: C.line }}
             thumbColor="#FFFFFF"

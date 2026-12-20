@@ -208,9 +208,20 @@ function adherence(actual: number, goal: number): number {
 }
 /** Averages and adherence include logged days only; missing days stay visibly empty. */
 export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, endDate: string = localDate()): WeeklySummary {
-  const days = weekDates(endDate).map(date => {
-    const entries = logs.filter(log => log.date === date); const macros = sumMacros(entries);
-    return { date, macros, logged: entries.length > 0, adherence: entries.length ? adherence(macros.calories, goals.calories) : 0 };
+  const dates = weekDates(endDate);
+  const byDate = new Map(dates.map(date => [date, { macros: { ...ZERO_MACROS }, logged: false }]));
+  for (const log of logs) {
+    const day = byDate.get(log.date);
+    if (!day) continue;
+    day.logged = true;
+    day.macros.calories += log.macros.calories;
+    day.macros.protein += log.macros.protein;
+    day.macros.carbs += log.macros.carbs;
+    day.macros.fat += log.macros.fat;
+  }
+  const days = dates.map(date => {
+    const day = byDate.get(date)!;
+    return { date, macros: day.macros, logged: day.logged, adherence: day.logged ? adherence(day.macros.calories, goals.calories) : 0 };
   });
   const logged = days.filter(day => day.logged); const totals = sumMacros(logged); const count = logged.length;
   const average: Macros = { calories: count ? Math.round(totals.calories / count) : 0, protein: count ? Math.round(totals.protein / count) : 0,

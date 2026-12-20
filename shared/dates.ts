@@ -15,6 +15,42 @@ export function parseLocalDate(value: string): Date {
 export function shiftDate(value: string, days: number): string {
   const date = parseLocalDate(value); date.setDate(date.getDate() + days); return localDate(date);
 }
+export function calendarDayNumber(value: string): number {
+  if (value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) {
+    throw new RangeError('Expected a date in YYYY-MM-DD format.');
+  }
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    year = year * 10 + digit;
+  }
+  for (let index = 5; index < 7; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    month = month * 10 + digit;
+  }
+  for (let index = 8; index < 10; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    day = day * 10 + digit;
+  }
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = month === 2 ? (leap ? 29 : 28)
+    : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+  if (year < 100 || month < 1 || month > 12 || day < 1 || day > daysInMonth) {
+    throw new RangeError('Invalid calendar date.');
+  }
+  const shiftedYear = month <= 2 ? year - 1 : year;
+  const era = Math.floor(shiftedYear / 400);
+  const yearOfEra = shiftedYear - era * 400;
+  const monthPrime = (month + 9) % 12;
+  const dayOfYear = Math.floor((153 * monthPrime + 2) / 5) + day - 1;
+  const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146097 + dayOfEra - 719468;
+}
 export function formatDate(value: string, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }): string {
   return parseLocalDate(value).toLocaleDateString('en-US', options);
 }

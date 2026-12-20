@@ -22,7 +22,8 @@ import ProfileAvatar from '../ProfileAvatar';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
-import { formatWaterMl, formatWeightKg } from '../../shared/appSettingsLogic';
+import { formatWaterMl, formatWeightKg, isValidWeightKg } from '../../shared/appSettingsLogic';
+import { waterIsFloor, waterTotalMl } from '../HydrationCard';
 import { FeedbackPressable } from '../Motion';
 import { sha256 } from '../../shared/sha256';
 
@@ -63,6 +64,8 @@ export default function WeeklyReportScreen() {
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
   const [reportOpen, setReportOpen] = useState(false);
+  const feedbackDraftRef = useRef({ rating, feedback });
+  feedbackDraftRef.current = { rating, feedback };
 
   const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
   const loggedDays = useMemo(() => days.filter((date) => weekLogs.some((log) => log.date === date)), [days, weekLogs]);
@@ -82,16 +85,24 @@ export default function WeeklyReportScreen() {
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
-  const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
+  const waterByDay = useMemo(() => Object.fromEntries(days.map((date) => [
+    date,
+    waterTotalMl(n.waterLogs, weekLogs.filter((log) => log.date === date), date),
+  ])) as Record<string, number>, [days, n.waterLogs, weekLogs]);
+  const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
+  const weekWaterFloor = waterIsFloor(weekLogs);
   const sortedWeights = [...n.weights]
-    .filter((item) => item.date <= today && Number.isFinite(item.weight) && item.weight > 0)
+    .filter((item) => item.date <= today && isValidWeightKg(item.weight))
     .sort((a, b) => a.date.localeCompare(b.date));
-  const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
-  const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
-  const journeyPercent = Math.abs(startWeight - goalWeight) > 0
-    ? Math.min(100, Math.max(0, Math.round(((startWeight - latestWeight) / (startWeight - goalWeight)) * 100)))
-    : 100;
+  const latestWeight = sortedWeights.at(-1)?.weight
+    ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
+  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? latestWeight;
+  const journeyPercent = ![startWeight, latestWeight, goalWeight].every((value) => isValidWeightKg(value))
+    ? 0
+    : Math.abs(startWeight - goalWeight) < 0.05
+      ? Math.abs(latestWeight - goalWeight) <= 0.05 ? 100 : 0
+      : Math.min(100, Math.max(0, Math.round(((startWeight - latestWeight) / (startWeight - goalWeight)) * 100)));
   let maintenance: number | null = null;
   try { maintenance = calculateTdee(n.profile); } catch { maintenance = null; }
   const estimatedFatLossKg = maintenance && completedAvgCalories !== null
@@ -104,9 +115,12 @@ export default function WeeklyReportScreen() {
     const summary = microSummary(weekLogs, catalogue);
     const acc: Record<string, number> = {};
     for (const row of summary.rows) acc[row.key] = row.value;
-    return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])) };
+    return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])), coverage: Object.fromEntries(summary.rows.map(row => [row.key, row.coveragePct])) };
   }, [weekLogs, catalogueReady]);
-  const dailyFiber = loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
+  const dailyFiber = loggedDays.length && !microTotals.known.fiber_g
+    ? null
+    : loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
+  const fiberFloor = loggedDays.length > 0 && Boolean(microTotals.known.fiber_g) && (microTotals.coverage.fiber_g ?? 100) < 100;
   const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
   const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
@@ -199,7 +213,7 @@ export default function WeeklyReportScreen() {
     { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
     { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 && waterGoal > 0 ? water / waterGoal : null; } },
+    { label: 'Water', ratio: (date) => { const water = waterByDay[date] ?? 0; return water > 0 && waterGoal > 0 ? water / waterGoal : null; } },
   ];
   const heatColor = (ratio: number | null) => {
     if (ratio === null) return C.cardInner;
@@ -233,7 +247,7 @@ export default function WeeklyReportScreen() {
     `Logged days ${loggedDays.length} of 7 · meals ${weekLogs.length}`,
     `Average calories ${avgCalories} kcal vs goal ${loggedGoalCalories} kcal`,
     `Average protein ${avgProtein} g vs goal ${loggedGoalProtein} g`,
-    `Water ${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
+    `Water ${weekWaterFloor ? '≥' : ''}${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
     averageSteps !== null ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
     `Weight start ${formatWeightKg(startWeight, unitSystem)} · latest ${formatWeightKg(latestWeight, unitSystem)} · goal ${formatWeightKg(goalWeight, unitSystem)}`,
     `Next week: ${nextActions.join(' ')}`,
@@ -316,8 +330,8 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>Average {avgCalories} kcal against {loggedGoalCalories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
             <Progress value={loggedGoalCalories ? avgCalories / loggedGoalCalories : 0} color={C.coral} />
             <Text style={s.label}>Fiber and water</Text>
-            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water logged {formatWaterMl(weekWater, waterUnit, 'compact')} this week against {formatWaterMl(waterGoal * 7, waterUnit, 'compact')} weekly goal.</Text>
-            <Progress value={fiberGoal ? dailyFiber / fiberGoal : 0} color={C.yellow} />
+            <Text style={s.sub}>Fiber {dailyFiber === null ? 'unknown' : `${fiberFloor ? '≥' : ''}${dailyFiber.toFixed(1)} g a day`} against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water {weekWaterFloor ? '≥' : ''}{formatWaterMl(weekWater, waterUnit, 'compact')} this week from logged water and known food water against {formatWaterMl(waterGoal * 7, waterUnit, 'compact')} weekly goal.</Text>
+            <Progress value={fiberGoal && dailyFiber !== null ? dailyFiber / fiberGoal : 0} color={C.yellow} />
             <Progress value={waterGoal ? weekWater / (waterGoal * 7) : 0} color={C.blue} />
           </Card>
           <Card>
@@ -327,7 +341,7 @@ export default function WeeklyReportScreen() {
             {lowMicros.map((item) => (
               <View key={item.key} style={s.row}>
                 <Text style={s.sub}>{item.label}</Text>
-                <Text style={{ color: C.coral, fontWeight: '700' }}>{((microTotals.acc[item.key] ?? 0) / Math.max(1, loggedDays.length)).toFixed(1)} of {item.target} {item.unit}</Text>
+                <Text style={{ color: C.coral, fontWeight: '700' }}>{(microTotals.coverage[item.key] ?? 100) < 100 ? '≥' : ''}{((microTotals.acc[item.key] ?? 0) / Math.max(1, loggedDays.length)).toFixed(1)} of {item.target} {item.unit}</Text>
               </View>
             ))}
             <Text style={s.label}>Quiet wins</Text>
@@ -464,9 +478,14 @@ export default function WeeklyReportScreen() {
             />
             <Button title={feedbackSaved ? 'Feedback saved. Thank you' : 'Send feedback'} disabled={!rating || feedbackSaved} onPress={() => {
               const ownerAtTap = owner;
+              const ratingAtTap = rating;
+              const feedbackAtTap = feedback;
               setFeedbackError('');
-              void AsyncStorage.setItem(feedbackKey(ownerAtTap), JSON.stringify({ rating, feedback, weekEnd: today }))
-                .then(() => { if (ownerRef.current === ownerAtTap) setFeedbackSaved(true); })
+              void AsyncStorage.setItem(feedbackKey(ownerAtTap), JSON.stringify({ rating: ratingAtTap, feedback: feedbackAtTap, weekEnd: today }))
+                .then(() => {
+                  const draft = feedbackDraftRef.current;
+                  if (ownerRef.current === ownerAtTap && draft.rating === ratingAtTap && draft.feedback === feedbackAtTap) setFeedbackSaved(true);
+                })
                 .catch(() => { if (ownerRef.current === ownerAtTap) setFeedbackError('Feedback could not save on this device. Please try again.'); });
             }} />
             {!!feedbackError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{feedbackError}</Text>}

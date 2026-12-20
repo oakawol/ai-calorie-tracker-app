@@ -187,6 +187,7 @@ export default function ProgressScreen() {
   const photoBusyRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [savingWeight, setSavingWeight] = useState(false);
+  const savingWeightOwnerRef = useRef<string | null>(null);
   const stepsRequest = useRef(0);
   const userRef = useRef(n.user?.id);
   userRef.current = n.user?.id;
@@ -264,6 +265,15 @@ export default function ProgressScreen() {
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
   useEffect(() => { setSteps(null); setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`); }, [n.user?.id, today]);
+  useEffect(() => {
+    setOpen(false);
+    setWrappedOpen(false);
+    setCameraOpen(false);
+    setWeight('');
+    setError('');
+    setGoalCelebration(0);
+    setSavingWeight(false);
+  }, [n.user?.id]);
   useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
   useEffect(() => {
     let day = localDate();
@@ -277,6 +287,8 @@ export default function ProgressScreen() {
   // Stable so the memoised photos card only rerenders when progressPhotos
   // itself changes, not on every Progress render.
   const handleAddPhotoPress = useCallback(() => { setError(''); setCameraOpen(true); }, []);
+  const bodyError = useCallback((owner: string | undefined, message: string) => { if (userRef.current === owner) setError(message); }, []);
+  const isCurrentOwner = useCallback((owner: string | undefined) => userRef.current === owner, []);
 
   const progressPhotoDate = (createdAt?: string): string => {
     if (!createdAt) return today;
@@ -326,12 +338,14 @@ export default function ProgressScreen() {
         }
       }
       if (saved > 0) void hapticGoalCelebration();
-      if (firstError) {
-        setError(saved > 0
-          ? `${saved} of ${results.length} progress photos saved. ${firstError.message}`
-          : firstError.message);
+      if (userRef.current === owner) {
+        if (firstError) {
+          setError(saved > 0
+            ? `${saved} of ${results.length} progress photos saved. ${firstError.message}`
+            : firstError.message);
+        }
+        setCameraOpen(false);
       }
-      setCameraOpen(false);
     } finally {
       photoBusyRef.current = false;
       setPhotoBusy(false);
@@ -472,7 +486,7 @@ export default function ProgressScreen() {
         {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
       </Card>
 
-      <BodyMeasurementsCard unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={setError} />
+      <BodyMeasurementsCard key={n.user?.id ?? 'guest'} userId={n.user?.id} unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={bodyError} isCurrentOwner={isCurrentOwner} />
 
       {!!error && <FeedbackBanner kind="error" message={error} />}
       <ProgressPhotosCard userId={n.user?.id} onAddPhoto={handleAddPhotoPress} />
@@ -520,11 +534,23 @@ export default function ProgressScreen() {
             <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={setWeight} keyboard />
             {!!error && <FeedbackBanner kind="error" message={error} />}
             <Button title={savingWeight ? 'Saving weight' : 'Save weight'} disabled={savingWeight} onPress={() => {
-              if (savingWeight) return;
+              const ownerAtTap = n.user?.id;
+              const ownerKey = ownerAtTap ?? 'guest';
+              if (savingWeightOwnerRef.current === ownerKey) return;
               const value = weightKgFromInput(Number(weight), unitSystem);
               if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 66 and 882 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
+              savingWeightOwnerRef.current = ownerKey;
               setSavingWeight(true);
-              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : String(saveError))).finally(() => setSavingWeight(false));
+              void n.addWeight(value).then(() => {
+                if (userRef.current !== ownerAtTap) return;
+                const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05;
+                if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); }
+                setOpen(false); setWeight(''); setError('');
+              }).catch((saveError) => { if (userRef.current === ownerAtTap) setError(saveError instanceof Error ? saveError.message : String(saveError)); })
+                .finally(() => {
+                  if (savingWeightOwnerRef.current === ownerKey) savingWeightOwnerRef.current = null;
+                  if (userRef.current === ownerAtTap) setSavingWeight(false);
+                });
             }} />
             <Button title="Cancel" secondary onPress={() => { setOpen(false); setError(''); }} />
           </Card>
@@ -547,8 +573,8 @@ export default function ProgressScreen() {
 // Granular cards: each picks only the slice it renders, so saving a body
 // measurement or a progress photo no longer rerenders the whole Progress
 // screen (chart, badges, garden) while this tab stays mounted.
-const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ unitSystem, today, profileBodyFatPct, onError }: {
-  unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (message: string) => void;
+const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, unitSystem, today, profileBodyFatPct, onError, isCurrentOwner }: {
+  userId?: string; unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (owner: string | undefined, message: string) => void; isCurrentOwner: (owner: string | undefined) => boolean;
 }) {
   useAppTheme();
   const d = useNutritionPick(['addBodyLog', 'bodyLogs', 'updateProfile']);
@@ -558,14 +584,18 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ unitSyst
   const [arm, setArm] = useState('');
   const [thigh, setThigh] = useState('');
   const [savingBody, setSavingBody] = useState(false);
-  const latestBody = useMemo(() => [...d.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.bodyLogs]);
+  const savingBodyRef = useRef(false);
+  const latestBody = useMemo(() => [...d.bodyLogs]
+    .filter((item) => item.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.bodyLogs, today]);
+  const validMeasure = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;
   return (
   <Card>
     <Text style={s.label}>Body</Text>
     <Text style={s.sub}>
       {latestBody
-        ? `Latest on ${latestBody.date}${latestBody.bodyFatPct !== undefined ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${latestBody.waistCm ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${latestBody.chestCm ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${latestBody.armCm ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${latestBody.thighCm ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
-        : profileBodyFatPct !== undefined
+        ? `Latest on ${latestBody.date}${validMeasure(latestBody.bodyFatPct) ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${validMeasure(latestBody.waistCm) ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${validMeasure(latestBody.chestCm) ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${validMeasure(latestBody.armCm) ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${validMeasure(latestBody.thighCm) ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
+        : validMeasure(profileBodyFatPct)
           ? `Profile body fat ${profileBodyFatPct}%. Add measurements to track change over time.`
           : 'No body measurements yet. Add body fat or tape measurements below.'}
     </Text>
@@ -577,21 +607,23 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ unitSyst
       <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
     </View>
     <Button title={savingBody ? 'Saving measurements' : 'Save body measurements'} secondary disabled={savingBody} onPress={() => {
-      if (savingBody) return;
+      if (savingBodyRef.current) return;
       const num = (value: string) => value.trim() ? Number(value) : undefined;
       const measure = (value: string) => { const parsed = num(value); return parsed === undefined ? undefined : lengthCmFromInput(parsed, unitSystem); };
       const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: measure(waist), chestCm: measure(chest), armCm: measure(arm), thighCm: measure(thigh) };
-      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { onError('Add at least one body measurement.'); return; }
-      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { onError('Enter measurements as valid numbers.'); return; }
-      if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError('Body fat should be between 5 and 60 percent.'); return; }
+      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { onError(userId, 'Add at least one body measurement.'); return; }
+      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { onError(userId, 'Enter measurements as valid numbers.'); return; }
+      if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError(userId, 'Body fat should be between 5 and 60 percent.'); return; }
+      savingBodyRef.current = true;
       setSavingBody(true);
       void d.addBodyLog(entry).then(async () => {
-        setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError('');
-        if (entry.bodyFatPct !== undefined) {
+        setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError(userId, '');
+        if (entry.bodyFatPct !== undefined && isCurrentOwner(userId)) {
           try { await d.updateProfile({ bodyFatPct: entry.bodyFatPct }); }
-          catch { onError('Measurements saved. Body fat goal profile could not update.'); }
+          catch { onError(userId, 'Measurements saved. Body fat goal profile could not update.'); }
         }
-      }).catch((saveError) => onError(saveError instanceof Error ? saveError.message : 'Could not save body log.')).finally(() => setSavingBody(false));
+      }).catch((saveError) => onError(userId, saveError instanceof Error ? saveError.message : 'Could not save body log.'))
+        .finally(() => { savingBodyRef.current = false; setSavingBody(false); });
     }} />
   </Card>
   );

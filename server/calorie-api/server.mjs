@@ -86,6 +86,9 @@ import {
   transcriptionRefundable, videoCompleteRetryable,
 } from './server-round9.mjs';
 import {
+  CHAT_CONVERSATION_LIST_MAX, ChunkBuffer, ROOM_ALBUM_MAX, diaryEtag,
+} from './server-round10.mjs';
+import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
   audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
@@ -3113,8 +3116,9 @@ function listChatConversations(userId) {
       (SELECT COUNT(*) FROM chat_history h WHERE h.conversation_id = c.id AND h.user_id = c.user_id) AS message_count,
       (SELECT h.content FROM chat_history h WHERE h.conversation_id = c.id AND h.user_id = c.user_id
         ORDER BY h.created_at DESC, h.rowid DESC LIMIT 1) AS last_message
-    FROM chat_conversations c WHERE c.user_id = ?
-    ORDER BY c.updated_at DESC, c.rowid DESC`).all(userId).map(serializeChatConversation);
+    FROM (SELECT rowid AS _rowid, * FROM chat_conversations WHERE user_id = ?
+      ORDER BY updated_at DESC, rowid DESC LIMIT ?) c
+    ORDER BY c.updated_at DESC, c._rowid DESC`).all(userId, CHAT_CONVERSATION_LIST_MAX).map(serializeChatConversation);
 }
 function getChatConversation(userId, conversationId) {
   if (typeof conversationId !== 'string' || !conversationId || conversationId.length > 100) return null;
@@ -3499,7 +3503,7 @@ document.getElementById('upload').addEventListener('click', async () => {
   statusEl.textContent = 'Upload ho raha hai...';
   try {
     const response = await fetch(location.pathname + location.search, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await file.arrayBuffer() });
-    const data = await readProviderJson(response, 262144).catch(() => ({}));
+    const data = await response.json().catch(() => ({}));
     statusEl.textContent = response.ok ? 'Done. Firebase key server par lag gayi. Android alerts switch on ho rahe hain.' : (data.error || 'Upload fail ho gaya. Fresh secure link mango.');
   } catch { statusEl.textContent = 'Upload fail ho gaya. Internet check karke fir try karo.'; }
 });
@@ -3725,16 +3729,20 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
   }
 }
 function applyLinkPreview(urlHash, preview) {
-  const rows = db.prepare('SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0').all(urlHash);
+  const rows = db.prepare(`SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0
+    AND link_preview_json LIKE '%"status":"loading"%'`).all(urlHash);
+  const previewJson = JSON.stringify(preview);
+  const membersByRoom = new Map();
   for (const row of rows) {
     const current = parseJsonColumn(row.link_preview_json);
     if (!current || current.status !== 'loading') continue;
     db.prepare('UPDATE room_messages SET link_preview_json = ? WHERE id = ?')
-      .run(JSON.stringify(preview), row.id);
-    const updated = { ...row, link_preview_json: JSON.stringify(preview) };
+      .run(previewJson, row.id);
+    const updated = { ...row, link_preview_json: previewJson };
+    if (!membersByRoom.has(row.room_id)) membersByRoom.set(row.room_id, roomMembers(row.room_id));
     broadcastToRoom(row.room_id, {
       type: 'message_update', roomId: row.room_id,
-      message: serializeRoomMessage(updated, roomMembers(row.room_id)),
+      message: serializeRoomMessage(updated, membersByRoom.get(row.room_id)),
     });
   }
 }
@@ -5008,10 +5016,12 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
     && members.find(member => member.user_id === row.user_id)?.send_silently === 1;
   const reached = [];
   for (const member of members) {
+    const sockets = roomSockets.get(member.user_id);
+    if (!sockets?.size) continue;
     const message = serializeRoomMessage(row, members, member.user_id);
     if (senderSilent || member.user_id === exceptUserId) message.suppressNotification = true;
     let sent = false;
-    for (const socket of roomSockets.get(member.user_id) || []) {
+    for (const socket of sockets) {
       sent = wsSend(socket, { type, roomId, message }) || sent;
     }
     if (sent) reached.push(member.user_id);
@@ -5086,8 +5096,10 @@ function broadcastVoiceRecording(roomId, userId, displayName, recording, exceptU
 }
 function broadcastPins(roomId) {
   for (const member of roomMembers(roomId)) {
+    const sockets = roomSockets.get(member.user_id);
+    if (!sockets?.size) continue;
     const pins = pinnedMessageIds(roomId, member.user_id);
-    for (const socket of roomSockets.get(member.user_id) || []) {
+    for (const socket of sockets) {
       wsSend(socket, { type: 'pins', roomId, pinnedMessageIds: pins });
     }
   }
@@ -7106,7 +7118,7 @@ function handleCoachVoiceSocket(req, socket) {
   let upstreamGeneration = 0;
   let triedFallback = false;
   let modelUsed = GEMINI_LIVE_MODEL;
-  let buffer = Buffer.alloc(0);
+  const buffer = new ChunkBuffer();
   const reassembler = new WsMessageReassembler(WS_COACH_MAX_MESSAGE_BYTES);
   let startedAt = 0;
   let reservedDay = '';
@@ -7577,21 +7589,22 @@ function handleCoachVoiceSocket(req, socket) {
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
-    buffer = Buffer.concat([buffer, chunk]);
+    buffer.push(chunk);
     for (;;) {
       if (buffer.length < 2) return;
-      const fin = (buffer[0] & 0x80) !== 0;
-      const opcode = buffer[0] & 0x0f;
-      const masked = (buffer[1] & 0x80) !== 0;
-      let length = buffer[1] & 0x7f;
+      const header = buffer.head(14);
+      const fin = (header[0] & 0x80) !== 0;
+      const opcode = header[0] & 0x0f;
+      const masked = (header[1] & 0x80) !== 0;
+      let length = header[1] & 0x7f;
       let offset = 2;
       if (length === 126) {
         if (buffer.length < 4) return;
-        length = buffer.readUInt16BE(2);
+        length = header.readUInt16BE(2);
         offset = 4;
       } else if (length === 127) {
         if (buffer.length < 10) return;
-        const bigLength = buffer.readBigUInt64BE(2);
+        const bigLength = header.readBigUInt64BE(2);
         if (bigLength > BigInt(WS_COACH_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
         length = Number(bigLength);
         offset = 10;
@@ -7599,9 +7612,9 @@ function handleCoachVoiceSocket(req, socket) {
       if (length > WS_COACH_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
-      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
-      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
-      buffer = buffer.subarray(offset + maskLength + length);
+      const frame = buffer.consume(offset + maskLength + length);
+      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const payload = frame.subarray(offset + maskLength);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
       if (opcode === 0x9) {
@@ -7661,7 +7674,7 @@ function handleRoomSocket(req, socket) {
     ping: { max: 40, windowMs: 10000 },
   });
   let user = null;
-  let buffer = Buffer.alloc(0);
+  const buffer = new ChunkBuffer();
   const reassembler = new WsMessageReassembler(WS_ROOM_MAX_MESSAGE_BYTES);
   let lastActivityAt = now();
   let lastSeenWrittenAt = 0;
@@ -7700,18 +7713,19 @@ function handleRoomSocket(req, socket) {
   socket.on('close', cleanup);
   socket.on('error', cleanup);
   socket.on('data', chunk => {
-    buffer = Buffer.concat([buffer, chunk]);
+    buffer.push(chunk);
     for (;;) {
       if (buffer.length < 2) return;
-      const fin = (buffer[0] & 0x80) !== 0;
-      const opcode = buffer[0] & 0x0f;
-      const masked = (buffer[1] & 0x80) !== 0;
-      let length = buffer[1] & 0x7f;
+      const header = buffer.head(14);
+      const fin = (header[0] & 0x80) !== 0;
+      const opcode = header[0] & 0x0f;
+      const masked = (header[1] & 0x80) !== 0;
+      let length = header[1] & 0x7f;
       let offset = 2;
-      if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+      if (length === 126) { if (buffer.length < 4) return; length = header.readUInt16BE(2); offset = 4; }
       else if (length === 127) {
         if (buffer.length < 10) return;
-        const bigLength = buffer.readBigUInt64BE(2);
+        const bigLength = header.readBigUInt64BE(2);
         if (bigLength > BigInt(WS_ROOM_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
         length = Number(bigLength);
         offset = 10;
@@ -7719,9 +7733,9 @@ function handleRoomSocket(req, socket) {
       if (length > WS_ROOM_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
-      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
-      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
-      buffer = buffer.subarray(offset + maskLength + length);
+      const frame = buffer.consume(offset + maskLength + length);
+      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const payload = frame.subarray(offset + maskLength);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
       if (opcode === 0x9) {
@@ -8012,7 +8026,7 @@ function handleTranscribeLiveSocket(req, socket) {
     refunded = true;
     refundRateBuckets(chargedKeys);
   };
-  let buffer = Buffer.alloc(0);
+  const buffer = new ChunkBuffer();
   const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
   let finished = false;
   let audioBytes = 0;
@@ -8164,21 +8178,22 @@ function handleTranscribeLiveSocket(req, socket) {
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
-    buffer = Buffer.concat([buffer, chunk]);
+    buffer.push(chunk);
     for (;;) {
       if (buffer.length < 2) return;
-      const fin = (buffer[0] & 0x80) !== 0;
-      const opcode = buffer[0] & 0x0f;
-      const masked = (buffer[1] & 0x80) !== 0;
-      let length = buffer[1] & 0x7f;
+      const header = buffer.head(14);
+      const fin = (header[0] & 0x80) !== 0;
+      const opcode = header[0] & 0x0f;
+      const masked = (header[1] & 0x80) !== 0;
+      let length = header[1] & 0x7f;
       let offset = 2;
       if (length === 126) {
         if (buffer.length < 4) return;
-        length = buffer.readUInt16BE(2);
+        length = header.readUInt16BE(2);
         offset = 4;
       } else if (length === 127) {
         if (buffer.length < 10) return;
-        const bigLength = buffer.readBigUInt64BE(2);
+        const bigLength = header.readBigUInt64BE(2);
         if (bigLength > BigInt(WS_TRANSCRIBE_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
         length = Number(bigLength);
         offset = 10;
@@ -8186,9 +8201,9 @@ function handleTranscribeLiveSocket(req, socket) {
       if (length > WS_TRANSCRIBE_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
-      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
-      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
-      buffer = buffer.subarray(offset + maskLength + length);
+      const frame = buffer.consume(offset + maskLength + length);
+      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const payload = frame.subarray(offset + maskLength);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
       if (opcode === 0x9) {
@@ -8878,6 +8893,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { room: roomSummary(room, user.id, foregroundUserIds()), alreadyMember });
       }
       if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
+        if (!rateLimit(`room-profile:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many profile changes. Wait a while.' });
         const body = await readBody(req);
         db.prepare('UPDATE room_members SET display_name = ?, avatar_id = ? WHERE user_id = ?')
           .run(cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), user.id);
@@ -9623,6 +9639,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 201, { music: broadcastMusic(room) });
         }
         if (musicSection === 'queue' && musicQueueId && req.method === 'DELETE') {
+          if (!rateLimit(`room-music-remove:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many queue changes. Please wait a moment.' });
           const rows = musicQueueRows(musicRoomId);
           const target = rows.find(row => row.id === musicQueueId);
           if (!target) return json(res, 404, { error: 'That song was not found in the queue.' });
@@ -9683,6 +9700,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 201, { music, inviteId: invite.id, recipientCount, notice: null, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
         }
         if (musicSection === 'reset' && req.method === 'POST') {
+          if (!rateLimit(`room-music-reset:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many music resets. Please wait a moment.' });
           const state = musicStateShape(musicStateRow(musicRoomId));
           // Any room member can reset a stuck player. Reset only stops
           // playback and keeps the queue and chat untouched.
@@ -9701,6 +9719,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music, notice });
         }
         if (musicSection === 'respond' && req.method === 'POST') {
+          if (!rateLimit(`room-music-respond:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many music responses. Please wait a moment.' });
           repairMusicSession(room);
           const body = await readBody(req);
           const status = body.status === 'accepted' || body.status === 'declined' ? body.status : null;
@@ -9714,6 +9733,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'host' && req.method === 'POST') {
+          if (!rateLimit(`room-music-host:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many host changes. Please wait a moment.' });
           repairMusicSession(room);
           const state = musicStateShape(musicStateRow(musicRoomId));
           const hostOnline = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
@@ -10105,7 +10125,7 @@ const server = http.createServer(async (req, res) => {
           const hasMoreAfter = afterRows.length > 50;
           let rows = [...beforeRows.slice(0, 50).reverse(), ...afterRows.slice(0, 50)];
           if (target.album_id) {
-            const albumRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND album_id = ? AND kind = 'image' AND deleted = 0 AND ${hiddenClause} ORDER BY album_index ASC, created_at ASC, rowid ASC`).all(roomId, target.album_id, user.id);
+            const albumRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND album_id = ? AND kind = 'image' AND deleted = 0 AND ${hiddenClause} ORDER BY album_index ASC, created_at ASC, rowid ASC LIMIT ?`).all(roomId, target.album_id, user.id, ROOM_ALBUM_MAX);
             const seen = new Set(rows.map(row => row.id));
             rows = [...rows, ...albumRows.filter(row => !seen.has(row.id))].sort((a, b) => a.created_at - b.created_at || a._seq - b._seq);
           }
@@ -10893,6 +10913,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/chat/conversations' && (req.method === 'GET' || req.method === 'POST')) {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
       if (req.method === 'POST') {
+        if (!rateLimit(`chat-conversation-create:${user.id}`, 60, 3600000)) {
+          return json(res, 429, { error: 'Too many new chats too quickly. Wait a while and try again.', code: 'chat_conversation_rate_limited' });
+        }
         let body = {};
         try { body = await readBody(req, 32768); } catch (error) {
           if (error?.message === 'too large') return json(res, 413, { error: 'That message is too long.', code: 'chat_too_large' });
@@ -11443,14 +11466,16 @@ const server = http.createServer(async (req, res) => {
           || !memoryRateLimit(`diary-get-ip:${ip}`, 600, 3600000)) {
           return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
         }
-        const row = db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id);
-        const etag = row ? `"diary-${row.updated_at}-${sha(row.json).slice(0, 24)}"` : '"diary-empty"';
-        res.setHeader('ETag', etag);
+        const meta = db.prepare('SELECT updated_at, LENGTH(CAST(json AS BLOB)) AS json_length FROM diary WHERE user_id = ?').get(user.id);
+        const etag = diaryEtag(meta?.updated_at, meta?.json_length);
         res.setHeader('Cache-Control', 'private, no-cache');
         if (String(req.headers['if-none-match'] || '').split(',').map(value => value.trim()).includes(etag)) {
+          res.setHeader('ETag', etag);
           res.writeHead(304);
           return res.end();
         }
+        const row = meta ? db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id) : null;
+        res.setHeader('ETag', diaryEtag(row?.updated_at, row?.json ? Buffer.byteLength(row.json) : 0));
         return json(res, 200, { data: row ? JSON.parse(row.json) : null, updatedAt: row?.updated_at ?? null });
       }
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
@@ -11750,10 +11775,12 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM room_video_uploads WHERE user_id = ?').run(user.id);
         db.prepare('UPDATE rooms SET owner_id = COALESCE((SELECT user_id FROM room_members WHERE room_id = rooms.id AND user_id != ? ORDER BY joined_at ASC LIMIT 1), owner_id) WHERE owner_id = ?').run(user.id, user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM expo_push_receipts WHERE token IN (SELECT token FROM push_tokens WHERE user_id = ?)').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM ntfy_companions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
+        db.prepare('DELETE FROM otp_guesses WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
         db.exec('COMMIT');
       } catch (error) {

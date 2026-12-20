@@ -1,4 +1,5 @@
 import { readProviderJson } from './server-round5.mjs';
+import { appendCappedText } from './server-round10.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http2 from 'node:http2';
@@ -275,7 +276,7 @@ function sendApns(message, config, payload = apnsPayload(message)) {
     let responseBody = '';
     request.setEncoding('utf8');
     request.on('response', headers => { status = Number(headers[':status'] || 0); });
-    request.on('data', chunk => { responseBody += chunk; });
+    request.on('data', chunk => { responseBody = appendCappedText(responseBody, chunk); });
     request.on('error', () => { clearTimeout(timer); try { client.close(); } catch {} finish({ ok: false, invalidToken: false }); });
     request.on('end', () => {
       clearTimeout(timer);
