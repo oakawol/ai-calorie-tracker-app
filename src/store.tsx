@@ -343,7 +343,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
     try {
       const cached = readData(await AsyncStorage.getItem(accountKey(oracleUser.id)));
-      if (cached) { apply(cached); diaryLoadedRef.current = true; }
+      if (cached) {
+        apply(cached);
+        diaryLoadedRef.current = true;
+        const cachedToday = diaryDateFor(new Date(), cached.appSettings.dayCutoffHour);
+        todayRef.current = cachedToday; setToday(cachedToday); setSelectedDate(cachedToday);
+        setReady(true);
+      }
       setSyncStatus('syncing');
       const remoteResult = await oracleLoadDiary<AccountData>();
       if (turn !== revision.current) return;
@@ -360,6 +366,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         setError(diaryBlockedRef.current);
         return;
       }
+      const editedWhileSyncing = Boolean(cached && dataRef.current !== cached);
+      if (editedWhileSyncing) {
+        scheduleOracleSyncRef.current(dataRef.current, 800);
+        return;
+      }
       const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null));
       let guest: AccountData | null = null;
       if (!parsed && !cached) {
@@ -374,6 +385,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (source) {
         const migrated = await migrateInlinePhotos(source);
         if (turn !== revision.current) return;
+        if (cached && dataRef.current !== cached && dataRef.current !== source) {
+          scheduleOracleSyncRef.current(dataRef.current, 800);
+          return;
+        }
         await persist(migrated.data, accountKey(oracleUser.id));
         if (turn !== revision.current) return;
         apply(migrated.data);
@@ -435,10 +450,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     void (async () => {
       let oracleUser: AppUser | null = null;
-      try { oracleUser = await oracleCurrentUser(); }
-      catch {
-        const saved = await AsyncStorage.getItem(LAST_ORACLE_USER_KEY).catch(() => null);
-        try { oracleUser = saved ? JSON.parse(saved) as AppUser : null; } catch { oracleUser = null; }
+      const saved = await AsyncStorage.getItem(LAST_ORACLE_USER_KEY).catch(() => null);
+      try { oracleUser = saved ? JSON.parse(saved) as AppUser : null; } catch { oracleUser = null; }
+      if (!oracleUser?.id) {
+        try { oracleUser = await oracleCurrentUser(); } catch { oracleUser = null; }
       }
       if (!active) return;
       if (oracleUser?.id) await loadOracleAccount(oracleUser);
