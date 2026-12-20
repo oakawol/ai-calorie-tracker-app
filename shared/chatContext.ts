@@ -86,14 +86,6 @@ function fitWholeLines(lines: readonly string[], budget: number): { lines: strin
   return { lines: kept, dropped };
 }
 
-function waterForDay(input: ChatContextInput, date: string): number {
-  const logged = input.waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
-  const fromFood = input.logs
-    .filter(log => log.date === date)
-    .reduce((sum, log) => sum + (log.waterMl ?? 0), 0);
-  return round(logged + fromFood);
-}
-
 function goalText(profile: Profile): string {
   if (profile.goal === 'lose') return 'lose weight';
   if (profile.goal === 'gain') return 'gain weight';
@@ -123,12 +115,31 @@ export function buildChatContext(input: ChatContextInput): string {
       : new Date();
   const validNow = Number.isFinite(now.getTime()) ? now : new Date();
   const today = input.today ?? localDate(validNow);
-  const entries = input.logs.filter(log => log.date === today);
+  const recentDates = Array.from({ length: 14 }, (_, index) => shiftDate(today, -(index + 1)));
+  const neededDates = new Set([today, ...recentDates]);
+  const logsByDate = new Map<string, FoodLog[]>();
+  const foodWaterByDate = new Map<string, number>();
+  for (const log of input.logs) {
+    if (!neededDates.has(log.date)) continue;
+    const dayLogs = logsByDate.get(log.date);
+    if (dayLogs) dayLogs.push(log);
+    else logsByDate.set(log.date, [log]);
+    foodWaterByDate.set(log.date, (foodWaterByDate.get(log.date) ?? 0) + (log.waterMl ?? 0));
+  }
+  const loggedWaterByDate = new Map<string, number>();
+  for (const log of input.waterLogs) {
+    if (!neededDates.has(log.date)) continue;
+    loggedWaterByDate.set(log.date, (loggedWaterByDate.get(log.date) ?? 0) + log.amountMl);
+  }
+  const waterForDate = (date: string) => round(
+    (loggedWaterByDate.get(date) ?? 0) + (foodWaterByDate.get(date) ?? 0),
+  );
+  const entries = logsByDate.get(today) ?? [];
   const total = sumMacros(entries);
   let fiberGoal = goals.fiber ?? profile.fiberGoalG ?? 0;
   if (!fiberGoal) { try { fiberGoal = fiberGoalG(profile); } catch { fiberGoal = 30; } }
   const waterGoal = resolveWaterGoalMl(profile, goals);
-  const water = waterForDay(input, today);
+  const water = waterForDate(today);
   const stepsGoal = profile.dailyStepsGoal && profile.dailyStepsGoal > 0 ? profile.dailyStepsGoal : 8000;
   const sleepGoal = profile.sleepGoalHours ?? 8;
   const scores = balanceScores({
@@ -168,9 +179,15 @@ export function buildChatContext(input: ChatContextInput): string {
     : 'not set';
 
   // Today's meals grouped by meal, with each food and its macros.
+  const entriesByMeal = new Map<MealType, FoodLog[]>();
+  for (const entry of entries) {
+    const mealEntries = entriesByMeal.get(entry.meal);
+    if (mealEntries) mealEntries.push(entry);
+    else entriesByMeal.set(entry.meal, [entry]);
+  }
   const mealLines: string[] = [];
   for (const meal of MEALS) {
-    const mealEntries = entries.filter(log => log.meal === meal);
+    const mealEntries = entriesByMeal.get(meal) ?? [];
     if (!mealEntries.length) continue;
     const mealTotal = sumMacros(mealEntries);
     const foods = mealEntries
@@ -212,12 +229,20 @@ export function buildChatContext(input: ChatContextInput): string {
       : 'Coach memories: none saved yet.';
 
   // Previous 14 days, one honest line per day, missing days included.
+  const recentDateSet = new Set(recentDates);
+  const sleepByDate = new Map<string, SleepLog>();
+  for (const log of input.sleepLogs) {
+    if (recentDateSet.has(log.date) && !sleepByDate.has(log.date)) sleepByDate.set(log.date, log);
+  }
+  const weightByDate = new Map<string, WeightLog>();
+  for (const weight of sortedWeights) {
+    if (recentDateSet.has(weight.date)) weightByDate.set(weight.date, weight);
+  }
   const recent: string[] = [];
-  for (let back = 1; back <= 14; back += 1) {
-    const date = shiftDate(today, -back);
-    const dayEntries = input.logs.filter(log => log.date === date);
-    const daySleep = input.sleepLogs.find(log => log.date === date);
-    const dayWeight = sortedWeights.filter(weight => weight.date === date).at(-1);
+  for (const date of recentDates) {
+    const dayEntries = logsByDate.get(date) ?? [];
+    const daySleep = sleepByDate.get(date);
+    const dayWeight = weightByDate.get(date);
     const parts: string[] = [];
     if (dayEntries.length) {
       const dayTotal = sumMacros(dayEntries);
@@ -225,7 +250,7 @@ export function buildChatContext(input: ChatContextInput): string {
     } else {
       parts.push('no food logged');
     }
-    parts.push(`water ${waterForDay(input, date)} ml`);
+    parts.push(`water ${waterForDate(date)} ml`);
     parts.push(daySleep ? `sleep ${oneDecimal(daySleep.hours)}h` : 'sleep not logged');
     if (dayWeight) parts.push(`weight ${oneDecimal(dayWeight.weight)} kg`);
     recent.push(`${date}: ${parts.join(', ')}`);
@@ -327,16 +352,18 @@ export function buildChatContext(input: ChatContextInput): string {
     memoriesText,
   ];
   const keptLines: string[] = [];
+  let keptLength = 0;
   let droppedLines = 0;
   for (const block of lines) {
     for (const line of block.split('\n')) {
       const reserve = 48;
-      const nextLength = keptLines.join('\n').length + (keptLines.length ? 1 : 0) + line.length;
+      const nextLength = keptLength + (keptLines.length ? 1 : 0) + line.length;
       if (nextLength + reserve > CHAT_CONTEXT_MAX_CHARS && keptLines.length > 8) {
         droppedLines += 1;
         continue;
       }
       keptLines.push(line);
+      keptLength = nextLength;
     }
   }
   if (droppedLines) keptLines.push(`Context lines not shown: ${droppedLines}.`);

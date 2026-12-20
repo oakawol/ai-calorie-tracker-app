@@ -68,7 +68,7 @@ describe('premium chat upgrade source contracts', () => {
 
   it('preserves the minimal AI Coach redesign', () => {
     const aiChat = read('client/screens/AiChatScreen.tsx');
-    expect(aiChat).toContain("cachedDayLabel");
+    expect(aiChat).toContain("chatDayLabel(at)");
     expect(aiChat).toContain('const [toolsOpen, setToolsOpen] = useState(false);');
     expect(aiChat).toContain("mode === 'fast' ? 'Fast' : 'Smart'");
     expect(aiChat).toContain('hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}');

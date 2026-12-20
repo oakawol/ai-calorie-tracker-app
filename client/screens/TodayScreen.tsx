@@ -202,6 +202,18 @@ export default function TodayScreen() {
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
   const [celebration, setCelebration] = useState<string | null>(null);
   const celebrationBusyRef = useRef(false);
+  const [celebrationRetry, setCelebrationRetry] = useState(0);
+  const celebrationAttemptsRef = useRef({ key: '', count: 0 });
+  const celebrationRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const celebrationMountedRef = useRef(true);
+  const celebrationScopeRef = useRef({ owner, today, completedGoals: '' });
+  useEffect(() => {
+    celebrationMountedRef.current = true;
+    return () => {
+      celebrationMountedRef.current = false;
+      if (celebrationRetryTimerRef.current) clearTimeout(celebrationRetryTimerRef.current);
+    };
+  }, []);
   const healthRequestRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -277,28 +289,72 @@ export default function TodayScreen() {
   ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
   const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
+  celebrationScopeRef.current = { owner, today, completedGoals };
+  useEffect(() => { setCelebration(null); }, [owner, today]);
   useEffect(() => {
-    // One celebration at a time. When it clears, this runs again and the
-    // next unseen goal from the same meal or walk celebrates too, instead
-    // of being swallowed by a one-shot check key.
     if (!completedGoals || celebration || celebrationBusyRef.current) return;
+    if (celebrationRetryTimerRef.current) {
+      clearTimeout(celebrationRetryTimerRef.current);
+      celebrationRetryTimerRef.current = null;
+    }
+    const queueKey = `${owner ?? 'guest'}:${today}:${completedGoals}`;
+    if (celebrationAttemptsRef.current.key !== queueKey) {
+      celebrationAttemptsRef.current = { key: queueKey, count: 0 };
+    }
     celebrationBusyRef.current = true;
-    let alive = true;
+    let retryNeeded = false;
     const storageKey = 'oakawol.phase1.goalCelebrations.' + (owner ?? 'guest') + '.' + today;
-    void AsyncStorage.getItem(storageKey).then(async raw => {
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      const seen = new Set<string>(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
-      const next = completedGoals.split('|').find(label => !seen.has(label));
-      if (!next || !alive) return;
-      seen.add(next);
-      await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
-      if (!alive) return;
-      setCelebration(next);
-      void hapticGoalCelebration();
-      void playCelebrationChime();
-    }).catch(() => undefined).finally(() => { celebrationBusyRef.current = false; });
-    return () => { alive = false; };
-  }, [celebration, completedGoals, owner, today]);
+    const scopeChanged = () => {
+      const scope = celebrationScopeRef.current;
+      return scope.owner !== owner || scope.today !== today;
+    };
+    void (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(storageKey);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        const seen = new Set<string>(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
+        const next = completedGoals.split('|').find(label => !seen.has(label));
+        if (!next) {
+          celebrationAttemptsRef.current = { key: queueKey, count: 0 };
+          return;
+        }
+        if (scopeChanged() || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
+          retryNeeded = true;
+          return;
+        }
+        seen.add(next);
+        await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
+        if (scopeChanged() || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
+          retryNeeded = true;
+          return;
+        }
+        celebrationAttemptsRef.current = { key: queueKey, count: 0 };
+        setCelebration(next);
+        void hapticGoalCelebration();
+        void playCelebrationChime();
+      } catch {
+        retryNeeded = true;
+      } finally {
+        celebrationBusyRef.current = false;
+        const scope = celebrationScopeRef.current;
+        const currentQueueKey = `${scope.owner ?? 'guest'}:${scope.today}:${scope.completedGoals}`;
+        if (retryNeeded && celebrationAttemptsRef.current.key !== currentQueueKey) {
+          celebrationAttemptsRef.current = { key: currentQueueKey, count: 0 };
+        }
+        if (retryNeeded && celebrationMountedRef.current && celebrationAttemptsRef.current.count < 3) {
+          celebrationAttemptsRef.current = {
+            key: celebrationAttemptsRef.current.key,
+            count: celebrationAttemptsRef.current.count + 1,
+          };
+          const delay = 700 * celebrationAttemptsRef.current.count;
+          celebrationRetryTimerRef.current = setTimeout(() => {
+            celebrationRetryTimerRef.current = null;
+            if (celebrationMountedRef.current) setCelebrationRetry(value => value + 1);
+          }, delay);
+        }
+      }
+    })();
+  }, [celebration, celebrationRetry, completedGoals, owner, today]);
   useEffect(() => {
     if (!celebration) return;
     const timer = setTimeout(() => setCelebration(null), 2400);

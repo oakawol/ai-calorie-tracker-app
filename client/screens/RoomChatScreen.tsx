@@ -96,7 +96,7 @@ import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
-import { chatDayLabel, localDate } from '../../shared/dates';
+import { chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { fiberGoalG, stepsKcal, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { buildAiCoachDaySummary } from '../../shared/aiCoach';
@@ -252,14 +252,7 @@ type Wallpaper = { kind: 'preset'; id: string } | { kind: 'photo'; uri: string }
 const PINNED_BAR_CLEARANCE = 64;
 
 function timeLabel(at: number): string {
-  const date = new Date(at);
-  const today = new Date();
-  const sameDay = date.toDateString() === today.toDateString();
-  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (sameDay) return time;
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return chatTimeLabel(at);
 }
 function dayLabel(at: number): string {
   return chatDayLabel(at, 'weekday');
@@ -669,17 +662,11 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
     <View
       pointerEvents="none"
       style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        zIndex: 20,
-        elevation: Platform.OS === 'android' ? 0 : 20,
         minHeight: compact ? 60 : 68,
         justifyContent: 'flex-end',
-        paddingHorizontal: 14,
-        paddingTop: compact ? 8 : 10,
-        paddingBottom: compact ? 8 : 10,
+        marginTop: compact ? 6 : 8,
+        paddingTop: compact ? 4 : 6,
+        paddingBottom: compact ? 2 : 4,
       }}
     >
       {shownRecorders.length ? (
@@ -6536,6 +6523,14 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older messages'}</Text>
           </FeedbackPressable>
         ) : null}
+        ListFooterComponent={(
+          <ChatPresenceLane
+            recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
+            typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
+            members={activeRoom.members}
+            colors={colors}
+          />
+        )}
         renderItem={renderChatItem}
       />
       )}
@@ -6613,12 +6608,6 @@ export default function RoomChatScreen() {
           </View>
         );
       })()}
-      <ChatPresenceLane
-        recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
-        typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
-        members={activeRoom.members}
-        colors={colors}
-      />
       </View>
       {(replyTo || editing) && (
         <ReplyComposerCard

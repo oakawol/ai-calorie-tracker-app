@@ -40,7 +40,7 @@ describe('Home today audit fixes', () => {
 
   it('celebrates simultaneous goals one after another', () => {
     expect(today).toContain('if (!completedGoals || celebration || celebrationBusyRef.current) return;');
-    expect(today).toContain('}, [celebration, completedGoals, owner, today]);');
+    expect(today).toContain('}, [celebration, celebrationRetry, completedGoals, owner, today]);');
     expect(today).not.toContain('celebrationCheckedRef');
   });
 

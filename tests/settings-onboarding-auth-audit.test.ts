@@ -67,7 +67,7 @@ describe('settings onboarding auth audit', () => {
     expect(auth).toContain('useAppTheme()');
     // Date of birth drives the saved age.
     expect(settings).toContain('ageFromDateOfBirth(cleanDob)');
-    expect(settings).toContain('...(dobAge !== null ? { age: dobAge } : {})');
+    expect(settings).toContain('if (dobAge !== null && dobAge !== n.profile.age) patch.age = dobAge;');
   });
 
   it('keeps background steps and scanner mode scoped to their owner', () => {

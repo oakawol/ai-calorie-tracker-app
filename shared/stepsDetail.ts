@@ -94,29 +94,96 @@ export function bucketSkeleton(window: StepsWindow): { start: Date; end: Date }[
  * nothing at all every bucket stays null so the UI can say "unavailable"
  * instead of drawing a flat zero graph.
  */
+function lowerBound(values: readonly number[], target: number): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (values[middle]! < target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function upperBound(values: readonly number[], target: number): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (values[middle]! <= target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 export function mergeBucketValues(
   skeleton: { start: Date; end: Date }[],
   values: { start: number; end?: number; value: number | null }[],
 ): (number | null)[] {
-  const usable = values.filter(v => v.value !== null && Number.isFinite(v.value) && v.value >= 0);
-  if (!usable.length) return skeleton.map(() => null);
-  const merged = skeleton.map(() => 0);
-  for (const item of usable) {
-    // Provider period buckets can start before the requested window when
-    // they align to a calendar boundary. Place each value in the skeleton
-    // bucket it overlaps most instead of dropping it on a start mismatch.
-    const itemEnd = (item as { end?: number }).end;
-    let index = skeleton.findIndex(b => item.start >= b.start.getTime() && item.start < b.end.getTime());
-    if (index < 0 && itemEnd && itemEnd > item.start) {
-      let bestOverlap = 0;
-      skeleton.forEach((b, i) => {
-        const overlap = Math.min(itemEnd, b.end.getTime()) - Math.max(item.start, b.start.getTime());
-        if (overlap > bestOverlap) { bestOverlap = overlap; index = i; }
-      });
-    }
-    if (index >= 0) merged[index] = (merged[index] ?? 0) + (item.value as number);
+  const starts = new Array<number>(skeleton.length);
+  const ends = new Array<number>(skeleton.length);
+  const merged = new Array<number>(skeleton.length).fill(0);
+  let ordered = true;
+  for (let index = 0; index < skeleton.length; index += 1) {
+    const bucket = skeleton[index]!;
+    const start = bucket.start.getTime();
+    const end = bucket.end.getTime();
+    starts[index] = start;
+    ends[index] = end;
+    if (!(end > start) || (index > 0 && start < ends[index - 1]!)) ordered = false;
   }
-  return merged;
+  let anyUsable = false;
+  for (const item of values) {
+    if (item.value === null || !(item.value >= 0) || item.value === Number.POSITIVE_INFINITY) continue;
+    anyUsable = true;
+    if (!skeleton.length) continue;
+    let index = -1;
+    if (ordered) {
+      let low = 0;
+      let high = starts.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (starts[middle]! <= item.start) low = middle + 1;
+        else high = middle;
+      }
+      const candidate = low - 1;
+      if (candidate >= 0 && item.start < ends[candidate]!) {
+        index = candidate;
+      } else if (item.end && item.end > item.start) {
+        let bestOverlap = 0;
+        for (
+          let bucketIndex = upperBound(ends, item.start);
+          bucketIndex < skeleton.length && starts[bucketIndex]! < item.end;
+          bucketIndex += 1
+        ) {
+          const overlap = Math.min(item.end, ends[bucketIndex]!)
+            - Math.max(item.start, starts[bucketIndex]!);
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            index = bucketIndex;
+          }
+        }
+      }
+    } else {
+      index = skeleton.findIndex((_bucket, bucketIndex) => (
+        item.start >= (starts[bucketIndex] ?? Number.NaN)
+        && item.start < (ends[bucketIndex] ?? Number.NaN)
+      ));
+      if (index < 0 && item.end && item.end > item.start) {
+        let bestOverlap = 0;
+        skeleton.forEach((_bucket, bucketIndex) => {
+          const overlap = Math.min(item.end as number, ends[bucketIndex] ?? Number.NaN)
+            - Math.max(item.start, starts[bucketIndex] ?? Number.NaN);
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            index = bucketIndex;
+          }
+        });
+      }
+    }
+    if (index >= 0) merged[index] = (merged[index] ?? 0) + item.value;
+  }
+  return anyUsable ? merged : skeleton.map(() => null);
 }
 
 export function sumNullable(values: (number | null)[]): number | null {
@@ -145,7 +212,6 @@ export interface IntervalValueInput {
   origin?: string | null;
 }
 
-/** Prorated sum of interval values overlapping a window, per source. */
 function proratedBySource(
   records: IntervalValueInput[],
   start: number,
@@ -163,24 +229,157 @@ function proratedBySource(
   return totals;
 }
 
-/**
- * Distance/energy for a session from real overlapping records. Same-source
- * records win; otherwise the richest single source is used so overlapping
- * phone + watch records are never double counted. Null when nothing real
- * overlaps the session.
- */
+interface PreparedIntervalEntry {
+  record: IntervalValueInput;
+  index: number;
+  key: string;
+  start: number;
+  end: number;
+}
+
+interface PreparedInterval {
+  records: IntervalValueInput[];
+  length: number;
+  first: IntervalValueInput | undefined;
+  middle: IntervalValueInput | undefined;
+  last: IntervalValueInput | undefined;
+  entries: PreparedIntervalEntry[];
+  starts: number[];
+  maxEndTree: Float64Array;
+  treeSize: number;
+  originsBySource: Map<string, Set<string>> | null;
+}
+
+const preparedIntervals = new WeakMap<IntervalValueInput[], PreparedInterval>();
+
+function prepareInterval(records: IntervalValueInput[]): PreparedInterval {
+  const entries: PreparedIntervalEntry[] = [];
+  let ascending = true;
+  let descending = true;
+  let previousStart = Number.NaN;
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!;
+    if (record.value > 0 && record.end > record.start) {
+      if (record.start < previousStart) ascending = false;
+      if (record.start > previousStart) descending = false;
+      previousStart = record.start;
+      entries.push({
+        record,
+        index,
+        key: record.origin ?? record.source ?? '',
+        start: record.start,
+        end: record.end,
+      });
+    }
+  }
+  if (descending && !ascending) entries.reverse();
+  else if (!ascending) entries.sort((a, b) => (a.start - b.start) || (a.index - b.index));
+  const starts = new Array<number>(entries.length);
+  let treeSize = 1;
+  while (treeSize < entries.length) treeSize *= 2;
+  const maxEndTree = new Float64Array(treeSize * 2).fill(Number.NEGATIVE_INFINITY);
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    starts[index] = entry.start;
+    maxEndTree[treeSize + index] = entry.end;
+  }
+  for (let index = treeSize - 1; index >= 1; index -= 1) {
+    maxEndTree[index] = Math.max(maxEndTree[index * 2]!, maxEndTree[index * 2 + 1]!);
+  }
+  return {
+    records,
+    length: records.length,
+    first: records[0],
+    middle: records[Math.floor(records.length / 2)],
+    last: records[records.length - 1],
+    entries,
+    starts,
+    maxEndTree,
+    treeSize,
+    originsBySource: null,
+  };
+}
+
+function preparedInterval(records: IntervalValueInput[]): PreparedInterval {
+  const cached = preparedIntervals.get(records);
+  if (
+    cached
+    && cached.length === records.length
+    && cached.first === records[0]
+    && cached.middle === records[Math.floor(records.length / 2)]
+    && cached.last === records[records.length - 1]
+  ) return cached;
+  const prepared = prepareInterval(records);
+  preparedIntervals.set(records, prepared);
+  return prepared;
+}
+
+function proratedBySourcePrepared(
+  prepared: PreparedInterval,
+  start: number,
+  end: number,
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  if (!(end > start) || !prepared.entries.length) return totals;
+  const startLimit = lowerBound(prepared.starts, end);
+  if (!startLimit) return totals;
+  if (startLimit - lowerBound(prepared.starts, start) > 1024) {
+    return proratedBySource(prepared.records, start, end);
+  }
+  const overlapping: PreparedIntervalEntry[] = [];
+  const visit = (node: number, left: number, right: number): void => {
+    if (left >= startLimit || (prepared.maxEndTree[node] ?? Number.NEGATIVE_INFINITY) <= start) return;
+    if (right - left === 1) {
+      const entry = prepared.entries[left];
+      if (entry) overlapping.push(entry);
+      return;
+    }
+    const middle = Math.floor((left + right) / 2);
+    visit(node * 2, left, middle);
+    visit(node * 2 + 1, middle, right);
+  };
+  visit(1, 0, prepared.treeSize);
+  if (overlapping.length > 1024) return proratedBySource(prepared.records, start, end);
+  overlapping.sort((a, b) => a.index - b.index);
+  for (const entry of overlapping) {
+    const overlap = Math.min(end, entry.end) - Math.max(start, entry.start);
+    if (overlap <= 0) continue;
+    const share = entry.record.value * (overlap / (entry.end - entry.start));
+    totals.set(entry.key, (totals.get(entry.key) ?? 0) + share);
+  }
+  return totals;
+}
+
 export function intervalValueForWindow(
   records: IntervalValueInput[],
   start: number,
   end: number,
   preferredSource?: string | null,
 ): number | null {
-  const totals = proratedBySource(records, start, end);
+  const prepared = records.length >= 64 ? preparedInterval(records) : null;
+  const totals = prepared
+    ? proratedBySourcePrepared(prepared, start, end)
+    : proratedBySource(records, start, end);
   if (!totals.size) return null;
   let preferred = preferredSource ? totals.get(preferredSource) : undefined;
   if (preferred === undefined && preferredSource) {
-    const matchingOrigins = new Set(records.filter(r => r.source === preferredSource).map(r => r.origin ?? r.source ?? ''));
-    const values = [...matchingOrigins].map(key => totals.get(key)).filter((v): v is number => v !== undefined);
+    if (prepared && !prepared.originsBySource) {
+      const originsBySource = new Map<string, Set<string>>();
+      for (const record of records) {
+        if (!record.source) continue;
+        const key = record.origin ?? record.source ?? '';
+        const origins = originsBySource.get(record.source);
+        if (origins) origins.add(key);
+        else originsBySource.set(record.source, new Set([key]));
+      }
+      prepared.originsBySource = originsBySource;
+    }
+    const matchingOrigins = prepared
+      ? prepared.originsBySource?.get(preferredSource)
+      : new Set(records.filter(r => r.source === preferredSource).map(r => r.origin ?? r.source ?? ''));
+    const values = [...(matchingOrigins ?? [])]
+      .map(key => totals.get(key))
+      .filter((v): v is number => v !== undefined);
     if (values.length) preferred = Math.max(...values);
   }
   const value = preferred !== undefined ? preferred : Math.max(...totals.values());
@@ -193,21 +392,72 @@ export function fillZeroStepBuckets(
   skeleton: { start: Date; end: Date }[],
   records: StepRecordInput[],
 ): (number | null)[] {
-  return stepBuckets.map((aggregate, index) => {
-    if (aggregate !== 0) return aggregate;
+  const result = stepBuckets.slice();
+  const zeroBuckets: {
+    index: number;
+    start: number;
+    end: number;
+    byOrigin: Map<string, number>;
+  }[] = [];
+  stepBuckets.forEach((aggregate, index) => {
+    if (aggregate !== 0) return;
     const bucket = skeleton[index];
-    if (!bucket) return aggregate;
-    const byOrigin = new Map<string, number>();
+    if (!bucket) return;
+    const start = bucket.start.getTime();
+    const end = bucket.end.getTime();
+    if (end > start) zeroBuckets.push({ index, start, end, byOrigin: new Map() });
+  });
+  if (!zeroBuckets.length) return result;
+  let ordered = true;
+  for (let index = 1; index < zeroBuckets.length; index += 1) {
+    const previous = zeroBuckets[index - 1];
+    const current = zeroBuckets[index];
+    if (!previous || !current || current.start < previous.start || current.end < previous.end) {
+      ordered = false;
+      break;
+    }
+  }
+  if (!ordered) {
+    for (const bucket of zeroBuckets) {
+      for (const record of records) {
+        if (!(record.count > 0) || !(record.end > record.start)) continue;
+        const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
+        if (overlap <= 0) continue;
+        const share = record.count * (overlap / (record.end - record.start));
+        const key = record.origin ?? record.source ?? '';
+        bucket.byOrigin.set(key, (bucket.byOrigin.get(key) ?? 0) + share);
+      }
+    }
+  } else {
+    const zeroEnds = zeroBuckets.map(bucket => bucket.end);
     for (const record of records) {
       if (!(record.count > 0) || !(record.end > record.start)) continue;
-      const overlap = Math.min(bucket.end.getTime(), record.end) - Math.max(bucket.start.getTime(), record.start);
-      if (overlap <= 0) continue;
-      const share = record.count * (overlap / (record.end - record.start));
       const key = record.origin ?? record.source ?? '';
-      byOrigin.set(key, (byOrigin.get(key) ?? 0) + share);
+      let low = 0;
+      let high = zeroEnds.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (zeroEnds[middle]! <= record.start) low = middle + 1;
+        else high = middle;
+      }
+      for (
+        let bucketIndex = low;
+        bucketIndex < zeroBuckets.length;
+        bucketIndex += 1
+      ) {
+        const bucket = zeroBuckets[bucketIndex];
+        if (!bucket || bucket.start >= record.end) break;
+        const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
+        if (overlap <= 0) continue;
+        const share = record.count * (overlap / (record.end - record.start));
+        bucket.byOrigin.set(key, (bucket.byOrigin.get(key) ?? 0) + share);
+      }
     }
-    return byOrigin.size ? Math.round(Math.max(...byOrigin.values())) : aggregate;
-  });
+  }
+  for (const bucket of zeroBuckets) {
+    if (bucket.byOrigin.size) result[bucket.index] = Math.round(Math.max(...bucket.byOrigin.values()));
+  }
+  return result;
 }
 
 const DERIVED_GAP_MS = 5 * 60 * 1000;
@@ -257,7 +507,7 @@ export function deriveWalkingSessions(
   const candidates: DerivedCandidate[] = [];
   for (const [, records] of bySource) {
     const source = records[0]?.source ?? null;
-    const sorted = [...records].sort((a, b) => a.start - b.start);
+    const sorted = records.sort((a, b) => a.start - b.start);
     let current: DerivedCandidate | null = null;
     let coveredUntil = 0;
     const flush = () => { if (current) candidates.push(current); current = null; };
@@ -278,13 +528,44 @@ export function deriveWalkingSessions(
     flush();
   }
 
-  const walks = candidates.filter(candidate => {
+  const plausible = candidates.filter(candidate => {
     const minutes = (candidate.end - candidate.start) / 60000;
     return minutes >= DERIVED_MIN_MINUTES
       && candidate.steps >= DERIVED_MIN_STEPS
-      && candidate.steps / minutes >= DERIVED_MIN_CADENCE
-      && !(options.excludeWindows ?? []).some(w => overlapFraction(candidate.start, candidate.end, w.start, w.end) >= 0.5);
+      && candidate.steps / minutes >= DERIVED_MIN_CADENCE;
   });
+  const excludeWindows = options.excludeWindows ?? [];
+  let walks = plausible;
+  if (excludeWindows.length && plausible.length) {
+    const orderedWindows = excludeWindows.every(window => (
+      Number.isFinite(window.start) && Number.isFinite(window.end) && window.end > window.start
+    ));
+    if (orderedWindows) {
+      const sortedWindows = [...excludeWindows].sort((a, b) => a.start - b.start);
+      const windowStarts = sortedWindows.map(window => window.start);
+      const prefixMaxEnd: number[] = [];
+      let maxEnd = Number.NEGATIVE_INFINITY;
+      for (const window of sortedWindows) {
+        maxEnd = Math.max(maxEnd, window.end);
+        prefixMaxEnd.push(maxEnd);
+      }
+      walks = plausible.filter(candidate => {
+        const first = upperBound(prefixMaxEnd, candidate.start);
+        const last = lowerBound(windowStarts, candidate.end);
+        for (let index = first; index < last; index += 1) {
+          const window = sortedWindows[index];
+          if (window && overlapFraction(candidate.start, candidate.end, window.start, window.end) >= 0.5) {
+            return false;
+          }
+        }
+        return true;
+      });
+    } else {
+      walks = plausible.filter(candidate => (
+        !excludeWindows.some(window => overlapFraction(candidate.start, candidate.end, window.start, window.end) >= 0.5)
+      ));
+    }
+  }
 
   // The same walk recorded by two sources: keep the richer one only.
   const kept: DerivedCandidate[] = [];
@@ -293,12 +574,14 @@ export function deriveWalkingSessions(
     kept.push(candidate);
   }
 
+  const distanceRecords = options.distanceRecords ?? [];
+  const energyRecords = options.energyRecords ?? [];
   return kept
     .sort((a, b) => b.start - a.start)
     .slice(0, options.limit ?? 30)
     .map(candidate => {
       const durationMinutes = (candidate.end - candidate.start) / 60000;
-      const distanceMeters = intervalValueForWindow(options.distanceRecords ?? [], candidate.start, candidate.end, candidate.source);
+      const distanceMeters = intervalValueForWindow(distanceRecords, candidate.start, candidate.end, candidate.source);
       return {
         id: `derived-${candidate.start}-${candidate.end}`,
         kind: 'derived' as const,
@@ -308,7 +591,7 @@ export function deriveWalkingSessions(
         durationMinutes,
         steps: Math.round(candidate.steps),
         distanceMeters,
-        activeCalories: intervalValueForWindow(options.energyRecords ?? [], candidate.start, candidate.end, candidate.source),
+        activeCalories: intervalValueForWindow(energyRecords, candidate.start, candidate.end, candidate.source),
         paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
         source: candidate.source,
       };

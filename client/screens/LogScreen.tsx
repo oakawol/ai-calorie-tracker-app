@@ -36,7 +36,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
-import { combineFoods, findSavedFoodRoutine } from '../../shared/foodHistory';
+import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
@@ -664,6 +664,7 @@ export default function LogScreen() {
   const [baseExtras, setBaseExtras] = useState<{ fiber?: number; sugar?: number }>({});
   const [cookingStyle, setCookingStyle] = useState<CookingStyle>('normal');
   const [favorite, setFavorite] = useState(false);
+  const favoriteRoutineRef = useRef<SavedFood | null>(null);
   const [correction, setCorrection] = useState('');
   const [editTranscript, setEditTranscript] = useState('');
   const [message, setMessageText] = useState('');
@@ -748,6 +749,8 @@ export default function LogScreen() {
     closeFoodCamera();
     setMode(null);
     setFood(null);
+    setFavorite(false);
+    favoriteRoutineRef.current = null;
     setEditingLog(null);
     setScanTarget(null);
     setPendingPhoto(null);
@@ -824,6 +827,10 @@ export default function LogScreen() {
     return grouped;
   }, [entries]);
 
+  const combinedSavedRoutines = useMemo(() => n.savedFoods.flatMap(routine => {
+    if (routine.foods.length < 2) return [];
+    try { return [{ routine, combined: combineFoods(routine.name, routine.foods) }]; } catch { return []; }
+  }), [n.savedFoods]);
   const baseQuantity = food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const };
   const knownBaseGrams = baseQuantity.grams;
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
@@ -845,6 +852,26 @@ export default function LogScreen() {
   const currentScanTarget = (item: Food | null) => scanTarget && item && scanTarget.foodId === item.id
     ? { date: scanTarget.date, meal: scanTarget.meal }
     : captureScanTarget();
+  const findOriginalRoutine = (item: Food): SavedFood | undefined => {
+    const single = findSavedFoodRoutine(n.savedFoods, item);
+    if (single) return single;
+    return combinedSavedRoutines.find(entry => sameSavedFood(entry.combined, item))?.routine;
+  };
+  const syncFavoriteRoutine = async (item: Food, mealForRoutine: MealType, favoriteAtTap: boolean, original: SavedFood | null, replaceOriginal = false) => {
+    const exact = findOriginalRoutine(item);
+    if (!favoriteAtTap) {
+      const removeId = original?.id ?? exact?.id;
+      if (removeId) await n.removeSavedFood(removeId);
+      return;
+    }
+    if (exact) {
+      if (original && original.id !== exact.id) await n.removeSavedFood(original.id);
+      return;
+    }
+    if (original && !replaceOriginal) return;
+    await n.saveRoutine(item.name, [item], original?.meal ?? mealForRoutine);
+    if (original) await n.removeSavedFood(original.id);
+  };
   const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false, target?: { date: string; meal: MealType } | null) => {
     setScanTarget(target ? { foodId: item.id, date: target.date, meal: target.meal } : null);
     if (editLog) {
@@ -864,7 +891,10 @@ export default function LogScreen() {
     setUnit(itemBaseQuantity.grams ? 'gram' : 'plate');
     setQty(quantityForMultiplier(itemBaseQuantity.grams ? 'gram' : 'plate', 1, itemBaseQuantity));
     setCookingStyle('normal');
-    setFavorite(Boolean(item.favorite || findSavedFoodRoutine(n.savedFoods, item)));
+    const originalRoutine = findOriginalRoutine(item);
+    if (originalRoutine) favoriteRoutineRef.current = originalRoutine;
+    else if (!keepEditing) favoriteRoutineRef.current = null;
+    setFavorite(keepEditing ? favorite : Boolean(item.favorite || originalRoutine));
     setPackWeightChecked(!item.needsPackWeight);
     setCorrection('');
     setEditTranscript(item.transcript ?? '');
@@ -1080,7 +1110,7 @@ export default function LogScreen() {
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
+  const closePreview = () => { setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); setFavorite(false); favoriteRoutineRef.current = null; latch.current = false; };
 
   const lookup = (code: string, barcodeType?: string) => {
     if (latch.current) return;
@@ -1341,10 +1371,10 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const isLiked = (item: Food) => Boolean(findSavedFoodRoutine(n.savedFoods, item));
+  const isLiked = (item: Food) => Boolean(findOriginalRoutine(item));
   const toggleLike = async (item: Food) => {
     void hapticButtonPress();
-    const existing = findSavedFoodRoutine(n.savedFoods, item);
+    const existing = findOriginalRoutine(item);
     try {
       if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`, 'success'); }
       else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`, 'success'); }
@@ -2244,11 +2274,21 @@ export default function LogScreen() {
               void hapticStrongSelection();
               if (editingLog) {
                 const editingId = editingLog.id;
+                const editingMeal = editingLog.meal;
+                const favoriteAtTap = favorite;
+                const originalRoutine = favoriteRoutineRef.current;
                 const correctedBarcodeEdit = correctedBarcodeFood();
                 closePreview();
                 setMessage('');
                 void n.updateFoodLog(editingId, item)
-                  .then(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved.', 'success'); })
+                  .then(async () => {
+                    try {
+                      await syncFavoriteRoutine(item, editingMeal, favoriteAtTap, originalRoutine);
+                      if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved.', 'success');
+                    } catch {
+                      if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Changes saved. Favourite save did not finish.' : 'Changes saved. Favourite removal did not finish.', 'info');
+                    }
+                  })
                   .catch(error => { if (accountOwnerRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'); })
                   .finally(() => { addingRef.current = false; });
                 if (correctedBarcodeEdit) {
@@ -2261,6 +2301,7 @@ export default function LogScreen() {
               const mealAtTap = confirmMeal;
               const dateAtTap = confirmDate;
               const favoriteAtTap = favorite;
+              const originalRoutine = favoriteRoutineRef.current;
               const correctedBarcode = correctedBarcodeFood();
               const foodToAdd = pendingPhoto && pendingPhotoOwnerRef.current === item.id && item.source === 'ai_scan' && !item.photoId
                 ? { ...item, image: pendingPhoto.dataUri, generatedImagePending: false }
@@ -2279,10 +2320,8 @@ export default function LogScreen() {
                   .then(() => { if (accountOwnerRef.current === ownerAtTap) setMissingBarcode(''); })
                   .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Food added. Barcode memory could not save yet.', 'info'); });
               }
-              if (favoriteAtTap && !findSavedFoodRoutine(n.savedFoods, foodToAdd)) {
-                void n.saveRoutine(foodToAdd.name, [foodToAdd], mealAtTap)
-                  .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Food added. Favourite save did not finish.', 'info'); });
-              }
+              void syncFavoriteRoutine(foodToAdd, mealAtTap, favoriteAtTap, originalRoutine)
+                .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Food added. Favourite save did not finish.' : 'Food added. Favourite removal did not finish.', 'info'); });
             }} />
             <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
               if (!macroInputsValid()) {
@@ -2293,13 +2332,14 @@ export default function LogScreen() {
               if (capsError) { setMessage(capsError); return; }
               const ownerAtTap = accountOwnerKey;
               const mealAtTap = confirmMeal;
+              const originalRoutine = favoriteRoutineRef.current;
               const item = finalFood();
               if (!item) return;
               await saveBarcodeCorrection();
               if (accountOwnerRef.current !== ownerAtTap) return;
               const resolved = await resolvePhoto(item);
               if (accountOwnerRef.current !== ownerAtTap) return;
-              await n.saveRoutine(item.name, [resolved], mealAtTap);
+              await syncFavoriteRoutine(resolved, mealAtTap, true, originalRoutine, true);
               if (accountOwnerRef.current !== ownerAtTap) return;
               closePreview();
               setMessage('Food bookmarked in Saved.', 'success');

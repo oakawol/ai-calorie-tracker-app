@@ -1467,7 +1467,44 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         return { ...current, logs, foodHistory, savedFoods };
       });
     },
-    async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
+    async deleteFood(logId) {
+      const pending = mutate(current => {
+        const logs = current.logs.filter(log => log.id !== logId);
+        const used = new Set<string>();
+        logs.forEach(log => { if (log.photoId) used.add(log.photoId); });
+        current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); }));
+        return {
+          ...current,
+          logs,
+          foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry),
+          completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date),
+        };
+      });
+      const clearedAdds = [...recentMealAddsRef.current.entries()].filter(([, entry]) => entry.logId === logId);
+      clearedAdds.forEach(([fingerprint]) => recentMealAddsRef.current.delete(fingerprint));
+      const wasLocalSaved = mealAddLocalSavedRef.current.delete(logId);
+      const clearedStatus = mealAddStatusRef.current?.logId === logId ? mealAddStatusRef.current : null;
+      if (clearedStatus) setMealAddStatus(null);
+      let result;
+      try {
+        result = await pending;
+      } catch (error) {
+        if (dataRef.current.logs.some(log => log.id === logId)) {
+          clearedAdds.forEach(([fingerprint, entry]) => {
+            if (!recentMealAddsRef.current.has(fingerprint)) recentMealAddsRef.current.set(fingerprint, entry);
+          });
+          if (wasLocalSaved) mealAddLocalSavedRef.current.add(logId);
+          if (clearedStatus && !mealAddStatusRef.current) setMealAddStatus(clearedStatus);
+        }
+        throw error;
+      }
+      if (result) {
+        cleanupOrphanPhotos(result.before, result.next);
+        void hapticDelete();
+        const owner = userRef.current?.id;
+        void healthWrite(() => removeMealFromHealth(logId, owner), owner);
+      }
+    },
     async saveRoutine(name, foods, meal) {
       if (foods.length > 30 || !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal and include up to 30 foods.');
       combineFoods(name, foods);

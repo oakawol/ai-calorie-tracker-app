@@ -41,7 +41,7 @@ import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardB
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
-import { chatDayLabel, localDate } from '../../shared/dates';
+import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
 import { fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
 import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
@@ -83,18 +83,13 @@ function newClientId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 function timeLabel(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return chatClockLabel(at);
 }
 function dayLabel(at: number): string {
   return chatDayLabel(at);
 }
 function listTimeLabel(at: number): string {
-  const date = new Date(at);
-  const today = new Date();
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return timeLabel(at);
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return chatTimeLabel(at);
 }
 
 interface PendingSend { clientMessageId: string; content: string }
@@ -403,6 +398,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [failedSend, setFailedSend] = useState<PendingSend | null>(null);
   const [steps, setSteps] = useState<number | null>(null);
   const [healthSleepHours, setHealthSleepHours] = useState<number | null>(null);
+  const healthScopeRef = useRef<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -652,8 +648,19 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    const healthScope = `${owner ?? 'guest'}:${today}`;
+    if (healthScopeRef.current !== healthScope) {
+      healthScopeRef.current = healthScope;
+      setSteps(null);
+      setHealthSleepHours(null);
+    }
     void getHealthStatus(owner).then(async status => {
-      if (!active || !status.enabled) return;
+      if (!active) return;
+      if (!status.enabled) {
+        setSteps(null);
+        setHealthSleepHours(null);
+        return;
+      }
       const calendarToday = localDate();
       const [diarySummary, calendarSummary] = await Promise.all([
         readHealthSummary(today, owner).catch(() => null),
@@ -662,7 +669,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (!active) return;
       setSteps(calendarSummary?.steps ?? diarySummary?.steps ?? null);
       setHealthSleepHours(diarySummary?.sleepMinutes != null ? Math.round(diarySummary.sleepMinutes / 6) / 10 : null);
-    }).catch(() => undefined);
+    }).catch(() => { if (active) { setSteps(null); setHealthSleepHours(null); } });
     void fetch(`${CALORIE_API_URL}/weather/indore`)
       .then(response => response.ok ? response.json() : null)
       .then(body => { if (active && isIndoreWeather(body)) setWeather(body); })

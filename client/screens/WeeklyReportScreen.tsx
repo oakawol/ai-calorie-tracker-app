@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -24,10 +24,12 @@ import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl, formatWeightKg } from '../../shared/appSettingsLogic';
 import { FeedbackPressable } from '../Motion';
+import { sha256 } from '../../shared/sha256';
 
 const TABS = ['Summary', 'Nutrition', 'Activity', 'Trends', 'Other areas', 'Next week'] as const;
 type ReportTab = typeof TABS[number];
-const FEEDBACK_KEY = 'oakawol.weeklyReport.feedback.v1';
+const OLD_FEEDBACK_KEY = 'oakawol.weeklyReport.feedback.v1';
+const feedbackKey = (accountId?: string) => `oakawol.weeklyReport.feedback.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 
 const MICRO_TARGETS = [
   { key: 'fiber_g', label: 'Fiber', unit: 'g', target: 30 },
@@ -49,12 +51,17 @@ export default function WeeklyReportScreen() {
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
   const days = useMemo(() => weekDates(today), [today]);
+  const owner = n.user?.id;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const previousOwnerRef = useRef(owner);
   const [tab, setTab] = useState<ReportTab>('Summary');
   const [stepsByDay, setStepsByDay] = useState<Record<string, number | null>>({});
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
   const [rating, setRating] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [feedbackSaved, setFeedbackSaved] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
   const [reportOpen, setReportOpen] = useState(false);
 
   const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
@@ -119,31 +126,54 @@ export default function WeeklyReportScreen() {
   }, [weekLogs, n.logs, days]);
 
   useEffect(() => {
+    if (previousOwnerRef.current === owner) return;
+    previousOwnerRef.current = owner;
+    setTab('Summary');
+    setReportOpen(false);
+  }, [owner]);
+
+  useEffect(() => {
     let active = true;
+    setStepsByDay({});
+    setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
     void (async () => {
       try {
-        const status = await getHealthStatus(n.user?.id);
+        const status = await getHealthStatus(owner);
         if (!active) return;
         if (!status.enabled) {
+          setStepsByDay({});
           setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
           return;
         }
-        const summaries = await Promise.all(days.map((date) => readHealthSummary(date, n.user?.id).catch(() => null)));
+        let failedDays = 0;
+        const summaries = await Promise.all(days.map((date) => readHealthSummary(date, owner).catch(() => { failedDays += 1; return null; })));
         if (!active) return;
         const map: Record<string, number | null> = {};
         days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
         setStepsByDay(map);
-        setStepsNote(`Steps from ${HEALTH_PROVIDER_NAME}.`);
+        setStepsNote(failedDays === days.length
+          ? `${HEALTH_PROVIDER_NAME} steps could not load right now.`
+          : failedDays > 0
+            ? `Some weekly steps could not load. Shown steps use measured days only.`
+            : `Steps from ${HEALTH_PROVIDER_NAME}.`);
       } catch {
-        if (active) setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
+        if (active) {
+          setStepsByDay({});
+          setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
+        }
       }
     })();
     return () => { active = false; };
-  }, [days, n.user?.id]);
+  }, [days, owner]);
 
   useEffect(() => {
     let active = true;
-    void AsyncStorage.getItem(FEEDBACK_KEY).then((raw) => {
+    setRating(0);
+    setFeedback('');
+    setFeedbackSaved(false);
+    setFeedbackError('');
+    void AsyncStorage.removeItem(OLD_FEEDBACK_KEY).catch(() => undefined);
+    void AsyncStorage.getItem(feedbackKey(owner)).then((raw) => {
       if (!active || !raw) return;
       try {
         const parsed = JSON.parse(raw) as { rating?: number; feedback?: string; weekEnd?: string };
@@ -157,7 +187,7 @@ export default function WeeklyReportScreen() {
       }
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [today]);
+  }, [owner, today]);
 
   const knownSteps = days.map((date) => stepsByDay[date]).filter((value): value is number => typeof value === 'number');
   const weeklySteps = knownSteps.reduce((sum, value) => sum + value, 0);
@@ -326,6 +356,7 @@ export default function WeeklyReportScreen() {
             <>
               <Text style={{ color: C.text, fontSize: 28, fontWeight: '800' }}>{averageSteps.toLocaleString()} average steps</Text>
               <Text style={s.sub}>Best day {bestSteps?.toLocaleString()} steps · weekly total {weeklySteps.toLocaleString()} steps across {knownSteps.length} measured days.</Text>
+              <Text style={s.sub}>{stepsNote}</Text>
             </>
           ) : <Text style={s.sub}>{stepsNote}</Text>}
         </Card>
@@ -417,7 +448,7 @@ export default function WeeklyReportScreen() {
             <Text style={s.label}>Rate this report</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {[1, 2, 3, 4, 5].map((star) => (
-                <FeedbackPressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); setRating(star); setFeedbackSaved(false); }} style={{ padding: 6 }}>
+                <FeedbackPressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); setRating(star); setFeedbackSaved(false); setFeedbackError(''); }} style={{ padding: 6 }}>
                   <Star color={star <= rating ? C.yellow : C.muted} fill={star <= rating ? C.yellow : 'transparent'} size={30} />
                 </FeedbackPressable>
               ))}
@@ -427,15 +458,18 @@ export default function WeeklyReportScreen() {
               placeholder="Optional feedback"
               placeholderTextColor={C.muted}
               value={feedback}
-              onChangeText={(value) => { setFeedback(value); setFeedbackSaved(false); }}
+              onChangeText={(value) => { setFeedback(value); setFeedbackSaved(false); setFeedbackError(''); }}
               multiline
               style={[s.input, { minHeight: 76, textAlignVertical: 'top' }]}
             />
             <Button title={feedbackSaved ? 'Feedback saved. Thank you' : 'Send feedback'} disabled={!rating || feedbackSaved} onPress={() => {
-              void AsyncStorage.setItem(FEEDBACK_KEY, JSON.stringify({ rating, feedback, weekEnd: today }))
-                .then(() => setFeedbackSaved(true))
-                .catch(() => undefined);
+              const ownerAtTap = owner;
+              setFeedbackError('');
+              void AsyncStorage.setItem(feedbackKey(ownerAtTap), JSON.stringify({ rating, feedback, weekEnd: today }))
+                .then(() => { if (ownerRef.current === ownerAtTap) setFeedbackSaved(true); })
+                .catch(() => { if (ownerRef.current === ownerAtTap) setFeedbackError('Feedback could not save on this device. Please try again.'); });
             }} />
+            {!!feedbackError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{feedbackError}</Text>}
             {feedbackSaved && <Text style={s.sub}>Thanks. Your rating stays on this device with this week report.</Text>}
           </Card>
           <Card>

@@ -79,6 +79,13 @@ import {
   KeyedLock, MemoryRateLimiter, StatementCache, foodSpriteEvictions, makeInviteCode, nicknameProblem,
 } from './server-round8.mjs';
 import {
+  Coalescer, EventBuckets, PendingReferences, QuotaReservations, TrySemaphore,
+  assetVariantFileName, drainRequest, linkCacheEvictions, memoizeOnce,
+  needsUploadSlotBeforeBuffer, quotaPreviewBytes, remainingUploadBytes,
+  retainedUploadBytes, streamRequestToFile, sweepStaleTempFiles,
+  transcriptionRefundable, videoCompleteRetryable,
+} from './server-round9.mjs';
+import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
   audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
@@ -389,6 +396,12 @@ if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_seq'
     WHERE MAX(last_delivered_at, last_read_at) > 0`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_seq ON room_messages(room_id, deleted, user_id)');
+db.exec('CREATE INDEX IF NOT EXISTS room_message_hidden_message_user ON room_message_hidden(message_id, user_id)');
+db.exec('CREATE INDEX IF NOT EXISTS link_preview_cache_fetched ON link_preview_cache(fetched_at)');
+if (!db.prepare("SELECT value FROM server_state WHERE key = 'document_preview_bytes_zero_v1'").get()) {
+  db.exec("UPDATE room_messages SET media_preview_bytes = 0 WHERE kind = 'document' AND media_preview_mime = 'application/json' AND COALESCE(media_preview_bytes, 0) != 0");
+  db.prepare("INSERT OR REPLACE INTO server_state (key, value, updated_at) VALUES ('document_preview_bytes_zero_v1', '1', ?)").run(Date.now());
+}
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 if (!prefColumns.includes('unsubscribe_version')) db.exec('ALTER TABLE report_prefs ADD COLUMN unsubscribe_version INTEGER NOT NULL DEFAULT 0');
@@ -3647,6 +3660,8 @@ const LINK_PREVIEW_DIR = path.join(CHAT_MEDIA_DIR, 'link-previews');
 fs.mkdirSync(LINK_PREVIEW_DIR, { recursive: true, mode: 0o700 });
 const LINK_PREVIEW_READY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const LINK_PREVIEW_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
+const LINK_PREVIEW_CACHE_MAX_COUNT = Math.max(100, Number(process.env.LINK_PREVIEW_CACHE_MAX_COUNT || 2000));
+const LINK_PREVIEW_CACHE_MAX_BYTES = Math.max(10 * 1024 * 1024, Number(process.env.LINK_PREVIEW_CACHE_MAX_BYTES || 200 * 1024 * 1024));
 const linkPreviewJobs = new Map();
 const linkPreviewQueue = [];
 let linkPreviewActive = 0;
@@ -3727,15 +3742,51 @@ function deleteLinkPreviewFile(fileName) {
   const filePath = linkPreviewFilePath(fileName);
   if (filePath) { try { fs.unlinkSync(filePath); } catch {} }
 }
+let linkPreviewPruneAt = 0;
 function cleanupExpiredLinkPreviews(limit = 100) {
-  const rows = db.prepare('SELECT url_hash, image_file, favicon_file FROM link_preview_cache WHERE expires_at <= ? LIMIT ?')
-    .all(now(), limit);
-  for (const row of rows) {
+  let removed = 0;
+  for (let batch = 0; batch < 50; batch += 1) {
+    const rows = db.prepare('SELECT url_hash, image_file, favicon_file FROM link_preview_cache WHERE expires_at <= ? ORDER BY expires_at ASC LIMIT ?')
+      .all(now(), limit);
+    for (const row of rows) {
+      const result = db.prepare('DELETE FROM link_preview_cache WHERE url_hash = ? AND expires_at <= ?').run(row.url_hash, now());
+      if (!result.changes) continue;
+      deleteLinkPreviewFile(row.image_file);
+      deleteLinkPreviewFile(row.favicon_file);
+      removed += 1;
+    }
+    if (rows.length < limit) return removed;
+  }
+  setTimeout(() => { try { cleanupExpiredLinkPreviews(limit); } catch {} }, 1000).unref?.();
+  return removed;
+}
+function pruneLinkPreviewCache(keepHash = null, force = false) {
+  const at = now();
+  const count = db.prepare('SELECT COUNT(*) AS count FROM link_preview_cache').get().count;
+  if (!force && count <= LINK_PREVIEW_CACHE_MAX_COUNT && at - linkPreviewPruneAt < 60000) return 0;
+  linkPreviewPruneAt = at;
+  cleanupExpiredLinkPreviews(200);
+  const rows = db.prepare('SELECT url_hash, image_file, favicon_file, fetched_at, LENGTH(preview_json) AS json_bytes FROM link_preview_cache ORDER BY fetched_at ASC').all()
+    .map(row => {
+      let bytes = Number(row.json_bytes) || 0;
+      for (const fileName of [row.image_file, row.favicon_file]) {
+        const filePath = linkPreviewFilePath(fileName);
+        if (filePath) {
+          try { bytes += fs.statSync(filePath).size; } catch {}
+        }
+      }
+      return { ...row, bytes };
+    });
+  const evictions = linkCacheEvictions(rows, LINK_PREVIEW_CACHE_MAX_COUNT, LINK_PREVIEW_CACHE_MAX_BYTES, keepHash);
+  let removed = 0;
+  for (const row of evictions) {
+    const result = db.prepare('DELETE FROM link_preview_cache WHERE url_hash = ? AND fetched_at = ?').run(row.url_hash, row.fetched_at);
+    if (!result.changes) continue;
     deleteLinkPreviewFile(row.image_file);
     deleteLinkPreviewFile(row.favicon_file);
-    db.prepare('DELETE FROM link_preview_cache WHERE url_hash = ? AND expires_at <= ?').run(row.url_hash, now());
+    removed += 1;
   }
-  return rows.length;
+  return removed;
 }
 async function buildLinkPreview(url, urlHash) {
   const cached = db.prepare('SELECT * FROM link_preview_cache WHERE url_hash = ?').get(urlHash);
@@ -3762,6 +3813,7 @@ async function buildLinkPreview(url, urlHash) {
       ON CONFLICT(url_hash) DO UPDATE SET url = excluded.url, preview_json = excluded.preview_json,
       image_file = NULL, favicon_file = NULL, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at`)
       .run(urlHash, url, JSON.stringify(preview), now(), now() + LINK_PREVIEW_FALLBACK_TTL_MS);
+    pruneLinkPreviewCache(urlHash);
     return preview;
   }
   const [image, favicon] = await Promise.all([
@@ -3792,6 +3844,7 @@ async function buildLinkPreview(url, urlHash) {
     .run(urlHash, url, JSON.stringify(preview), imageFile, faviconFile, now(), now() + LINK_PREVIEW_READY_TTL_MS);
   if (cached?.image_file && cached.image_file !== imageFile) deleteLinkPreviewFile(cached.image_file);
   if (cached?.favicon_file && cached.favicon_file !== faviconFile) deleteLinkPreviewFile(cached.favicon_file);
+  pruneLinkPreviewCache(urlHash);
   return preview;
 }
 function pumpLinkPreviewQueue() {
@@ -3895,6 +3948,7 @@ async function linkPreviewAsset(row, kind) {
     .run(urlHash, preview.url, JSON.stringify(publicLinkPreview(row) || fallbackLinkPreview(preview.url)), stored, now(), now() + LINK_PREVIEW_READY_TTL_MS);
   const oldFile = kind === 'favicon' ? fresh?.favicon_file : fresh?.image_file;
   if (oldFile && oldFile !== stored) deleteLinkPreviewFile(oldFile);
+  pruneLinkPreviewCache(urlHash);
   return linkPreviewFilePath(stored);
 }
 const ROOM_REACTIONS = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶']);
@@ -4136,6 +4190,31 @@ function copyRoomMediaFiles(source, copy) {
   }
   return copiedOriginal;
 }
+async function copyRoomMediaFilesAsync(source, copy) {
+  const pairs = [
+    [roomOriginalMediaPath(source), roomOriginalMediaPath(copy)],
+    [roomPreviewMediaPath(source), roomPreviewMediaPath(copy)],
+    [roomThumbMediaPath(source.id), roomThumbMediaPath(copy.id)],
+  ];
+  let copiedOriginal = false;
+  for (const [from, to] of pairs) {
+    if (from === to) continue;
+    try {
+      await fs.promises.copyFile(from, to);
+      await fs.promises.chmod(to, 0o600).catch(() => {});
+      if (from === pairs[0][0]) copiedOriginal = true;
+    } catch {
+      if (from === pairs[0][0]) {
+        try {
+          await fs.promises.copyFile(source.kind === 'image' ? roomMediaImagePath(source) : roomMediaPath(source.id, source.mime_type), to);
+          await fs.promises.chmod(to, 0o600).catch(() => {});
+          copiedOriginal = true;
+        } catch {}
+      }
+    }
+  }
+  return copiedOriginal;
+}
 function roomMediaImagePath(row) {
   const original = roomOriginalMediaPath(row);
   if (row.kind !== 'image') return original;
@@ -4286,22 +4365,41 @@ function fileSha256(filePath) {
 }
 const r2KeyLock = new KeyedLock();
 const r2DedupeJobs = new Map();
+const r2PendingReferences = new PendingReferences();
 function shareR2DedupeJob(name, task) {
   const existing = r2DedupeJobs.get(name);
-  if (existing) return existing;
+  if (existing) return { promise: existing, shared: true };
   const job = Promise.resolve().then(task);
   r2DedupeJobs.set(name, job);
   job.then(() => {
-    setTimeout(() => { if (r2DedupeJobs.get(name) === job) r2DedupeJobs.delete(name); }, 60000).unref?.();
+    if (r2DedupeJobs.get(name) === job) r2DedupeJobs.delete(name);
   }, () => {
     if (r2DedupeJobs.get(name) === job) r2DedupeJobs.delete(name);
   });
-  return job;
+  return { promise: job, shared: false };
+}
+function releasePendingHolds(holder) {
+  const releases = holder?.releases || [];
+  holder.releases = [];
+  for (const release of releases) release();
 }
 async function storeVideoInR2(row, finalPath, finalBytes, sha256, localGraceMs) {
   if (!R2_CONFIG.configured || row.kind !== 'video') return null;
-  const shared = await shareR2DedupeJob(`video:${sha256}:${finalBytes}`, () => storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGraceMs));
-  return shared ? { ...shared, localUntil: now() + localGraceMs } : null;
+  const name = `video:${sha256}:${finalBytes}`;
+  const releaseName = r2PendingReferences.hold(name);
+  try {
+    const job = shareR2DedupeJob(name, () => storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGraceMs));
+    const shared = await job.promise;
+    if (!shared) return null;
+    return {
+      ...shared,
+      created: Boolean(shared.created && !job.shared),
+      localUntil: now() + localGraceMs,
+      releases: [r2PendingReferences.hold(shared.key)],
+    };
+  } finally {
+    releaseName();
+  }
 }
 async function storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGraceMs) {
   if (!R2_CONFIG.configured || row.kind !== 'video') return null;
@@ -4313,7 +4411,7 @@ async function storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGrace
   if (existing?.media_r2_key && validR2VideoKey(existing.media_r2_key)) {
     const head = await r2VideoStorage.head(existing.media_r2_key).catch(() => null);
     if (head && head.bytes === finalBytes && (!head.sha256 || head.sha256 === sha256)) {
-      return { key: existing.media_r2_key, deduped: true, localUntil: now() + localGraceMs };
+      return { key: existing.media_r2_key, deduped: true, created: false, localUntil: now() + localGraceMs };
     }
   }
   const key = makeR2VideoKey();
@@ -4326,7 +4424,7 @@ async function storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGrace
       await r2VideoStorage.delete(key).catch(() => false);
       throw new Error('R2 video verification failed.');
     }
-    return { key, deduped: false, localUntil: now() + localGraceMs };
+    return { key, deduped: false, created: true, localUntil: now() + localGraceMs };
   } finally {
     r2ReservedBytes.delete(key);
   }
@@ -4334,6 +4432,7 @@ async function storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGrace
 async function deleteR2VideoIfUnreferenced(key, exceptMessageId = null) {
   if (!key || !validR2VideoKey(key) || !R2_CONFIG.configured) return false;
   return r2KeyLock.run(key, async () => {
+  if (r2PendingReferences.has(key)) return false;
   const refs = db.prepare(`
     SELECT COUNT(*) AS count FROM room_messages
     WHERE media_r2_key = ? AND deleted = 0 AND (? IS NULL OR id != ?)`).get(key, exceptMessageId, exceptMessageId).count;
@@ -4397,6 +4496,7 @@ function r2ObjectReferenced(key, exceptMessageId = null) {
 async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null) {
   if (!key || !validR2ObjectKey(key) || !R2_CONFIG.configured) return false;
   return r2KeyLock.run(key, async () => {
+    if (r2PendingReferences.has(key)) return false;
     if (r2ObjectReferenced(key, exceptMessageId)) return false;
     try {
       await r2VideoStorage.delete(key);
@@ -4450,6 +4550,7 @@ function profilePhotoPath(userId) {
   return path.join(PHOTO_DIR, 'profile', `${sha(userId)}.jpg`);
 }
 const profilePhotoLock = new KeyedLock();
+const roomAssetLock = new KeyedLock();
 function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
@@ -4662,8 +4763,13 @@ function removeRoomImageVariants(prefix, roomId, keepPath = null) {
   for (const ext of Object.values(ROOM_ASSET_IMAGE_TYPES)) {
     const candidate = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.${ext}`);
     if (candidate !== keepPath) { try { fs.unlinkSync(candidate); } catch {} }
-    const oriented = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ext}`);
-    if (oriented !== keepPath) { try { fs.unlinkSync(oriented); } catch {} }
+  }
+  let names = [];
+  try { names = fs.readdirSync(CHAT_MEDIA_DIR); } catch {}
+  for (const name of names) {
+    if (!name.startsWith(`${prefix}-${roomId}.oriented`)) continue;
+    const candidate = path.join(CHAT_MEDIA_DIR, name);
+    if (candidate !== keepPath) { try { fs.unlinkSync(candidate); } catch {} }
   }
 }
 // System rows are real messages so every member sees the change in history
@@ -4719,12 +4825,17 @@ function roomSummary(room, userId, onlineIds) {
   const last = db.prepare('SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid DESC LIMIT 1').get(room.id, userId);
   const lastReadSeq = me?.last_read_seq ?? 0;
   const counts = db.prepare(`SELECT
-      SUM(CASE WHEN user_id != ? AND rowid > ? AND deleted = 0 THEN 1 ELSE 0 END) AS unread,
-      SUM(CASE WHEN user_id != ? AND rowid > ? AND deleted = 0 AND mentions_json LIKE ? THEN 1 ELSE 0 END) AS mentionUnread,
-      SUM(CASE WHEN kind = 'image' AND deleted = 0 THEN 1 ELSE 0 END) AS imageCount
-    FROM room_messages WHERE room_id = ?
+      COUNT(*) AS unread,
+      SUM(CASE WHEN mentions_json LIKE ? THEN 1 ELSE 0 END) AS mentionUnread
+    FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0
       AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
-    .get(userId, lastReadSeq, userId, lastReadSeq, `%"${userId}"%`, room.id, userId);
+    .get(`%"${userId}"%`, room.id, userId, lastReadSeq, userId);
+  const imageCount = db.prepare(`SELECT COUNT(*) AS count FROM (
+      SELECT 1 FROM room_messages
+      WHERE room_id = ? AND kind = 'image' AND deleted = 0
+        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
+      LIMIT 50
+    )`).get(room.id, userId).count;
   const unread = counts?.unread ?? 0;
   const mentionUnread = counts?.mentionUnread ?? 0;
   const lastReadAt = me?.last_read_at ?? 0;
@@ -4743,12 +4854,12 @@ function roomSummary(room, userId, onlineIds) {
   }
   const pinnedRows = recentPinIds.map(id => pinnedRowById.get(id)).filter(Boolean);
   const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId);
-  const largestAlbum = db.prepare(`SELECT COALESCE(MAX(album_visible), 0) AS largestAlbum FROM (
-      SELECT COUNT(*) AS album_visible FROM room_messages
+  const largeAlbumExists = Boolean(db.prepare(`SELECT 1 AS found FROM room_messages
       WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
       GROUP BY album_id
-    )`).get(room.id, userId)?.largestAlbum ?? 0;
+      HAVING COUNT(*) >= 10
+      LIMIT 1`).get(room.id, userId));
   const avatarMap = avatarMapForMembers(members);
   return {
     id: room.id, name: room.name, inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, ownerId: room.owner_id,
@@ -4766,8 +4877,8 @@ function roomSummary(room, userId, onlineIds) {
     muted: me?.muted === 1,
     mentionNotifications: me?.mention_notifications !== 0,
     silentSend: me?.send_silently === 1,
-    imageCount: counts?.imageCount ?? 0,
-    largeAlbum: largestAlbum >= 10 || (counts?.imageCount ?? 0) >= 50,
+    imageCount,
+    largeAlbum: largeAlbumExists || imageCount >= 50,
     pinnedMessageIds: pinIds,
     pinnedMessages: pinnedRows.map(row => serializeRoomMessage(row, members, userId, summaryCtx)),
   };
@@ -4824,6 +4935,8 @@ function wsSend(socket, payload) {
 // is released when the response closes, which covers the normal finish,
 // an early error return and a client abort alike.
 const uploadSemaphore = new UploadSemaphore();
+const quotaReservations = new QuotaReservations();
+const forwardSemaphore = new TrySemaphore({ maxPerUser: 1, maxGlobal: 2 });
 function acquireUploadSlot(req, res, userId) {
   const release = uploadSemaphore.tryAcquire(userId);
   if (!release) return false;
@@ -4905,9 +5018,12 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
   }
   return reached;
 }
+const presenceCoalescer = new Coalescer(500);
 function broadcastPresence(roomId) {
-  const online = foregroundUserIds();
-  broadcastToRoom(roomId, { type: 'presence', roomId, members: serializeMembers(roomMembers(roomId), online) });
+  presenceCoalescer.schedule(roomId, () => {
+    const online = foregroundUserIds();
+    broadcastToRoom(roomId, { type: 'presence', roomId, members: serializeMembers(roomMembers(roomId), online) });
+  });
 }
 // Last seen only ever moves forward. Disconnect writes the final value
 // so a long online session never shows the old sign in time.
@@ -5495,11 +5611,13 @@ function unreadBadgeFor(userId) {
       JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
       WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
         AND (room_members.muted = 0 OR (room_members.mention_notifications != 0 AND room_messages.mentions_json LIKE ?))
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
       .get(userId, userId, `%"${userId}"%`, userId).count;
   } catch { return 1; }
 }
 async function sendMusicInvitePush(room, invite, song) {
+  const badgeCache = new Map();
+  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
   const allMembers = roomMembers(room.id);
   if (allMembers.find(member => member.user_id === invite.host_user_id)?.send_silently === 1) return 0;
   const members = allMembers.filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
@@ -5511,7 +5629,7 @@ async function sendMusicInvitePush(room, invite, song) {
         title: `🎵 ${song.title}`.slice(0, 120),
         body: `${invite.host_name} is requesting that you listen to this song together`,
         sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id),
+        channelId: 'oakawol-chat', badge: badgeFor(member.user_id),
         richContent: song.thumbnail_url ? { image: song.thumbnail_url } : undefined,
         data: { url: '/chat', roomId: room.id, musicInviteId: invite.id, thumbnailUrl: song.thumbnail_url || '', title: song.title },
       });
@@ -5944,22 +6062,33 @@ async function normalizeProfilePhotoBuffer(buffer, mimeType, maxSide = 1024, jpe
 
 async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, sourcePath) {
   const normalizedMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
-  const variantPath = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ROOM_ASSET_IMAGE_TYPES[normalizedMimeType]}`);
-  try {
+  const extension = ROOM_ASSET_IMAGE_TYPES[normalizedMimeType];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const sourceStat = await fs.promises.stat(sourcePath);
-    const variantStat = await fs.promises.stat(variantPath);
-    if (variantStat.mtimeMs >= sourceStat.mtimeMs && variantStat.size > 0) {
+    const variantPath = path.join(CHAT_MEDIA_DIR, assetVariantFileName(prefix, roomId, sourceStat, extension));
+    try {
+      const variantStat = await fs.promises.stat(variantPath);
+      if (variantStat.size > 0) return { filePath: variantPath, mimeType: normalizedMimeType };
+    } catch {}
+    const sourceBuffer = await fs.promises.readFile(sourcePath);
+    const normalized = await normalizeOrientedImageBuffer(sourceBuffer, mimeType, maxSide);
+    const latestStat = await fs.promises.stat(sourcePath).catch(() => null);
+    if (!latestStat || assetVariantFileName(prefix, roomId, latestStat, extension) !== path.basename(variantPath)) continue;
+    if (normalized.buffer.length > 0 && normalized.mimeType === normalizedMimeType) {
+      const tempPath = `${variantPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+      await fs.promises.writeFile(tempPath, normalized.buffer, { mode: 0o600 });
+      await fs.promises.rename(tempPath, variantPath);
+      try { await fs.promises.chmod(variantPath, 0o600); } catch {}
+      try {
+        for (const name of fs.readdirSync(CHAT_MEDIA_DIR)) {
+          if (name.startsWith(`${prefix}-${roomId}.oriented`) && path.join(CHAT_MEDIA_DIR, name) !== variantPath) {
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, name)); } catch {}
+          }
+        }
+      } catch {}
       return { filePath: variantPath, mimeType: normalizedMimeType };
     }
-  } catch {}
-  const sourceBuffer = await fs.promises.readFile(sourcePath);
-  const normalized = await normalizeOrientedImageBuffer(sourceBuffer, mimeType, maxSide);
-  if (normalized.buffer.length > 0 && normalized.mimeType === normalizedMimeType) {
-    const tempPath = `${variantPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-    await fs.promises.writeFile(tempPath, normalized.buffer, { mode: 0o600 });
-    await fs.promises.rename(tempPath, variantPath);
-    try { await fs.promises.chmod(variantPath, 0o600); } catch {}
-    return { filePath: variantPath, mimeType: normalizedMimeType };
+    return { filePath: sourcePath, mimeType };
   }
   return { filePath: sourcePath, mimeType };
 }
@@ -6229,15 +6358,18 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
       row.id,
     );
     if (!finishResult.changes) {
-      if (stored?.key) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
+      if (stored) releasePendingHolds(stored);
+      if (stored?.key && stored.created) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
       deleteRoomMediaFiles(row);
       return;
     }
+    if (stored) releasePendingHolds(stored);
     if (stored) noteR2StorageAlert();
     console.log(`room video ready id=${row.id} original=${sourceBytes} preview=${finalBytes} kbps=${previewInfo?.videoKbps || 0} scaled720=${previewInfo?.scaledTo720 || false}`);
   } catch (error) {
     console.log(`room video failed id=${row.id} reason=${error?.message || 'unknown'}`);
-    if (stored?.key) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
+    if (stored) releasePendingHolds(stored);
+    if (stored?.key && stored.created) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
     if (!mediaFinishStillValid(row)) {
       deleteRoomMediaFiles(row);
       if (filterOptions?.lens?.overlayPath) { try { fs.unlinkSync(filterOptions.lens.overlayPath); } catch {} }
@@ -6450,17 +6582,26 @@ async function migrateOneVideoToR2(row, localGraceMs) {
       .run(sha256, attempts, now() + delay, row.id);
     return false;
   }
-  const result = db.prepare(`
+  let result;
+  try {
+    result = db.prepare(`
     UPDATE room_messages
     SET media_storage = 'r2', media_r2_key = ?, media_sha256 = ?,
         media_local_until = ?, media_r2_attempts = 0, media_r2_next_attempt = 0
     WHERE id = ? AND deleted = 0
       AND EXISTS (SELECT 1 FROM rooms WHERE rooms.id = room_messages.room_id)
       AND EXISTS (SELECT 1 FROM users WHERE users.id = room_messages.user_id)`).run(stored.key, sha256, stored.localUntil, row.id);
+  } catch (error) {
+    releasePendingHolds(stored);
+    if (stored.created) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
+    throw error;
+  }
   if (!result.changes) {
-    await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
+    releasePendingHolds(stored);
+    if (stored.created) await deleteR2VideoIfUnreferenced(stored.key, row.id).catch(() => false);
     return false;
   }
+  releasePendingHolds(stored);
   noteR2StorageAlert();
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
@@ -6552,11 +6693,22 @@ async function storeImageVariantInR2(variant, filePath, mimeType, createdKeys) {
   const stat = fs.statSync(filePath);
   if (!stat.isFile() || stat.size <= 0) throw new Error('Chat image file is missing.');
   const sha256 = await fileSha256(filePath);
-  const shared = await shareR2DedupeJob(`image:${variant}:${sha256}:${stat.size}`, () => storeImageVariantInR2Once(variant, filePath, mimeType, createdKeys, stat, sha256));
-  if (shared && !createdKeys.includes(shared.key)) createdKeys.push(shared.key);
-  return shared ? { ...shared } : null;
+  const name = `image:${variant}:${sha256}:${stat.size}`;
+  const releaseName = r2PendingReferences.hold(name);
+  try {
+    const job = shareR2DedupeJob(name, () => storeImageVariantInR2Once(variant, filePath, mimeType, stat, sha256));
+    const shared = await job.promise;
+    if (!shared) return null;
+    if (!createdKeys.releases) createdKeys.releases = [];
+    createdKeys.releases.push(r2PendingReferences.hold(shared.key));
+    if (shared.created && !job.shared && !createdKeys.includes(shared.key)) createdKeys.push(shared.key);
+    const { created, ...object } = shared;
+    return object;
+  } finally {
+    releaseName();
+  }
 }
-async function storeImageVariantInR2Once(variant, filePath, mimeType, createdKeys, stat, sha256) {
+async function storeImageVariantInR2Once(variant, filePath, mimeType, stat, sha256) {
   for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL").all()) {
     const existing = parseR2ImageObjects(row)?.[variant];
     if (existing?.sha256 === sha256 && existing.bytes === stat.size) {
@@ -6574,8 +6726,7 @@ async function storeImageVariantInR2Once(variant, filePath, mimeType, createdKey
       await r2VideoStorage.delete(key).catch(() => false);
       throw new Error('R2 image verification failed.');
     }
-    createdKeys.push(key);
-    return { key, bytes: stat.size, sha256, mimeType };
+    return { key, bytes: stat.size, sha256, mimeType, created: true };
   } finally {
     r2ReservedBytes.delete(key);
   }
@@ -6613,7 +6764,7 @@ async function migrateOneImageToR2(row) {
   const createdKeys = [];
   try {
     const original = await storeImageVariantInR2('original', originalPath, originalMime, createdKeys);
-    if (!original) return false;
+    if (!original) { releasePendingHolds(createdKeys); return false; }
     const preview = previewPath === originalPath
       ? { ...original }
       : await storeImageVariantInR2('preview', previewPath, previewMime, createdKeys);
@@ -6628,10 +6779,13 @@ async function migrateOneImageToR2(row) {
       WHERE id = ? AND deleted = 0 AND kind = 'image'`)
       .run(JSON.stringify(objects), original.sha256, now() + IMAGE_R2_LOCAL_GRACE_MS, row.id);
     if (!result.changes) {
+      releasePendingHolds(createdKeys);
       for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key);
       return false;
     }
+    releasePendingHolds(createdKeys);
   } catch (error) {
+    releasePendingHolds(createdKeys);
     for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
     throw error;
   }
@@ -6724,13 +6878,17 @@ async function ensureSharpRoomImageVariantOnce(row, variant) {
           SET media_r2_image_json = ?, media_local_until = ?, media_r2_attempts = 0, media_r2_next_attempt = 0
           WHERE id = ? AND deleted = 0 AND kind = 'image' AND media_storage = 'r2'`)
           .run(JSON.stringify(nextObjects), now() + IMAGE_R2_LOCAL_GRACE_MS, row.id);
+        releasePendingHolds(createdKeys);
         if (result.changes && oldKey !== uploaded.key) {
           await deleteR2ObjectIfUnreferenced(oldKey, row.id).catch(() => false);
         } else if (!result.changes) {
           for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
         }
+      } else {
+        releasePendingHolds(createdKeys);
       }
     } catch {
+      releasePendingHolds(createdKeys);
       for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
       // The sharp local copy still serves now. A later storage job retries
       // the upload because the cloud object version stays below 4.
@@ -6842,6 +7000,7 @@ async function runR2OrphanCleanup() {
         if (!validR2ObjectKey(object.key) || referenced.has(object.key)) continue;
         if (!object.lastModified || now() - object.lastModified < 7 * 24 * 60 * 60 * 1000) continue;
         const deleted = await r2KeyLock.run(object.key, async () => {
+          if (r2PendingReferences.has(object.key)) return false;
           if (r2ObjectReferenced(object.key)) return false;
           return r2VideoStorage.delete(object.key).catch(() => false);
         });
@@ -7466,12 +7625,41 @@ function handleCoachVoiceSocket(req, socket) {
   });
 }
 
+const roomPreAuthSockets = new Set();
+const roomPreAuthByIp = new Map();
+const ROOM_PREAUTH_GLOBAL_MAX = Math.max(10, Number(process.env.ROOM_PREAUTH_GLOBAL_MAX || 100));
+const ROOM_PREAUTH_IP_MAX = Math.max(2, Number(process.env.ROOM_PREAUTH_IP_MAX || 10));
 function handleRoomSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
   const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
   socket.setNoDelay(true);
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
+  if (roomPreAuthSockets.size >= ROOM_PREAUTH_GLOBAL_MAX
+    || (roomPreAuthByIp.get(ip) || 0) >= ROOM_PREAUTH_IP_MAX) {
+    socket.destroy();
+    return;
+  }
+  roomPreAuthSockets.add(socket);
+  roomPreAuthByIp.set(ip, (roomPreAuthByIp.get(ip) || 0) + 1);
+  let preAuthHeld = true;
+  const releasePreAuth = () => {
+    if (!preAuthHeld) return;
+    preAuthHeld = false;
+    roomPreAuthSockets.delete(socket);
+    const left = (roomPreAuthByIp.get(ip) || 1) - 1;
+    if (left <= 0) roomPreAuthByIp.delete(ip);
+    else roomPreAuthByIp.set(ip, left);
+  };
+  const eventBuckets = new EventBuckets({
+    default: { max: 180, windowMs: 10000 },
+    presence_state: { max: 30, windowMs: 10000 },
+    typing: { max: 40, windowMs: 10000 },
+    recording: { max: 40, windowMs: 10000 },
+    delivered: { max: 40, windowMs: 10000 },
+    ping: { max: 40, windowMs: 10000 },
+  });
   let user = null;
   let buffer = Buffer.alloc(0);
   const reassembler = new WsMessageReassembler(WS_ROOM_MAX_MESSAGE_BYTES);
@@ -7488,6 +7676,7 @@ function handleRoomSocket(req, socket) {
     try { socket.write(Buffer.from([0x89, 0])); } catch {}
   }, 30000);
   const cleanup = () => {
+    releasePreAuth();
     clearTimeout(authTimer);
     clearInterval(pingTimer);
     if (socket.oakawolPresenceBroadcastTimer) clearTimeout(socket.oakawolPresenceBroadcastTimer);
@@ -7549,7 +7738,12 @@ function handleRoomSocket(req, socket) {
       let event;
       try { event = JSON.parse(assembled.payload.toString()); } catch { continue; }
       if (!user) {
-        if (event?.type !== 'auth' || typeof event.token !== 'string') { socket.destroy(); return; }
+        if (event?.type !== 'auth' || typeof event.token !== 'string' || event.token.length > 512) { socket.destroy(); return; }
+        if (!memoryRateLimit(`room-ws-auth-ip:${ip}`, 60, 60000)
+          || !memoryRateLimit(`room-ws-auth-token:${sha(event.token).slice(0, 24)}`, 30, 60000)) {
+          socket.destroy();
+          return;
+        }
         const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
         if (!row || row.expires_at < now()) { wsSend(socket, { type: 'auth_error' }); socket.end(); return; }
         user = { id: row.id, email: row.email };
@@ -7558,6 +7752,7 @@ function handleRoomSocket(req, socket) {
         clearTimeout(authTimer);
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
         if (roomSockets.get(user.id).size >= 12) { socket.destroy(); return; }
+        releasePreAuth();
         roomSockets.get(user.id).add(socket);
         lastActivityAt = now();
         lastSeenWrittenAt = lastActivityAt;
@@ -7578,6 +7773,7 @@ function handleRoomSocket(req, socket) {
         }
         continue;
       }
+      if (!eventBuckets.allow('default') || (['presence_state', 'typing', 'recording', 'delivered', 'ping'].includes(event?.type) && !eventBuckets.allow(event.type))) continue;
       lastActivityAt = now();
       if (event?.type === 'presence_state') {
         const activeRoomId = typeof event.activeRoomId === 'string' && roomMember(event.activeRoomId, user.id)
@@ -7650,6 +7846,8 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
   if (actorId && allMembers.find(member => member.user_id === actorId)?.send_silently === 1) return;
   const targets = allMembers.filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
   if (!targets.length) return;
+  const badgeCache = new Map();
+  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
   const messages = [];
   for (const member of targets) {
     if (isRoomOpenInForeground(member.user_id, room.id)) continue;
@@ -7659,7 +7857,7 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
         title: `🎮 ${room.name}`,
         body: notice.text,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id), mutableContent: true,
+        channelId: 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
         data: { url: '/chat', roomId: room.id, messageId, createdAt: now() },
       });
     }
@@ -7681,6 +7879,8 @@ async function sendRoomPush(room, message) {
   const senderSilent = sender?.send_silently === 1;
   const members = allMembers.filter(member => member.user_id !== senderId);
   if (!members.length) return;
+  const badgeCache = new Map();
+  const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
   const alertAllowed = member => !senderSilent && (member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0));
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.kind === 'game' ? String(message.text || '🎮 Game invite') : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
@@ -7701,7 +7901,7 @@ async function sendRoomPush(room, message) {
         title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
         body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id), mutableContent: true,
+        channelId: 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
         data: { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now() },
       });
     }
@@ -7805,6 +8005,13 @@ function handleTranscribeLiveSocket(req, socket) {
   let user = null;
   let upstream = null;
   let upstreamReady = false;
+  let chargedKeys = [];
+  let refunded = false;
+  const refundIfNotReady = () => {
+    if (refunded || !transcriptionRefundable(upstreamReady)) return;
+    refunded = true;
+    refundRateBuckets(chargedKeys);
+  };
   let buffer = Buffer.alloc(0);
   const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
   let finished = false;
@@ -7820,6 +8027,7 @@ function handleTranscribeLiveSocket(req, socket) {
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
+    refundIfNotReady();
     releasePreAuth();
     clearTimeout(authTimer); clearTimeout(maxTimer); clearTimeout(idleTimer); clearTimeout(setupTimer); clearTimeout(endTimer);
     if (user && transcribeLiveSockets.get(user.id) === socket) transcribeLiveSockets.delete(user.id);
@@ -7884,7 +8092,7 @@ function handleTranscribeLiveSocket(req, socket) {
         if (!finished) finish('upstream_error', 'Live transcription paused.');
       },
       onClose: () => {
-        if (!finished && upstreamReady) finish('upstream_closed', 'Live transcription paused.');
+        if (!finished) finish('upstream_closed', 'Live transcription paused.');
       },
     });
     setupTimer = setTimeout(() => finish('setup_timeout', 'Live transcription paused.'), 15000);
@@ -7902,9 +8110,17 @@ function handleTranscribeLiveSocket(req, socket) {
       const previousLiveSocket = transcribeLiveSockets.get(user.id);
       const replacingOwn = Boolean(previousLiveSocket && previousLiveSocket !== socket);
       if (!replacingOwn && transcribeLiveSockets.size >= TRANSCRIBE_AUTH_GLOBAL_MAX) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
-      if (!rateLimit(`transcribe-live-user-hour:${user.id}`, 40, 3600000) ||
-          !rateLimit(`transcribe-live-user-day:${user.id}`, 200, 86400000) ||
-          !rateLimit(`transcribe-live-ip-hour:${ip}`, 80, 3600000)) {
+      chargedKeys = [
+        `transcribe-live-user-hour:${user.id}`,
+        `transcribe-live-user-day:${user.id}`,
+        `transcribe-live-ip-hour:${ip}`,
+      ];
+      if (!rateLimitAll([
+        [chargedKeys[0], 40, 3600000],
+        [chargedKeys[1], 200, 86400000],
+        [chargedKeys[2], 80, 3600000],
+      ])) {
+        chargedKeys = [];
         finish('rate_limited', 'Too many voice logs too quickly. Wait a while and try again.');
         return;
       }
@@ -8000,19 +8216,20 @@ function handleTranscribeLiveSocket(req, socket) {
 // with a scoped capability in each part URL. The account token is never
 // stored in native task state. Complete is idempotent by client message id.
 const directVideoReservations = new Map();
-function roomMediaQuotaDenied(roomId, userId, addBytes) {
+function roomMediaQuotaDenied(roomId, userId, addBytes, excludeReservationId = null) {
   const bytes = Math.max(0, Math.floor(Number(addBytes) || 0));
   const userRoom = db.prepare(`SELECT COUNT(*) AS count,
-      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + COALESCE(media_preview_bytes, 0)), 0) AS bytes
+      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + CASE WHEN kind = 'document' THEN 0 ELSE COALESCE(media_preview_bytes, 0) END), 0) AS bytes
     FROM room_messages WHERE room_id = ? AND user_id = ? AND mime_type IS NOT NULL AND deleted = 0`)
     .get(roomId, userId);
-  if (userRoom.count >= 10000 || userRoom.bytes + bytes > 4 * 1024 * 1024 * 1024) {
+  const reserved = quotaReservations.totals(roomId, userId, excludeReservationId);
+  if (userRoom.count + reserved.userCount >= 10000 || userRoom.bytes + reserved.userBytes + bytes > 4 * 1024 * 1024 * 1024) {
     return { status: 507, error: 'Your media space in this room is full. Delete some old media first.' };
   }
   const roomTotal = db.prepare(`SELECT COUNT(*) AS count,
-      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + COALESCE(media_preview_bytes, 0)), 0) AS bytes
+      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + CASE WHEN kind = 'document' THEN 0 ELSE COALESCE(media_preview_bytes, 0) END), 0) AS bytes
     FROM room_messages WHERE room_id = ? AND mime_type IS NOT NULL AND deleted = 0`).get(roomId);
-  if (roomTotal.count >= 50000 || roomTotal.bytes + bytes > 20 * 1024 * 1024 * 1024) {
+  if (roomTotal.count + reserved.roomCount >= 50000 || roomTotal.bytes + reserved.roomBytes + bytes > 20 * 1024 * 1024 * 1024) {
     return { status: 507, error: 'This room media space is full. Delete some old media first.' };
   }
   try {
@@ -8021,7 +8238,7 @@ function roomMediaQuotaDenied(roomId, userId, addBytes) {
     const available = Number(disk.bavail) * Number(disk.bsize);
     const total = Number(disk.blocks) * Number(disk.bsize);
     const watermark = Math.min(2 * 1024 * 1024 * 1024, Math.max(50 * 1024 * 1024, total * 0.05));
-    if (available - bytes < watermark) {
+    if (available - bytes - quotaReservations.globalBytes(excludeReservationId) < watermark) {
       return { status: 507, error: 'Server media space is low. Try again later.' };
     }
   } catch {
@@ -8063,19 +8280,17 @@ function deleteEmptyRoom(roomId) {
   removeRoomImageVariants('icon', roomId);
   return true;
 }
-function checkVideoUploadAdmission(userId, totalBytes, excludeUploadId = '') {
+function checkVideoUploadAdmission(userId, totalBytes, excludeUploadId = '', retainedBytes = 0) {
   const direct = [...directVideoReservations.values()];
-  const activeForUser = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
-    WHERE user_id = ? AND state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-    .get(userId, now(), excludeUploadId).count
+  const activeRows = db.prepare(`SELECT user_id, total_bytes, part_bytes, part_count, received_json FROM room_video_uploads
+    WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+    .all(now(), excludeUploadId);
+  const activeForUser = activeRows.filter(row => row.user_id === userId).length
     + direct.filter(entry => entry.userId === userId).length;
-  const activeGlobal = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
-    WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-    .get(now(), excludeUploadId).count + direct.length;
-  const reservedBytes = db.prepare(`SELECT COALESCE(SUM(total_bytes), 0) AS bytes FROM room_video_uploads
-    WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-    .get(now(), excludeUploadId).bytes
+  const activeGlobal = activeRows.length + direct.length;
+  const reservedBytes = activeRows.reduce((sum, row) => sum + remainingUploadBytes(row), 0)
     + direct.reduce((sum, entry) => sum + entry.bytes, 0);
+  const neededBytes = Math.max(0, Math.floor(Number(totalBytes) || 0) - Math.max(0, Math.floor(Number(retainedBytes) || 0)));
   let availableBytes;
   try {
     fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
@@ -8086,7 +8301,7 @@ function checkVideoUploadAdmission(userId, totalBytes, excludeUploadId = '') {
     activeForUser,
     activeGlobal,
     reservedBytes,
-    totalBytes,
+    totalBytes: neededBytes,
     availableBytes,
   });
 }
@@ -8162,14 +8377,20 @@ function deleteVideoUploadFiles(uploadId) {
 }
 function cleanupExpiredVideoUploads() {
   const at = now();
+  const staleProcessing = db.prepare(`
+    SELECT id FROM room_video_uploads
+    WHERE state = 'processing' AND updated_at <= ? AND expires_at > ?
+    ORDER BY updated_at ASC LIMIT 50`).all(at - 2 * 60 * 60 * 1000, at);
+  for (const row of staleProcessing) {
+    db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ? WHERE id = ? AND state = 'processing'").run(at, row.id);
+  }
   const rows = db.prepare(`
     SELECT id, state FROM room_video_uploads
-    WHERE (state IN ('uploading', 'failed') AND expires_at <= ?)
-      OR (state = 'processing' AND updated_at <= ?)
-    ORDER BY expires_at ASC LIMIT 50`).all(at, at - 2 * 60 * 60 * 1000);
+    WHERE state IN ('uploading', 'failed', 'processing') AND expires_at <= ?
+    ORDER BY expires_at ASC LIMIT 50`).all(at);
   for (const row of rows) {
     deleteVideoUploadFiles(row.id);
-    db.prepare("UPDATE room_video_uploads SET state = 'expired', updated_at = ? WHERE id = ?").run(at, row.id);
+    db.prepare("UPDATE room_video_uploads SET state = 'expired', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ?").run(at, row.id);
   }
   const oldRows = db.prepare(`
     SELECT id FROM room_video_uploads
@@ -8272,11 +8493,13 @@ async function completeVideoUploadInternal(row) {
     const detected = detectRoomMediaFormat(head, null, null, 'video')
       || detectRoomMediaFormat(head, row.mime_type, row.file_name, 'video');
     if (!detected || !await scanRoomMediaFile(assembledPath)) {
-      throw new Error('That video file does not match a safe supported format. Please send the original video again.');
+      const error = new Error('That video file does not match a safe supported format. Please send the original video again.');
+      error.retryable = false;
+      throw error;
     }
     const probe = await probeRoomMedia(assembledPath);
-    if (!probe?.video || !probe.durationMs) throw new Error('That video file could not be read safely.');
-    if (probe.durationMs > ROOM_VIDEO_MAX_DURATION_MS) throw new Error('That video is over 10 minutes. Send a shorter video.');
+    if (!probe?.video || !probe.durationMs) { const error = new Error('That video file could not be read safely.'); error.retryable = false; throw error; }
+    if (probe.durationMs > ROOM_VIDEO_MAX_DURATION_MS) { const error = new Error('That video is over 10 minutes. Send a shorter video.'); error.retryable = false; throw error; }
     messageRow.duration_ms = probe.durationMs;
     messageRow.media_width = probe.width || null;
     messageRow.media_height = probe.height || null;
@@ -8288,7 +8511,13 @@ async function completeVideoUploadInternal(row) {
       throw error;
     }
     const completeQuota = roomMediaQuotaDenied(row.room_id, row.user_id, row.total_bytes);
-    if (completeQuota) throw new Error(completeQuota.error);
+    if (completeQuota) {
+      const error = new Error(completeQuota.error);
+      error.code = 'quota';
+      error.retryable = true;
+      error.status = completeQuota.status;
+      throw error;
+    }
     const sourcePath = roomOriginalMediaPath(messageRow);
     fs.renameSync(assembledPath, sourcePath);
     try {
@@ -8328,8 +8557,16 @@ async function completeVideoUploadInternal(row) {
   } catch (error) {
     if (out) try { out.destroy(); } catch {}
     try { fs.unlinkSync(assembledPath); } catch {}
-    db.prepare("UPDATE room_video_uploads SET state = 'failed', updated_at = ? WHERE id = ? AND state != 'complete'")
-      .run(now(), row.id);
+    if (videoCompleteRetryable(error)) {
+      error.retryable = true;
+      if (!error.receivedParts) error.receivedParts = videoUploadReceived(row);
+      db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND state != 'complete'")
+        .run(now(), now() + 86400000, row.id);
+    } else {
+      deleteVideoUploadFiles(row.id);
+      db.prepare("UPDATE room_video_uploads SET state = 'failed', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ? AND state != 'complete'")
+        .run(now(), row.id);
+    }
     throw error;
   }
 }
@@ -8415,22 +8652,11 @@ const server = http.createServer(async (req, res) => {
       const finalPartPath = videoUploadPartPath(upload.id, partNumber);
       if (fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes) {
         const incomingHash = crypto.createHash('sha256');
-        req.on('data', chunk => incomingHash.update(chunk));
-        await new Promise((resolve, reject) => {
-          const cleanup = () => {
-            req.off('end', onEnd);
-            req.off('error', onAbort);
-            req.off('aborted', onAbort);
-            req.off('close', onClose);
-          };
-          const onEnd = () => { cleanup(); resolve(); };
-          const onAbort = () => { cleanup(); reject(new Error('upload aborted')); };
-          const onClose = () => { cleanup(); if (req.complete) resolve(); else reject(new Error('upload closed')); };
-          req.on('end', onEnd);
-          req.on('error', onAbort);
-          req.on('aborted', onAbort);
-          req.on('close', onClose);
-        });
+        try {
+          await drainRequest(req, { hash: incomingHash, maxBytes: expectedBytes });
+        } catch {
+          return json(res, 400, { error: 'Video upload part did not finish. It will retry automatically.' });
+        }
         const partHash = incomingHash.digest('hex');
         const storedHash = await sha256File(finalPartPath);
         if (partHash !== storedHash) {
@@ -8455,22 +8681,7 @@ const server = http.createServer(async (req, res) => {
       let receivedBytes = 0;
       const incomingHash = crypto.createHash('sha256');
       try {
-        await new Promise((resolve, reject) => {
-          const out = fs.createWriteStream(tempPartPath, { mode: 0o600 });
-          req.on('data', chunk => {
-            receivedBytes += chunk.length;
-            incomingHash.update(chunk);
-            if (receivedBytes > expectedBytes) {
-              req.destroy();
-              out.destroy();
-              reject(new Error('too large'));
-            }
-          });
-          req.pipe(out);
-          out.on('finish', resolve);
-          out.on('error', reject);
-          req.on('error', reject);
-        });
+        receivedBytes = await streamRequestToFile(req, tempPartPath, expectedBytes, { hash: incomingHash });
       } catch (error) {
         try { fs.unlinkSync(tempPartPath); } catch {}
         if (error?.message === 'too large') return json(res, 413, { error: 'Video upload part is too large.' });
@@ -8604,7 +8815,7 @@ const server = http.createServer(async (req, res) => {
         const row = db.prepare(`SELECT COUNT(*) AS count FROM room_messages
           JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
           WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
-            AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+            AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
           .get(user.id, user.id, user.id);
         return json(res, 200, { unread: row?.count ?? 0 });
       }
@@ -8781,6 +8992,7 @@ const server = http.createServer(async (req, res) => {
         const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
         if (!room || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (!rateLimit(`room-lens:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many lens updates. Please wait a moment.' });
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_LENS_OVERLAY_MAX_BYTES * 1.4) + 262144);
         const track = cleanLensTrack(body.track);
         const overlay = decodeLensOverlay(body.overlayBase64);
@@ -8853,17 +9065,7 @@ const server = http.createServer(async (req, res) => {
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
-          await new Promise((resolve, reject) => {
-            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
-            req.on('data', chunk => {
-              received += chunk.length;
-              if (received > ROOM_IMAGE_MAX_BYTES) { req.unpipe(out); req.destroy(); out.destroy(); reject(new Error('too large')); }
-            });
-            req.pipe(out);
-            out.on('finish', resolve);
-            out.on('error', reject);
-            req.on('error', reject);
-          });
+          received = await streamRequestToFile(req, tempPath, ROOM_IMAGE_MAX_BYTES);
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
           if (error?.message === 'too large') return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
@@ -8987,17 +9189,7 @@ const server = http.createServer(async (req, res) => {
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
-          await new Promise((resolve, reject) => {
-            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
-            req.on('data', chunk => {
-              received += chunk.length;
-              if (received > ROOM_DOCUMENT_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
-            });
-            req.pipe(out);
-            out.on('finish', resolve);
-            out.on('error', reject);
-            req.on('error', reject);
-          });
+          received = await streamRequestToFile(req, tempPath, ROOM_DOCUMENT_MAX_BYTES);
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
           if (error?.message === 'too large') return json(res, 413, { error: 'That document is over 25 MB. Send a smaller document.' });
@@ -9019,7 +9211,7 @@ const server = http.createServer(async (req, res) => {
         row.media_original_mime = mimeType;
         row.media_original_bytes = received;
         row.media_preview_mime = 'application/json';
-        row.media_preview_bytes = received;
+        row.media_preview_bytes = 0;
         row.media_format = detectedDocument.label;
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
@@ -9089,7 +9281,7 @@ const server = http.createServer(async (req, res) => {
           const videoQuota = roomMediaQuotaDenied(roomId, user.id, totalBytes);
           if (videoQuota) return json(res, videoQuota.status, { error: videoQuota.error });
         }
-        const denied = checkVideoUploadAdmission(user.id, totalBytes, upload?.id || '');
+        const denied = checkVideoUploadAdmission(user.id, totalBytes, upload?.id || '', upload && upload.total_bytes === totalBytes ? retainedUploadBytes(upload) : 0);
         if (denied) {
           if (denied.retryAfter) res.setHeader('Retry-After', denied.retryAfter);
           return json(res, denied.status, { error: denied.error, ...(denied.code ? { code: denied.code } : {}) });
@@ -9105,7 +9297,7 @@ const server = http.createServer(async (req, res) => {
         const filterId = cleanRoomFilter(body.filter || 'original');
         const filterIntensity = cleanFilterIntensity(body.filterIntensity);
         const lensStashId = /^[0-9a-f-]{36}$/i.test(String(body.lensStash || '')) ? String(body.lensStash) : null;
-        if (!upload || ['cancelled', 'expired', 'failed'].includes(upload.state) || upload.total_bytes !== totalBytes) {
+        if (!upload || ['cancelled', 'expired'].includes(upload.state) || upload.total_bytes !== totalBytes) {
           if (upload) deleteVideoUploadFiles(upload.id);
           const uploadId = upload?.id || crypto.randomUUID();
           const partCount = Math.ceil(totalBytes / ROOM_VIDEO_UPLOAD_PART_BYTES);
@@ -9165,10 +9357,10 @@ const server = http.createServer(async (req, res) => {
               message: serializeRoomMessage(messageRow, roomMembers(roomId)),
             });
           } catch (error) {
-            if (error?.code === 'upload_incomplete') {
-              return json(res, 409, { error: error.message, receivedParts: error.receivedParts || [] });
+            if (error?.code === 'upload_incomplete' || videoCompleteRetryable(error)) {
+              return json(res, 409, { error: error.message, receivedParts: error.receivedParts || videoUploadReceived(upload), retryable: true });
             }
-            return json(res, 400, { error: String(error?.message || 'Video could not be processed.') });
+            return json(res, 400, { error: String(error?.message || 'Video could not be processed.'), retryable: false });
           }
         }
       }
@@ -9233,17 +9425,7 @@ const server = http.createServer(async (req, res) => {
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
-          await new Promise((resolve, reject) => {
-            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
-            req.on('data', chunk => {
-              received += chunk.length;
-              if (received > ROOM_VIDEO_SOURCE_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
-            });
-            req.pipe(out);
-            out.on('finish', resolve);
-            out.on('error', reject);
-            req.on('error', reject);
-          });
+          received = await streamRequestToFile(req, tempPath, ROOM_VIDEO_SOURCE_MAX_BYTES);
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
           if (error?.message === 'too large') return json(res, 413, { error: 'That video is over 500 MB. Send a smaller video.' });
@@ -9357,17 +9539,7 @@ const server = http.createServer(async (req, res) => {
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
-          await new Promise((resolve, reject) => {
-            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
-            req.on('data', chunk => {
-              received += chunk.length;
-              if (received > ROOM_AUDIO_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
-            });
-            req.pipe(out);
-            out.on('finish', resolve);
-            out.on('error', reject);
-            req.on('error', reject);
-          });
+          received = await streamRequestToFile(req, tempPath, ROOM_AUDIO_MAX_BYTES);
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
           if (error?.message === 'too large') return json(res, 413, { error: 'That audio file is over 50 MB. Send a smaller file.' });
@@ -9606,7 +9778,9 @@ const server = http.createServer(async (req, res) => {
       if (!room || !member) return json(res, 404, { error: 'Room not found.' });
       if (section === 'wallpaper' && !messageId && req.method === 'PUT' && !action) {
         if (!rateLimit(`room-wallpaper:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many background changes. Please wait a moment.' });
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
+        return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
         if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const updatedAt = now();
         if (body.kind === 'preset') {
@@ -9640,22 +9814,28 @@ const server = http.createServer(async (req, res) => {
         broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
         return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
+        });
       }
       if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
-        if (room.wallpaper_kind !== 'photo' || !room.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
-        let buffer;
-        let contentType = room.wallpaper_mime;
-        try {
-          const oriented = await ensureOrientedRoomAsset('wallpaper', roomId, room.wallpaper_mime, 1600, roomWallpaperPath(roomId, room.wallpaper_mime));
-          buffer = await fs.promises.readFile(oriented.filePath);
-          contentType = oriented.mimeType;
-        } catch { return json(res, 404, { error: 'Background photo not found.' }); }
-        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
-        return res.end(buffer);
+        return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
+          const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+          if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.wallpaper_kind !== 'photo' || !freshRoom.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
+          let buffer;
+          let contentType = freshRoom.wallpaper_mime;
+          try {
+            const oriented = await ensureOrientedRoomAsset('wallpaper', roomId, freshRoom.wallpaper_mime, 1600, roomWallpaperPath(roomId, freshRoom.wallpaper_mime));
+            buffer = await fs.promises.readFile(oriented.filePath);
+            contentType = oriented.mimeType;
+          } catch { return json(res, 404, { error: 'Background photo not found.' }); }
+          res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(buffer);
+        });
       }
       if (section === 'icon' && !messageId && req.method === 'PUT' && !action) {
         if (!rateLimit(`room-icon:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many icon changes. Please wait a moment.' });
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
+        return roomAssetLock.run(`icon:${roomId}`, async () => {
         if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const updatedAt = now();
         if (body.kind === 'none') {
@@ -9697,18 +9877,22 @@ const server = http.createServer(async (req, res) => {
         broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
         return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
+        });
       }
       if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
-        if (room.icon_kind !== 'photo' || !room.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
-        let buffer;
-        let contentType = room.icon_mime;
-        try {
-          const oriented = await ensureOrientedRoomAsset('icon', roomId, room.icon_mime, 512, roomIconPath(roomId, room.icon_mime));
-          buffer = await fs.promises.readFile(oriented.filePath);
-          contentType = oriented.mimeType;
-        } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
-        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
-        return res.end(buffer);
+        return roomAssetLock.run(`icon:${roomId}`, async () => {
+          const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+          if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.icon_kind !== 'photo' || !freshRoom.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
+          let buffer;
+          let contentType = freshRoom.icon_mime;
+          try {
+            const oriented = await ensureOrientedRoomAsset('icon', roomId, freshRoom.icon_mime, 512, roomIconPath(roomId, freshRoom.icon_mime));
+            buffer = await fs.promises.readFile(oriented.filePath);
+            contentType = oriented.mimeType;
+          } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
+          res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(buffer);
+        });
       }
       if (section === 'nicknames' && messageId && !action && req.method === 'PUT') {
         if (!rateLimit(`room-nickname:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many nickname changes. Please wait a moment.' });
@@ -9726,7 +9910,7 @@ const server = http.createServer(async (req, res) => {
           .run(nickname || null, roomId, messageId);
         const online = foregroundUserIds();
         const members = serializeMembers(roomMembers(roomId), online);
-        broadcastToRoom(roomId, { type: 'presence', roomId, members });
+        broadcastPresence(roomId);
         return json(res, 200, { ok: true, members, room: roomSummary(room, user.id, online) });
       }
       if (section === 'library' && !messageId && !action && req.method === 'GET') {
@@ -9967,7 +10151,7 @@ const server = http.createServer(async (req, res) => {
         // stay bounded. Small bodies are checked again after parsing,
         // once the kind is known, so plain text never needs a slot.
         let uploadSlotHeld = false;
-        if (Number(req.headers['content-length'] || 0) > 65536) {
+        if (needsUploadSlotBeforeBuffer(req.headers)) {
           if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
           uploadSlotHeld = true;
         }
@@ -10422,8 +10606,9 @@ const server = http.createServer(async (req, res) => {
           const targetRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(targetRoomId);
           const targetMember = targetRoom ? roomMember(targetRoomId, user.id) : null;
           if (!targetRoom || !targetMember || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          const forwardBytes = row.mime_type ? (row.media_original_bytes || row.bytes || 0) + quotaPreviewBytes(row) : 0;
           if (row.mime_type) {
-            const forwardQuota = roomMediaQuotaDenied(targetRoomId, user.id, row.media_original_bytes || row.bytes || 0);
+            const forwardQuota = roomMediaQuotaDenied(targetRoomId, user.id, forwardBytes);
             if (forwardQuota) return json(res, forwardQuota.status, { error: forwardQuota.error });
           }
           const clientMessageId = cleanClientMessageId(body.clientMessageId);
@@ -10431,6 +10616,18 @@ const server = http.createServer(async (req, res) => {
             const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(targetRoomId, user.id, clientMessageId);
             if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(targetRoomId)), deduped: true });
           }
+          let releaseForward = null;
+          let forwardReservation = null;
+          let forwardHolds = { releases: [] };
+          if (row.mime_type) {
+            releaseForward = forwardSemaphore.tryAcquire(user.id);
+            if (!releaseForward) {
+              res.setHeader('Retry-After', '2');
+              return json(res, 429, { error: 'Too many forwards at once. Wait a moment and try again.', code: 'forward_busy' });
+            }
+            forwardReservation = quotaReservations.reserve(targetRoomId, user.id, forwardBytes);
+          }
+          try {
           const copy = {
             ...row,
             id: crypto.randomUUID(), room_id: targetRoomId, user_id: user.id,
@@ -10448,7 +10645,7 @@ const server = http.createServer(async (req, res) => {
               copy.media_original_mime = servedMimeType;
             }
           }
-          const copiedMedia = cloudImageObjects ? true : row.mime_type ? copyRoomMediaFiles(row, copy) : true;
+          const copiedMedia = cloudImageObjects ? true : row.mime_type ? await copyRoomMediaFilesAsync(row, copy) : true;
           if (row.mime_type && !copiedMedia && !cloudVideo && !cloudImageObjects) {
             deleteRoomMediaFiles(copy);
             return json(res, 404, { error: 'That media is no longer available.' });
@@ -10464,6 +10661,7 @@ const server = http.createServer(async (req, res) => {
             cloudVideo ? row.media_r2_key : null,
             ...(cloudImageObjects ? Object.values(cloudImageObjects).map(item => item.key) : []),
           ];
+          forwardHolds.releases = forwardKeys.filter(Boolean).map(key => r2PendingReferences.hold(key));
           const forwardOutcome = await r2KeyLock.runMany(forwardKeys, async () => {
             if (!sessionStillExists(user) || !roomMember(roomId, user.id) || !roomMember(targetRoomId, user.id)) {
               deleteRoomMediaFiles(copy);
@@ -10487,7 +10685,7 @@ const server = http.createServer(async (req, res) => {
               }
             }
             if (row.mime_type) {
-              const forwardQuotaNow = roomMediaQuotaDenied(targetRoomId, user.id, (row.media_original_bytes || row.bytes || 0) + (row.media_preview_bytes || 0));
+              const forwardQuotaNow = roomMediaQuotaDenied(targetRoomId, user.id, forwardBytes, forwardReservation?.id || null);
               if (forwardQuotaNow) {
                 deleteRoomMediaFiles(copy);
                 return { status: forwardQuotaNow.status, body: { error: forwardQuotaNow.error } };
@@ -10513,6 +10711,11 @@ const server = http.createServer(async (req, res) => {
           void sendRoomPush(targetRoom, message);
           if (message.linkPreview?.status === 'loading') queueLinkPreview(message.linkPreview.url);
           return json(res, 201, { message });
+          } finally {
+            releasePendingHolds(forwardHolds);
+            forwardReservation?.release();
+            releaseForward?.();
+          }
         }
         if (req.method === 'POST' && action === 'pin') {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
@@ -10662,13 +10865,25 @@ const server = http.createServer(async (req, res) => {
         if (!GEMINI_API_KEY) {
           return json(res, 503, { error: 'Voice transcription is not switched on on the server yet.', code: 'chat_transcribe_unavailable' });
         }
-        if (!rateLimit(`chat-transcribe-user-minute:${user.id}`, CHAT_USER_MINUTE_LIMIT, 60000) ||
-            !rateLimit(`chat-transcribe-user-hour:${user.id}`, CHAT_USER_HOURLY_LIMIT, 3600000) ||
-            !rateLimit(`chat-transcribe-ip-hour:${ip}`, 120, 3600000)) {
+        const transcribeKeys = [
+          `chat-transcribe-user-minute:${user.id}`,
+          `chat-transcribe-user-hour:${user.id}`,
+          `chat-transcribe-ip-hour:${ip}`,
+        ];
+        if (!rateLimitAll([
+          [transcribeKeys[0], CHAT_USER_MINUTE_LIMIT, 60000],
+          [transcribeKeys[1], CHAT_USER_HOURLY_LIMIT, 3600000],
+          [transcribeKeys[2], 120, 3600000],
+        ])) {
           return json(res, 429, { error: 'Too many recordings too quickly. Wait a minute and speak again.', code: 'chat_rate_limited' });
         }
-        const transcript = await geminiChatTranscript(audio.mimeType, audio.audioBase64);
-        return json(res, 200, { transcript });
+        try {
+          const transcript = await geminiChatTranscript(audio.mimeType, audio.audioBase64);
+          return json(res, 200, { transcript });
+        } catch (error) {
+          refundRateBuckets(transcribeKeys);
+          throw error;
+        }
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'That recording is too long. Send a shorter recording.', code: 'chat_transcribe_too_large' });
@@ -11618,6 +11833,8 @@ setInterval(() => { void runImageStorageJobs().catch(() => {}); }, 15000).unref?
 setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unref?.();
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 sweepRestartLensFiles();
+try { sweepStaleTempFiles(CHAT_MEDIA_DIR); } catch {}
+setInterval(() => { try { sweepStaleTempFiles(CHAT_MEDIA_DIR); } catch {} }, 3600000).unref?.();
 setInterval(() => { try { sweepLensStash(); } catch {} }, 60000).unref?.();
 setInterval(() => { try { recoverProcessingMedia(); } catch {} }, 5 * 60000).unref?.();
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();
@@ -11631,6 +11848,7 @@ function runDailyExpirySweep() {
   db.prepare('DELETE FROM rate WHERE window_start < ?').run(at - 7 * 86400000);
   db.prepare('DELETE FROM packet_search_cache WHERE expires_at < ?').run(at);
   cleanupExpiredLinkPreviews(500);
+  pruneLinkPreviewCache(null, true);
 }
 setTimeout(() => { try { runDailyExpirySweep(); } catch {} }, 30000).unref?.();
 setInterval(() => { try { runDailyExpirySweep(); } catch {} }, 24 * 60 * 60 * 1000).unref?.();

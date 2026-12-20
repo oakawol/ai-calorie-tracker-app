@@ -58,3 +58,53 @@ export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now
   }
   return label;
 }
+
+const TIME_LABEL_CACHE_MAX = 512;
+interface TimeLabelEntry {
+  todayKey: string;
+  label: string;
+}
+const timeLabelCache = new Map<number, TimeLabelEntry>();
+
+function timeLabelKey(at: number, date: Date, listLabel: boolean): number {
+  return Math.floor(at / 60000) * 8192 + (date.getTimezoneOffset() + 2048) * 2 + (listLabel ? 1 : 0);
+}
+
+function rememberTimeLabel(key: number, todayKey: string, label: string): string {
+  timeLabelCache.delete(key);
+  timeLabelCache.set(key, { todayKey, label });
+  while (timeLabelCache.size > TIME_LABEL_CACHE_MAX) {
+    const oldest = timeLabelCache.keys().next().value;
+    if (oldest === undefined) break;
+    timeLabelCache.delete(oldest);
+  }
+  return label;
+}
+
+export function chatClockLabel(at: number): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) {
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  const key = timeLabelKey(at, date, false);
+  const cached = timeLabelCache.get(key);
+  if (cached) return cached.label;
+  return rememberTimeLabel(key, '', date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+}
+
+export function chatTimeLabel(at: number, now: Date = new Date()): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime()) || !Number.isFinite(now.getTime())) {
+    return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+  const todayKey = localDate(now);
+  const key = timeLabelKey(at, date, true);
+  const cached = timeLabelCache.get(key);
+  if (cached && cached.todayKey === todayKey) return cached.label;
+  const dayKey = localDate(date);
+  let label: string;
+  if (dayKey === todayKey) label = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  else if (dayKey === shiftDate(todayKey, -1)) label = 'Yesterday';
+  else label = date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return rememberTimeLabel(key, todayKey, label);
+}

@@ -90,12 +90,35 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
   const safeValue = value !== null && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
   const widthRef = useRef(0);
   const valueRef = useRef(safeValue);
+  const unsetRef = useRef(unset);
+  const emittedRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const previousSafeValueRef = useRef(safeValue);
+  const sliderIdentity = `${label}:${min}:${max}:${step}:${unset}`;
+  const previousSliderIdentityRef = useRef(sliderIdentity);
+  if (previousSliderIdentityRef.current !== sliderIdentity) {
+    emittedRef.current = null;
+    previousSliderIdentityRef.current = sliderIdentity;
+  }
+  if (previousSafeValueRef.current !== safeValue) {
+    if (safeValue !== emittedRef.current) emittedRef.current = null;
+    previousSafeValueRef.current = safeValue;
+  }
   valueRef.current = safeValue;
+  unsetRef.current = unset;
+  const emit = (next: number, force = false) => {
+    if (emittedRef.current === next) return;
+    if (next === valueRef.current && !(force && unsetRef.current)) return;
+    emittedRef.current = next;
+    void hapticWheelTick();
+    onChangeRef.current(next);
+  };
   const setFromX = (x: number, force = false) => {
     if (!widthRef.current) return;
     const ratio = Math.max(0, Math.min(1, x / widthRef.current));
     const next = min + Math.round(ratio * steps) * step;
-    if (next !== valueRef.current || force) { void hapticWheelTick(); onChange(next); }
+    emit(next, force);
   };
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -123,8 +146,9 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
         accessibilityValue={{ min, max, now: safeValue, text: unset ? 'Not set' : format(safeValue) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
-          const next = unset ? safeValue : event.nativeEvent.actionName === 'increment' ? Math.min(max, safeValue + step) : Math.max(min, safeValue - step);
-          if (unset || next !== safeValue) { void hapticWheelTick(); onChange(next); }
+          const current = emittedRef.current ?? safeValue;
+          const next = unset ? current : event.nativeEvent.actionName === 'increment' ? Math.min(max, current + step) : Math.max(min, current - step);
+          emit(next, unset);
         }}
         onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
         style={{ height: 44, justifyContent: 'center' }}
