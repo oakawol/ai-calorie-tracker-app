@@ -9,6 +9,7 @@ import { backupRetentionDeletes, clampBackupRetentionDays } from './server-round
 import {
   acquireFileLock, backupArchiveName, fsyncDirectorySync, fsyncFileSync,
 } from './server-round12.mjs';
+import { backupEntryCounted, backupRetentionAllowed } from './server-round14.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -21,14 +22,16 @@ function stamp(date = new Date()) {
   return date.toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z');
 }
 
-function includedBytes(target) {
+function includedBytes(target, isRoot = true) {
   if (!fs.existsSync(target) || backupPathExcluded(target)) return 0;
-  const stat = fs.statSync(target);
+  const linkStat = fs.lstatSync(target);
+  if (!backupEntryCounted({ isSymbolicLink: linkStat.isSymbolicLink() }, isRoot)) return 0;
+  const stat = linkStat.isSymbolicLink() ? fs.statSync(target) : linkStat;
   if (stat.isFile()) return stat.size;
   if (!stat.isDirectory()) return 0;
   let total = 0;
   for (const entry of fs.readdirSync(target)) {
-    total += includedBytes(path.join(target, entry));
+    total += includedBytes(path.join(target, entry), false);
   }
   return total;
 }
@@ -39,7 +42,12 @@ function copyIncluded(source, target) {
   fs.cpSync(source, target, {
     recursive: true,
     force: true,
-    filter: candidate => !backupPathExcluded(candidate),
+    filter: candidate => {
+      if (backupPathExcluded(candidate)) return false;
+      if (candidate === source) return true;
+      try { return backupEntryCounted({ isSymbolicLink: fs.lstatSync(candidate).isSymbolicLink() }); }
+      catch { return false; }
+    },
   });
 }
 
@@ -74,6 +82,7 @@ try {
 const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
 const tempArchive = `${archive}.tmp-${process.pid}`;
 let staging = null;
+let backupComplete = false;
 try {
   const sourceBytes = includedBytes(DB_PATH) + includedBytes(PHOTO_DIR) + includedBytes(CHAT_MEDIA_DIR);
   const disk = fs.statfsSync(BACKUP_DIR);
@@ -105,10 +114,13 @@ try {
   fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600 });
   fsyncFileSync(`${archive}.sha256`);
   fsyncDirectorySync(BACKUP_DIR);
+  backupComplete = true;
   console.log(`backup complete ${path.basename(archive)}`);
 } finally {
   try { fs.unlinkSync(tempArchive); } catch {}
   if (staging) fs.rmSync(staging, { recursive: true, force: true });
-  try { runRetention(); } catch {}
+  if (backupRetentionAllowed(backupComplete)) {
+    try { runRetention(); } catch {}
+  }
   releaseLock();
 }

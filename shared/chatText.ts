@@ -39,15 +39,15 @@ export function parseChatMarkdown(content: string): ChatTextSegment[] {
 export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incoming: T[]): T[] {
   const merged: T[] = [];
   const seenIds = new Set<string>();
-  const seenClientIds = new Set<string>();
+  const indexByClientId = new Map<string, number>();
   let changed = false;
   const add = (message: T, replaceOptimistic: boolean) => {
     const clientId = message.clientMessageId;
     if (seenIds.has(message.id)) return;
-    if (clientId && seenClientIds.has(clientId)) {
+    if (clientId && indexByClientId.has(clientId)) {
       if (replaceOptimistic) {
-        const index = merged.findIndex(item => item.clientMessageId === clientId && item.id.startsWith('local-'));
-        if (index >= 0) {
+        const index = indexByClientId.get(clientId)!;
+        if (merged[index]!.id.startsWith('local-')) {
           seenIds.delete(merged[index]!.id);
           merged[index] = message;
           seenIds.add(message.id);
@@ -56,14 +56,18 @@ export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incom
       }
       return;
     }
+    if (clientId) indexByClientId.set(clientId, merged.length);
     merged.push(message);
     seenIds.add(message.id);
-    if (clientId) seenClientIds.add(clientId);
     if (replaceOptimistic) changed = true;
   };
   current.forEach(message => add(message, false));
   incoming.forEach(message => add(message, true));
-  merged.sort((a, b) => a.createdAt - b.createdAt);
+  let sorted = true;
+  for (let index = 1; index < merged.length; index += 1) {
+    if (merged[index - 1]!.createdAt > merged[index]!.createdAt) { sorted = false; break; }
+  }
+  if (!sorted) merged.sort((a, b) => a.createdAt - b.createdAt);
   if (!changed && merged.length === current.length
     && merged.every((message, index) => message === current[index])) return current;
   return merged;

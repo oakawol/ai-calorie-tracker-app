@@ -64,6 +64,38 @@ export function compareMessageOrder(a: CacheMessageLike, b: CacheMessageLike): n
   return 0;
 }
 
+export function insertMessageInOrder<T extends CacheMessageLike>(current: T[], message: T): T[] {
+  for (const item of current) {
+    if (item.id === message.id) return current;
+  }
+  let index = current.length;
+  while (index > 0 && compareMessageOrder(current[index - 1]!, message) > 0) index -= 1;
+  if (index === current.length) return [...current, message];
+  const next = [...current];
+  next.splice(index, 0, message);
+  return next;
+}
+
+export function mergeMissingMessages<T extends CacheMessageLike>(current: T[], incoming: T[]): T[] {
+  const knownIds = new Set(current.map(message => message.id));
+  let merged: T[] | null = null;
+  for (const message of incoming) {
+    if (knownIds.has(message.id)) continue;
+    knownIds.add(message.id);
+    merged ??= [...current];
+    merged.push(message);
+  }
+  if (!merged) {
+    for (let index = 1; index < current.length; index += 1) {
+      if (compareMessageOrder(current[index - 1]!, current[index]!) > 0) {
+        return [...current].sort(compareMessageOrder);
+      }
+    }
+    return current;
+  }
+  return merged.sort(compareMessageOrder);
+}
+
 // A fresh first page holds the newest visible rows.
 // Any older cached row at or after its oldest row is inside the
 // window. A row inside the window but missing from the page was

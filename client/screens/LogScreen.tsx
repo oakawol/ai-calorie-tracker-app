@@ -846,7 +846,8 @@ export default function LogScreen() {
   const total = useMemo(() => sumMacros(entries), [entries]);
   const catalogueReady = useFoodCatalogueReady();
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
-  const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, n.selectedDate), [entries, n.selectedDate, n.waterLogs]);
+  const dayWaterLogs = useMemo(() => n.waterLogs.filter(l => l.date === n.selectedDate), [n.selectedDate, n.waterLogs]);
+  const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, n.selectedDate), [dayWaterLogs, entries, n.selectedDate]);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, n.baseGoals), [n.baseGoals, n.profile]);
   const selectedGoals = n.goalsForDate(n.selectedDate);
   const fiberGoal = useMemo(() => {

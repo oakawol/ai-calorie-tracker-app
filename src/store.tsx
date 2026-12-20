@@ -1319,7 +1319,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     [today, dynamic, data.goals],
   );
   const rawValue: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate, ready, user, selectedDate, todayDate: today, authKind: authKindState,
-    async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
+    async addSleep(log) {
+      await mutate(current => {
+        const sameDay = current.sleepLogs.filter(x => x.date === log.date);
+        if (sameDay.length === 1 && diaryValuesEqual({ ...log, id: sameDay[0]!.id }, sameDay[0])) return current;
+        return { ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: sameDay[0]?.id ?? id() }] };
+      });
+    },
     async addRoutine(name, time) {
       const clean = name.trim();
       if (!clean) throw new Error('Name your routine first.');
@@ -1374,8 +1380,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
     async updateAppSettings(patch) {
       if (ready && diaryLoadedRef.current && !diaryBlockedRef.current
-        && Object.entries(patch).every(([key, value]) => Object.is(dataRef.current.appSettings[key as keyof AppSettingsState], value))) return;
-      await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } }));
+        && Object.entries(patch).every(([key, value]) => diaryValuesEqual(dataRef.current.appSettings[key as keyof AppSettingsState], value))) return;
+      await mutate(current => Object.entries(patch).every(([key, value]) => diaryValuesEqual(current.appSettings[key as keyof AppSettingsState], value))
+        ? current
+        : ({ ...current, appSettings: { ...current.appSettings, ...patch } }));
       const settings = dataRef.current.appSettings;
       setSoundSettings(settings.soundEffects, settings.soundVolume);
       if ('wakingTime' in patch || 'sleepingTime' in patch || 'reminderFrequency' in patch) {
@@ -1469,7 +1477,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       void hapticStrongSelection();
       setMealAddStatus(makeMealAddStatus('saving', log.id, meal, date, log.name, now));
       // mutate applies the next diary synchronously. Only storage waits here.
-      const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }));
+      const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.includes(date) ? current.completedDays.filter(day => day !== date) : current.completedDays }));
       recentMealAddsRef.current.set(fingerprint, { fingerprint, logId: log.id, log, at: now, pending });
       for (const [key, entry] of recentMealAddsRef.current) {
         if (now - entry.at > 10_000) recentMealAddsRef.current.delete(key);
@@ -1518,12 +1526,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!target || target.photoId || target.image) return;
       if (!target.generatedImagePending && (key === null || target.generatedSpriteKey === key)) return;
       await mutate(current => {
-        let changed = false;
+        let logsChanged = false;
+        let historyChanged = false;
+        let savedChanged = false;
         const logs = current.logs.map(log => {
           if (log.id !== logId || log.photoId || log.image) return log;
           const generatedSpriteKey = key ?? log.generatedSpriteKey;
           if (log.generatedSpriteKey === generatedSpriteKey && !log.generatedImagePending) return log;
-          changed = true;
+          logsChanged = true;
           return { ...log, generatedSpriteKey, generatedImagePending: false };
         });
         const historyId = foodSnapshot(target).id;
@@ -1531,7 +1541,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           if (entry.id !== historyId || entry.photoId || entry.image) return entry;
           const generatedSpriteKey = key ?? entry.generatedSpriteKey;
           if (entry.generatedSpriteKey === generatedSpriteKey && !entry.generatedImagePending) return entry;
-          changed = true;
+          historyChanged = true;
           return { ...entry, generatedSpriteKey, generatedImagePending: false };
         });
         const savedFoods = current.savedFoods.map(routine => {
@@ -1541,26 +1551,35 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             const generatedSpriteKey = key ?? food.generatedSpriteKey;
             if (food.generatedSpriteKey === generatedSpriteKey && !food.generatedImagePending) return food;
             routineChanged = true;
-            changed = true;
+            savedChanged = true;
             return { ...food, generatedSpriteKey, generatedImagePending: false };
           });
           return routineChanged ? { ...routine, foods } : routine;
         });
-        return changed ? { ...current, logs, foodHistory, savedFoods } : current;
+        return logsChanged || historyChanged || savedChanged
+          ? { ...current, logs: logsChanged ? logs : current.logs, foodHistory: historyChanged ? foodHistory : current.foodHistory, savedFoods: savedChanged ? savedFoods : current.savedFoods }
+          : current;
       });
     },
     async deleteFood(logId) {
       const pending = mutate(current => {
-        if (!current.logs.some(log => log.id === logId)) return current;
+        const deleted = current.logs.find(log => log.id === logId);
+        if (!deleted) return current;
         const logs = current.logs.filter(log => log.id !== logId);
         const used = new Set<string>();
         logs.forEach(log => { if (log.photoId) used.add(log.photoId); });
         current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); }));
+        let historyChanged = false;
+        const foodHistory = current.foodHistory.map(entry => {
+          if (!entry.photoId || used.has(entry.photoId)) return entry;
+          historyChanged = true;
+          return { ...entry, photoId: undefined };
+        });
         return {
           ...current,
           logs,
-          foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry),
-          completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date),
+          foodHistory: historyChanged ? foodHistory : current.foodHistory,
+          completedDays: current.completedDays.includes(deleted.date) ? current.completedDays.filter(day => day !== deleted.date) : current.completedDays,
         };
       });
       const clearedAdds = [...recentMealAddsRef.current.entries()].filter(([, entry]) => entry.logId === logId);
@@ -1638,7 +1657,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           ...current,
           logs,
           foodHistory: updateFoodHistoryForEdit(current.foodHistory, existing, updated, logs),
-          completedDays: current.completedDays.filter(day => day !== existing.date),
+          completedDays: current.completedDays.includes(existing.date) ? current.completedDays.filter(day => day !== existing.date) : current.completedDays,
         };
       });
       if (!result || !updated) throw new Error('Your food could not be updated. Please try again.');

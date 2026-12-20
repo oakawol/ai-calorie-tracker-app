@@ -160,7 +160,7 @@ export default function ProfileScreen() {
       return { finalTargets: null, minBurn: null };
     }
   }, [p]);
-  const sortedWeights = useMemo(() => [...n.weights]
+  const sortedWeights = useMemo(() => n.weights
     .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
     .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, n.todayDate]);
   const { bmr, bmiValue } = useMemo(() => {

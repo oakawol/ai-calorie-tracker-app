@@ -109,7 +109,7 @@ export default function WeeklyReportScreen() {
   }, [days, n.waterLogs, today, weekLogsByDate]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
   const weekWaterFloor = waterIsFloor(weekLogs);
-  const sortedWeights = useMemo(() => [...n.weights]
+  const sortedWeights = useMemo(() => n.weights
     .filter((item) => item.date <= today && isValidWeightKg(item.weight))
     .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, today]);
   const goalWeight = n.profile.targetWeight;

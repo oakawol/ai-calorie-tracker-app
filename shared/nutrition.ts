@@ -258,7 +258,10 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   const dates = weekDates(endDate);
   const firstDate = dates[0]!;
   const lastDate = dates[6]!;
-  const byDate = new Map(dates.map(date => [date, { macros: { ...ZERO_MACROS }, logged: false }]));
+  const byDate = new Map<string, { macros: Macros; logged: boolean }>();
+  for (const date of dates) {
+    byDate.set(date, { macros: { calories: 0, protein: 0, carbs: 0, fat: 0 }, logged: false });
+  }
   let lastLogDate = '';
   let lastDay: { macros: Macros; logged: boolean } | null = null;
   for (const log of logs) {

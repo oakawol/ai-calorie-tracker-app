@@ -50,6 +50,20 @@ export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoo
   return next;
 }
 
+export function nextPresenceExpiryAt(
+  ...maps: Record<string, Record<string, { expiresAt: number }>>[]
+): number | null {
+  let next: number | null = null;
+  for (const map of maps) {
+    for (const room of Object.values(map)) {
+      for (const presence of Object.values(room)) {
+        if (next === null || presence.expiresAt < next) next = presence.expiresAt;
+      }
+    }
+  }
+  return next;
+}
+
 export function typersVisibleEqual(a: readonly TyperPresence[], b: readonly TyperPresence[]): boolean {
   return a.length === b.length && a.every((typer, index) => {
     const other = b[index]!;

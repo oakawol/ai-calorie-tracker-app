@@ -77,10 +77,11 @@ export function stepsRangeWindow(range: StepsRange, now: Date = new Date()): Ste
 export function bucketSkeleton(window: StepsWindow): { start: Date; end: Date }[] {
   const buckets: { start: Date; end: Date }[] = [];
   let cursor = new Date(window.start);
-  while (cursor.getTime() < window.end.getTime()) {
-    const next = window.bucketUnit === 'hour'
-      ? new Date(cursor.getTime() + 60 * 60 * 1000)
-      : (() => { const d = new Date(cursor); d.setDate(d.getDate() + 1); return d; })();
+  const windowEnd = window.end.getTime();
+  while (cursor.getTime() < windowEnd) {
+    const next = new Date(cursor);
+    if (window.bucketUnit === 'hour') next.setTime(cursor.getTime() + 60 * 60 * 1000);
+    else next.setDate(next.getDate() + 1);
     buckets.push({ start: new Date(cursor), end: next });
     cursor = next;
   }
@@ -133,26 +134,34 @@ export function mergeBucketValues(
     if (!(end > start) || (index > 0 && start < ends[index - 1]!)) ordered = false;
   }
   let anyUsable = false;
+  let pointer = -1;
+  let lastItemStart = Number.NEGATIVE_INFINITY;
   for (const item of values) {
     if (item.value === null || !(item.value >= 0) || item.value === Number.POSITIVE_INFINITY) continue;
     anyUsable = true;
     if (!skeleton.length) continue;
     let index = -1;
     if (ordered) {
-      let low = 0;
-      let high = starts.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (starts[middle]! <= item.start) low = middle + 1;
-        else high = middle;
+      if (item.start >= lastItemStart) {
+        while (pointer + 1 < starts.length && starts[pointer + 1]! <= item.start) pointer += 1;
+      } else {
+        let low = 0;
+        let high = starts.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (starts[middle]! <= item.start) low = middle + 1;
+          else high = middle;
+        }
+        pointer = low - 1;
       }
-      const candidate = low - 1;
+      lastItemStart = item.start;
+      const candidate = pointer;
       if (candidate >= 0 && item.start < ends[candidate]!) {
         index = candidate;
       } else if (item.end && item.end > item.start) {
         let bestOverlap = 0;
         for (
-          let bucketIndex = upperBound(ends, item.start);
+          let bucketIndex = candidate + 1;
           bucketIndex < skeleton.length && starts[bucketIndex]! < item.end;
           bucketIndex += 1
         ) {
@@ -259,6 +268,7 @@ interface PreparedInterval {
   middle: IntervalValueInput | undefined;
   last: IntervalValueInput | undefined;
   entries: PreparedIntervalEntry[];
+  indexOrdered: boolean;
   starts: number[];
   maxEndTree: Float64Array;
   treeSize: number;
@@ -290,11 +300,13 @@ function prepareInterval(records: IntervalValueInput[]): PreparedInterval {
   if (descending && !ascending) entries.reverse();
   else if (!ascending) entries.sort((a, b) => (a.start - b.start) || (a.index - b.index));
   const starts = new Array<number>(entries.length);
+  let indexOrdered = true;
   let treeSize = 1;
   while (treeSize < entries.length) treeSize *= 2;
   const maxEndTree = new Float64Array(treeSize * 2).fill(Number.NEGATIVE_INFINITY);
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
+    if (index > 0 && entry.index < entries[index - 1]!.index) indexOrdered = false;
     starts[index] = entry.start;
     maxEndTree[treeSize + index] = entry.end;
   }
@@ -308,6 +320,7 @@ function prepareInterval(records: IntervalValueInput[]): PreparedInterval {
     middle: records[Math.floor(records.length / 2)],
     last: records[records.length - 1],
     entries,
+    indexOrdered,
     starts,
     maxEndTree,
     treeSize,
@@ -355,7 +368,7 @@ function proratedBySourcePrepared(
   };
   visit(1, 0, prepared.treeSize);
   if (overlapping.length > 1024) return proratedBySource(prepared.records, start, end);
-  overlapping.sort((a, b) => a.index - b.index);
+  if (!prepared.indexOrdered) overlapping.sort((a, b) => a.index - b.index);
   let lastKey: string | null = null;
   let lastTotal = 0;
   for (const entry of overlapping) {
@@ -636,11 +649,18 @@ export function deriveWalkingSessions(
   const excludeWindows = options.excludeWindows ?? [];
   let walks = plausible;
   if (excludeWindows.length && plausible.length) {
-    const orderedWindows = excludeWindows.every(window => (
-      Number.isFinite(window.start) && Number.isFinite(window.end) && window.end > window.start
-    ));
+    let orderedWindows = true;
+    let windowsSorted = true;
+    for (let index = 0; index < excludeWindows.length; index += 1) {
+      const window = excludeWindows[index]!;
+      if (!Number.isFinite(window.start) || !Number.isFinite(window.end) || window.end <= window.start) {
+        orderedWindows = false;
+        break;
+      }
+      if (index > 0 && window.start < excludeWindows[index - 1]!.start) windowsSorted = false;
+    }
     if (orderedWindows) {
-      const sortedWindows = [...excludeWindows].sort((a, b) => a.start - b.start);
+      const sortedWindows = windowsSorted ? excludeWindows : [...excludeWindows].sort((a, b) => a.start - b.start);
       const windowStarts = sortedWindows.map(window => window.start);
       const prefixMaxEnd: number[] = [];
       let maxEnd = Number.NEGATIVE_INFINITY;

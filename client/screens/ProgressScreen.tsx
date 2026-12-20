@@ -207,13 +207,13 @@ export default function ProgressScreen() {
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
   const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
-  const week = useMemo(() => calculateWeeklySummary(n.logs, n.baseGoals, today), [n.baseGoals, n.logs, today]);
   const latestWeight = sortedWeights.at(-1);
   const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
   const weekLogs = useMemo(
     () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
     [n.logs, today],
   );
+  const week = useMemo(() => calculateWeeklySummary(weekLogs, n.baseGoals, today), [n.baseGoals, today, weekLogs]);
   const todayLogs = useMemo(() => weekLogs.filter((log) => log.date === today), [weekLogs, today]);
   const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
   const avgProteinG = useMemo(
@@ -225,9 +225,10 @@ export default function ProgressScreen() {
     const distinctDays = new Set(weekWeights.map(item => item.date));
     return distinctDays.size > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
   }, [sortedWeights, today]);
+  const todayWaterLogs = useMemo(() => n.waterLogs.filter((log) => log.date === today), [n.waterLogs, today]);
   const todayWater = useMemo(
-    () => waterTotalMl(n.waterLogs, todayLogs, today),
-    [n.waterLogs, todayLogs, today],
+    () => waterTotalMl(todayWaterLogs, todayLogs, today),
+    [todayLogs, today, todayWaterLogs],
   );
   const waterGoal = resolveWaterGoalMl(n.profile, n.baseGoals);
   const todayWaterFloor = waterIsFloor(todayLogs);

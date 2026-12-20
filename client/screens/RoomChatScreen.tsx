@@ -83,7 +83,7 @@ import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
-import { applyTypingEvent, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
+import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
@@ -111,7 +111,7 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, mergeFetchedMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { countNotViewed, deriveUnreadAnchor, isAtOrAfterUnreadAnchor, remainingMentionUnread, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, viewedReadMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 
@@ -2418,12 +2418,15 @@ export default function RoomChatScreen() {
   };
   showRoomSearchRef.current = showRoomSearch;
 
-  const hasLivePresence = Object.keys(voiceRecorders).length > 0 || Object.keys(typersByRoom).length > 0;
   useEffect(() => {
-    if (!hasLivePresence) return undefined;
-    const timer = setInterval(() => { setVoiceRecorders(current => pruneVoiceRecorders(current)); setTypersByRoom(current => pruneTypers(current)); }, 1000);
-    return () => clearInterval(timer);
-  }, [hasLivePresence]);
+    const nextExpiryAt = nextPresenceExpiryAt(typersByRoom, voiceRecorders);
+    if (nextExpiryAt === null) return undefined;
+    const timer = setTimeout(() => {
+      setVoiceRecorders(current => pruneVoiceRecorders(current));
+      setTypersByRoom(current => pruneTypers(current));
+    }, Math.max(0, nextExpiryAt - Date.now()) + 20);
+    return () => clearTimeout(timer);
+  }, [typersByRoom, voiceRecorders]);
   useEffect(() => {
     if (!recording || !activeRoomId) return;
     const roomId = activeRoomId;
@@ -2845,7 +2848,8 @@ export default function RoomChatScreen() {
     if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
     if (cached?.messages.length) {
       cachedMessages = cached.messages;
-      setMessages([...cached.messages, ...queuedHere().filter(item => !cached.messages.some(old => old.clientMessageId === item.clientMessageId))].sort((a, b) => a.createdAt - b.createdAt));
+      const cachedClientIds = new Set(cached.messages.map(old => old.clientMessageId).filter(Boolean));
+      setMessages([...cached.messages, ...queuedHere().filter(item => !cachedClientIds.has(item.clientMessageId))].sort(compareMessageOrder));
       setHasMore(cached.hasMore);
       setPinnedIds(cached.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
       setLoading(false);
@@ -3174,7 +3178,7 @@ export default function RoomChatScreen() {
               return next;
             }
             if (event.message.kind === 'system' && current.some(item => item.kind === 'system' && item.text === event.message.text && Math.abs(item.createdAt - event.message.createdAt) < 15000)) return current;
-            return [...current, event.message];
+            return insertMessageInOrder(current, event.message);
           });
           // At the bottom the new message is seen at once. Scrolled up
           // it stays unread and joins the new messages badge instead.
@@ -3265,8 +3269,8 @@ export default function RoomChatScreen() {
                 ? current.filter(item => item.id !== event.messageId)
                 : current;
             }
-            if (!event.message || current.some(item => item.id === event.messageId)) return current;
-            return [...current, event.message].sort((a, b) => a.createdAt - b.createdAt);
+            if (!event.message) return current;
+            return insertMessageInOrder(current, event.message);
           });
           if (event.hidden) {
             setPinnedIds(current => (current.includes(event.messageId)
@@ -4027,9 +4031,14 @@ export default function RoomChatScreen() {
       persisted.forEach(entry => { void removeQueuedFile(entry.fileUri); });
       return;
     }
-    persistQueue([...queueRef.current.filter(item => !persisted.some(next => next.clientId === item.clientId)), ...persisted]);
+    const persistedClientIds = new Set(persisted.map(entry => entry.clientId));
+    persistQueue([...queueRef.current.filter(item => !persistedClientIds.has(item.clientId)), ...persisted]);
     if (persisted[0] && activeRoomRef.current === persisted[0].roomId) {
-      setMessages(current => [...current, ...persisted.filter(entry => !current.some(item => item.clientMessageId === entry.clientId)).map(entry => queuedToMessage(entry))]);
+      setMessages(current => {
+        const knownClientIds = new Set(current.map(item => item.clientMessageId).filter(Boolean));
+        const missing = persisted.filter(entry => !knownClientIds.has(entry.clientId));
+        return missing.length ? [...current, ...missing.map(entry => queuedToMessage(entry))] : current;
+      });
     }
     void flushQueue();
   }, [flushQueue, persistQueue, queuedToMessage, captureAccount, isCapturedAccountCurrent]);
@@ -4059,8 +4068,9 @@ export default function RoomChatScreen() {
       void saveRoomQueue(owner, mergedQueue);
       if (activeRoomRef.current) {
         setMessages(current => {
+          const knownClientIds = new Set(current.map(item => item.clientMessageId).filter(Boolean));
           const missing = saved
-            .filter(entry => entry.roomId === activeRoomRef.current && !current.some(item => item.clientMessageId === entry.clientId))
+            .filter(entry => entry.roomId === activeRoomRef.current && !knownClientIds.has(entry.clientId))
             .map(entry => queuedToMessage(entry));
           return missing.length ? [...current, ...missing] : current;
         });
@@ -4178,7 +4188,7 @@ export default function RoomChatScreen() {
     const message = await createRoomGame(roomId, gameType, newClientMessageId());
     if (!isCapturedAccountCurrent(captured)) return;
     if (activeRoomRef.current === roomId) {
-      setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+      setMessages(current => insertMessageInOrder(current, message));
       setReplyTo(current => current?.id === replyToId ? null : current);
       setShowAttach(false);
     }
@@ -4763,7 +4773,7 @@ export default function RoomChatScreen() {
       if (!isCapturedAccountCurrent(captured)) return;
       applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['wallpaper']) : room), undefined, { captured });
       if (activeRoomRef.current === roomId) {
-        setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+        setMessages(current => insertMessageInOrder(current, result.message));
       }
       saveWallpaper({ kind: 'preset', id });
       setShowWallpaper(false);
@@ -4793,7 +4803,7 @@ export default function RoomChatScreen() {
     if (!isCapturedAccountCurrent(captured)) return;
     applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['wallpaper']) : room), undefined, { captured });
     if (activeRoomRef.current === roomId) {
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      setMessages(current => insertMessageInOrder(current, result.message));
       setShowWallpaper(false);
     }
   });
@@ -4805,7 +4815,7 @@ export default function RoomChatScreen() {
     if (!isCapturedAccountCurrent(captured)) return;
     applyRooms(roomsRef.current.map(room => room.id === result.room.id ? mergeRoomSnapshotFields(room, result.room, ['icon']) : room), undefined, { captured });
     if (roomId && activeRoomRef.current === roomId && result.room.id === roomId) {
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      setMessages(current => insertMessageInOrder(current, result.message));
       setShowIcon(false);
     }
   });
@@ -4829,7 +4839,7 @@ export default function RoomChatScreen() {
     if (!isCapturedAccountCurrent(captured)) return;
     applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['icon']) : room), undefined, { captured });
     if (activeRoomRef.current === roomId) {
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      setMessages(current => insertMessageInOrder(current, result.message));
       setShowIcon(false);
     }
   });
@@ -4904,11 +4914,7 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     void roomMessagesAround(roomId, messageId).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-      const merged = [...messagesRef.current];
-      for (const item of result.messages) {
-        if (!merged.some(old => old.id === item.id)) merged.push(item);
-      }
-      merged.sort((a, b) => a.createdAt - b.createdAt);
+      const merged = mergeMissingMessages(messagesRef.current, result.messages);
       setMessages(merged);
       setHasMore(result.hasMore);
       const mergedIndex = merged.findIndex(item => item.id === messageId);
@@ -5199,9 +5205,7 @@ export default function RoomChatScreen() {
       const albumId = message.albumId;
       void roomMessagesAround(roomId, message.id).then(result => {
         if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-        const merged = [...messagesRef.current];
-        for (const item of result.messages) if (!merged.some(old => old.id === item.id)) merged.push(item);
-        merged.sort((a, b) => a.createdAt - b.createdAt);
+        const merged = mergeMissingMessages(messagesRef.current, result.messages);
         setMessages(merged);
         const fullAlbum = merged
           .filter(item => item.albumId === albumId && item.kind === 'image' && !item.deleted)
@@ -5230,9 +5234,7 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     void roomMessagesAround(roomId, target.id).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-      const merged = [...messagesRef.current];
-      for (const item of result.messages) if (!merged.some(old => old.id === item.id)) merged.push(item);
-      merged.sort((a, b) => a.createdAt - b.createdAt);
+      const merged = mergeMissingMessages(messagesRef.current, result.messages);
       setMessages(merged);
       if (!openFrom(merged)) setError('That photo could not be opened.');
     }).catch(() => setError('That photo could not be opened.'));
@@ -7270,7 +7272,7 @@ export default function RoomChatScreen() {
                 // on the server always, but never insert the message
                 // into a different room's open chat.
                 if (restored && activeRoomRef.current === roomId) {
-                  setMessages(current => current.some(item => item.id === restored.id) ? current : [...current, restored].sort((a, b) => a.createdAt - b.createdAt));
+                  setMessages(current => insertMessageInOrder(current, restored));
                 }
                 void refreshRooms().catch(() => undefined);
               }),
@@ -7336,17 +7338,32 @@ export default function RoomChatScreen() {
           const names = new Map(members.map(member => [member.userId, memberDisplayName(member)]));
           applyRooms(roomsRef.current.map(item => item.id === room.id ? mergeRoomSnapshotFields(item, { ...room, members }, ['members', 'memberCount']) : item), undefined, { captured });
           if (activeRoomRef.current === room.id) {
-            setMessages(current => current.map(item => ({
-              ...item,
-              senderName: names.get(item.userId) ?? item.senderName,
-            })));
+            setMessages(current => {
+              let next: RoomMessage[] | null = null;
+              current.forEach((item, index) => {
+                const senderName = names.get(item.userId) ?? item.senderName;
+                if (senderName === item.senderName) return;
+                next ??= [...current];
+                next[index] = { ...item, senderName };
+              });
+              return next ?? current;
+            });
           }
           void roomMessages(room.id).then(result => {
             if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== room.id) return;
-            setMessages(current => current.map(item => {
-              const fetched = result.messages.find(next => next.id === item.id);
-              return fetched ? mergeRoomMessageReceiptState(item, fetched) : item;
-            }));
+            const fetchedById = new Map(result.messages.map(message => [message.id, message]));
+            setMessages(current => {
+              let next: RoomMessage[] | null = null;
+              current.forEach((item, index) => {
+                const fetched = fetchedById.get(item.id);
+                if (!fetched) return;
+                const mergedMessage = mergeRoomMessageReceiptState(item, fetched);
+                if (plainValuesEqual(item, mergedMessage)) return;
+                next ??= [...current];
+                next[index] = mergedMessage;
+              });
+              return next ?? current;
+            });
           }).catch(() => undefined);
         }}
         onToast={showToast}

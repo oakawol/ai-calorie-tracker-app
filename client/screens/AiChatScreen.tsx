@@ -40,6 +40,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
+import { plainValuesEqual } from '../../shared/roomCacheLogic';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
 import { fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
@@ -607,7 +608,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const ownerAtStart = ownerRef.current;
     const result = await oracleChatConversations();
     if (ownerRef.current !== ownerAtStart) return [];
-    setConversations(result.conversations);
+    setConversations(current => (plainValuesEqual(current, result.conversations) ? current : result.conversations));
     setSmartAvailable(result.smartAvailable);
     return result.conversations;
   }, []);
@@ -616,7 +617,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const ownerAtStart = ownerRef.current;
     const result = await oracleListCoachMemories();
     if (ownerRef.current !== ownerAtStart) return [];
-    setMemories(result);
+    setMemories(current => (plainValuesEqual(current, result) ? current : result));
     return result;
   }, []);
 
@@ -1677,10 +1678,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
     }
     if (result.conversation) {
-      setConversations(current => [
-        result.conversation!,
-        ...current.filter(item => item.id !== result.conversation!.id),
-      ]);
+      setConversations(current => {
+        const candidate = [
+          result.conversation!,
+          ...current.filter(item => item.id !== result.conversation!.id),
+        ];
+        return plainValuesEqual(current, candidate) ? current : candidate;
+      });
     }
     if (targetId && !targetId.startsWith('local-')) {
       void oracleChatConversationMessages(targetId, { limit: 20 })

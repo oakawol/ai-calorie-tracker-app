@@ -33,7 +33,24 @@ export function parseLocalDate(value: string): Date {
   return result;
 }
 export function shiftDate(value: string, days: number): string {
-  const date = parseLocalDate(value); date.setDate(date.getDate() + days); return localDate(date);
+  if (!Number.isInteger(days) || days > 3650000 || days < -3650000) {
+    const date = parseLocalDate(value); date.setDate(date.getDate() + days); return localDate(date);
+  }
+  return formatDayNumber(calendarDayNumber(value) + days);
+}
+function formatDayNumber(dayNumber: number): string {
+  const shifted = dayNumber + 719468;
+  const era = Math.floor(shifted / 146097);
+  const dayOfEra = shifted - era * 146097;
+  const yearOfEra = Math.floor(
+    (dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365,
+  );
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const monthPrime = Math.floor((5 * dayOfYear + 2) / 153);
+  const day = dayOfYear - Math.floor((153 * monthPrime + 2) / 5) + 1;
+  const month = monthPrime + (monthPrime < 10 ? 3 : -9);
+  const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+  return `${year}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`;
 }
 export function calendarDayNumber(value: string): number {
   if (value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) {

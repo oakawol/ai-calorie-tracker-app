@@ -1,5 +1,5 @@
 import { smoothWeightTrend } from './algorithms';
-import { calendarDayNumber as dayNumber, localDate, parseLocalDate, shiftDate } from './dates';
+import { calendarDayNumber as dayNumber, shiftDate } from './dates';
 import { calculateMacrosForCalories, calculateTdee } from './nutrition';
 import { effectivePacePlan } from './pace';
 import { calorieFloor } from './gender';
@@ -15,9 +15,8 @@ export interface WeeklyCoachResult extends CoachCheckin {
 
 /** Calendar Sunday, with local noon preventing daylight-saving midnight ambiguity. */
 export function sundayWeekStart(date: string): string {
-  const parsed = parseLocalDate(date);
-  parsed.setDate(parsed.getDate() - parsed.getDay());
-  return localDate(parsed);
+  const weekday = ((dayNumber(date) + 4) % 7 + 7) % 7;
+  return weekday === 0 ? date : shiftDate(date, -weekday);
 }
 
 /**
@@ -47,13 +46,7 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
     status: 'insufficient_data', ready: false, expectedWeeklyChange, observedWeeklyChange: null, averageIntake: null };
   const isGain = profile.goal === 'gain';
   const evidenceDays = isGain ? 21 : 7;
-  const weekStartDate = parseLocalDate(weekStart);
-  const weekStartDay = weekStartDate.getDate();
-  const days = Array.from({ length: evidenceDays }, (_, i) => {
-    const date = new Date(weekStartDate);
-    date.setDate(weekStartDay + i - evidenceDays);
-    return localDate(date);
-  });
+  const days = Array.from({ length: evidenceDays }, (_, i) => shiftDate(weekStart, i - evidenceDays));
   const confirmed = new Set(completedDays);
   const confirmedDays = days.filter(date => confirmed.has(date));
   if (isGain ? confirmedDays.length < 17 : confirmedDays.length !== 7) return result;

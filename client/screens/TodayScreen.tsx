@@ -273,7 +273,8 @@ export default function TodayScreen() {
     return totals;
   }, [entries]);
   const goal = n.goals;
-  const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
+  const dayWaterLogs = useMemo(() => n.waterLogs.filter(l => l.date === today), [n.waterLogs, today]);
+  const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, today), [dayWaterLogs, entries, today]);
   const waterFloor = waterIsFloor(entries);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, goal), [goal, n.profile]);
   const fiberGoal = useMemo(() => {

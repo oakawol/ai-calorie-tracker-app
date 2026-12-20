@@ -32,13 +32,23 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
   let orderedPrevious: WeightTrendPoint | undefined;
   let orderedPreviousDay = 0;
   let strictlyOrdered = true;
+  let lastGap = -1;
+  let lastAlpha = 1;
   for (const point of weights) {
     const day = dayNumber(point.date); positive(point.weight, 'Weight');
     if (orderedPrevious && point.date <= orderedPrevious.date) {
       strictlyOrdered = false;
       break;
     }
-    const alpha = orderedPrevious ? 1 - Math.pow(2, -(day - orderedPreviousDay) / halfLifeDays) : 1;
+    let alpha = 1;
+    if (orderedPrevious) {
+      const gap = day - orderedPreviousDay;
+      if (gap !== lastGap) {
+        lastGap = gap;
+        lastAlpha = 1 - Math.pow(2, -gap / halfLifeDays);
+      }
+      alpha = lastAlpha;
+    }
     const trend = orderedPrevious ? orderedPrevious.trend + alpha * (point.weight - orderedPrevious.trend) : point.weight;
     orderedPrevious = { date: point.date, weight: point.weight, trend };
     orderedPreviousDay = day;
@@ -69,8 +79,17 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
   daily.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let previous: WeightTrendPoint | undefined;
   let previousDay = 0;
+  lastGap = -1;
   return daily.map(point => {
-    const alpha = previous ? 1 - Math.pow(2, -(point.day - previousDay) / halfLifeDays) : 1;
+    let alpha = 1;
+    if (previous) {
+      const gap = point.day - previousDay;
+      if (gap !== lastGap) {
+        lastGap = gap;
+        lastAlpha = 1 - Math.pow(2, -gap / halfLifeDays);
+      }
+      alpha = lastAlpha;
+    }
     const trend = previous ? previous.trend + alpha * (point.weight - previous.trend) : point.weight;
     previous = { date: point.date, weight: point.weight, trend };
     previousDay = point.day;
@@ -104,6 +123,8 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
     let previousDay = 0;
     let previousTrend = 0;
     let ordered = true;
+    let lastGap = -1;
+    let lastAlpha = 1;
     for (const point of weights) {
       if (point.date > asOfDate) continue;
       const day = dayNumber(point.date); positive(point.weight, 'Weight');
@@ -111,7 +132,15 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
         ordered = false;
         break;
       }
-      const alpha = previousDate === undefined ? 1 : 1 - Math.pow(2, -(day - previousDay) / 3);
+      let alpha = 1;
+      if (previousDate !== undefined) {
+        const gap = day - previousDay;
+        if (gap !== lastGap) {
+          lastGap = gap;
+          lastAlpha = 1 - Math.pow(2, -gap / 3);
+        }
+        alpha = lastAlpha;
+      }
       const trend = previousDate === undefined ? point.weight : previousTrend + alpha * (point.weight - previousTrend);
       if (point.date >= windowStart) {
         collected.push({ date: point.date, weight: point.weight, trend });
@@ -143,11 +172,28 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
     }
   }
   const daily = new Map<string, DailyIntake>();
+  let previousIntakeDate: string | undefined;
+  let intakeAscending = true;
   for (const entry of intake) {
+    if (previousIntakeDate !== undefined && entry.date <= previousIntakeDate) {
+      intakeAscending = false;
+      break;
+    }
+    previousIntakeDate = entry.date;
     dayNumber(entry.date);
     if (!Number.isFinite(entry.calories) || entry.calories < 0 || entry.calories > 20000) throw new RangeError('Daily calories must be between 0 and 20,000.');
-    if (daily.has(entry.date)) throw new RangeError('Provide one intake total per calendar day.');
-    daily.set(entry.date, entry);
+    if (entry.date >= first.date && entry.date < last.date) daily.set(entry.date, entry);
+  }
+  if (!intakeAscending) {
+    daily.clear();
+    const seenIntakeDates = new Set<string>();
+    for (const entry of intake) {
+      dayNumber(entry.date);
+      if (!Number.isFinite(entry.calories) || entry.calories < 0 || entry.calories > 20000) throw new RangeError('Daily calories must be between 0 and 20,000.');
+      if (seenIntakeDates.has(entry.date)) throw new RangeError('Provide one intake total per calendar day.');
+      seenIntakeDates.add(entry.date);
+      if (entry.date >= first.date && entry.date < last.date) daily.set(entry.date, entry);
+    }
   }
   let total = 0;
   const cursor = parseLocalDate(first.date);
@@ -204,8 +250,6 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
  * days earns 1 freeze, up to 3 saved. A freeze is auto used for one missed
  * day and protects the chain without adding a fake logging day.
  */
-const ISO_DIGIT_POSITIONS = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22];
-
 export function calculateStreak(
   logged: readonly (string | Pick<FoodLog, 'date' | 'createdAt'>)[],
   asOfDate = localDate(),
@@ -247,21 +291,35 @@ export function calculateStreak(
       && createdAt.charCodeAt(10) === 84 && createdAt.charCodeAt(13) === 58
       && createdAt.charCodeAt(16) === 58 && createdAt.charCodeAt(19) === 46
       && createdAt.charCodeAt(23) === 90) {
-      const digits = new Array<number>(17);
-      let valid = true;
-      for (let index = 0; index < 17; index += 1) {
-        const digit = createdAt.charCodeAt(ISO_DIGIT_POSITIONS[index]!) - 48;
-        if (digit < 0 || digit > 9) { valid = false; break; }
-        digits[index] = digit;
-      }
-      if (valid) {
-        const year = digits[0]! * 1000 + digits[1]! * 100 + digits[2]! * 10 + digits[3]!;
-        const month = digits[4]! * 10 + digits[5]!;
-        const dayOfMonth = digits[6]! * 10 + digits[7]!;
-        const hour = digits[8]! * 10 + digits[9]!;
-        const minute = digits[10]! * 10 + digits[11]!;
-        const second = digits[12]! * 10 + digits[13]!;
-        const millisecond = digits[14]! * 100 + digits[15]! * 10 + digits[16]!;
+      const y0 = createdAt.charCodeAt(0) - 48;
+      const y1 = createdAt.charCodeAt(1) - 48;
+      const y2 = createdAt.charCodeAt(2) - 48;
+      const y3 = createdAt.charCodeAt(3) - 48;
+      const mo0 = createdAt.charCodeAt(5) - 48;
+      const mo1 = createdAt.charCodeAt(6) - 48;
+      const d0 = createdAt.charCodeAt(8) - 48;
+      const d1 = createdAt.charCodeAt(9) - 48;
+      const h0 = createdAt.charCodeAt(11) - 48;
+      const h1 = createdAt.charCodeAt(12) - 48;
+      const mi0 = createdAt.charCodeAt(14) - 48;
+      const mi1 = createdAt.charCodeAt(15) - 48;
+      const s0 = createdAt.charCodeAt(17) - 48;
+      const s1 = createdAt.charCodeAt(18) - 48;
+      const ms0 = createdAt.charCodeAt(20) - 48;
+      const ms1 = createdAt.charCodeAt(21) - 48;
+      const ms2 = createdAt.charCodeAt(22) - 48;
+      if (y0 >= 0 && y0 <= 9 && y1 >= 0 && y1 <= 9 && y2 >= 0 && y2 <= 9 && y3 >= 0 && y3 <= 9
+        && mo0 >= 0 && mo0 <= 9 && mo1 >= 0 && mo1 <= 9 && d0 >= 0 && d0 <= 9 && d1 >= 0 && d1 <= 9
+        && h0 >= 0 && h0 <= 9 && h1 >= 0 && h1 <= 9 && mi0 >= 0 && mi0 <= 9 && mi1 >= 0 && mi1 <= 9
+        && s0 >= 0 && s0 <= 9 && s1 >= 0 && s1 <= 9 && ms0 >= 0 && ms0 <= 9 && ms1 >= 0 && ms1 <= 9
+        && ms2 >= 0 && ms2 <= 9) {
+        const year = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
+        const month = mo0 * 10 + mo1;
+        const dayOfMonth = d0 * 10 + d1;
+        const hour = h0 * 10 + h1;
+        const minute = mi0 * 10 + mi1;
+        const second = s0 * 10 + s1;
+        const millisecond = ms0 * 100 + ms1 * 10 + ms2;
         const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
         const daysInMonth = month === 2 ? (leap ? 29 : 28)
           : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
@@ -278,14 +336,19 @@ export function calculateStreak(
           const epoch = createdDay * 86400000
             + ((hour * 60 + minute) * 60 + second) * 1000 + millisecond
             - cutoff * 3600000;
-          const local = new Date(epoch);
-          const diaryYear = (date.charCodeAt(0) - 48) * 1000 + (date.charCodeAt(1) - 48) * 100
-            + (date.charCodeAt(2) - 48) * 10 + date.charCodeAt(3) - 48;
-          const diaryMonth = (date.charCodeAt(5) - 48) * 10 + date.charCodeAt(6) - 48;
-          const diaryDay = (date.charCodeAt(8) - 48) * 10 + date.charCodeAt(9) - 48;
-          qualifies = local.getFullYear() === diaryYear
-            && local.getMonth() + 1 === diaryMonth
-            && local.getDate() === diaryDay;
+          if (year >= 1980) {
+            qualifies = Math.floor((epoch - new Date(epoch).getTimezoneOffset() * 60000) / 86400000)
+              === code / 2 - 1000000;
+          } else {
+            const local = new Date(epoch);
+            const diaryYear = (date.charCodeAt(0) - 48) * 1000 + (date.charCodeAt(1) - 48) * 100
+              + (date.charCodeAt(2) - 48) * 10 + date.charCodeAt(3) - 48;
+            const diaryMonth = (date.charCodeAt(5) - 48) * 10 + date.charCodeAt(6) - 48;
+            const diaryDay = (date.charCodeAt(8) - 48) * 10 + date.charCodeAt(9) - 48;
+            qualifies = local.getFullYear() === diaryYear
+              && local.getMonth() + 1 === diaryMonth
+              && local.getDate() === diaryDay;
+          }
         }
       }
     }
@@ -414,22 +477,41 @@ export function completedIntakeFromLogs(
   }
   dates.length = write;
   if (!dates.length) return [];
+  const calories = new Float64Array(dates.length);
+  let pointer = 0;
+  let lastLogDate = '';
+  let lastIndex = -1;
+  let logsAscending = true;
+  for (const log of logs) {
+    if (log.date !== lastLogDate) {
+      if (log.date < lastLogDate) {
+        logsAscending = false;
+        break;
+      }
+      lastLogDate = log.date;
+      while (pointer < dates.length && dates[pointer]! < log.date) pointer += 1;
+      lastIndex = pointer < dates.length && dates[pointer] === log.date ? pointer : -1;
+    }
+    if (lastIndex >= 0) calories[lastIndex] = calories[lastIndex]! + log.macros.calories;
+  }
+  if (logsAscending) {
+    return dates.map((date, index) => ({ date, complete: true, calories: calories[index]! }));
+  }
   const firstDate = dates[0]!;
   const lastDate = dates[dates.length - 1]!;
-  const wanted = new Set(dates);
   const caloriesByDate = new Map<string, number>();
-  let lastLogDate = '';
+  let fallbackDate = '';
   let lastWanted = false;
   let lastCalories = 0;
   for (const log of logs) {
-    if (log.date !== lastLogDate) {
-      if (lastWanted) caloriesByDate.set(lastLogDate, lastCalories);
-      lastLogDate = log.date;
-      lastWanted = log.date >= firstDate && log.date <= lastDate && wanted.has(log.date);
+    if (log.date !== fallbackDate) {
+      if (lastWanted) caloriesByDate.set(fallbackDate, lastCalories);
+      fallbackDate = log.date;
+      lastWanted = log.date >= firstDate && log.date <= lastDate && seen.has(log.date);
       lastCalories = lastWanted ? caloriesByDate.get(log.date) ?? 0 : 0;
     }
     if (lastWanted) lastCalories += log.macros.calories;
   }
-  if (lastWanted) caloriesByDate.set(lastLogDate, lastCalories);
+  if (lastWanted) caloriesByDate.set(fallbackDate, lastCalories);
   return dates.map(date => ({ date, complete: true, calories: caloriesByDate.get(date) ?? 0 }));
 }

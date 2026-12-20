@@ -135,6 +135,31 @@ function ftypBrands(buffer) {
   return brands;
 }
 
+function decodeSvgAttributeEntities(value) {
+  return String(value || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&sol;/gi, '/')
+    .replace(/&bsol;/gi, '\\')
+    .replace(/&amp;/gi, '&');
+}
+
+function svgReferenceUnsafe(rawValue) {
+  const value = decodeSvgAttributeEntities(rawValue)
+    .replace(/[\t\n\r]/g, '')
+    .replace(/^[\u0000-\u0020]+/, '');
+  return /^(?:javascript:|data:text\/html|file:|https?:|[\\/]{2})/i.test(value);
+}
+
 export function isSafeSvg(buffer) {
   if (buffer.length > 256 * 1024) return false;
   const text = buffer.toString('utf8');
@@ -143,8 +168,15 @@ export function isSafeSvg(buffer) {
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;
   if (/<\s*(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
   if (/\son[a-z]+\s*=/i.test(text)) return false;
-  if (/(?:href|src)\s*=\s*["']\s*(?:javascript:|data:text\/html|file:|https?:|\/\/)/i.test(text)) return false;
-  if (/url\(\s*["']?\s*(?:javascript:|file:|https?:|\/\/)/i.test(text)) return false;
+  if (/<\s*(?:animate|set)\b[^>]*\battributeName\s*=\s*["']?\s*(?:xlink:)?(?:href|src)\b/i.test(text)) return false;
+  const attributePattern = /(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
+  for (const match of text.matchAll(attributePattern)) {
+    if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;
+  }
+  const urlPattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi;
+  for (const match of text.matchAll(urlPattern)) {
+    if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;
+  }
   if (/@import\b/i.test(text)) return false;
   return true;
 }
