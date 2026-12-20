@@ -6,10 +6,10 @@ const read = (file: string) => readFileSync(file, 'utf8');
 describe('android scroll smoothness', () => {
   it('uses opaque card and inner surfaces on Android to cut scroll overdraw', () => {
     const ui = read('client/ui.tsx');
-    expect(ui).toContain("surface: android ? '#10121A'");
-    expect(ui).toContain("surface: android ? '#FFFFFF'");
-    expect(ui).toContain("inner: android ? '#1F2129'");
-    expect(ui).toContain("inner: android ? '#F2F3F5'");
+    expect(ui).toContain("surface: '#10121A'");
+    expect(ui).toContain("surface: '#FFFFFF'");
+    expect(ui).toContain("inner: '#1F2129'");
+    expect(ui).toContain("inner: '#F2F3F5'");
     // iOS frosted surfaces stay translucent.
     expect(ui).toContain("'rgba(16, 18, 26, 0.46)'");
     expect(ui).toContain("shadowOpacity: Platform.OS === 'android' ? 0");

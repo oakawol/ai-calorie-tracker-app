@@ -36,6 +36,7 @@ import X from 'lucide-react-native/icons/x';
 import Footprints from 'lucide-react-native/icons/footprints';
 import Sticker from 'lucide-react-native/icons/sticker';
 import Gamepad2 from 'lucide-react-native/icons/gamepad-2';
+import Lock from 'lucide-react-native/icons/lock';
 import { useNutritionPick } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
@@ -46,7 +47,7 @@ import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, peekPendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -90,7 +91,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { formatFileSize, isHdRoomImage, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
@@ -105,6 +106,7 @@ import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
+import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, roomVisibleInSocial, secretChatCommand, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { loadRoomQueue, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -305,8 +307,8 @@ function previewText(message: RoomMessage | null, me: string, memberCount = 2, m
   return `${who}${message.text}`;
 }
 
-type RoomTrackedField = 'pinned' | 'muted' | 'mentionNotifications' | 'silentSend' | 'members' | 'memberCount' | 'name' | 'wallpaper' | 'icon' | 'pinnedMessageIds' | 'pinnedMessages' | 'lastMessage';
-const ROOM_TRACKED_FIELDS: RoomTrackedField[] = ['pinned', 'muted', 'mentionNotifications', 'silentSend', 'members', 'memberCount', 'name', 'wallpaper', 'icon', 'pinnedMessageIds', 'pinnedMessages', 'lastMessage'];
+type RoomTrackedField = 'pinned' | 'muted' | 'mentionNotifications' | 'silentSend' | 'secret' | 'members' | 'memberCount' | 'name' | 'wallpaper' | 'icon' | 'pinnedMessageIds' | 'pinnedMessages' | 'lastMessage';
+const ROOM_TRACKED_FIELDS: RoomTrackedField[] = ['pinned', 'muted', 'mentionNotifications', 'silentSend', 'secret', 'members', 'memberCount', 'name', 'wallpaper', 'icon', 'pinnedMessageIds', 'pinnedMessages', 'lastMessage'];
 
 function mergeRoomSnapshotFields(current: ChatRoom, snapshot: ChatRoom, fields: RoomTrackedField[]): ChatRoom {
   const next: Record<string, unknown> = { ...current };
@@ -1783,11 +1785,6 @@ type RoomComposerHandle = {
   focus: () => void;
 };
 
-function mentionQueryForDraft(value: string): string | null {
-  const match = value.match(/@([\p{L}\p{N} ]{0,40})$/u);
-  return match ? (match[1] ?? '').trim().toLowerCase() : null;
-}
-
 const RoomComposer = forwardRef<RoomComposerHandle, {
   initialValue: string;
   busy: boolean;
@@ -2065,13 +2062,24 @@ export default function RoomChatScreen() {
   const [toastText, setToastText] = useState('');
   const [toastAction, setToastAction] = useState<{ label: string; onPress: () => void } | null>(null);
   const [pinCycle, setPinCycle] = useState(0);
-  const [searchResults, setSearchResults] = useState<RoomMessage[] | null>(null);
+  // Tagged with the room and query they answer, so results from a
+  // previous search never show under a new room or query while the
+  // next fetch is still in flight.
+  const [searchResults, setSearchResults] = useState<{ roomId: string; query: string; messages: RoomMessage[] } | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
   const [showAiChat, setShowAiChat] = useState(false);
   const showAiChatRef = useRef(showAiChat);
   showAiChatRef.current = showAiChat;
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const [roomFilter, setRoomFilter] = useState<'all' | 'unread' | 'groups'>('all');
+  // Secret reveal is memory only. It is never stored, and every exit
+  // path below hides it again.
+  const [secretRevealed, setSecretRevealed] = useState(false);
+  const secretTapRef = useRef(initialSecretRevealTapState());
+  const hideSecretReveal = useCallback(() => {
+    secretTapRef.current = hiddenSecretRevealTapState();
+    setSecretRevealed(false);
+  }, []);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
     setAiInitialPrompt(prompt);
@@ -2484,10 +2492,11 @@ export default function RoomChatScreen() {
   // and Android back all land on the Social list right away.
   const leaveChat = useCallback(() => {
     flushPendingRead();
+    hideSecretReveal();
     void hapticTabSelect();
     setChatImmersive(false);
     setLeavingChat(true);
-  }, [flushPendingRead]);
+  }, [flushPendingRead, hideSecretReveal]);
   useEffect(() => {
     if (!activeRoomId && !showAiChat) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -2698,12 +2707,12 @@ export default function RoomChatScreen() {
     if (merged.length === roomsRef.current.length
       && merged.every((room, index) => room === roomsRef.current[index])
       && (nextMe === undefined || nextMe === meRef.current)) {
-      setSocialUnread(merged.reduce((sum, room) => sum + (room.unread || 0), 0));
+      setSocialUnread(socialUnreadTotal(merged));
       return;
     }
     roomsRef.current = merged;
     setRooms(merged);
-    setSocialUnread(merged.reduce((sum, room) => sum + (room.unread || 0), 0));
+    setSocialUnread(socialUnreadTotal(merged));
     if (nextMe !== undefined) { meRef.current = nextMe; setMe(nextMe); }
     const cacheOwner = options?.captured?.accountId ?? generationAccountRef.current;
     if (cacheOwner && cacheOwner === generationAccountRef.current) {
@@ -3002,6 +3011,8 @@ export default function RoomChatScreen() {
       setToastText('');
       setToastAction(null);
       setQueue([]);
+      hideSecretReveal();
+      setRoomFilter('all');
       setShowAiChat(false);
       setAiInitialPrompt(undefined);
       setAiPreview(null);
@@ -3029,7 +3040,7 @@ export default function RoomChatScreen() {
       setFullImageSaveError('');
     }
     accountRef.current = accountId;
-  }, [accountId, cancelVoiceSession, setDraft, setNewBelowCount]);
+  }, [accountId, cancelVoiceSession, hideSecretReveal, setDraft, setNewBelowCount]);
 
   useEffect(() => {
     if (!signedIn) return undefined;
@@ -3072,6 +3083,11 @@ export default function RoomChatScreen() {
     if (!pending) return;
     if (activeRoomRef.current === pending) { consumePendingChatRoom(); return; }
     const room = roomsRef.current.find(item => item.id === pending);
+    if (room?.secret) {
+      // Secret rooms open only from the triple tap reveal in Social.
+      consumePendingChatRoom();
+      return;
+    }
     if (room) {
       consumePendingChatRoom();
       void openRoom(room);
@@ -3088,10 +3104,11 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
+      if (state === 'background') hideSecretReveal();
       if (state === 'active') tryOpenPendingRoom();
     });
     return () => sub.remove();
-  }, [tryOpenPendingRoom]);
+  }, [hideSecretReveal, tryOpenPendingRoom]);
 
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
@@ -3367,6 +3384,10 @@ export default function RoomChatScreen() {
           void refreshRooms().catch(() => undefined);
         }
       }
+      if (event.type === 'room_secret') {
+        if (!roomsRef.current.some(room => room.id === event.roomId)) refreshForUnknownRoom();
+        else applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'secret', event.secret));
+      }
       if (event.type === 'wallpaper') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
       if (event.type === 'room_icon') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'icon', event.icon));
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) {
@@ -3395,7 +3416,7 @@ export default function RoomChatScreen() {
       }
     });
     socketRef.current = socket;
-    return () => { cancelDeferredFocus(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { cancelDeferredFocus(); hideSecretReveal(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -3440,10 +3461,40 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     if (!activeRoomId || !messages.length) return;
-    const signature = `${activeRoomId}|${messages
-      .filter(message => message.kind === 'image' || message.kind === 'video')
-      .map(message => `${message.id}:${message.deleted ? 1 : 0}:${message.mediaStatus ?? ''}`)
-      .join('|')}`;
+    // Incremental hash over media rows only. No filtered or mapped
+    // arrays and no long joined string on every message change.
+    let first = 0x811c9dc5;
+    let second = 5381;
+    let mediaCount = 0;
+    for (let index = 0; index < activeRoomId.length; index += 1) {
+      const code = activeRoomId.charCodeAt(index);
+      first = Math.imul(first ^ code, 0x01000193);
+      second = Math.imul(second, 33) ^ code;
+    }
+    for (const message of messages) {
+      if (message.kind !== 'image' && message.kind !== 'video') continue;
+      mediaCount += 1;
+      first = Math.imul(first ^ 124, 0x01000193);
+      second = Math.imul(second, 33) ^ 124;
+      const id = message.id;
+      for (let index = 0; index < id.length; index += 1) {
+        const code = id.charCodeAt(index);
+        first = Math.imul(first ^ code, 0x01000193);
+        second = Math.imul(second, 33) ^ code;
+      }
+      const flag = message.deleted ? 49 : 48;
+      first = Math.imul(first ^ flag, 0x01000193);
+      second = Math.imul(second, 33) ^ flag;
+      const status = message.mediaStatus;
+      if (status) {
+        for (let index = 0; index < status.length; index += 1) {
+          const code = status.charCodeAt(index);
+          first = Math.imul(first ^ code, 0x01000193);
+          second = Math.imul(second, 33) ^ code;
+        }
+      }
+    }
+    const signature = `${mediaCount}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
     if (signature === primedMediaSignatureRef.current) return;
     primedMediaSignatureRef.current = signature;
     for (const message of messages) {
@@ -3463,10 +3514,14 @@ export default function RoomChatScreen() {
     if (!activeRoomId) return;
     const viewerId = fullImageRef.current?.message.id;
     const playerId = fullVideoRef.current?.message.id;
-    for (const message of messages) {
-      if (!message.deleted) continue;
-      if (message.id === viewerId || message.id === playerId) {
-        handleDeletedMessage(activeRoomId, message.id);
+    // No viewer or player open means no scan. The reply target
+    // check below still runs on every message change.
+    if (viewerId || playerId) {
+      for (const message of messages) {
+        if (!message.deleted) continue;
+        if (message.id === viewerId || message.id === playerId) {
+          handleDeletedMessage(activeRoomId, message.id);
+        }
       }
     }
     setReplyTo(current => {
@@ -4102,12 +4157,18 @@ export default function RoomChatScreen() {
   }, [flushQueue]);
 
   useEffect(() => {
-    if (!activeRoomId || !roomSearch.trim()) { setSearchResults(null); return; }
+    const roomId = activeRoomId;
+    const searchText = roomSearch.trim();
+    if (!roomId || !searchText) { setSearchResults(null); return; }
     let alive = true;
     const captured = captureAccount();
     const timer = setTimeout(() => {
-      roomMessages(activeRoomId, undefined, roomSearch.trim())
-        .then(result => { if (alive && isCapturedAccountCurrent(captured)) setSearchResults(result.messages); })
+      roomMessages(roomId, undefined, searchText)
+        .then(result => {
+          if (alive && isCapturedAccountCurrent(captured)) {
+            setSearchResults({ roomId, query: searchText.toLowerCase(), messages: result.messages });
+          }
+        })
         .catch(() => { if (alive && isCapturedAccountCurrent(captured)) setSearchResults(null); });
     }, 350);
     return () => { alive = false; clearTimeout(timer); };
@@ -4121,6 +4182,49 @@ export default function RoomChatScreen() {
     const sentRoomId = activeRoom.id;
     const sentReplyToId = replyTo?.id;
     const sentEditingId = editing?.id;
+    // Secret commands are never messages. Replying still runs the
+    // command and clears the reply. Editing a message is not a
+    // command, so the edited text stays exactly what was typed.
+    const secretCommand = editing ? null : secretChatCommand(draftRef.current);
+    if (secretCommand !== null) {
+      setReplyTo(null);
+      const previousSecret = roomsRef.current.find(room => room.id === sentRoomId)?.secret;
+      applyRooms(
+        roomsRef.current.map(room => room.id === sentRoomId ? { ...room, secret: secretCommand } : room),
+        undefined,
+        { captured, fieldRevision: 'pending' },
+      );
+      let result;
+      try {
+        result = await setChatSecret(sentRoomId, secretCommand);
+      } catch (e) {
+        if (isCapturedAccountCurrent(captured)) {
+          applyRooms(
+            roomsRef.current.map(room => room.id === sentRoomId && room.secret === secretCommand
+              ? { ...room, secret: previousSecret }
+              : room),
+            undefined,
+            { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['secret'] } },
+          );
+        }
+        throw e;
+      }
+      if (!isCapturedAccountCurrent(captured)) return;
+      applyRooms(
+        roomsRef.current.map(room => room.id === sentRoomId
+          ? mergeRoomSnapshotFields(room, result.room, ['secret'])
+          : room),
+        undefined,
+        { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['secret'] } },
+      );
+      setReplyTo(null);
+      if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
+      draftsByRoomRef.current.delete(sentRoomId);
+      setShowEmoji(false);
+      void hapticStrongSelection();
+      showToast(secretCommand ? 'Secret chat on.' : 'Secret chat off.');
+      return;
+    }
     const silentCommand = editing || replyTo ? null : silentChatCommand(draftRef.current);
     if (silentCommand !== null) {
       const previousSilent = roomsRef.current.find(room => room.id === sentRoomId)?.silentSend;
@@ -5532,8 +5636,11 @@ export default function RoomChatScreen() {
   const visibleRooms = useMemo(() => {
     const query = search.trim().toLowerCase();
     const filtered = rooms.filter(room => {
-      if (roomFilter === 'unread' && room.unread <= 0) return false;
-      if (roomFilter === 'groups' && Math.max(room.memberCount, room.members.length) <= 2) return false;
+      // Normal Social and its search hide secret rooms. Revealed
+      // Social shows secret rooms only, whatever their size.
+      if (!roomVisibleInSocial(room, secretRevealed)) return false;
+      if (!secretRevealed && roomFilter === 'unread' && room.unread <= 0) return false;
+      if (!secretRevealed && roomFilter === 'groups' && Math.max(room.memberCount, room.members.length) <= 2) return false;
       if (!query) return true;
       const title = roomDisplayTitle(room, me).toLowerCase();
       const preview = previewText(room.lastMessage, me, room.memberCount, room.members).toLowerCase();
@@ -5551,13 +5658,16 @@ export default function RoomChatScreen() {
       if (bAt !== aAt) return bAt - aAt;
       return roomDisplayTitle(a, me).localeCompare(roomDisplayTitle(b, me)) || a.id.localeCompare(b.id);
     });
-  }, [me, roomFilter, rooms, search]);
-  const unreadRoomCount = useMemo(() => rooms.filter(room => room.unread > 0).length, [rooms]);
+  }, [me, roomFilter, rooms, search, secretRevealed]);
+  const unreadRoomCount = useMemo(() => socialUnreadRoomCount(rooms), [rooms]);
   const visibleMessages = useMemo(() => {
     const query = roomSearch.trim().toLowerCase();
     if (!query) return messages;
-    return searchResults ?? messages.filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
-  }, [messages, roomSearch, searchResults]);
+    if (searchResults && searchResults.roomId === activeRoomId && searchResults.query === query) {
+      return searchResults.messages;
+    }
+    return messages.filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
+  }, [messages, roomSearch, searchResults, activeRoomId]);
   const memberNamesRef = useRef<string[]>([]);
   const memberNames = useMemo(() => {
     const names = activeRoom?.members.map(member => memberDisplayName(member)) ?? [];
@@ -6032,6 +6142,12 @@ export default function RoomChatScreen() {
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
                         {!!room.pinned && <Pin accessibilityLabel="Pinned room" size={13} color="#C084FC" />}
+                        {!!room.secret && (
+                          <View accessibilityLabel="Secret chat" style={{ flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(168,85,247,0.45)', backgroundColor: 'rgba(168,85,247,0.14)', paddingHorizontal: 7, paddingVertical: 2 }}>
+                            <Lock size={10} color="#C084FC" strokeWidth={2.6} />
+                            <Text style={{ color: '#C084FC', fontSize: 10, lineHeight: 13, fontWeight: '900' }}>Secret</Text>
+                          </View>
+                        )}
                         {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={15} color="#FF5C5C" strokeWidth={2.5} />}
                         <View style={{ flex: 1 }} />
                         <Text style={{ color: room.unread ? '#C084FC' : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '500' }}>
@@ -6151,7 +6267,18 @@ export default function RoomChatScreen() {
                 accessibilityRole="tab"
                 accessibilityLabel={tab.id === 'unread' ? `Unread rooms ${unreadRoomCount}` : tab.label}
                 accessibilityState={{ selected: active }}
-                onPress={() => { void hapticTabSelect(); setRoomFilter(tab.id); }}
+                onPress={() => {
+                  void hapticTabSelect();
+                  if (tab.id === 'groups') {
+                    setRoomFilter('groups');
+                    const nextTap = nextSecretRevealTap(secretTapRef.current, Date.now());
+                    secretTapRef.current = nextTap;
+                    setSecretRevealed(nextTap.revealed);
+                  } else {
+                    hideSecretReveal();
+                    setRoomFilter(tab.id);
+                  }
+                }}
                 style={{
                   borderRadius: 999,
                   paddingHorizontal: 14,
@@ -6168,6 +6295,7 @@ export default function RoomChatScreen() {
             );
           })}
         </View>
+        {!secretRevealed && (
         <View style={{ marginHorizontal: 16, marginBottom: 12 }}>
           <SocialBreathingAura>
             <View
@@ -6233,6 +6361,7 @@ export default function RoomChatScreen() {
             </View>
           </SocialBreathingAura>
         </View>
+        )}
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
         <FlatList
@@ -6254,12 +6383,14 @@ export default function RoomChatScreen() {
                 <Users size={34} color={dm.accent} />
               </View>
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
-                {roomFilter === 'all' && !search.trim() ? 'No rooms yet' : 'No matching rooms'}
+                {secretRevealed && !search.trim() ? 'No secret chats' : roomFilter === 'all' && !search.trim() ? 'No rooms yet' : 'No matching rooms'}
               </Text>
               <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-                {roomFilter === 'all' && !search.trim()
-                  ? 'Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.'
-                  : 'Try clearing the search or switching back to All.'}
+                {secretRevealed && !search.trim()
+                  ? 'Open a chat and send /secret to hide it here.'
+                  : roomFilter === 'all' && !search.trim()
+                    ? 'Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.'
+                    : 'Try clearing the search or switching back to All.'}
               </Text>
             </View></EnterMotion>
           ) : null}
@@ -6423,6 +6554,7 @@ export default function RoomChatScreen() {
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
+      hideSecretReveal();
       openRoomTokenRef.current += 1;
       flushPendingRead();
       if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
@@ -6521,7 +6653,7 @@ export default function RoomChatScreen() {
         />
       ) : null}
       {showRoomSearch ? (
-        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${messages.length}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
+        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
       ) : null}
       {pinnedIds.length > 0 && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;
@@ -7012,6 +7144,12 @@ export default function RoomChatScreen() {
             )}
           </View>
         </Animated.View>
+      )}
+      {!!activeRoom.secret && (
+        <View accessibilityLabel="Secret chat on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Lock size={13} color={dm.accent} strokeWidth={2.6} />
+          <Text style={{ color: floatingGlass.text, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>Secret chat</Text>
+        </View>
       )}
       {!!activeRoom.silentSend && (
         <View accessibilityLabel="Silent mode on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>

@@ -19,11 +19,15 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 export type JourneyGoal = 'lose' | 'gain' | 'maintain';
 
+// Built once instead of on every call and every render.
+const JOURNEY_DATE_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const JOURNEY_NUMBER_FORMAT = new Intl.NumberFormat();
+
 export function friendlyJourneyDate(value: string | null): string {
   if (!value) return 'Set your pace';
   const date = new Date(`${value}T12:00:00Z`);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date);
+  return JOURNEY_DATE_FORMAT.format(date);
 }
 
 export function journeyProgress(startWeight: number, latestWeight: number, goalWeight: number): number {
@@ -330,6 +334,10 @@ export default function CurrentJourneyCard({
       : progress >= 0.4
         ? 'Strong progress. Stay steady.'
         : 'Great start. Keep the pace steady.';
+  // One bulk plan for both missing values instead of computing it twice.
+  const bulk = goal === 'gain' && (bulkTier == null || surplusKcal == null)
+    ? bulkPlan(weeklyRate, latestWeight)
+    : null;
   const expectedParts = friendlyDate.split(', ');
   const expectedMain = expectedParts[0] ?? friendlyDate;
   const expectedYear = expectedParts[1] ?? '';
@@ -399,7 +407,7 @@ export default function CurrentJourneyCard({
       <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} dynamicExtraCalories={dynamicExtraCalories} />
       {goal === 'gain' && (
         <Text style={[s.sub, { color: colors.muted, fontSize: 11.5, lineHeight: 17, textAlign: 'center' }]}>
-          {bulkTier ?? bulkPlan(weeklyRate, latestWeight).tier} · About +{(surplusKcal ?? bulkPlan(weeklyRate, latestWeight).surplusKcal).toLocaleString()} kcal surplus
+          {bulkTier ?? bulk?.tier} · About +{JOURNEY_NUMBER_FORMAT.format(surplusKcal ?? bulk?.surplusKcal ?? 0)} kcal surplus
         </Text>
       )}
       <EditJourneyButton onEdit={onEdit} />
@@ -413,10 +421,10 @@ function DailyTargets({ calories, protein, carbs, fat, dynamicExtraCalories = 0 
     <View style={{ gap: 9 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <Text style={{ color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900' }}>Daily targets</Text>
-        <Text style={[s.sub, { fontSize: 11 }]}>{dynamicExtraCalories > 0 ? `Includes ${dynamicExtraCalories.toLocaleString()} dynamic kcal today` : 'Based on your journey'}</Text>
+        <Text style={[s.sub, { fontSize: 11 }]}>{dynamicExtraCalories > 0 ? `Includes ${JOURNEY_NUMBER_FORMAT.format(dynamicExtraCalories)} dynamic kcal today` : 'Based on your journey'}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <TargetChip value={calories.toLocaleString()} label="kcal" color={colors.orange} background={isDark ? '#2A1A10' : '#FFF1E6'} />
+        <TargetChip value={JOURNEY_NUMBER_FORMAT.format(calories)} label="kcal" color={colors.orange} background={isDark ? '#2A1A10' : '#FFF1E6'} />
         <TargetChip value={`${protein} g`} label="Protein" color={colors.pink} background={isDark ? '#2A1420' : '#FFF0F6'} />
         <TargetChip value={`${carbs} g`} label="Carbs" color={colors.blue} background={isDark ? '#101E33' : '#EFF6FF'} />
         <TargetChip value={`${fat} g`} label="Fat" color={colors.yellow} background={isDark ? '#2A2110' : '#FFFBEB'} />

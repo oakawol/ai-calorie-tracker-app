@@ -9,6 +9,7 @@ export interface CacheRoomLike {
   wallpaper: unknown;
   icon: unknown;
   pinnedMessageIds?: string[];
+  secret?: boolean;
   lastReadAt?: number;
   lastReadSeq?: number;
   firstUnreadSeq?: number | null;
@@ -43,16 +44,40 @@ export function roomCacheKey(userId: string, part: string): string {
 // Only server messages belong in the cache.
 // Queued local messages live in the offline queue with their own files.
 export function cacheableMessages<T extends CacheMessageLike>(messages: T[]): T[] {
-  return messages
-    .filter(message => !message.queued && !message.id.startsWith('local-'))
-    .sort(compareMessageOrder)
-    .slice(-ROOM_CACHE_MAX_MESSAGES)
-    .map(message => {
-      const copy = { ...message };
-      delete copy.localUri;
-      delete copy.queued;
-      return copy;
-    });
+  const isCacheable = (message: T) => !message.queued && !message.id.startsWith('local-');
+  const copyCacheable = (message: T): T => {
+    const copy = { ...message };
+    delete copy.localUri;
+    delete copy.queued;
+    return copy;
+  };
+  // The list on screen is already in order almost every save.
+  // Then the cache window is just the last cacheable rows and no
+  // full filter and sort runs. Any disorder falls back to sorting.
+  let previous: T | null = null;
+  let ordered = true;
+  for (const message of messages) {
+    if (!isCacheable(message)) continue;
+    if (previous && compareMessageOrder(previous, message) > 0) {
+      ordered = false;
+      break;
+    }
+    previous = message;
+  }
+  if (!ordered) {
+    return messages
+      .filter(isCacheable)
+      .sort(compareMessageOrder)
+      .slice(-ROOM_CACHE_MAX_MESSAGES)
+      .map(copyCacheable);
+  }
+  const tail: T[] = [];
+  for (let index = messages.length - 1; index >= 0 && tail.length < ROOM_CACHE_MAX_MESSAGES; index -= 1) {
+    const message = messages[index]!;
+    if (isCacheable(message)) tail.push(message);
+  }
+  tail.reverse();
+  return tail.map(copyCacheable);
 }
 
 // Server sequence decides order when both rows carry one.
@@ -360,7 +385,7 @@ export function applyHiddenToRooms<R extends CacheRoomLike>(
 export function applyRoomFieldToRooms<R extends CacheRoomLike>(
   rooms: R[],
   roomId: string,
-  field: 'wallpaper' | 'icon',
+  field: 'wallpaper' | 'icon' | 'secret',
   value: unknown,
 ): R[] {
   let changed = false;

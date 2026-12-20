@@ -166,7 +166,7 @@ describe('round 7 coach screen wiring', () => {
     expect(screen).not.toContain('minuteTimer');
     expect(screen).not.toContain('contextNow');
     expect(screen).toContain('buildCurrentContext()');
-    expect(screen).toContain('setVoiceContext(buildCurrentContext())');
+    expect(screen).toContain('setVoiceContext(buildContextRef.current())');
   });
 
   it('clears stale account state and scopes the theme key', () => {

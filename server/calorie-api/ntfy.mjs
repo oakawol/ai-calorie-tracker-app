@@ -218,10 +218,11 @@ export function ntfyChatClickUrl(roomId) {
 
 export async function publishNtfyMessage(config, topic, message, options = {}) {
   if (!config?.configured || !TOPIC_PATTERN.test(String(topic || ''))) return false;
-  const title = String(message?.title || 'Oakawol chat').slice(0, 160);
-  const body = String(message?.body || 'You have a new chat message.').slice(0, 1000);
-  const click = String(message?.click || 'oakawol:///chat');
-  if (!click.startsWith('oakawol:///chat')) return false;
+  const secret = message?.secret === true;
+  const title = secret ? 'Check your steps.' : String(message?.title || 'Oakawol chat').slice(0, 160);
+  const body = secret ? 'Check your steps.' : String(message?.body || 'You have a new chat message.').slice(0, 1000);
+  const click = secret ? 'oakawol:///' : String(message?.click || 'oakawol:///chat');
+  if (!secret && !click.startsWith('oakawol:///chat')) return false;
   try {
     const response = await ntfyRequest(config, '/', {
       token: config.publisherToken,
@@ -230,10 +231,10 @@ export async function publishNtfyMessage(config, topic, message, options = {}) {
         topic,
         title,
         message: body,
-        priority: message?.mentioned ? 5 : 4,
-        tags: ['speech_balloon'],
+        priority: !secret && message?.mentioned ? 5 : 4,
+        tags: secret ? ['footprints'] : ['speech_balloon'],
         click,
-        actions: [{ action: 'view', label: 'Open chat', url: click, clear: true }],
+        actions: [{ action: 'view', label: secret ? 'Open app' : 'Open chat', url: click, clear: true }],
       },
     });
     return response.ok;

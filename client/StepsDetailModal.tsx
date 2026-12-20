@@ -16,6 +16,13 @@ import { useNutritionPick } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
+// Built once. The toLocale calls they replace built a fresh Intl
+// formatter for every label, bar and session row on every render.
+const TIME_FORMAT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const WEEKDAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+const NUMBER_FORMAT = new Intl.NumberFormat();
+
 const RANGES: { id: StepsRange; label: string }[] = [
   { id: 'day', label: 'Day' },
   { id: 'week', label: 'Week' },
@@ -36,13 +43,13 @@ function sourceLine(detail: StepsDetail): string {
   return names.length ? `${names.join(', ')} via ${HEALTH_PROVIDER_NAME}` : HEALTH_PROVIDER_NAME;
 }
 function timeLabel(iso: string): string {
-  return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return TIME_FORMAT.format(new Date(iso));
 }
 function dayLabel(iso: string): string {
   const date = localDate(new Date(iso));
   if (date === localDate()) return 'Today';
   if (date === shiftDate(localDate(), -1)) return 'Yesterday';
-  return new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return DAY_FORMAT.format(new Date(iso));
 }
 function durationLabel(minutes: number): string {
   const total = Math.max(1, Math.round(minutes));
@@ -77,7 +84,7 @@ function axisLabel(detail: StepsDetail, index: number): string {
     return hour === 0 ? '12a' : hour === 12 ? '12p' : hour < 12 ? `${hour}a` : `${hour - 12}p`;
   }
   if (detail.range === 'week') {
-    return new Date(detail.buckets[index]?.start ?? '').toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2);
+    return WEEKDAY_FORMAT.format(new Date(detail.buckets[index]?.start ?? '')).slice(0, 2);
   }
   return index % 5 === 0 || index === detail.buckets.length - 1
     ? String(new Date(detail.buckets[index]?.start ?? '').getDate()) : '';
@@ -86,7 +93,7 @@ function axisLabel(detail: StepsDetail, index: number): string {
 function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSystem: 'metric' | 'imperial' }) {
   const parts = [
     durationLabel(session.durationMinutes),
-    session.steps !== null ? `${session.steps.toLocaleString()} steps` : null,
+    session.steps !== null ? `${NUMBER_FORMAT.format(session.steps)} steps` : null,
     distanceLabel(session.distanceMeters, unitSystem),
     paceLabel(session.paceMinPerKm, unitSystem),
     session.activeCalories !== null ? `${Math.round(session.activeCalories)} kcal` : null,
@@ -160,15 +167,20 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
     [detail],
   );
   const selectedBucket = detail && selected !== null ? detail.buckets[selected] : undefined;
+  // Read several times below; compute each once per render.
+  const glass = glassTokens(C);
+  const totalDistance = detail ? distanceLabel(detail.totalDistanceMeters, unitSystem) : null;
+  const selectedDistance = selectedBucket ? distanceLabel(selectedBucket.distanceMeters, unitSystem) : null;
+  const selectedLabel = selectedBucket ? bucketLabel(detail!, selected ?? 0) : '';
   const detailRange = detail?.range ?? range;
   const days = detailRange === 'day' ? 1 : detailRange === 'week' ? 7 : 30;
 
   return <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
       <FeedbackPressable feedback={false} accessibilityLabel="Close steps detail" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, maxHeight: '92%', paddingTop: 14 }}>
-        <GuardedBlurView intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
-        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glassTokens(C).border, marginBottom: 12 }} />
+      <View style={{ overflow: 'hidden', backgroundColor: glass.surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glass.border, maxHeight: '92%', paddingTop: 14 }}>
+        <GuardedBlurView intensity={65} tint={glass.dark ? 'dark' : 'light'} fallbackColor={glass.surfaceStrong} />
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glass.border, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 27, fontWeight: '900', includeFontPadding: true }}>Steps detail</Text>
@@ -199,11 +211,11 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
         <ScrollView contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
           {loading && !detail ? (
             <View style={{ gap: 12, paddingVertical: 14 }}>
-              <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: glassTokens(C).inner }} />
-              <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: glassTokens(C).inner }} />
+              <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: glass.inner }} />
+              <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: glass.inner }} />
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 120, marginTop: 8 }}>
                 {[38, 64, 48, 86, 56, 72, 42, 60].map((pct, i) => (
-                  <View key={i} style={{ flex: 1, height: `${pct}%`, borderRadius: 8, backgroundColor: glassTokens(C).inner }} />
+                  <View key={i} style={{ flex: 1, height: `${pct}%`, borderRadius: 8, backgroundColor: glass.inner }} />
                 ))}
               </View>
               <Text style={[s.sub, { textAlign: 'center', marginTop: 4 }]}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
@@ -221,16 +233,16 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             {loading && <Text style={[s.sub, { fontSize: 12 }]}>Refreshing from {HEALTH_PROVIDER_NAME}…</Text>}
             <View style={{ gap: 6 }}>
               <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>
-                {detail.totalSteps === null ? 'Unknown' : detail.totalSteps.toLocaleString()}
+                {detail.totalSteps === null ? 'Unknown' : NUMBER_FORMAT.format(detail.totalSteps)}
                 <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}>
-                  {detailRange === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? 'Unknown' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
+                  {detailRange === 'day' ? ` / ${NUMBER_FORMAT.format(stepsGoal)} goal` : ` steps · ${detail.totalSteps === null ? 'Unknown' : NUMBER_FORMAT.format(Math.round(detail.totalSteps / days))} per day avg`}
                 </Text>
               </Text>
               {detailRange === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
               <Text style={s.sub}>
                 {[
-                  distanceLabel(detail.totalDistanceMeters, unitSystem) ? `Distance ${distanceLabel(detail.totalDistanceMeters, unitSystem)}` : 'Distance unavailable',
-                  detail.totalActiveCalories !== null ? `Active burn ${Math.round(detail.totalActiveCalories).toLocaleString()} kcal` : 'Active burn unavailable',
+                  totalDistance ? `Distance ${totalDistance}` : 'Distance unavailable',
+                  detail.totalActiveCalories !== null ? `Active burn ${NUMBER_FORMAT.format(Math.round(detail.totalActiveCalories))} kcal` : 'Active burn unavailable',
                 ].join(' · ')}
               </Text>
             </View>
@@ -247,7 +259,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                     const value = bucket.steps ?? 0;
                     const isSelected = selected === index;
                     return <FeedbackPressable key={bucket.start} accessibilityRole="button"
-                      accessibilityLabel={`${bucketLabel(detail, index)}: ${value.toLocaleString()} steps`}
+                      accessibilityLabel={`${bucketLabel(detail, index)}: ${NUMBER_FORMAT.format(value)} steps`}
                       onPress={() => { void hapticTabSelect(); setSelected(isSelected ? null : index); }}
                       style={{ flex: 1, height: 118, justifyContent: 'flex-end', alignItems: 'stretch' }}>
                       <View style={{
@@ -269,7 +281,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 </View>
                 <Text style={[s.sub, { fontSize: 12 }]}>
                   {selectedBucket
-                    ? `${bucketLabel(detail, selected ?? 0)} · ${(selectedBucket.steps ?? 0).toLocaleString()} steps${distanceLabel(selectedBucket.distanceMeters, unitSystem) ? ` · ${distanceLabel(selectedBucket.distanceMeters, unitSystem)}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
+                    ? `${selectedLabel} · ${NUMBER_FORMAT.format(selectedBucket.steps ?? 0)} steps${selectedDistance ? ` · ${selectedDistance}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
                     : detailRange === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
                 </Text>
               </View>

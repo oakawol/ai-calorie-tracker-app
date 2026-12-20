@@ -378,6 +378,7 @@ for (const [column, type] of [
   ['icon_kind', 'TEXT'], ['icon_value', 'TEXT'], ['icon_mime', 'TEXT'],
   ['icon_updated_by', 'TEXT'], ['icon_updated_at', 'INTEGER'],
   ['invite_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+  ['secret', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   if (roomColumns.length && !roomColumns.includes(column)) db.exec(`ALTER TABLE rooms ADD COLUMN ${column} ${type}`);
 }
@@ -4631,6 +4632,28 @@ function profilePhotoPath(userId) {
 }
 const profilePhotoLock = new KeyedLock();
 const roomAssetLock = new KeyedLock();
+// A profile file with no database row is an orphan left by a crash or a
+// session that ended after the rename. Only files untouched for a day
+// are removed, so an upload still finishing can never be swept.
+async function sweepOrphanProfilePhotos(at = now()) {
+  const directory = path.join(PHOTO_DIR, 'profile');
+  let entries;
+  try { entries = await fs.promises.readdir(directory, { withFileTypes: true }); } catch { return 0; }
+  const known = new Set(db.prepare('SELECT user_id FROM profile_photos').all()
+    .map(row => `${sha(row.user_id)}.jpg`));
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.jpg') || known.has(entry.name)) continue;
+    const fullPath = path.join(directory, entry.name);
+    try {
+      const stat = await fs.promises.stat(fullPath);
+      if (at - stat.mtimeMs <= 24 * 60 * 60 * 1000) continue;
+      await fs.promises.unlink(fullPath);
+      removed += 1;
+    } catch {}
+  }
+  return removed;
+}
 function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
@@ -4957,6 +4980,7 @@ function roomSummary(room, userId, onlineIds) {
     muted: me?.muted === 1,
     mentionNotifications: me?.mention_notifications !== 0,
     silentSend: me?.send_silently === 1,
+    secret: room.secret === 1,
     imageCount,
     largeAlbum: largeAlbumExists || imageCount >= 50,
     pinnedMessageIds: pinIds,
@@ -5084,13 +5108,21 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
 // a locked rock paper scissors choice or a face down memory card.
 function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId = null) {
   const members = roomMembers(roomId);
+  if (!members.some(member => roomSockets.get(member.user_id)?.size)) return [];
   const senderSilent = type === 'message'
     && members.find(member => member.user_id === row.user_id)?.send_silently === 1;
+  // Reactions, reply target and avatars are the same for every viewer,
+  // so build that context once. The game itself is still serialized
+  // per viewer below, which keeps hidden choices hidden.
+  const broadcastRow = (row._seq !== undefined && row._seq !== null) || (row.rowid !== undefined && row.rowid !== null)
+    ? row
+    : { ...row, _seq: messageSeq(row) };
+  const messageCtx = buildRoomMessageContext(roomId, [broadcastRow], members);
   const reached = [];
   for (const member of members) {
     const sockets = roomSockets.get(member.user_id);
     if (!sockets?.size) continue;
-    const message = serializeRoomMessage(row, members, member.user_id);
+    const message = serializeRoomMessage(broadcastRow, members, member.user_id, messageCtx);
     if (senderSilent || member.user_id === exceptUserId) message.suppressNotification = true;
     let sent = false;
     for (const socket of sockets) {
@@ -5238,6 +5270,10 @@ setInterval(() => {
 // Room music party state lives on this server per room.
 // Playback itself is only the official YouTube embed in the app.
 // Invitees never autoplay. They accept first in the room card.
+const MUSIC_THUMBNAIL_URL_MAX = 2048;
+function cappedMusicThumbnailUrl(value) {
+  return typeof value === 'string' && value.length <= MUSIC_THUMBNAIL_URL_MAX ? value : null;
+}
 function musicQueueRows(roomId) {
   return db.prepare('SELECT * FROM room_music_queue WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId);
 }
@@ -5249,11 +5285,18 @@ function musicStateRow(roomId) {
   }
   return row;
 }
-function saveMusicState(roomId, state) {
-  const row = musicStateRow(roomId);
+function saveMusicState(roomId, state, knownRow = null) {
+  const row = knownRow || musicStateRow(roomId);
   const version = (row.version || 0) + 1;
   db.prepare('UPDATE room_music_state SET current_queue_id = ?, status = ?, position_ms = ?, updated_at = ?, host_user_id = ?, version = ?, duration_ms = ? WHERE room_id = ?')
     .run(state.currentQueueId || null, state.status, Math.round(state.positionMs || 0), state.updatedAt, state.hostUserId || null, version, Math.round(state.durationMs || 0), roomId);
+  row.version = version;
+  row.current_queue_id = state.currentQueueId || null;
+  row.status = state.status;
+  row.position_ms = Math.round(state.positionMs || 0);
+  row.updated_at = state.updatedAt;
+  row.host_user_id = state.hostUserId || null;
+  row.duration_ms = Math.round(state.durationMs || 0);
   return version;
 }
 function bumpMusicVersion(roomId) {
@@ -5270,16 +5313,20 @@ function musicStateShape(row) {
     durationMs: row.duration_ms || 0,
   };
 }
-function latestMusicInvite(roomId, currentQueueId) {
+function latestMusicInvite(roomId, currentQueueId, ctx = null) {
   if (!currentQueueId) return null;
-  const invite = db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND queue_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(roomId, currentQueueId);
+  const invite = ctx && 'inviteRow' in ctx
+    ? (ctx.inviteRow?.queue_id === currentQueueId ? ctx.inviteRow : null)
+    : db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND queue_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(roomId, currentQueueId);
   if (!invite) return null;
   const responses = db.prepare('SELECT user_id, display_name, status, updated_at FROM room_music_invite_responses WHERE invite_id = ? ORDER BY updated_at ASC').all(invite.id);
   const responded = new Set(responses.map(row => row.user_id));
-  const waiting = roomMembers(roomId)
+  const waiting = (ctx?.members || roomMembers(roomId))
     .filter(member => member.user_id !== invite.host_user_id && !responded.has(member.user_id))
     .map(member => ({ userId: member.user_id, displayName: member.display_name }));
-  const song = db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(invite.queue_id, roomId);
+  const song = ctx?.queueRows
+    ? ctx.queueRows.find(item => item.id === invite.queue_id)
+    : db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(invite.queue_id, roomId);
   return {
     id: invite.id,
     queueId: invite.queue_id,
@@ -5287,7 +5334,7 @@ function latestMusicInvite(roomId, currentQueueId) {
     hostName: invite.host_name,
     createdAt: invite.created_at,
     title: song?.title || 'JioSaavn song',
-    thumbnailUrl: song?.thumbnail_url || null,
+    thumbnailUrl: cappedMusicThumbnailUrl(song?.thumbnail_url),
     songId: song?.video_id || null,
     videoId: song?.video_id || null,
     accepted: responses.filter(row => row.status === 'accepted').map(row => ({ userId: row.user_id, displayName: row.display_name })),
@@ -5298,10 +5345,22 @@ function latestMusicInvite(roomId, currentQueueId) {
 function musicRecipientCount(roomId, exceptUserId = null) {
   return roomMembers(roomId).filter(member => member.user_id !== exceptUserId).length;
 }
-function repairMusicSession(room) {
+// One context for repair plus payload: queue, state row and members
+// are read once and reused, instead of each step re-querying them.
+function musicContext(room) {
+  const row = musicStateRow(room.id);
+  return {
+    members: roomMembers(room.id),
+    queueRows: musicQueueRows(room.id),
+    row,
+    state: musicStateShape(row),
+    onlineIds: null,
+  };
+}
+function repairMusicSession(room, ctx = musicContext(room)) {
   const serverNow = now();
-  const queueIds = new Set(musicQueueRows(room.id).map(item => item.id));
-  const state = musicStateShape(musicStateRow(room.id));
+  const queueIds = new Set(ctx.queueRows.map(item => item.id));
+  const state = ctx.state;
   let changed = false;
   if (!['playing', 'paused', 'idle'].includes(state.status)) {
     state.status = 'idle';
@@ -5322,7 +5381,7 @@ function repairMusicSession(room) {
     state.positionMs = Math.min(12 * 60 * 60 * 1000, Math.max(0, Number(state.positionMs) || 0));
     changed = true;
   }
-  const memberIds = roomMembers(room.id).map(member => member.user_id);
+  const memberIds = ctx.members.map(member => member.user_id);
   if (state.hostUserId && !memberIds.includes(state.hostUserId)) {
     const staleHostId = state.hostUserId;
     state.hostUserId = nextMusicHostId(memberIds, room.owner_id);
@@ -5335,7 +5394,8 @@ function repairMusicSession(room) {
     state.status = 'paused';
     changed = true;
   }
-  const hostOnlineNow = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
+  ctx.onlineIds = onlineUserIds();
+  const hostOnlineNow = state.hostUserId ? ctx.onlineIds.has(state.hostUserId) : false;
   const stale = repairStaleMusicState(state, [...queueIds], serverNow, hostOnlineNow);
   if (stale.changed) {
     Object.assign(state, stale.state);
@@ -5345,11 +5405,15 @@ function repairMusicSession(room) {
   const invite = state.currentQueueId
     ? db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id)
     : null;
-  const inviteRecipients = invite ? musicRecipientCount(room.id, invite.host_user_id) : 0;
+  ctx.inviteRow = invite || null;
+  const inviteRecipients = invite
+    ? ctx.members.filter(member => member.user_id !== invite.host_user_id).length
+    : 0;
   const inviteStale = invite && serverNow - invite.created_at > 2 * 60 * 60 * 1000;
   if (invite && (invite.queue_id !== state.currentQueueId || inviteRecipients === 0 || inviteStale
     || !memberIds.includes(invite.host_user_id))) {
     db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE id = ?').run(invite.id);
+    ctx.inviteRow = null;
     if (inviteRecipients === 0 && state.status === 'playing') {
       state.positionMs = musicPositionAt(state, serverNow);
       state.status = 'paused';
@@ -5358,15 +5422,14 @@ function repairMusicSession(room) {
   }
   if (changed) {
     state.updatedAt = serverNow;
-    saveMusicState(room.id, state);
+    saveMusicState(room.id, state, ctx.row);
   }
+  return ctx;
 }
 function musicPayload(room) {
-  repairMusicSession(room);
+  const ctx = repairMusicSession(room);
   const serverNow = now();
-  const row = musicStateRow(room.id);
-  const state = musicStateShape(row);
-  const queueRows = musicQueueRows(room.id);
+  const { row, state, queueRows } = ctx;
   const reactionsByQueueId = groupMusicReactions(queueRows.length
     ? db.prepare(`SELECT queue_id, user_id, emoji FROM room_music_reactions WHERE room_id = ? AND queue_id IN (${queueRows.map(() => '?').join(',')}) ORDER BY created_at ASC`).all(room.id, ...queueRows.map(item => item.id))
     : []);
@@ -5375,7 +5438,7 @@ function musicPayload(room) {
     songId: item.video_id,
     videoId: item.video_id,
     title: item.title,
-    thumbnailUrl: item.thumbnail_url || null,
+    thumbnailUrl: cappedMusicThumbnailUrl(item.thumbnail_url),
     authorName: item.author_name || '',
     streamUrl: item.stream_url || null,
     durationMs: item.duration_ms || 0,
@@ -5384,7 +5447,9 @@ function musicPayload(room) {
     createdAt: item.created_at,
     reactions: reactionsByQueueId.get(item.id) || [],
   }));
-  const hostMember = state.hostUserId ? roomMember(room.id, state.hostUserId) : null;
+  const hostMember = state.hostUserId
+    ? ctx.members.find(member => member.user_id === state.hostUserId) || null
+    : null;
   return {
     roomId: room.id,
     queue,
@@ -5396,15 +5461,15 @@ function musicPayload(room) {
     serverNow,
     hostUserId: state.hostUserId,
     hostName: hostMember?.display_name || null,
-    hostOnline: state.hostUserId ? onlineUserIds().has(state.hostUserId) : false,
+    hostOnline: state.hostUserId ? (ctx.onlineIds || onlineUserIds()).has(state.hostUserId) : false,
     durationMs: state.durationMs || 0,
     ownerId: room.owner_id,
     version: row.version || 0,
     searchConfigured: true,
     durationReportConfigured: true,
-    recipientCount: Math.max(0, roomMembers(room.id).length - 1),
+    recipientCount: Math.max(0, ctx.members.length - 1),
     notice: null,
-    invite: latestMusicInvite(room.id, state.currentQueueId),
+    invite: latestMusicInvite(room.id, state.currentQueueId, ctx),
   };
 }
 function broadcastMusic(room) {
@@ -5477,7 +5542,7 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     && typeof songOverride.title === 'string'
     && songOverride.title.trim();
   const safeThumb = typeof songOverride?.thumbnailUrl === 'string' && /^https:\/\//i.test(songOverride.thumbnailUrl)
-    ? songOverride.thumbnailUrl
+    ? cappedMusicThumbnailUrl(songOverride.thumbnailUrl)
     : null;
   const rawDuration = Number(songOverride?.durationMs);
   const safeDuration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(3600000, Math.round(rawDuration)) : 0;
@@ -5506,7 +5571,7 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     room_id: room.id,
     video_id: songId,
     title: meta.title,
-    thumbnail_url: meta.thumbnailUrl || null,
+    thumbnail_url: cappedMusicThumbnailUrl(meta.thumbnailUrl),
     author_name: meta.authorName || '',
     stream_url: meta.streamUrl,
     duration_ms: meta.durationMs || 0,
@@ -5700,17 +5765,29 @@ async function sendNtfyCompanion(userId, payload, options = {}) {
   if (!credentials) return false;
   return publishNtfyMessage(NTFY_CONFIG, credentials.topic, payload);
 }
+// Secret rooms never add to any badge. The fresh row wins over a
+// room object fetched before a member toggled the room secret.
+function roomIsSecret(room) {
+  if (!room?.id) return room?.secret === 1;
+  try {
+    const fresh = db.prepare('SELECT secret FROM rooms WHERE id = ?').get(room.id);
+    return fresh ? fresh.secret === 1 : room.secret === 1;
+  } catch { return room.secret === 1; }
+}
+const SECRET_NOTIFICATION_TEXT = 'Check your steps.';
 function unreadBadgeFor(userId) {
   try {
     return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
       JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
+      JOIN rooms ON rooms.id = room_messages.room_id
+      WHERE COALESCE(rooms.secret, 0) = 0 AND room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
         AND (room_members.muted = 0 OR (room_members.mention_notifications != 0 AND room_messages.mentions_json LIKE ?))
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
       .get(userId, userId, `%"${userId}"%`, userId).count;
   } catch { return 1; }
 }
 async function sendMusicInvitePush(room, invite, song) {
+  const secret = roomIsSecret(room);
   const badgeCache = new Map();
   const badgeFor = memberId => memoizeOnce(badgeCache, memberId, () => unreadBadgeFor(memberId));
   const allMembers = roomMembers(room.id);
@@ -5721,18 +5798,25 @@ async function sendMusicInvitePush(room, invite, song) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
       messages.push({
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
-        title: `🎵 ${song.title}`.slice(0, 120),
-        body: `${invite.host_name} is requesting that you listen to this song together`,
-        sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: badgeFor(member.user_id),
-        richContent: song.thumbnail_url ? { image: song.thumbnail_url } : undefined,
-        data: { url: '/chat', roomId: room.id, musicInviteId: invite.id, thumbnailUrl: song.thumbnail_url || '', title: song.title },
+        title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${song.title}`.slice(0, 120),
+        body: secret ? SECRET_NOTIFICATION_TEXT : `${invite.host_name} is requesting that you listen to this song together`,
+        sound: 'default', priority: 'high', ttl: 3600, categoryId: secret ? 'oakawol-health' : 'oakawol-chat',
+        channelId: secret ? 'oakawol-steps' : 'oakawol-chat', badge: badgeFor(member.user_id),
+        richContent: !secret && cappedMusicThumbnailUrl(song.thumbnail_url) ? { image: cappedMusicThumbnailUrl(song.thumbnail_url) } : undefined,
+        data: secret
+          ? { url: '/', roomId: room.id, musicInviteId: invite.id, secret: true }
+          : { url: '/chat', roomId: room.id, musicInviteId: invite.id, thumbnailUrl: cappedMusicThumbnailUrl(song.thumbnail_url) || '', title: song.title },
       });
     }
   }
   const [result] = await Promise.all([
     sendPush(messages),
-    ...members.map(member => sendNtfyCompanion(member.user_id, {
+    ...members.map(member => sendNtfyCompanion(member.user_id, secret ? {
+      title: SECRET_NOTIFICATION_TEXT,
+      body: SECRET_NOTIFICATION_TEXT,
+      click: 'oakawol:///',
+      secret: true,
+    } : {
       title: `🎵 ${song.title}`.slice(0, 120),
       body: `${invite.host_name} is requesting that you listen to this song together`,
       click: ntfyChatClickUrl(room.id),
@@ -7957,6 +8041,7 @@ function handleRoomSocket(req, socket) {
 // Muted rooms stay silent and an open room needs no banner.
 async function sendGamePush(room, notice, messageId, actorId = null) {
   if (!notice?.userIds?.length) return;
+  const secret = roomIsSecret(room);
   const allMembers = roomMembers(room.id);
   if (actorId && allMembers.find(member => member.user_id === actorId)?.send_silently === 1) return;
   const targets = allMembers.filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
@@ -7969,17 +8054,24 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
       messages.push({
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
-        title: `🎮 ${room.name}`,
-        body: notice.text,
-        sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
-        data: { url: '/chat', roomId: room.id, messageId, createdAt: now() },
+        title: secret ? SECRET_NOTIFICATION_TEXT : `🎮 ${room.name}`,
+        body: secret ? SECRET_NOTIFICATION_TEXT : notice.text,
+        sound: 'default', priority: 'high', ttl: 86400, categoryId: secret ? 'oakawol-health' : 'oakawol-chat',
+        channelId: secret ? 'oakawol-steps' : 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
+        data: secret
+          ? { url: '/', roomId: room.id, messageId, createdAt: now(), secret: true }
+          : { url: '/chat', roomId: room.id, messageId, createdAt: now() },
       });
     }
   }
   await Promise.all([
     sendPush(messages),
-    ...targets.map(member => sendNtfyCompanion(member.user_id, {
+    ...targets.map(member => sendNtfyCompanion(member.user_id, secret ? {
+      title: SECRET_NOTIFICATION_TEXT,
+      body: SECRET_NOTIFICATION_TEXT,
+      click: 'oakawol:///',
+      secret: true,
+    } : {
       title: `🎮 ${room.name}`,
       body: notice.text,
       click: ntfyChatClickUrl(room.id),
@@ -7987,6 +8079,7 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
   ]);
 }
 async function sendRoomPush(room, message) {
+  const secret = roomIsSecret(room);
   const senderId = message.userId || message.user_id;
   const mentioned = new Set(message.mentions || []);
   const allMembers = roomMembers(room.id);
@@ -8013,17 +8106,24 @@ async function sendRoomPush(room, message) {
       messages.push({
         ackOnly: !alertAllowed(member) || inForeground,
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
-        title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
-        body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
-        sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
-        channelId: 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
-        data: { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now() },
+        title: secret ? SECRET_NOTIFICATION_TEXT : mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
+        body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
+        sound: 'default', priority: 'high', ttl: 86400, categoryId: secret ? 'oakawol-health' : 'oakawol-chat',
+        channelId: secret ? 'oakawol-steps' : 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
+        data: secret
+          ? { url: '/', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now(), secret: true }
+          : { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now() },
       });
     }
   }
   await Promise.all([
     sendPush(messages),
-    ...members.filter(alertAllowed).map(member => sendNtfyCompanion(member.user_id, {
+    ...members.filter(alertAllowed).map(member => sendNtfyCompanion(member.user_id, secret ? {
+      title: SECRET_NOTIFICATION_TEXT,
+      body: SECRET_NOTIFICATION_TEXT,
+      click: 'oakawol:///',
+      secret: true,
+    } : {
       title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
       body: `${message.senderName || message.sender_name || 'Friend'}: ${companionPreview}`,
       click: ntfyChatClickUrl(room.id),
@@ -8681,6 +8781,33 @@ async function completeVideoUploadInternal(row) {
 }
 
 let healthCache = null;
+let publicHealthCache = null;
+// Public health stays minimal: only what the app reads without sign
+// in. Full detail needs a signed in session, or a direct loopback
+// call with no forwarded address, which is how local checks reach it.
+// A proxied public request always carries x-forwarded-for, so it can
+// never pass as direct loopback.
+function publicVideoStorageStatus(status) {
+  return {
+    configured: status.configured,
+    usedBytes: status.usedBytes,
+    reservedBytes: status.reservedBytes,
+    freeBytes: status.freeBytes,
+    stopBytes: status.stopBytes,
+    alertLevel: status.alertLevel,
+    alertLabel: status.alertLabel,
+    cloudVideos: status.cloudVideos,
+    serverVideos: status.serverVideos,
+  };
+}
+function publicHealthPayload(videoStorage) {
+  return { ok: true, service: 'oakawol-calorie-api', videoStorage: publicVideoStorageStatus(videoStorage) };
+}
+function healthDetailAllowed(req) {
+  if (sessionUser(req)) return true;
+  if (req.headers['x-forwarded-for']) return false;
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+}
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -8710,16 +8837,27 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      // Health is unauthenticated and reads the database and disk.
-      // Cache the payload for 10 seconds and cap each IP at 120
-      // requests a minute in memory, so polling cannot pin the server.
+      // Public health is minimal. Full health reads the database and
+      // disk, so cache both payloads for 10 seconds and cap each IP
+      // at 120 requests a minute, so polling cannot pin the server.
       if (!memoryRateLimit(`health-ip:${ip}`, 120, 60000)) {
         res.setHeader('Retry-After', '60');
         return json(res, 429, { error: 'Too many health checks. Wait a moment.', code: 'health_rate_limited' });
       }
+      if (!healthDetailAllowed(req)) {
+        if (publicHealthCache && now() - publicHealthCache.at < 10000) return json(res, 200, publicHealthCache.payload);
+        if (healthCache && now() - healthCache.at < 10000) {
+          publicHealthCache = { at: healthCache.at, payload: publicHealthPayload(healthCache.payload.videoStorage) };
+          return json(res, 200, publicHealthCache.payload);
+        }
+        const publicPayload = publicHealthPayload(videoStorageStatus());
+        publicHealthCache = { at: now(), payload: publicPayload };
+        return json(res, 200, publicPayload);
+      }
       if (healthCache && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
       const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), payload: healthPayload };
+      publicHealthCache = { at: healthCache.at, payload: publicHealthPayload(healthPayload.videoStorage) };
       return json(res, 200, healthPayload);
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
@@ -8916,12 +9054,19 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
       const online = foregroundUserIds();
       if (req.method === 'GET' && url.pathname === '/rooms/unread-total') {
-        // Badge poll. One count query instead of a full room summary
-        // build for every room on every phone every minute.
-        const row = db.prepare(`SELECT COUNT(*) AS count FROM room_messages
-          JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-          WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
-            AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+        if (!memoryRateLimit(`room-unread-total:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many unread checks. Please wait a moment.' });
+        // Badge poll. One capped count query instead of a full room
+        // summary build for every room on every phone every minute.
+        // The badge only needs to know it reached 100, so the scan
+        // stops there. Room summaries keep their exact counts.
+        const row = db.prepare(`SELECT COUNT(*) AS count FROM (
+            SELECT 1 FROM room_messages
+            JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
+            JOIN rooms ON rooms.id = room_messages.room_id
+            WHERE COALESCE(rooms.secret, 0) = 0 AND room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
+              AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
+            LIMIT 100
+          )`)
           .get(user.id, user.id, user.id);
         return json(res, 200, { unread: row?.count ?? 0 });
       }
@@ -9726,6 +9871,7 @@ const server = http.createServer(async (req, res) => {
         const member = room ? roomMember(musicRoomId, user.id) : null;
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
         if (!musicSection && req.method === 'GET') {
+          if (!memoryRateLimit(`room-music-get:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many music checks. Please wait a moment.' });
           return json(res, 200, { music: musicPayload(room) });
         }
         if (musicSection === 'search' && req.method === 'GET') {
@@ -9896,7 +10042,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|silent-send|library|nicknames|invite))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|silent-send|secret-room|library|nicknames|invite))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -10099,6 +10245,19 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.silent !== 'boolean') return json(res, 400, { error: 'That silent value is not valid.' });
         db.prepare('UPDATE room_members SET send_silently = ? WHERE room_id = ? AND user_id = ?').run(body.silent ? 1 : 0, roomId, user.id);
         return json(res, 200, { ok: true, silent: body.silent, room: roomSummary(room, user.id, foregroundUserIds()) });
+      }
+      if (section === 'secret-room' && !messageId && !action && req.method === 'POST') {
+        if (!rateLimit(`room-secret:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
+        const body = await readBody(req);
+        if (typeof body.secret !== 'boolean') return json(res, 400, { error: 'That secret value is not valid.' });
+        // Any member can toggle the whole room. Membership is checked
+        // again after the body read. No system message is written.
+        if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        const updated = db.prepare('UPDATE rooms SET secret = ? WHERE id = ?').run(body.secret ? 1 : 0, roomId);
+        const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        if (!updated.changes || !freshRoom || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        broadcastToRoom(roomId, { type: 'room_secret', roomId, secret: body.secret });
+        return json(res, 200, { ok: true, secret: body.secret, room: roomSummary(freshRoom, user.id, foregroundUserIds()) });
       }
       if (req.method === 'POST' && section === 'invite' && (messageId === 'rotate' || messageId === 'revoke') && !action) {
         if (room.owner_id !== user.id) return json(res, 403, { error: 'Only the room owner can change the invite code.' });
@@ -11722,6 +11881,13 @@ const server = http.createServer(async (req, res) => {
           throw error;
         }
         if (!sessionStillExists(user)) {
+          // The rename already replaced the old file, so leaving the
+          // old row or avatar behind would point at a photo this
+          // session never finished saving. Clear all three together,
+          // still inside the per user lock.
+          db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
+          db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
+          try { fs.unlinkSync(finalPath); } catch {}
           return { status: 401, body: { error: 'Sign in again.', code: 'session_gone' } };
         }
         db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
@@ -12005,7 +12171,11 @@ setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unre
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 sweepRestartLensFiles();
 try { sweepStaleTempFiles(CHAT_MEDIA_DIR); } catch {}
+try { sweepStaleTempFiles(PHOTO_DIR); } catch {}
 setInterval(() => { try { sweepStaleTempFiles(CHAT_MEDIA_DIR); } catch {} }, 3600000).unref?.();
+setInterval(() => { try { sweepStaleTempFiles(PHOTO_DIR); } catch {} }, 3600000).unref?.();
+void sweepOrphanProfilePhotos().catch(() => {});
+setInterval(() => { void sweepOrphanProfilePhotos().catch(() => {}); }, 3600000).unref?.();
 setInterval(() => { try { sweepLensStash(); } catch {} }, 60000).unref?.();
 setInterval(() => { try { recoverProcessingMedia(); } catch {} }, 5 * 60000).unref?.();
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();

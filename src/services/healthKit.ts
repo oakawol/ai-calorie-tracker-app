@@ -460,11 +460,13 @@ function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
 function removeMealNow(id: string, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return removeMealFromHealthConnect(id, accountId);
   return ordered(async () => {
-    if (!await optedIn(accountId)) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
     if (!pending.includes(id)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
-    // Persist before checking native availability or permissions: a failure must be retryable.
+    // Persist before the opt in, native availability and permission
+    // checks: deleting while disconnected must still remove the old
+    // sample when health is connected again.
+    if (!await optedIn(accountId)) return;
     const module = await connected(accountId); if (!module) return;
     await deleteMealSamples(module, id, accountId);
     await clearPendingDelete(id, accountId);

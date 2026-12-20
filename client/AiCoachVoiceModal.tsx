@@ -177,6 +177,9 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   transcriptCallbackRef.current = onUserTranscript;
   const lastActionTranscriptRef = useRef('');
   const lastActionAtRef = useRef(0);
+  const typedActionKeyRef = useRef('');
+  const startRunRef = useRef<{ promise: Promise<void>; generation: number } | null>(null);
+  const lifecycleBusyRef = useRef(false);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const accountRef = useRef(accountId);
@@ -210,6 +213,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     captionRef.current = '';
     assistantCaptionRef.current = '';
     userCaptionRef.current = '';
+    typedActionKeyRef.current = '';
     suppressAssistantTurnRef.current = false;
     suppressAssistantUntilRef.current = 0;
   }, [accountId]);
@@ -272,8 +276,12 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     const clean = normalizeCaptionSpacing(text);
     if (!clean) return;
     if (role === 'user' && isEchoCaption(clean, lastAssistantCaptionRef.current)) return;
-    if (role === 'user'
+    if (role === 'user' && clean === typedActionKeyRef.current) {
+      // Echo of a typed send. The key is kept until the typed text
+      // changes, so a late echo can never run the local action twice.
+    } else if (role === 'user'
       && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
+      typedActionKeyRef.current = '';
       lastActionTranscriptRef.current = clean;
       lastActionAtRef.current = Date.now();
       if (transcriptCallbackRef.current?.(clean)) markHandledAction();
@@ -405,6 +413,13 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     setState(reconnecting ? 'reconnecting' : 'connecting');
     setError('');
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/chat/voice/socket`;
+    // A reconnect or settings apply must never leave the previous
+    // socket open beside the new one. Its handlers are already stale
+    // by generation, so closing it here cannot disturb the new call.
+    const previousSocket = socketRef.current;
+    socketRef.current = null;
+    readyRef.current = false;
+    try { previousSocket?.close(); } catch { /* gone */ }
     const socket = new WebSocket(url);
     socketRef.current = socket;
     if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
@@ -417,6 +432,10 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       setError('Voice chat could not connect. Check your internet and tap Retry.');
     }, 12000);
     socket.onopen = () => {
+      if (generation !== socketGenerationRef.current || socketRef.current !== socket) {
+        try { socket.close(); } catch { /* gone */ }
+        return;
+      }
       socket.send(JSON.stringify({
         type: 'auth', token, context: contextRef.current,
         conversationId: activeConversationRef.current,
@@ -647,6 +666,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     fatalRef.current = false;
     lastActionTranscriptRef.current = '';
     lastActionAtRef.current = 0;
+    typedActionKeyRef.current = '';
     suppressAssistantTurnRef.current = false;
     suppressAssistantUntilRef.current = 0;
     suppressAssistantAudioUntilRef.current = 0;
@@ -810,6 +830,25 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     }
   }, [connect, flushMic, queueAudioMode, stopNative, volume]);
 
+  // One startup at a time. Apply and Retry queue behind the startup
+  // already running instead of racing its native initialize and
+  // connect. A startup made stale by close or account switch is
+  // waited out, then a fresh startup runs for the new opening.
+  const runStart = useCallback((): Promise<void> => {
+    const existing = startRunRef.current;
+    if (existing) {
+      if (existing.generation === startGenerationRef.current) return existing.promise;
+      return existing.promise.catch(() => undefined).then(() => runStart());
+    }
+    const promise = start();
+    const entry = { promise, generation: startGenerationRef.current };
+    startRunRef.current = entry;
+    void promise.catch(() => undefined).finally(() => {
+      if (startRunRef.current === entry) startRunRef.current = null;
+    });
+    return promise;
+  }, [start]);
+
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
@@ -832,7 +871,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       // Closing (or switching account) while settings load must not start
       // the microphone and socket after the modal has gone.
       if (cancelled) return;
-      await start();
+      await runStart();
     })();
     return () => {
       cancelled = true;
@@ -886,16 +925,20 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const sendAsk = () => {
     const text = askText.trim();
     if (!text) return;
-    const clean = normalizeCaptionSpacing(text);
-    if (clean && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
-      lastActionTranscriptRef.current = clean;
-      lastActionAtRef.current = Date.now();
-      if (transcriptCallbackRef.current?.(clean)) markHandledAction();
-    }
+    // Socket first. A failed send keeps the words and runs no local
+    // action, so tapping Send again can still do both exactly once.
     if (!readyRef.current || !sendSocket({ type: 'text', text })) {
       setError('Voice chat is not connected yet. Your words are still here, tap Send again in a moment.');
       setState('error');
       return;
+    }
+    const clean = normalizeCaptionSpacing(text);
+    if (clean && clean !== typedActionKeyRef.current
+      && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
+      typedActionKeyRef.current = clean;
+      lastActionTranscriptRef.current = clean;
+      lastActionAtRef.current = Date.now();
+      if (transcriptCallbackRef.current?.(clean)) markHandledAction();
     }
     setAskText('');
     setAskOpen(false);
@@ -948,18 +991,31 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   };
 
   const retry = async () => {
-    startGenerationRef.current += 1;
-    socketGenerationRef.current += 1;
-    try { socketRef.current?.close(); } catch { /* gone */ }
-    socketRef.current = null;
-    stopNative();
-    await start();
+    if (lifecycleBusyRef.current) return;
+    lifecycleBusyRef.current = true;
+    try {
+      // Queue behind a startup still running instead of tearing its
+      // native engine down mid initialize and starting a second one.
+      await startRunRef.current?.promise.catch(() => undefined);
+      if (!visibleRef.current) return;
+      startGenerationRef.current += 1;
+      socketGenerationRef.current += 1;
+      try { socketRef.current?.close(); } catch { /* gone */ }
+      socketRef.current = null;
+      stopNative();
+      await runStart();
+    } finally {
+      lifecycleBusyRef.current = false;
+    }
   };
 
-  const applySettings = async () => {
+  const applySettingsOnce = async () => {
     setSettingsOpen(false);
     const accountAtStart = accountRef.current;
     await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
+    // Queue behind startup: applying mid initialize used to connect a
+    // second socket that the finishing startup then overwrote.
+    await startRunRef.current?.promise.catch(() => undefined);
     if (!visibleRef.current || manualCloseRef.current || accountRef.current !== accountAtStart) return;
     manualCloseRef.current = false;
     fatalRef.current = false;
@@ -987,10 +1043,20 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
     if (!nativeRef.current) {
-      await start();
+      await runStart();
       return;
     }
     await connect(true);
+  };
+
+  const applySettings = async () => {
+    if (lifecycleBusyRef.current) return;
+    lifecycleBusyRef.current = true;
+    try {
+      await applySettingsOnce();
+    } finally {
+      lifecycleBusyRef.current = false;
+    }
   };
 
   const waveformBars = useMemo(
@@ -1098,7 +1164,13 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
                   accessibilityLabel="Ask AI Coach"
                   autoFocus
                   value={askText}
-                  onChangeText={value => setAskText(value.slice(0, 1000))}
+                  onChangeText={value => {
+                    const next = value.slice(0, 1000);
+                    // Editing the text releases the typed action key, so
+                    // deliberately typing the same words again can act.
+                    if (normalizeCaptionSpacing(next.trim()) !== typedActionKeyRef.current) typedActionKeyRef.current = '';
+                    setAskText(next);
+                  }}
                   placeholder="Ask AI Coach"
                   placeholderTextColor={mutedText}
                   returnKeyType="send"

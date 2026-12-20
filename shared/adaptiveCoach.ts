@@ -29,7 +29,13 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const { profile, goals, weights, logs, completedDays, asOfDate } = input;
   const baseline = calculateTdee(profile);
   const weekStart = sundayWeekStart(asOfDate);
-  if (!Object.values(goals).every(value => Number.isFinite(value) && value >= 0) || goals.calories <= 0) throw new RangeError('Current goals must contain finite nonnegative nutrition.');
+  // manualGoals is a flag, not nutrition: validate the numeric goal fields
+  // only, with the optional ones checked when present.
+  const requiredGoals = [goals.calories, goals.protein, goals.carbs, goals.fat];
+  const optionalGoals = [goals.fiber, goals.waterMl];
+  if (!requiredGoals.every(value => Number.isFinite(value) && value >= 0)
+    || !optionalGoals.every(value => value === undefined || (Number.isFinite(value) && value >= 0))
+    || goals.calories <= 0) throw new RangeError('Current goals must contain finite nonnegative nutrition.');
   const requestedRate = effectivePacePlan({
     goal: profile.goal,
     selectedRateKg: profile.weeklyRateKg ?? (profile.goal === 'lose' ? 350 * 7 / 7700 : undefined),

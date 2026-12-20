@@ -42,13 +42,21 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
   useEffect(() => () => { animRef.current?.stop(); }, []);
   useEffect(() => {
     let active = true;
-    if (!remoteKey) { setState({ key: '', uri: null }); return; }
+    if (!remoteKey) {
+      setState(current => (current.key === '' && current.uri === null ? current : { key: '', uri: null }));
+      return;
+    }
     const cached = food.photoId
       ? cachedPrivatePhotoUriSync(food.photoId)
       : spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey!);
     wasCachedRef.current = Boolean(cached);
-    if (cached) { setState({ key: remoteKey, uri: cached }); return; }
-    setState({ key: remoteKey, uri: null });
+    if (cached) {
+      // Already showing this exact photo from the sync lookup on
+      // mount: returning current state avoids a second render.
+      setState(current => (current.key === remoteKey && current.uri === cached ? current : { key: remoteKey, uri: cached }));
+      return;
+    }
+    setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null }));
     if (food.photoId) {
       const account = activePrivatePhotoCacheAccount();
       if (!account) return;
@@ -56,9 +64,9 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
       // and offline diary reads use the stored file, no network.
       void loadCachedPrivatePhotoUri(food.photoId, () => oracleDownloadPhotoBytes(food.photoId!), account)
         .then(stored => {
-          if (active && activePrivatePhotoCacheAccount() === account) setState({ key: remoteKey, uri: stored });
+          if (active && activePrivatePhotoCacheAccount() === account) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
         })
-        .catch(() => { if (active) setState({ key: remoteKey, uri: null }); });
+        .catch(() => { if (active) setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null })); });
       return () => { active = false; };
     }
     let load = spriteInflight.get(remoteKey);
@@ -74,8 +82,8 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
       spriteInflight.set(remoteKey, load);
     }
     void load.then(stored => {
-      if (active) setState({ key: remoteKey, uri: stored });
-    }).catch(() => { if (active) setState({ key: remoteKey, uri: null }); });
+      if (active) setState(current => (current.key === remoteKey && current.uri === stored ? current : { key: remoteKey, uri: stored }));
+    }).catch(() => { if (active) setState(current => (current.key === remoteKey && current.uri === null ? current : { key: remoteKey, uri: null })); });
     return () => { active = false; };
   }, [remoteKey, food.photoId, food.generatedSpriteKey]);
   const source = uri ?? (!food.photoId && !food.generatedSpriteKey ? food.image : undefined);

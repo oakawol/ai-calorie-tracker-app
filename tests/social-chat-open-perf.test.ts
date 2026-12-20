@@ -48,7 +48,7 @@ describe('Social and chat open performance guards', () => {
 
   it('defers Social focus work and cache warming behind the first frame', () => {
     expect(roomChat).toContain('const cancelDeferredFocus = roomsRef.current.length');
-    expect(roomChat).toContain('cancelDeferredFocus(); socket.close()');
+    expect(roomChat).toContain('cancelDeferredFocus(); hideSecretReveal(); socket.close()');
     const refresh = roomChat.slice(roomChat.indexOf('const refreshRooms = useCallback'));
     const prefetch = refresh.slice(0, refresh.indexOf('const openRoom = useCallback'));
     expect(prefetch.indexOf('runAfterInteractions')).toBeLessThan(prefetch.indexOf('warmRooms.forEach'));

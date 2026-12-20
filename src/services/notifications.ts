@@ -28,6 +28,29 @@ function inOrder<T>(operation: () => Promise<T>): Promise<T> {
   const next = queue.catch(() => undefined).then(operation);
   queue = next; return next;
 }
+// Waking time and frequency wheels can fire many reschedules in a row.
+// They coalesce into one cancel and schedule pass with the latest
+// values after a short quiet window. The settings themselves are
+// already saved by the caller, and launch activation restores them,
+// so a kill inside the window loses nothing.
+const RESCHEDULE_DEBOUNCE_MS = 400;
+interface PendingReschedule {
+  timer: ReturnType<typeof setTimeout>;
+  accountId?: string;
+  settings: ReminderScheduleSettings;
+  promise: Promise<ReminderSettings>;
+  resolve: (value: ReminderSettings | PromiseLike<ReminderSettings>) => void;
+  reject: (reason?: unknown) => void;
+}
+let pendingReschedule: PendingReschedule | null = null;
+/** An explicit toggle or account activation supersedes a queued reschedule. */
+function supersedePendingReschedule(result: Promise<ReminderSettings>): void {
+  if (!pendingReschedule) return;
+  clearTimeout(pendingReschedule.timer);
+  const pending = pendingReschedule;
+  pendingReschedule = null;
+  pending.resolve(result);
+}
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Local reminders are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(module => {
@@ -66,6 +89,9 @@ async function readSettings(accountId?: string, settings?: ReminderScheduleSetti
 }
 /** Reads existing permission; never opens the system permission prompt. */
 export async function getReminderSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+  // A coalesced reschedule is real pending work: reading before it
+  // lands would report the old schedule against the new plan.
+  while (pendingReschedule) await pendingReschedule.promise.catch(() => undefined);
   await queue.catch(() => undefined); return readSettings(accountId, settings);
 }
 export async function getReminderPromptState(accountId?: string): Promise<ReminderPromptState | null> {
@@ -94,7 +120,7 @@ async function schedule(module: Notifications, accountId?: string, settings?: Re
 }
 /** Called only from the explicit reminders toggle. Permission is requested here. */
 export function setRemindersEnabled(enabled: boolean, accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
-  return inOrder(async () => {
+  const result = inOrder(async () => {
     if (Platform.OS === 'web') {
       if (enabled) throw new Error('Enable reminders in the iOS or Android app.');
       return readSettings(accountId, settings);
@@ -121,13 +147,43 @@ export function setRemindersEnabled(enabled: boolean, accountId?: string, settin
     }
     return readSettings(accountId, settings);
   });
+  supersedePendingReschedule(result);
+  return result;
 }
 /** Reschedule an existing opt in after waking time or frequency changes. */
 export function rescheduleReminders(accountId: string | undefined, settings: ReminderScheduleSettings): Promise<ReminderSettings> {
-  return activateReminderAccount(accountId, settings);
+  const flush = () => {
+    const pending = pendingReschedule;
+    if (!pending) return;
+    pendingReschedule = null;
+    activateReminderAccountNow(pending.accountId, pending.settings).then(pending.resolve, pending.reject);
+  };
+  if (pendingReschedule) {
+    // Latest values win and every coalesced caller settles with the
+    // single pass that actually runs.
+    pendingReschedule.accountId = accountId;
+    pendingReschedule.settings = settings;
+    clearTimeout(pendingReschedule.timer);
+    pendingReschedule.timer = setTimeout(flush, RESCHEDULE_DEBOUNCE_MS);
+    return pendingReschedule.promise;
+  }
+  let resolve!: PendingReschedule['resolve'];
+  let reject!: PendingReschedule['reject'];
+  const promise = new Promise<ReminderSettings>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  pendingReschedule = {
+    timer: setTimeout(flush, RESCHEDULE_DEBOUNCE_MS),
+    accountId,
+    settings,
+    promise,
+    resolve,
+    reject,
+  };
+  return promise;
 }
-/** Restore an existing opt-in on account switch or launch, without prompting. */
-export function activateReminderAccount(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+function activateReminderAccountNow(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
   return inOrder(async () => {
     if (Platform.OS === 'web') return readSettings(accountId, settings);
     const module = await notifications();
@@ -142,4 +198,10 @@ export function activateReminderAccount(accountId?: string, settings?: ReminderS
     }
     return readSettings(accountId, settings);
   });
+}
+/** Restore an existing opt-in on account switch or launch, without prompting. */
+export function activateReminderAccount(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+  const result = activateReminderAccountNow(accountId, settings);
+  supersedePendingReschedule(result);
+  return result;
 }

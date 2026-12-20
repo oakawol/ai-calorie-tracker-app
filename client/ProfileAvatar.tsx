@@ -35,11 +35,13 @@ function ProfileAvatar({
   useEffect(() => {
     let live = true;
     if (localPhotoUri) {
-      setShown({ identity, uri: localPhotoUri });
+      // Same identity and uri returns current state, so mounting with
+      // the local photo already shown does not render a second time.
+      setShown(current => (current.identity === identity && current.uri === localPhotoUri ? current : { identity, uri: localPhotoUri }));
       return () => { live = false; };
     }
     if (!userId || !updatedAt) {
-      setShown({ identity, uri: null });
+      setShown(current => (current.identity === identity && current.uri === null ? current : { identity, uri: null }));
       return () => { live = false; };
     }
     const stored = cachedAvatarUriSync('profile', userId, updatedAt);
@@ -50,8 +52,8 @@ function ProfileAvatar({
     // A newer photo downloads behind the stored older photo.
     // The visible avatar swaps only when the new file is ready.
     void loadCachedAvatarUri('profile', userId, updatedAt, () => oracleDownloadProfilePhotoBytes(userId, updatedAt))
-      .then(next => { if (live) setShown({ identity, uri: next }); })
-      .catch(() => { if (live && !stored) setShown({ identity, uri: null }); });
+      .then(next => { if (live) setShown(current => (current.identity === identity && current.uri === next ? current : { identity, uri: next })); })
+      .catch(() => { if (live && !stored) setShown(current => (current.identity === identity && current.uri === null ? current : { identity, uri: null })); });
     return () => { live = false; };
   }, [identity, localPhotoUri, updatedAt, userId]);
 

@@ -232,11 +232,59 @@ export function normalizeEstimateIngredients(
   };
 }
 
+const VULGAR_FRACTIONS: Record<string, number> = {
+  '¼': 1 / 4, '½': 1 / 2, '¾': 3 / 4, '⅐': 1 / 7, '⅑': 1 / 9, '⅒': 1 / 10,
+  '⅓': 1 / 3, '⅔': 2 / 3, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
+  '⅙': 1 / 6, '⅚': 5 / 6, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8,
+};
+const VULGAR = Object.keys(VULGAR_FRACTIONS).join('');
+/** Decimal, fraction, mixed fraction, or vulgar fraction quantity token. */
+const QUANTITY = `(?:\\d+\\s+\\d+(?:\\.\\d+)?\\s*\\/\\s*\\d+(?:\\.\\d+)?|\\d+\\s*[${VULGAR}]|\\d+(?:\\.\\d+)?\\s*\\/\\s*\\d+(?:\\.\\d+)?|[${VULGAR}]|\\d+(?:\\.\\d+)?|\\.\\d+)`;
+
+function quantityValue(token: string): number | null {
+  const text = token.trim();
+  const vulgar = VULGAR_FRACTIONS[text[text.length - 1]!];
+  if (vulgar !== undefined) {
+    const whole = text.slice(0, -1).trim();
+    const value = (whole ? Number(whole) : 0) + vulgar;
+    return Number.isFinite(value) ? value : null;
+  }
+  const mixed = text.match(/^(\d+)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (mixed) {
+    const denominator = Number(mixed[3]);
+    return denominator > 0 ? Number(mixed[1]) + Number(mixed[2]) / denominator : null;
+  }
+  const fraction = text.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (fraction) {
+    const denominator = Number(fraction[2]);
+    return denominator > 0 ? Number(fraction[1]) / denominator : null;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+function formatQuantity(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
 function scaleQuantityText(quantity: string, scale: number): string {
-  const match = quantity.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
-  if (!match) return `${round1(scale)} × ${quantity}`;
-  const value = Number(match[1]) * scale;
-  const formatted = Number.isInteger(value) ? String(value) : String(round1(value));
+  const text = quantity.trim();
+  // A range scales at both ends: "100-150 g" doubled is "200-300 g",
+  // and each end may itself be a decimal, fraction, or mixed fraction.
+  const range = text.match(new RegExp(`^(${QUANTITY})(?:\\s*([a-zA-Z]+))?\\s*(-|\\u2013|\\u2014|to)\\s*(${QUANTITY})\\s*(.*)$`, 'i'));
+  if (range) {
+    const first = quantityValue(range[1]!);
+    const second = quantityValue(range[4]!);
+    if (first !== null && second !== null) {
+      const separator = range[3]!.toLowerCase() === 'to' ? ' to ' : range[3]!;
+      const head = `${formatQuantity(first * scale)}${range[2] ? ` ${range[2]}` : ''}${separator}${formatQuantity(second * scale)}`;
+      return range[5] ? `${head} ${range[5]}` : head;
+    }
+  }
+  const match = text.match(new RegExp(`^(${QUANTITY})\\s*(.*)$`));
+  const value = match ? quantityValue(match[1]!) : null;
+  if (!match || value === null) return `${formatQuantity(scale)} × ${quantity}`;
+  const formatted = formatQuantity(value * scale);
   return match[2] ? `${formatted} ${match[2]}` : formatted;
 }
 

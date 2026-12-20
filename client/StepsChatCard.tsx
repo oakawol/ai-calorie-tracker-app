@@ -34,6 +34,11 @@ const AMBER = '#F59E0B';
 const AMBER_SOFT = 'rgba(245,158,11,0.13)';
 const CREAM = '#FFF7E8';
 const CREAM_MUTED = 'rgba(255,247,232,0.62)';
+// Built once. The card rerenders on every count up step, and the
+// toLocale calls they replace built a fresh Intl formatter each time.
+const DATE_FORMAT = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', year: 'numeric' });
+const TIME_FORMAT = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const NUMBER_FORMAT = new Intl.NumberFormat();
 
 function ConfettiPiece({ index, burst, reducedMotion }: {
   index: number;
@@ -104,7 +109,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   const [displaySteps, setDisplaySteps] = useState(reducedMotion ? snapshot.steps : 0);
   const lastDisplaySteps = useSharedValue(reducedMotion ? snapshot.steps : 0);
   const countStep = Math.max(1, Math.ceil(snapshot.steps / 90));
-  const stepsText = displaySteps.toLocaleString();
+  const stepsText = NUMBER_FORMAT.format(displaySteps);
   const stepsFontSize = stepsText.length >= 7 ? 19 : stepsText.length >= 6 ? 22 : 26;
 
   useAnimatedReaction(
@@ -131,7 +136,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
       glow.value = 0.45;
       shimmer.value = 1;
       burst.value = 1;
-      setDisplaySteps(snapshot.steps);
+      setDisplaySteps(current => (current === snapshot.steps ? current : snapshot.steps));
       return;
     }
     entrance.value = 0;
@@ -189,13 +194,15 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
     transform: [{ scale: 0.82 + entrance.value * 0.18 }],
   }));
 
-  const date = new Date(`${snapshot.date}T12:00:00`);
-  const dateLabel = date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
-  const timeLabel = new Date(snapshot.capturedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const dateLabel = DATE_FORMAT.format(new Date(`${snapshot.date}T12:00:00`));
+  const timeLabel = TIME_FORMAT.format(new Date(snapshot.capturedAt));
+  // Formatted once and shared by the accessibility label and the card.
+  const goalText = NUMBER_FORMAT.format(snapshot.goal);
+  const burnText = NUMBER_FORMAT.format(snapshot.burnKcal);
 
   return (
     <Reanimated.View
-      accessibilityLabel={`${senderName} shared ${snapshot.steps.toLocaleString()} steps of ${snapshot.goal.toLocaleString()} goal. ${percent} percent complete. ${snapshot.distanceKm.toFixed(2)} kilometres. ${snapshot.burnKcal.toLocaleString()} kilocalories burned. ${dateLabel} at ${timeLabel}.`}
+      accessibilityLabel={`${senderName} shared ${NUMBER_FORMAT.format(snapshot.steps)} steps of ${goalText} goal. ${percent} percent complete. ${snapshot.distanceKm.toFixed(2)} kilometres. ${burnText} kilocalories burned. ${dateLabel} at ${timeLabel}.`}
       style={[{
         width: cardWidth,
         borderRadius: 26,
@@ -254,7 +261,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
                 {stepsText}
               </Text>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ width: '100%', textAlign: 'center', color: CREAM_MUTED, fontSize: 10, lineHeight: 14, fontWeight: '800' }}>
-                of {snapshot.goal.toLocaleString()} steps
+                of {goalText} steps
               </Text>
             </View>
           </View>
@@ -266,7 +273,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
                 <Text numberOfLines={1} style={{ color: CREAM_MUTED, fontSize: 10, fontWeight: '900', letterSpacing: 0.7 }}>GOAL</Text>
               </View>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} style={{ color: '#22C55E', fontSize: 15, lineHeight: 20, fontWeight: '900', marginTop: 2 }}>
-                {goalDone ? 'Goal complete' : `${remaining.toLocaleString()} left`}
+                {goalDone ? 'Goal complete' : `${NUMBER_FORMAT.format(remaining)} left`}
               </Text>
             </View>
             <View style={{ flexDirection: 'row', gap: 7 }}>
@@ -279,7 +286,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
               <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
                 <Text numberOfLines={1} style={{ color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>BURN</Text>
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: AMBER, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
-                  {snapshot.burnKcal.toLocaleString()} kcal
+                  {burnText} kcal
                 </Text>
               </View>
             </View>

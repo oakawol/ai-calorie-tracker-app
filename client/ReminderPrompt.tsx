@@ -41,6 +41,7 @@ export default function ReminderPrompt() {
   const [error, setError] = useState('');
   const [promptState, setPromptState] = useState<ReminderPromptState | null>(null);
   const checkedFor = useRef('');
+  const checkingFor = useRef('');
   const scale = useRef(new Animated.Value(0.86)).current;
   const bellSwing = useRef(new Animated.Value(0)).current;
   const accountId = n.user?.id;
@@ -56,9 +57,18 @@ export default function ReminderPrompt() {
   }, [accountId]);
 
   useEffect(() => {
-    if (!n.ready || !n.profile.onboardingCompleted || checkedFor.current === checkKey) return;
+    if (!n.ready || !n.profile.onboardingCompleted || checkedFor.current === checkKey || checkingFor.current === checkKey) return;
+    checkingFor.current = checkKey;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Only a shown prompt or a definite suppression counts as checked.
+    // A cancelled timer, an unsafe route or a failed read must be
+    // retried on the next route or settings change instead of losing
+    // the prompt for the whole session.
+    const markChecked = () => {
+      checkedFor.current = checkKey;
+      if (checkingFor.current === checkKey) checkingFor.current = '';
+    };
 
     const check = async () => {
       try {
@@ -67,11 +77,11 @@ export default function ReminderPrompt() {
           getReminderPromptState(accountId),
         ]);
         if (cancelled) return;
-        checkedFor.current = checkKey;
         setPromptState(state);
-        if (!settings.supported) return;
+        if (!settings.supported) { markChecked(); return; }
         if (n.appSettings.automaticReminders !== settings.enabled) {
           await n.updateAppSettings({ automaticReminders: settings.enabled }).catch(() => undefined);
+          if (cancelled) return;
         }
         if (settings.enabled) {
           if (state?.status !== 'accepted') {
@@ -79,20 +89,27 @@ export default function ReminderPrompt() {
             setPromptState(accepted);
             await saveReminderPromptState(accepted, accountId).catch(() => undefined);
           }
+          if (!cancelled) markChecked();
           return;
         }
-        if (!shouldShowReminderPrompt(state, settings.enabled)) return;
+        if (!shouldShowReminderPrompt(state, settings.enabled)) { markChecked(); return; }
         const delay = pathname === '/onboarding'
           ? 180
           : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
         const safeRoute = ['/', '/log', '/chat', '/progress', '/profile'].includes(pathname);
-        if (!safeRoute) { checkedFor.current = ''; return; }
+        if (!safeRoute) return;
         timer = setTimeout(() => {
-          if (!cancelled) setVisible(true);
+          if (cancelled) return;
+          markChecked();
+          setVisible(true);
         }, delay);
       } catch {
         // A storage or notification read failure must never block Home.
-        if (!cancelled) checkedFor.current = checkKey;
+        // It is not a suppression, so a later change may retry the read.
+      } finally {
+        // The scheduled show keeps the in-flight guard until it fires
+        // or cleanup resets it. Every other outcome releases it here.
+        if (!cancelled && !timer && checkingFor.current === checkKey) checkingFor.current = '';
       }
     };
 
@@ -100,6 +117,7 @@ export default function ReminderPrompt() {
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (checkingFor.current === checkKey) checkingFor.current = '';
     };
   }, [accountId, checkKey, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname]);
 

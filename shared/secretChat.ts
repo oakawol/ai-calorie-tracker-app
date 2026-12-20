@@ -1,0 +1,89 @@
+// Secret rooms are room wide. Any member can turn the room secret
+// with /secret and turn it back with /unsecret. The command itself is
+// never a message. Reveal state lives in memory only.
+
+export const SECRET_NOTIFICATION_TEXT = 'Check your steps.';
+export const SECRET_REVEAL_TAP_WINDOW_MS = 800;
+
+export interface SecretRoomLike {
+  secret?: boolean;
+  unread?: number;
+}
+
+export function secretChatCommand(text: string): boolean | null {
+  const command = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (command === '/secret') return true;
+  if (command === '/unsecret') return false;
+  return null;
+}
+
+export function isSecretRoom(room: SecretRoomLike | null | undefined): boolean {
+  return room?.secret === true;
+}
+
+// Normal Social hides secret rooms. The revealed list is the exact
+// opposite: secret rooms only, so a normal room never mixes in.
+export function roomVisibleInSocial(room: SecretRoomLike, secretRevealed: boolean): boolean {
+  return secretRevealed ? isSecretRoom(room) : !isSecretRoom(room);
+}
+
+export function visibleSocialRooms<T extends SecretRoomLike>(rooms: T[], secretRevealed: boolean): T[] {
+  return rooms.filter(room => roomVisibleInSocial(room, secretRevealed));
+}
+
+// Secret unread never reaches the Social tab badge or the OS badge.
+export function socialUnreadTotal(rooms: SecretRoomLike[]): number {
+  return rooms.reduce((sum, room) => sum + (isSecretRoom(room) ? 0 : Math.max(0, room.unread || 0)), 0);
+}
+
+export function socialUnreadRoomCount(rooms: SecretRoomLike[]): number {
+  return rooms.filter(room => !isSecretRoom(room) && (room.unread || 0) > 0).length;
+}
+
+export interface SecretRevealTapState {
+  count: number;
+  lastTapAt: number;
+  revealed: boolean;
+}
+
+export function initialSecretRevealTapState(revealed = false): SecretRevealTapState {
+  return { count: 0, lastTapAt: 0, revealed };
+}
+
+export function hiddenSecretRevealTapState(): SecretRevealTapState {
+  return initialSecretRevealTapState(false);
+}
+
+// Three quick taps on the Groups pill toggle the reveal. A slow tap
+// restarts the count. The third tap resets the count, so hiding the
+// secret list takes a fresh triple tap.
+export function nextSecretRevealTap(
+  state: SecretRevealTapState,
+  now: number,
+  windowMs = SECRET_REVEAL_TAP_WINDOW_MS,
+): SecretRevealTapState {
+  const withinWindow = state.lastTapAt > 0 && now >= state.lastTapAt && now - state.lastTapAt <= windowMs;
+  const count = withinWindow ? state.count + 1 : 1;
+  if (count >= 3) {
+    return { count: 0, lastTapAt: 0, revealed: !state.revealed };
+  }
+  return { count, lastTapAt: now, revealed: state.revealed };
+}
+
+export function isSecretNotificationData(data: Record<string, unknown> | null | undefined): boolean {
+  return data?.secret === true;
+}
+
+// A secret notification tap opens Home only. It never opens Social
+// and never carries the person into the secret room. The room opens
+// only after the triple tap reveal inside Social.
+export function notificationTapRoomId(data: Record<string, unknown> | null | undefined): string | undefined {
+  if (isSecretNotificationData(data)) return undefined;
+  return typeof data?.roomId === 'string' ? data.roomId : undefined;
+}
+
+export function notificationTapUrl(data: Record<string, unknown> | null | undefined): string | undefined {
+  if (isSecretNotificationData(data)) return '/';
+  if (typeof data?.url === 'string' && data.url.startsWith('/')) return data.url;
+  return notificationTapRoomId(data) ? '/chat' : undefined;
+}

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, StyleSheet, Text, View, type PressableProps, type ViewStyle } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { AccessibilityInfo, Animated, AppState, Easing, Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Bell from 'lucide-react-native/icons/bell';
 import CheckCircle2 from 'lucide-react-native/icons/check-circle-2';
 import Info from 'lucide-react-native/icons/info';
@@ -47,22 +47,64 @@ export function useReducedMotion(): boolean {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+type AnimatedPressableStyle = React.ComponentProps<typeof AnimatedPressable>['style'];
+
+// Read only the two values press feedback must preserve, walking the
+// style in order so the last opacity and transform win, exactly as a
+// full flatten resolved them. Flattening merged every style property
+// into a new object on every render of every pressable in the app.
+function pressableBase(style: StyleProp<ViewStyle>): { opacity: number; transform: ViewStyle['transform'] } {
+  let opacity = 1;
+  let transform: ViewStyle['transform'];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const viewStyle = node as ViewStyle;
+    if ('opacity' in viewStyle) opacity = typeof viewStyle.opacity === 'number' ? viewStyle.opacity : 1;
+    if ('transform' in viewStyle) transform = Array.isArray(viewStyle.transform) ? viewStyle.transform : undefined;
+  };
+  walk(style);
+  return { opacity, transform };
+}
+
+// The multiply and transform nodes are created once per base value
+// instead of on every render. A fresh animated node each render made
+// the native side tear down and rebuild the animation graph.
+function usePressableAnimatedStyle(
+  style: StyleProp<ViewStyle>,
+  scale: Animated.Value,
+  opacity: Animated.Value,
+) {
+  const base = useMemo(() => pressableBase(style), [style]);
+  const animatedOpacity = useMemo(() => Animated.multiply(opacity, base.opacity), [base.opacity, opacity]);
+  const transform = useMemo(
+    () => [...(base.transform ?? []), { scale }],
+    [base.transform, scale],
+  );
+  return useMemo<AnimatedPressableStyle>(
+    () => [style, { opacity: animatedOpacity, transform }] as AnimatedPressableStyle,
+    [animatedOpacity, style, transform],
+  );
+}
+
 export const MotionPressable = React.memo(function MotionPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: PressableProps & { children: React.ReactNode; style?: ViewStyle | ViewStyle[] }) {
   const scale = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(1)).current;
   const reduced = useReducedMotion();
-  const animate = (toScale: number, toOpacity: number, duration: number) => {
+  const animate = useCallback((toScale: number, toOpacity: number, duration: number) => {
     Animated.parallel([
       Animated.spring(scale, { toValue: reduced ? 1 : toScale, speed: 42, bounciness: 0, useNativeDriver: true }),
       Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
-  };
-  const flatStyle = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
-  const baseOpacity = typeof flatStyle.opacity === 'number' ? flatStyle.opacity : 1;
+  }, [opacity, reduced, scale]);
+  const animatedStyle = usePressableAnimatedStyle(style, scale, opacity);
   return (
     <AnimatedPressable
       {...props}
-      style={[style, { opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}
+      style={animatedStyle}
       disabled={disabled}
       hitSlop={props.hitSlop ?? 6}
       pressRetentionOffset={props.pressRetentionOffset ?? 12}
@@ -84,7 +126,14 @@ export function EnterMotion({ children, delay = 0, style }: { children: React.Re
     animation.start();
     return () => animation.stop();
   }, [delay, reduced, value]);
-  return <Animated.View style={[style, { opacity: value, transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }, { scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }] }]}>{children}</Animated.View>;
+  // Nodes depend only on the animated value, so an inline style prop
+  // changing identity each render never recreates them.
+  const transform = useMemo(() => [
+    { translateY: value.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) },
+    { scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) },
+  ], [value]);
+  const animatedStyle = useMemo(() => [style, { opacity: value, transform }], [style, transform, value]);
+  return <Animated.View style={animatedStyle}>{children}</Animated.View>;
 }
 
 export function EmptyState({ title, message, action, visual }: { title: string; message?: string; action?: React.ReactNode; visual?: React.ReactNode }) {
@@ -115,8 +164,17 @@ export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message:
     }
   }, [enter, kind, message, reduced, shake]);
   const color = kind === 'success' ? colors.green : kind === 'info' ? colors.blue : colors.danger;
+  const transform = useMemo(() => [
+    { translateX: shake.interpolate({ inputRange: [-1, 1], outputRange: [-7, 7] }) },
+    { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
+  ], [enter, shake]);
+  const animatedStyle = useMemo(() => ({
+    flexDirection: 'row' as const, alignItems: 'center' as const, gap: 9, borderWidth: 1, borderColor: color,
+    backgroundColor: colors.cardInner, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11, opacity: enter,
+    transform,
+  }), [color, colors.cardInner, enter, transform]);
   return (
-    <Animated.View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderWidth: 1, borderColor: color, backgroundColor: colors.cardInner, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11, opacity: enter, transform: [{ translateX: shake.interpolate({ inputRange: [-1, 1], outputRange: [-7, 7] }) }, { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) }] }}>
+    <Animated.View accessibilityLiveRegion="polite" style={animatedStyle}>
       {kind === 'success' ? <PhaseOneAnimation kind="mealCheck" size={26} loop={false} fallback={<CheckCircle2 size={22} color={color} />} /> : kind === 'info' ? <Info size={22} color={color} /> : <XCircle size={22} color={color} />}
       <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '700', flex: 1 }}>{message}</Text>
     </Animated.View>
@@ -144,9 +202,13 @@ export function Equalizer({ playing, color }: { playing: boolean; color: string 
     loops.forEach(loop => loop.start());
     return () => { alive = false; appSub.remove(); loops.forEach(loop => loop.stop()); };
   }, [bars, playing, reduced]);
+  const barStyles = useMemo(
+    () => bars.map(bar => ({ width: 3.5, height: 20, borderRadius: 3, backgroundColor: color, transform: [{ scaleY: bar }] })),
+    [bars, color],
+  );
   return (
     <View accessibilityLabel={playing ? 'Music playing' : 'Music paused'} style={{ flexDirection: 'row', alignItems: 'center', gap: 3, height: 22 }}>
-      {bars.map((bar, index) => <Animated.View key={index} style={{ width: 3.5, height: 20, borderRadius: 3, backgroundColor: color, transform: [{ scaleY: bar }] }} />)}
+      {barStyles.map((barStyle, index) => <Animated.View key={index} style={barStyle} />)}
     </View>
   );
 }
@@ -175,7 +237,10 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
     });
     return () => { sub.remove(); stopLoop(); };
   }, [active, reduced, swing]);
-  return <Animated.View style={{ transform: [{ rotate: swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) }] }}><Bell size={size} color={color} /></Animated.View>;
+  const animatedStyle = useMemo(() => ({
+    transform: [{ rotate: swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) }],
+  }), [swing]);
+  return <Animated.View style={animatedStyle}><Bell size={size} color={color} /></Animated.View>;
 }
 
 export function PopValue({ children, trigger, style, fromScale = 0.72 }: { children: React.ReactNode; trigger: string | number; style?: object; fromScale?: number }) {
@@ -188,7 +253,8 @@ export function PopValue({ children, trigger, style, fromScale = 0.72 }: { child
     scale.setValue(fromScale);
     Animated.spring(scale, { toValue: 1, speed: 28, bounciness: 9, useNativeDriver: true }).start();
   }, [fromScale, reduced, scale, trigger]);
-  return <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>;
+  const animatedStyle = useMemo(() => [style, { transform: [{ scale }] }], [scale, style]);
+  return <Animated.View style={animatedStyle}>{children}</Animated.View>;
 }
 
 
@@ -218,15 +284,14 @@ export const FeedbackPressable = React.memo(function FeedbackPressable({ childre
   const opacity = useRef(new Animated.Value(1)).current;
   const [pressed, setPressed] = React.useState(false);
   const reduced = useReducedMotion();
-  const animate = (toScale: number, toOpacity: number, duration: number) => {
+  const animate = useCallback((toScale: number, toOpacity: number, duration: number) => {
     Animated.parallel([
       Animated.spring(scale, { toValue: reduced ? 1 : toScale, speed: 42, bounciness: 0, useNativeDriver: true }),
       Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
-  };
+  }, [opacity, reduced, scale]);
   const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
-  const flatStyle = (StyleSheet.flatten(resolvedStyle) ?? {}) as ViewStyle;
-  const baseOpacity = typeof flatStyle.opacity === 'number' ? flatStyle.opacity : 1;
+  const animatedStyle = usePressableAnimatedStyle(resolvedStyle, scale, opacity);
   return (
     <AnimatedPressable
       {...props}
@@ -236,7 +301,7 @@ export const FeedbackPressable = React.memo(function FeedbackPressable({ childre
       android_ripple={props.android_ripple ?? (feedback ? { color: 'rgba(127,127,127,0.16)', borderless: false } : null)}
       onPressIn={event => { if (typeof style === 'function') setPressed(true); if (feedback && !disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
       onPressOut={event => { if (typeof style === 'function') setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
-      style={[resolvedStyle, { opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}
+      style={animatedStyle}
     >
       {children}
     </AnimatedPressable>
@@ -264,10 +329,14 @@ export function ThinkingDots({ color }: { color: string }) {
     loops.forEach(loop => loop.start());
     return () => { appSub.remove(); loops.forEach(loop => loop.stop()); };
   }, [dots, reduced]);
+  const dotStyles = useMemo(() => dots.map(dot => ({
+    width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: dot,
+    transform: [{ scale: dot.interpolate({ inputRange: [0.25, 1], outputRange: [0.8, 1.15] }) }],
+  })), [color, dots]);
   return (
     <View accessibilityLabel="Thinking" style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      {dots.map((dot, index) => (
-        <Animated.View key={index} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: dot, transform: [{ scale: dot.interpolate({ inputRange: [0.25, 1], outputRange: [0.8, 1.15] }) }] }} />
+      {dotStyles.map((dotStyle, index) => (
+        <Animated.View key={index} style={dotStyle} />
       ))}
     </View>
   );

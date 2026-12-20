@@ -183,7 +183,13 @@ export function GlobalCompanion() {
     countsRef.current = counts;
     if (!previous) return;
     if (counts.logs > previous.logs) {
-      const latest = [...n.logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      // Linear max instead of copying and sorting every log. Strict
+      // greater keeps the first log on a createdAt tie, matching the
+      // stable descending sort this replaces.
+      let latest: (typeof n.logs)[number] | undefined;
+      for (const log of n.logs) {
+        if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
+      }
       speak('foodLogged', 'meaningful', `food:${counts.logs}`, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
     } else if (counts.water > previous.water) {
       speak('water', 'meaningful', `water:${counts.water}`);

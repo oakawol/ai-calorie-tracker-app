@@ -32,6 +32,10 @@ import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
 import Reanimated, { Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 
+// Built once. formatChartDate runs for every chart label per render
+// and the locale call it replaces built a fresh Intl formatter each time.
+const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+const NUMBER_FORMAT = new Intl.NumberFormat();
 const AnimatedChartPath = Reanimated.createAnimatedComponent(Path);
 const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
 
@@ -141,7 +145,9 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
   useEffect(() => {
     const cached = photo.image
       ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
-    setState({ key, uri: cached });
+    // Same key and uri returns the current state, so a photo already
+    // shown from the sync cache does not render again on mount.
+    setState(current => (current.key === key && current.uri === cached ? current : { key, uri: cached }));
     if (cached || !photo.photoId || !userId) return;
     let active = true;
     // Download once into the account folder. Later opens, restarts and
@@ -205,7 +211,7 @@ export default function ProgressScreen() {
   );
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
-  const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
+  const formatChartDate = useCallback((date: string) => CHART_DATE_FORMAT.format(new Date(date + 'T12:00:00')), []);
   const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
   const latestWeight = sortedWeights.at(-1);
   const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
@@ -470,8 +476,8 @@ export default function ProgressScreen() {
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
-          <Text style={s.sub}>Goal {stepsGoal.toLocaleString()} steps. {stepsNote}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : NUMBER_FORMAT.format(steps)}</Text>
+          <Text style={s.sub}>Goal {NUMBER_FORMAT.format(stepsGoal)} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={stepsGoal > 0 ? steps / stepsGoal : steps > 0 ? 1 : 0} color={C.red} />}
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>

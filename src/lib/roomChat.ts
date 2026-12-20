@@ -18,6 +18,7 @@ import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
 import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
+import { socialUnreadTotal } from '../../shared/secretChat';
 
 export type { FaceLensSpec, FaceLensTrack };
 export type { StepsSnapshot };
@@ -130,6 +131,7 @@ export interface ChatRoom {
   muted?: boolean;
   mentionNotifications?: boolean;
   silentSend?: boolean;
+  secret?: boolean;
   imageCount?: number;
   largeAlbum?: boolean;
   pinnedMessageIds: string[];
@@ -214,6 +216,7 @@ export type RoomSocketEvent =
   | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
+  | { type: 'room_secret'; roomId: string; secret: boolean }
   | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
   | { type: 'music'; roomId: string; music: RoomMusicState }
   | { type: 'pong' }
@@ -296,7 +299,7 @@ export async function getUnreadTotal(): Promise<number> {
   } catch (error) {
     if ((error as { status?: number })?.status !== 404) throw error;
     const { rooms } = await listRooms();
-    return rooms.reduce((sum, room) => sum + (room.unread || 0), 0);
+    return socialUnreadTotal(rooms);
   }
 }
 
@@ -314,8 +317,13 @@ export async function copyClipboardText(text: string): Promise<boolean> {
   const specifier: string = 'expo-clipboard';
   const clipboard = await import(specifier).catch(() => null);
   if (!clipboard?.setStringAsync) return false;
-  await clipboard.setStringAsync(text).catch(() => undefined);
-  return true;
+  try {
+    // A failed copy must report false so the caller never shows a
+    // copied message for a link that is not on the clipboard.
+    return await clipboard.setStringAsync(text) !== false;
+  } catch {
+    return false;
+  }
 }
 
 const linkPreviewImageCache = new Map<string, Promise<string | null>>();
@@ -1042,6 +1050,11 @@ export async function muteChatRoom(roomId: string, muted: boolean, mentionNotifi
 export async function setChatSilentSend(roomId: string, silent: boolean): Promise<{ silent: boolean; room: ChatRoom }> {
   const body = await post(`/rooms/${roomId}/silent-send`, { silent });
   return { silent: body.silent === true, room: body.room as ChatRoom };
+}
+
+export async function setChatSecret(roomId: string, secret: boolean): Promise<{ secret: boolean; room: ChatRoom }> {
+  const body = await post(`/rooms/${roomId}/secret-room`, { secret });
+  return { secret: body.secret === true, room: body.room as ChatRoom };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

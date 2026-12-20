@@ -75,15 +75,19 @@ function normalizeNickname(value: string | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+// Built once instead of a fresh Intl formatter per library row.
+const TIME_FORMAT = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const DATE_FORMAT = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', year: 'numeric' });
+
 function dateLabel(at: number): string {
   const date = new Date(at);
   const today = new Date();
-  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = TIME_FORMAT.format(date);
   if (date.toDateString() === today.toDateString()) return `Today ${time}`;
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   if (date.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`;
-  return `${date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })} ${time}`;
+  return `${DATE_FORMAT.format(date)} ${time}`;
 }
 
 function sizeLabel(bytes: number): string {
@@ -125,8 +129,10 @@ function MediaThumb({ roomId, message, size, onPress }: {
   useEffect(() => {
     let live = true;
     const saved = roomMediaThumbCachedUriSync(roomId, message) ?? null;
-    if (saved) { setUri(saved); return () => { live = false; }; }
-    setUri(null);
+    // Same value returns the current state, so mounting with the
+    // cached thumb already on screen does not render a second time.
+    if (saved) { setUri(current => (current === saved ? current : saved)); return () => { live = false; }; }
+    setUri(current => (current === null ? current : null));
     const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
     void load(roomId, message.id, message)
       .then(next => {
@@ -582,6 +588,7 @@ export default function RoomProfile({
 
   const renderDocument = ({ item }: { item: RoomMessage }) => {
     const extension = (item.formatLabel || item.fileName?.split('.').pop() || 'FILE').slice(0, 8).toUpperCase();
+    const size = sizeLabel(item.originalBytes || item.bytes);
     return (
       <FeedbackPressable
         accessibilityLabel={`Open document ${item.fileName || 'Document'}`}
@@ -597,7 +604,7 @@ export default function RoomProfile({
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ color: dm.text, fontSize: 15, lineHeight: 20, fontWeight: '700', includeFontPadding: true }}>{item.fileName || 'Document'}</Text>
           <Text numberOfLines={1} style={{ color: dm.muted, fontSize: 12, lineHeight: 16, marginTop: 3, includeFontPadding: true }}>
-            {item.senderName}{sizeLabel(item.originalBytes || item.bytes) ? ` · ${sizeLabel(item.originalBytes || item.bytes)}` : ''} · Safe preview · Download · {dateLabel(item.createdAt)}
+            {item.senderName}{size ? ` · ${size}` : ''} · Safe preview · Download · {dateLabel(item.createdAt)}
           </Text>
         </View>
         {openingDocument === item.id ? <ActivityIndicator color={dm.accent} /> : <Download size={21} color={dm.accent} />}

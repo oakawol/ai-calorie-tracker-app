@@ -7,6 +7,7 @@ import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
+import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 
 export { CHAT_DELIVERED_TASK, flushPendingDeliveredAcks } from './chatDeliveredTask';
 
@@ -415,7 +416,7 @@ export async function clearChatBadge(): Promise<void> {
   try { await (await notifications()).setBadgeCountAsync(0); } catch { /* best effort */ }
 }
 
-export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean }): Promise<void> {
+export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean; secret?: boolean }): Promise<void> {
   const mentionedEarly = !!me && (message.mentions ?? []).includes(me);
   if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
   if (lastRegisteredToken) return;
@@ -429,14 +430,18 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
       : message.kind === 'video' ? '🎬 Video sent'
       : message.text.slice(0, 120);
     const mentioned = !!me && (message.mentions ?? []).includes(me);
+    const secret = options?.secret === true;
     await module.scheduleNotificationAsync({
       content: {
-        title: mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
-        body: `${message.senderName}: ${preview}`,
+        title: secret ? SECRET_NOTIFICATION_TEXT : mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
+        body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName}: ${preview}`,
         sound: 'default',
-        data: { url: '/chat', roomId: message.roomId }, categoryIdentifier: 'oakawol-chat',
+        data: secret
+          ? { url: '/', roomId: message.roomId, messageId: message.id, secret: true }
+          : { url: '/chat', roomId: message.roomId },
+        categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
       },
-      trigger: Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : null,
+      trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
     });
   } catch { /* notification is best effort */ }
 }
@@ -446,7 +451,7 @@ const seenMusicInvites = new Set<string>();
 // Local heads up while the app is alive but the room is not open.
 // Closed app delivery uses the server push path when a token exists.
 // The in room card works either way once the room is opened.
-export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string, options?: { muted?: boolean }): Promise<void> {
+export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string, options?: { muted?: boolean; secret?: boolean }): Promise<void> {
   if (options?.muted || lastRegisteredToken) return;
   if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   if (myUserId && invite.hostUserId === myUserId) return;
@@ -455,15 +460,19 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
+    const secret = options?.secret === true;
     await module.scheduleNotificationAsync({
       identifier: `oakawol-music-${invite.id}`,
       content: {
-        title: `🎵 ${invite.title}`.slice(0, 120),
-        body: `${invite.hostName} is requesting that you listen to this song together`,
+        title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${invite.title}`.slice(0, 120),
+        body: secret ? SECRET_NOTIFICATION_TEXT : `${invite.hostName} is requesting that you listen to this song together`,
         sound: 'default',
-        data: { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' }, categoryIdentifier: 'oakawol-chat',
+        data: secret
+          ? { url: '/', roomId, musicInviteId: invite.id, secret: true }
+          : { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
+        categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
       },
-      trigger: Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : null,
+      trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
     });
     seenMusicInvites.add(invite.id);
     if (seenMusicInvites.size > 200) {
@@ -563,11 +572,18 @@ export async function addNotificationTapListener(onTap: (url: string, roomId?: s
       if (seen.has(identifier)) return;
       seen.add(identifier);
       const data = response.notification.request.content.data;
-      const url = data?.url;
-      const roomId = typeof data?.roomId === 'string' ? data.roomId : undefined;
+      // Secret alerts say only Check your steps. Their tap opens
+      // Home only, never Social and never the secret room, even if
+      // older data still carries a chat url or a room id.
+      if (isSecretNotificationData(data)) {
+        setPendingChatRoom(null);
+        onTap(notificationTapUrl(data) ?? '/');
+        return;
+      }
+      const roomId = notificationTapRoomId(data);
+      const url = notificationTapUrl(data);
       if (roomId) setPendingChatRoom(roomId);
-      if (typeof url === 'string' && url.startsWith('/')) onTap(url, roomId);
-      else if (roomId) onTap('/chat', roomId);
+      if (url) onTap(url, roomId);
     };
     const initial = await module.getLastNotificationResponseAsync().catch(() => null);
     if (initial) handle(initial as never);

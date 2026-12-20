@@ -185,7 +185,12 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
             title={health?.enabled ? 'Disconnect' : 'Connect'}
             secondary
             disabled={busy || !health?.available}
-            onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))}
+            onPress={() => void act(async () => {
+              setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account));
+              // Connect resumes and disconnect pauses background steps,
+              // so its status rows must be re-read right after.
+              await refreshBackgroundSteps();
+            })}
           />
           {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(n.syncHealth)} />}
         </View>

@@ -23,6 +23,9 @@ import { C } from './ui';
 import { FeedbackPressable } from './Motion';
 
 const REFRESH_MS = 10 * 60 * 1000;
+// Built once. The updated clock is read in three places per render and
+// toLocaleTimeString builds a fresh Intl formatter on every call.
+const UPDATED_CLOCK_FORMAT = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 
 function WeatherIcon({ kind, size = 18 }: { kind: WeatherIconKind; size?: number }) {
   if (kind === 'sun') return <Sun color={C.yellow} size={size} strokeWidth={2.4} />;
@@ -50,7 +53,7 @@ function localClock(value: string) {
 function updatedClock(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Unknown';
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return UPDATED_CLOCK_FORMAT.format(date);
 }
 
 function hourLabel(value: string, first: boolean) {
@@ -133,13 +136,17 @@ export default React.memo(function IndoreWeather() {
     ]).start(() => setOpen(false));
   };
 
+  // Glass tokens and the updated clock are read several times below.
+  // Compute each once per render instead of at every use site.
+  const glass = glassTokens(C);
+  const updatedLabel = weather ? updatedClock(weather.updatedAt) : '';
   const detailTiles = weather ? [
     ['Humidity', Math.round(weather.humidity) + '%'],
     ['Wind', Math.round(weather.windKph) + ' km/h'],
     ['Rain chance', weather.rainChance === null ? 'Unknown' : Math.round(weather.rainChance) + '%'],
     ['Sunrise', localClock(weather.sunrise)],
     ['Sunset', localClock(weather.sunset)],
-    ['Updated', updatedClock(weather.updatedAt)],
+    ['Updated', updatedLabel],
   ] : [];
 
   return <>
@@ -157,9 +164,9 @@ export default React.memo(function IndoreWeather() {
         alignItems: 'center',
         justifyContent: 'center',
         gap: 6,
-        backgroundColor: glassTokens(C).surface,
+        backgroundColor: glass.surface,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: glassTokens(C).border,
+        borderColor: glass.border,
         transform: [{ scale: pressed ? 0.96 : 1 }],
       })}>
       {loading && !weather ? <>
@@ -179,8 +186,8 @@ export default React.memo(function IndoreWeather() {
 
     <Modal visible={open} transparent statusBarTranslucent animationType="none" onRequestClose={closeDetail}>
       <FeedbackPressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
-        <Animated.View style={{ opacity, transform: [{ scale }], overflow: 'hidden', width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, backgroundColor: glassTokens(C).surfaceStrong, padding: width < 350 ? 18 : 22, gap: 16 }}>
-          <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
+        <Animated.View style={{ opacity, transform: [{ scale }], overflow: 'hidden', width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, backgroundColor: glass.surfaceStrong, padding: width < 350 ? 18 : 22, gap: 16 }}>
+          <GuardedBlurView androidParentSurface intensity={65} tint={glass.dark ? 'dark' : 'light'} fallbackColor={glass.surfaceStrong} />
           <FeedbackPressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <Text style={{ color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
@@ -200,7 +207,7 @@ export default React.memo(function IndoreWeather() {
               </View>
               <Text style={{ color: C.blue, fontSize: 14, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>H {rounded(weather.high)}   L {rounded(weather.low)}</Text>
               {(offline || weather.stale) && <View style={{ alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-                <Text style={{ color: C.orange, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>Last known · {updatedClock(weather.updatedAt)}</Text>
+                <Text style={{ color: C.orange, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>Last known · {updatedLabel}</Text>
               </View>}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {detailTiles.map(([label, value]) => <View key={label} style={{ width: '31.5%', minWidth: 92, flexGrow: 1, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 10, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, gap: 3 }}>
@@ -220,15 +227,15 @@ export default React.memo(function IndoreWeather() {
               </View>
             </> : loading ? <View style={{ gap: 12, paddingVertical: 14 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ width: 64, height: 64, borderRadius: 20, backgroundColor: glassTokens(C).inner }} />
+                <View style={{ width: 64, height: 64, borderRadius: 20, backgroundColor: glass.inner }} />
                 <View style={{ flex: 1, gap: 8 }}>
-                  <View style={{ width: '52%', height: 28, borderRadius: 10, backgroundColor: glassTokens(C).inner }} />
-                  <View style={{ width: '36%', height: 14, borderRadius: 7, backgroundColor: glassTokens(C).inner }} />
+                  <View style={{ width: '52%', height: 28, borderRadius: 10, backgroundColor: glass.inner }} />
+                  <View style={{ width: '36%', height: 14, borderRadius: 7, backgroundColor: glass.inner }} />
                 </View>
               </View>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginTop: 4 }}>
                 {[0, 1, 2, 3, 4].map(i => (
-                  <View key={i} style={{ flex: 1, height: 62, borderRadius: 14, backgroundColor: glassTokens(C).inner }} />
+                  <View key={i} style={{ flex: 1, height: 62, borderRadius: 14, backgroundColor: glass.inner }} />
                 ))}
               </View>
               <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>Loading weather · No temperature is shown until real weather arrives.</Text>
@@ -240,7 +247,7 @@ export default React.memo(function IndoreWeather() {
 
             <FeedbackPressable accessibilityRole="button" accessibilityLabel="Refresh Indore weather" disabled={refreshing} onPress={() => { void hapticButtonPress(); void refresh(true); }} style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, opacity: refreshing ? 0.65 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
               {refreshing ? <ActivityIndicator color={C.blue} size="small" /> : <RefreshCw color={C.blue} size={17} strokeWidth={2.5} />}
-              <Text style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{weather ? `Updated ${updatedClock(weather.updatedAt)} · Tap to refresh` : 'Tap to refresh'}</Text>
+              <Text style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{weather ? `Updated ${updatedLabel} · Tap to refresh` : 'Tap to refresh'}</Text>
             </FeedbackPressable>
           </FeedbackPressable>
         </Animated.View>

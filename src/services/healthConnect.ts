@@ -469,10 +469,12 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
 }
 export function removeMealFromHealthConnect(id: string, accountId?: string): Promise<void> {
   return ordered(async () => {
-    if (!await optedIn(accountId)) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
     if (!pending.includes(id)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+    // Persist before the opt in check: deleting while disconnected
+    // must still remove the old record when health connects again.
+    if (!await optedIn(accountId)) return;
     const module = await connected(accountId); if (!module) return;
     await deleteMeal(module, id, accountId); await clearPendingDelete(id, accountId);
   });

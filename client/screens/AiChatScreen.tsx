@@ -118,6 +118,17 @@ export interface CoachComposerHandle {
   append: (text: string) => void;
 }
 
+// Linear max by createdAt instead of copying and sorting. Strict
+// greater keeps the first entry on a tie, matching the stable
+// descending sort whose first element this replaces.
+function latestByCreatedAt<T extends { createdAt: string }>(items: readonly T[]): T | undefined {
+  let latest: T | undefined;
+  for (const item of items) {
+    if (!latest || item.createdAt.localeCompare(latest.createdAt) > 0) latest = item;
+  }
+  return latest;
+}
+
 interface CoachComposerProps {
   themeMode: string;
   busy: boolean;
@@ -746,7 +757,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;
     if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
     const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
-    const latestWeight = [...n.weights].filter(log => log.date <= today).sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
+    // Linear max by date. Greater or equal keeps the last entry on a
+    // date tie, matching the stable ascending sort and its last item.
+    let latestWeightLog: (typeof n.weights)[number] | undefined;
+    for (const log of n.weights) {
+      if (log.date <= today && (!latestWeightLog || log.date.localeCompare(latestWeightLog.date) >= 0)) {
+        latestWeightLog = log;
+      }
+    }
+    const latestWeight = latestWeightLog?.weight ?? n.profile.weight;
     return buildAiCoachDaySummary({
       calories: todayMacros.calories,
       calorieGoal: n.goals.calories,
@@ -792,14 +811,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     ]);
   }, []);
   const handlePasteEmpty = useCallback(() => setVoiceNote('Your clipboard is empty'), []);
-  const handleVoicePress = () => {
+  // Latest context builder behind a ref, like send and dictation, so
+  // the voice handler identity never changes and the memoised
+  // composer does not rerender for it on every screen render. The ref
+  // is refreshed each render, so voice still opens with fresh context.
+  const buildContextRef = useRef(buildCurrentContext);
+  buildContextRef.current = buildCurrentContext;
+  const handleVoicePress = useCallback(() => {
     if (recordingRef.current) { setVoiceNote('Stop dictation first, then start voice chat 🎤'); return; }
     voiceBaseConversationRef.current = activeIdRef.current;
     voiceHandledActionAtRef.current = 0;
-    setVoiceContext(buildCurrentContext());
+    setVoiceContext(buildContextRef.current());
     setVoiceOpen(true);
     void hapticStrongSelection();
-  };
+  }, []);
 
   async function newChat() {
     if (sendingRef.current || busy) return;
@@ -1031,7 +1056,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key, ownerAtStart);
         return;
       }
-      const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
+      const log = latestByCreatedAt(matches)!;
       const reply = assistantMessage(`Delete ${log.name} from ${MEAL_LABELS[log.meal]}? It has ${Math.round(log.macros.calories)} kcal. Tap Confirm delete only if this is the right entry.`);
       appendActionReply(reply, { kind: 'deleteFood', status: 'pending', log, date: log.date }, key, ownerAtStart);
       return;
@@ -1047,7 +1072,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key, ownerAtStart);
         return;
       }
-      const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
+      const log = latestByCreatedAt(matches)!;
       const nextFood = scaleChatFoodEdit(log, action);
       if (!nextFood) {
         appendLocalMessages([assistantMessage('I do not know the stored quantity for that entry, so nothing was changed. Try a gram amount like change paneer to 200 g, or say double or half.')], key, ownerAtStart);
@@ -1058,7 +1083,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       return;
     }
     if (action.kind === 'delete_latest_water') {
-      const entry = [...n.waterLogs].filter(log => log.date === today).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      const entry = latestByCreatedAt(n.waterLogs.filter(log => log.date === today));
       if (!entry) {
         appendLocalMessages([assistantMessage('There is no water entry today, so nothing was deleted.')], key, ownerAtStart);
         return;

@@ -437,8 +437,14 @@ export function calculateStreak(
  * 30% to fat. Never proposes negative grams or energy beyond the remaining budget.
  */
 export function rebalanceRemainingMacros(goals: Goals, consumed: Macros): Macros {
-  for (const macros of [goals, consumed]) {
-    if (!Object.values(macros).every(value => Number.isFinite(value) && value >= 0)) throw new RangeError('Macro values must be finite and nonnegative.');
+  // manualGoals is a flag, not nutrition: validate numeric fields only,
+  // with optional goal fields checked when present.
+  const required = [goals.calories, goals.protein, goals.carbs, goals.fat,
+    consumed.calories, consumed.protein, consumed.carbs, consumed.fat];
+  const optional = [goals.fiber, goals.waterMl];
+  if (!required.every(value => Number.isFinite(value) && value >= 0)
+    || !optional.every(value => value === undefined || (Number.isFinite(value) && value >= 0))) {
+    throw new RangeError('Macro values must be finite and nonnegative.');
   }
   const calories = Math.max(0, goals.calories - consumed.calories);
   const protein = Math.min(Math.max(0, goals.protein - consumed.protein), calories / 4);

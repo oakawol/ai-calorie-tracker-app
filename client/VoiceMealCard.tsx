@@ -77,6 +77,23 @@ function oneDecimal(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
 
+/**
+ * Recorder state polling lives only in this child, mounted only for
+ * the recorded fallback. The card itself must not re-render every
+ * 100 ms while idle or while live transcription is running.
+ */
+function RecordedFallbackRecorderState({ recorder, onRecorderState }: {
+  recorder: ReturnType<typeof useAudioRecorder>;
+  onRecorderState: (metering: number | undefined, durationMillis: number) => void;
+}) {
+  const recorderState = useAudioRecorderState(recorder, 100);
+  const { isRecording, metering, durationMillis } = recorderState;
+  useEffect(() => {
+    if (isRecording) onRecorderState(metering, durationMillis);
+  }, [durationMillis, isRecording, metering, onRecorderState]);
+  return null;
+}
+
 export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: {
   meal: MealType;
   onMealChange: (meal: MealType) => void;
@@ -85,7 +102,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 }) {
   useAppTheme();
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
-  const recorderState = useAudioRecorderState(recorder, 100);
   const [stage, setStage] = useState<Stage>('idle');
   const [typed, setTyped] = useState('');
   const [transcript, setTranscript] = useState('');
@@ -217,11 +233,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     return () => sub.remove();
   }, [reset, stage]);
 
-  useEffect(() => {
-    if (stage !== 'listening' || liveMode || !recorderState.isRecording) return;
-    pushLevel(meteringToLevel(recorderState.metering));
-    setSeconds(Math.min(180, Math.floor((recorderState.durationMillis || 0) / 1000)));
-  }, [liveMode, pushLevel, recorderState.durationMillis, recorderState.isRecording, recorderState.metering, stage]);
+  const handleRecordedState = useCallback((metering: number | undefined, durationMillis: number) => {
+    pushLevel(meteringToLevel(metering));
+    setSeconds(Math.min(180, Math.floor((durationMillis || 0) / 1000)));
+  }, [pushLevel]);
 
   const startTimer = useCallback((generation: number) => {
     clearTimer();
@@ -661,6 +676,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   if (stage === 'listening') {
     return <Card style={{ gap: 16 }}>
+      {!liveMode && recordingState === 'recording' && <RecordedFallbackRecorderState recorder={recorder} onRecorderState={handleRecordedState} />}
       {header}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
         <View style={{ width: 13, height: 13, borderRadius: 999, backgroundColor: C.red }} />

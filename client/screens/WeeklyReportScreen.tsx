@@ -139,7 +139,9 @@ export default function WeeklyReportScreen() {
     ? null
     : loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
   const fiberFloor = loggedDays.length > 0 && Boolean(microTotals.known.fiber_g) && (microTotals.coverage.fiber_g ?? 100) < 100;
-  const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
+  // Partial coverage is only a floor: unknown foods can add more, so a
+  // nutrient is called low only at full coverage.
+  const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.coverage[item.key] ?? 0) >= 100 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
   const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
   const methodSplit = useMemo(() => {

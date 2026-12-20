@@ -149,7 +149,7 @@ function cleanPhrase(value: string): string {
 interface CatalogueIndex {
   byId: Map<string, IndianFood>;
   byAlias: Map<string, IndianFood[]>;
-  aliases: { alias: string; food: IndianFood }[];
+  aliasesByFirstWord: Map<string, { alias: string; food: IndianFood; order: number }[]>;
   matchCache: Map<string, IndianFood | undefined>;
 }
 const MATCH_CACHE_LIMIT = 256;
@@ -158,8 +158,12 @@ const GENERIC_WORDS = new Set([
   'snack', 'curry', 'sabzi', 'gravy', 'lunch', 'dinner', 'breakfast', 'thali',
 ]);
 const INDEX_CACHE = new WeakMap<readonly IndianFood[], CatalogueIndex>();
+const EMPTY_CATALOGUE: readonly IndianFood[] = [];
 function catalogueIndex(catalogue: readonly IndianFood[]): CatalogueIndex {
-  const cached = INDEX_CACHE.get(catalogue);
+  // Every empty catalogue is the same index, so entry estimates cached
+  // against it survive callers passing a fresh empty array.
+  const key = catalogue.length ? catalogue : EMPTY_CATALOGUE;
+  const cached = INDEX_CACHE.get(key);
   if (cached) return cached;
   const byId = new Map<string, IndianFood>();
   const byAlias = new Map<string, IndianFood[]>();
@@ -175,8 +179,19 @@ function catalogueIndex(catalogue: readonly IndianFood[]): CatalogueIndex {
     }
   }
   aliases.sort((a, b) => b.alias.length - a.alias.length);
-  const index = { byId, byAlias, aliases, matchCache: new Map<string, IndianFood | undefined>() };
-  INDEX_CACHE.set(catalogue, index);
+  // An alias can only match inside a phrase when its first word is a whole
+  // word of that phrase, so bucket aliases by first word instead of
+  // scanning the whole catalogue per ingredient. Order keeps the old
+  // winner on a score tie: the earliest alias in the sorted list.
+  const aliasesByFirstWord = new Map<string, { alias: string; food: IndianFood; order: number }[]>();
+  aliases.forEach((item, order) => {
+    const firstWord = item.alias.split(' ', 1)[0]!;
+    const bucket = aliasesByFirstWord.get(firstWord) ?? [];
+    bucket.push({ ...item, order });
+    aliasesByFirstWord.set(firstWord, bucket);
+  });
+  const index = { byId, byAlias, aliasesByFirstWord, matchCache: new Map<string, IndianFood | undefined>() };
+  INDEX_CACHE.set(key, index);
   return index;
 }
 function preferred(foods: IndianFood[] | undefined): IndianFood | undefined {
@@ -211,10 +226,15 @@ function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | un
   const padded = ' ' + cleaned + ' ';
   let best: IndianFood | undefined;
   let bestScore = 0;
-  for (const item of index.aliases) {
-    if (item.alias.length < 3 || !padded.includes(' ' + item.alias + ' ')) continue;
-    const score = item.alias.length * 10 + (item.food.micronutrients ? 5 : 0) + (item.food.id.startsWith('usda-') ? 2 : 0);
-    if (score > bestScore) { best = item.food; bestScore = score; }
+  let bestOrder = Number.POSITIVE_INFINITY;
+  for (const word of new Set(cleaned.split(' '))) {
+    for (const item of index.aliasesByFirstWord.get(word) ?? []) {
+      if (item.alias.length < 3 || !padded.includes(' ' + item.alias + ' ')) continue;
+      const score = item.alias.length * 10 + (item.food.micronutrients ? 5 : 0) + (item.food.id.startsWith('usda-') ? 2 : 0);
+      if (score > bestScore || (score === bestScore && item.order < bestOrder)) {
+        best = item.food; bestScore = score; bestOrder = item.order;
+      }
+    }
   }
   return remember(best);
 }
@@ -351,44 +371,71 @@ function per100Value(entry: FoodLog, key: 'fiber' | 'sugar' | 'sodiumMg' | 'satu
   return valid(value) && valid(grams) && grams > 0 ? value * grams / 100 : undefined;
 }
 
-export function microSummary(entries: readonly FoodLog[], catalogue: readonly IndianFood[] = []): MicroSummary {
+interface EntryEstimate {
+  values: Estimate['values'];
+  coverage: Estimate['coverage'];
+  hasValues: boolean;
+}
+/**
+ * A logged entry is immutable once recorded, so its resolved nutrient
+ * values depend only on the entry object and the catalogue index. Cache
+ * them in a WeakMap: repeat summaries over the same diary skip the
+ * ingredient parsing and catalogue matching for every unchanged entry,
+ * and entries that leave the diary are collected with their estimates.
+ */
+const ENTRY_ESTIMATE_CACHE = new WeakMap<FoodLog, WeakMap<CatalogueIndex, EntryEstimate>>();
+function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
+  let byIndex = ENTRY_ESTIMATE_CACHE.get(entry);
+  const cached = byIndex?.get(index);
+  if (cached) return cached;
+  const estimate = ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index);
+  const values: Estimate['values'] = { ...(estimate?.values ?? {}) };
+  const coverage: Estimate['coverage'] = { ...(estimate?.coverage ?? {}) };
+  for (const target of MICRO_TARGETS) {
+    const stored = entry.micronutrients?.[target.key];
+    if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
+  }
+  const missingKeys = new Set<NutrientKey>();
+  for (const missing of entry.missingNutrients ?? []) {
+    const key = ({ fiber: 'fiber_g', fiber_g: 'fiber_g', sugar: 'sugar_g', sugar_g: 'sugar_g', sodium: 'sodium_mg', sodiumMg: 'sodium_mg', sodium_mg: 'sodium_mg', 'saturated fat': 'saturated_fat_g', saturatedFat: 'saturated_fat_g', saturated_fat: 'saturated_fat_g', saturated_fat_g: 'saturated_fat_g' } as Record<string, NutrientKey>)[missing];
+    if (key && !valid(entry.micronutrients?.[key])) { missingKeys.add(key); delete values[key]; delete coverage[key]; }
+  }
+  if (entry.ingredients?.some(item => item.fiber_g === undefined) && !valid(entry.fiber)) {
+    delete values.fiber_g;
+    delete coverage.fiber_g;
+  }
+  if (entry.ingredients?.some(item => item.sugar_g === undefined) && !valid(entry.sugar)) {
+    delete values.sugar_g;
+    delete coverage.sugar_g;
+  }
+  const direct: [NutrientKey, number | undefined][] = [
+    ['fiber_g', valid(entry.fiber) ? entry.fiber : per100Value(entry, 'fiber')],
+    ['sugar_g', valid(entry.sugar) ? entry.sugar : per100Value(entry, 'sugar')],
+    ['sodium_mg', valid(entry.sodiumMg) ? entry.sodiumMg : per100Value(entry, 'sodiumMg')],
+    ['saturated_fat_g', valid(entry.saturatedFat) ? entry.saturatedFat : per100Value(entry, 'saturatedFat')],
+  ];
+  for (const [key, value] of direct) {
+    if (!valid(value) || missingKeys.has(key)) continue;
+    values[key] = value;
+    coverage[key] = 1;
+  }
+  const resolved: EntryEstimate = { values, coverage, hasValues: Object.keys(values).length > 0 };
+  if (!byIndex) {
+    byIndex = new WeakMap();
+    ENTRY_ESTIMATE_CACHE.set(entry, byIndex);
+  }
+  byIndex.set(index, resolved);
+  return resolved;
+}
+
+export function microSummary(entries: readonly FoodLog[], catalogue: readonly IndianFood[] = EMPTY_CATALOGUE): MicroSummary {
   const index = catalogueIndex(catalogue);
   const totals = new Map<NutrientKey, number>();
   const coverageTotals = new Map<NutrientKey, number>();
   let matched = 0;
   for (const entry of entries) {
-    const estimate = ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index);
-    const values: Estimate['values'] = { ...(estimate?.values ?? {}) };
-    const coverage: Estimate['coverage'] = { ...(estimate?.coverage ?? {}) };
-    for (const target of MICRO_TARGETS) {
-      const stored = entry.micronutrients?.[target.key];
-      if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
-    }
-    const missingKeys = new Set<NutrientKey>();
-    for (const missing of entry.missingNutrients ?? []) {
-      const key = ({ fiber: 'fiber_g', fiber_g: 'fiber_g', sugar: 'sugar_g', sugar_g: 'sugar_g', sodium: 'sodium_mg', sodiumMg: 'sodium_mg', sodium_mg: 'sodium_mg', 'saturated fat': 'saturated_fat_g', saturatedFat: 'saturated_fat_g', saturated_fat: 'saturated_fat_g', saturated_fat_g: 'saturated_fat_g' } as Record<string, NutrientKey>)[missing];
-      if (key && !valid(entry.micronutrients?.[key])) { missingKeys.add(key); delete values[key]; delete coverage[key]; }
-    }
-    if (entry.ingredients?.some(item => item.fiber_g === undefined) && !valid(entry.fiber)) {
-      delete values.fiber_g;
-      delete coverage.fiber_g;
-    }
-    if (entry.ingredients?.some(item => item.sugar_g === undefined) && !valid(entry.sugar)) {
-      delete values.sugar_g;
-      delete coverage.sugar_g;
-    }
-    const direct: [NutrientKey, number | undefined][] = [
-      ['fiber_g', valid(entry.fiber) ? entry.fiber : per100Value(entry, 'fiber')],
-      ['sugar_g', valid(entry.sugar) ? entry.sugar : per100Value(entry, 'sugar')],
-      ['sodium_mg', valid(entry.sodiumMg) ? entry.sodiumMg : per100Value(entry, 'sodiumMg')],
-      ['saturated_fat_g', valid(entry.saturatedFat) ? entry.saturatedFat : per100Value(entry, 'saturatedFat')],
-    ];
-    for (const [key, value] of direct) {
-      if (!valid(value) || missingKeys.has(key)) continue;
-      values[key] = value;
-      coverage[key] = 1;
-    }
-    if (Object.keys(values).length) matched += 1;
+    const { values, coverage, hasValues } = entryEstimate(entry, index);
+    if (hasValues) matched += 1;
     for (const target of MICRO_TARGETS) {
       const value = values[target.key];
       if (!valid(value)) continue;

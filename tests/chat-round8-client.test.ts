@@ -15,7 +15,7 @@ describe('round eight room field revisions', () => {
     expect(screen).toContain('localRoomExistenceRef');
     expect(screen).toContain("fieldRevision: 'pending'");
     expect(screen).toContain('confirmRoomFields');
-    expect(screen).toContain("'pinned', 'muted', 'mentionNotifications', 'silentSend', 'members'");
+    expect(screen).toContain("'pinned', 'muted', 'mentionNotifications', 'silentSend', 'secret', 'members'");
   });
 
   it('merges snapshot fields only and rolls back fields only', () => {

@@ -80,9 +80,23 @@ export default function ChatNotificationBridge() {
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
 
   useEffect(() => {
+    let cancelled = false;
     let remove: () => void = () => undefined;
-    void addNotificationTapListener(url => router.navigate(url as never)).then(fn => { remove = fn; });
+    void addNotificationTapListener(url => router.navigate(url as never))
+      .then(fn => {
+        // Unmounted while the listener was loading: remove it now
+        // instead of leaking a tap handler past cleanup.
+        if (cancelled) { fn(); return; }
+        remove = fn;
+      })
+      .catch(() => undefined);
     const handleDeepLink = (url: string | null) => {
+      // Secret ntfy taps use the root link and open Home only.
+      if (url && /^(?:oakawol|reshape):\/\/?\/?(?:[?#].*)?$/i.test(url)) {
+        setPendingChatRoom(null);
+        router.navigate('/' as never);
+        return;
+      }
       const parsed = parseChatDeepLink(url);
       if (!parsed) return;
       if (parsed.roomId) setPendingChatRoom(parsed.roomId);
@@ -91,6 +105,7 @@ export default function ChatNotificationBridge() {
     void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
     const linkSubscription = Linking.addEventListener('url', event => handleDeepLink(event.url));
     return () => {
+      cancelled = true;
       remove();
       linkSubscription.remove();
     };
@@ -140,7 +155,7 @@ export default function ChatNotificationBridge() {
             if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
             const room = rooms.find(item => item.id === event.roomId);
             if (!room) return undefined;
-            return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: room.muted });
+            return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: room.muted, secret: room.secret });
           }).catch(() => undefined);
         }
         return;
@@ -165,7 +180,7 @@ export default function ChatNotificationBridge() {
           if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
           const room = rooms.find(item => item.id === event.roomId);
           if (!room) return undefined;
-          return notifyChatMessage(roomDisplayTitle(room, me), event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
+          return notifyChatMessage(roomDisplayTitle(room, me), event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications, secret: room.secret });
         })
         // No room lookup means mute state is unknown. Staying quiet
         // is safer than banner-ing a muted room.

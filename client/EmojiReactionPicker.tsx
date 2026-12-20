@@ -36,12 +36,50 @@ function chunk(emojis: string[], keyPrefix: string): Row[] {
 
 const CATEGORY_ICONS = [Smile, PawPrint, UtensilsCrossed, Trophy, Car, Lightbulb, Shapes, Flag];
 
+// Header positions are indexed once with the rows: category jumps
+// read a map instead of scanning every row, and scroll tracking
+// binary searches the header offsets instead of walking all rows on
+// every scroll event. Header offsets only grow, so the search is safe.
+type RowIndex = {
+  headerOffsets: number[];
+  headerCategories: number[];
+  categoryIndex: Map<number, number>;
+};
+type IndexedRows = { rows: Row[]; offsets: number[] } & RowIndex;
+
+function indexRows(rows: Row[], offsets: number[]): RowIndex {
+  const headerOffsets: number[] = [];
+  const headerCategories: number[] = [];
+  const categoryIndex = new Map<number, number>();
+  rows.forEach((row, index) => {
+    if (row.kind !== 'header') return;
+    headerOffsets.push(offsets[index] ?? 0);
+    headerCategories.push(row.category);
+    if (!categoryIndex.has(row.category)) categoryIndex.set(row.category, index);
+  });
+  return { headerOffsets, headerCategories, categoryIndex };
+}
+
+// Rightmost header at or above the scroll limit wins, matching the
+// old forward scan that kept the last header it passed.
+function categoryAtOffset(headerOffsets: number[], headerCategories: number[], offsetY: number, fallback: number): number {
+  const limit = offsetY + 1;
+  let low = 0;
+  let high = headerOffsets.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((headerOffsets[middle] ?? 0) <= limit) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 ? headerCategories[low - 1] ?? fallback : fallback;
+}
+
 // Category rows are built once for the whole session. Every picker
 // open and every search clear used to filter the full emoji list once
 // per category and chunk it again. The data never changes at runtime,
 // so the rows and their scroll offsets are shared as one section.
-let categorySection: { rows: Row[]; offsets: number[] } | null = null;
-function getCategorySection(): { rows: Row[]; offsets: number[] } {
+let categorySection: IndexedRows | null = null;
+function getCategorySection(): IndexedRows {
   if (categorySection) return categorySection;
   const byCategory: string[][] = EMOJI_CATEGORIES.map(() => []);
   for (const entry of EMOJI_DATA) byCategory[entry[2]]?.push(entry[0]);
@@ -56,7 +94,7 @@ function getCategorySection(): { rows: Row[]; offsets: number[] } {
     offsets.push(total);
     total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
   }
-  categorySection = { rows, offsets };
+  categorySection = { rows, offsets, ...indexRows(rows, offsets) };
   return categorySection;
 }
 
@@ -87,7 +125,7 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
     },
   })).current;
 
-  const { rows, offsets } = useMemo<{ rows: Row[]; offsets: number[] }>(() => {
+  const { rows, offsets, headerOffsets, headerCategories, categoryIndex } = useMemo<IndexedRows>(() => {
     const trimmed = query.trim();
     if (trimmed) {
       const results = searchEmojis(trimmed).map(entry => entry[0]);
@@ -101,7 +139,7 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
         searchOffsets.push(total);
         total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
       }
-      return { rows: searchRows, offsets: searchOffsets };
+      return { rows: searchRows, offsets: searchOffsets, ...indexRows(searchRows, searchOffsets) };
     }
     const section = getCategorySection();
     if (!recent.length) return section;
@@ -116,9 +154,18 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
       recentOffsets.push(total);
       total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
     }
+    // Shift the shared section index by the recent block instead of
+    // rescanning every category row for this picker open.
+    const shiftedCategoryIndex = new Map<number, number>([[-1, 0]]);
+    section.categoryIndex.forEach((index, category) => {
+      shiftedCategoryIndex.set(category, index + recentRows.length);
+    });
     return {
       rows: [...recentRows, ...section.rows],
       offsets: [...recentOffsets, ...section.offsets.map(offset => offset + recentHeight)],
+      headerOffsets: [0, ...section.headerOffsets.map(offset => offset + recentHeight)],
+      headerCategories: [-1, ...section.headerCategories],
+      categoryIndex: shiftedCategoryIndex,
     };
   }, [query, recent]);
 
@@ -130,8 +177,8 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
       setQuery('');
       return;
     }
-    const index = rows.findIndex(row => row.kind === 'header' && row.category === category);
-    if (index >= 0) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    const index = categoryIndex.get(category);
+    if (index !== undefined) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
     else listRef.current?.scrollToOffset({ offset: 0, animated: false });
   };
 
@@ -139,20 +186,15 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
     if (query.trim() || pendingCategoryRef.current == null) return;
     const category = pendingCategoryRef.current;
     pendingCategoryRef.current = null;
-    const index = rows.findIndex(row => row.kind === 'header' && row.category === category);
-    if (index >= 0) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    const index = categoryIndex.get(category);
+    if (index !== undefined) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
     else listRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [query, rows]);
+  }, [categoryIndex, query]);
 
   // Keep the category bar honest while scrolling by hand, not only on taps.
   const trackCategoryOnScroll = (offsetY: number) => {
     if (query.trim()) return;
-    let current = recent.length ? -1 : 0;
-    for (let index = 0; index < rows.length; index += 1) {
-      if ((offsets[index] ?? 0) > offsetY + 1) break;
-      const row = rows[index];
-      if (row?.kind === 'header') current = row.category;
-    }
+    const current = categoryAtOffset(headerOffsets, headerCategories, offsetY, recent.length ? -1 : 0);
     setActiveCategory(previous => (previous === current ? previous : current));
   };
 

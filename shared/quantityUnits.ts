@@ -13,10 +13,46 @@ function valid(value: number | null | undefined, max = 5000): number | null {
   return value !== undefined && value !== null && Number.isFinite(value) && value > 0 && value <= max ? value : null;
 }
 
+const VULGAR_FRACTIONS: Record<string, number> = {
+  '¼': 1 / 4, '½': 1 / 2, '¾': 3 / 4, '⅐': 1 / 7, '⅑': 1 / 9, '⅒': 1 / 10,
+  '⅓': 1 / 3, '⅔': 2 / 3, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
+  '⅙': 1 / 6, '⅚': 5 / 6, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8,
+};
+const VULGAR = Object.keys(VULGAR_FRACTIONS).join('');
+/**
+ * One quantity token: decimal, fraction, mixed fraction, or a vulgar
+ * fraction alone or after a whole number. Fraction forms come first so
+ * "1/2 plate" reads as a half, never as the denominator 2.
+ */
+const QUANTITY = `(?:\\d+\\s+\\d+(?:\\.\\d+)?\\s*\\/\\s*\\d+(?:\\.\\d+)?|\\d+\\s*[${VULGAR}]|\\d+(?:\\.\\d+)?\\s*\\/\\s*\\d+(?:\\.\\d+)?|[${VULGAR}]|\\d+(?:\\.\\d+)?|\\.\\d+)`;
+
+function quantityValue(token: string): number | null {
+  const text = token.trim();
+  const vulgar = VULGAR_FRACTIONS[text[text.length - 1]!];
+  if (vulgar !== undefined) {
+    const whole = text.slice(0, -1).trim();
+    const value = (whole ? Number(whole) : 0) + vulgar;
+    return Number.isFinite(value) ? value : null;
+  }
+  const mixed = text.match(/^(\d+)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (mixed) {
+    const denominator = Number(mixed[3]);
+    return denominator > 0 ? Number(mixed[1]) + Number(mixed[2]) / denominator : null;
+  }
+  const fraction = text.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (fraction) {
+    const denominator = Number(fraction[2]);
+    return denominator > 0 ? Number(fraction[1]) / denominator : null;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
 function gramValue(text: string): number | null {
-  const match = text.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(kg|kilograms?|g|gm|gms|grams?|ml|litres?|liters?|l)\b/);
+  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*(kg|kilograms?|g|gm|gms|grams?|ml|litres?|liters?|l)\\b`));
   if (!match) return null;
-  const value = Number(match[1]);
+  const value = quantityValue(match[1]!);
+  if (value === null) return null;
   const unit = match[2]!;
   return valid(unit === 'kg' || unit.startsWith('kilogram') || unit === 'l' || unit.startsWith('lit') ? value * 1000 : value);
 }
@@ -24,13 +60,13 @@ function gramValue(text: string): number | null {
 const PIECE_WORDS = '(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
 
 function pieceValue(text: string): number | null {
-  const match = text.toLowerCase().match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\b`));
-  return match ? valid(Number(match[1]), 200) : null;
+  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\b`));
+  return match ? valid(quantityValue(match[1]!), 200) : null;
 }
 
 function plateValue(text: string): number | null {
-  const match = text.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(?:plates?|katoris?|bowls?)\b/);
-  return match ? valid(Number(match[1]), 20) : null;
+  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*(?:plates?|katoris?|bowls?)\\b`));
+  return match ? valid(quantityValue(match[1]!), 20) : null;
 }
 
 export function quantityBase(food: Food): QuantityBase {
@@ -38,8 +74,8 @@ export function quantityBase(food: Food): QuantityBase {
   const trailing = servingText.match(/\(([^()]*)\)\s*$/);
   const inner = trailing?.[1] ?? '';
   const head = trailing ? servingText.slice(0, trailing.index).trim() : servingText;
-  const scaled = head.match(/^(\d+(?:\.\d+)?)\s*[\u00d7x]\s*(.+)$/i);
-  const scale = scaled ? valid(Number(scaled[1]), 100) : null;
+  const scaled = head.match(new RegExp(`^(${QUANTITY})\\s*[\\u00d7x]\\s*(.+)$`, 'i'));
+  const scale = scaled ? valid(quantityValue(scaled[1]!), 100) : null;
   const outer = scaled && scale ? scaled[2]! : head;
   const scaledOuter = (value: number | null, max: number): number | null =>
     value !== null && scale !== null ? valid(Math.round(value * scale * 100) / 100, max) : value;

@@ -34,19 +34,20 @@ const pendingRoomsSave = new Map<string, {
 }>();
 
 const lastHashByKey = new Map<string, string>();
-function payloadHash(value: unknown): string {
-  const content = value && typeof value === 'object' && !Array.isArray(value) && 'savedAt' in value
-    ? { ...(value as Record<string, unknown>), savedAt: 0 }
-    : value;
-  const json = JSON.stringify(content) ?? '';
+// Hash the stored JSON text itself, so a payload is stringified
+// once on write and never re-stringified after a read. savedAt is
+// written last and normalized here, so the same content saved at
+// a new time still hashes the same and the write is skipped.
+function jsonHash(json: string): string {
+  const normalized = json.replace(/,"savedAt":\d+(?=\}$)/, ',"savedAt":0');
   let first = 0x811c9dc5;
   let second = 5381;
-  for (let index = 0; index < json.length; index += 1) {
-    const code = json.charCodeAt(index);
+  for (let index = 0; index < normalized.length; index += 1) {
+    const code = normalized.charCodeAt(index);
     first = Math.imul(first ^ code, 0x01000193);
     second = Math.imul(second, 33) ^ code;
   }
-  return `${json.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
+  return `${normalized.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
 }
 
 function generationFor(userId: string): number {
@@ -68,7 +69,7 @@ async function readJson<T>(key: string): Promise<T | null> {
     const raw = await AsyncStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as T;
-    lastHashByKey.set(key, payloadHash(parsed));
+    lastHashByKey.set(key, jsonHash(raw));
     return parsed;
   } catch {
     return null;
@@ -76,10 +77,11 @@ async function readJson<T>(key: string): Promise<T | null> {
 }
 
 async function writeJson(key: string, value: unknown): Promise<void> {
-  const hash = payloadHash(value);
+  const json = JSON.stringify(value) ?? '';
+  const hash = jsonHash(json);
   if (lastHashByKey.get(key) === hash) return;
   try {
-    await AsyncStorage.setItem(key, JSON.stringify(value));
+    await AsyncStorage.setItem(key, json);
     lastHashByKey.set(key, hash);
   } catch {
     // Cache is best effort. The server copy stays the source of truth.

@@ -9,34 +9,58 @@ import AmbientGlowBackdrop from './AmbientGlowBackdrop';
 import GuardedBlurView from './GuardedBlurView';
 import { MotionPressable, useReducedMotion } from './Motion';
 
+// Only four token sets exist: dark or light, Android or not. They are
+// built and frozen once, so every card render reuses the same object
+// instead of allocating a fresh token set at each call site. Android
+// scroll: fully opaque card surfaces (precomposited solids, same
+// tones). A translucent card over the ambient glow forces the GPU to
+// blend every card pixel with the backdrop on every scroll frame and
+// blocks occlusion culling, which reads as judder on cheap phones.
+// Inner tiles stacked inside cards are solid on Android for the same
+// reason. iOS keeps the lighter frosted surface with real blur chrome.
+const GLASS_TOKENS = {
+  darkAndroid: Object.freeze({
+    dark: true,
+    surface: '#10121A',
+    surfaceStrong: '#161824',
+    inner: '#1F2129',
+    border: 'rgba(255, 255, 255, 0.18)',
+    blur: 72,
+    chromeBlur: 65,
+  }),
+  darkOther: Object.freeze({
+    dark: true,
+    surface: 'rgba(16, 18, 26, 0.46)',
+    surfaceStrong: 'rgba(16, 18, 26, 0.68)',
+    inner: 'rgba(255, 255, 255, 0.065)',
+    border: 'rgba(255, 255, 255, 0.18)',
+    blur: 72,
+    chromeBlur: 65,
+  }),
+  lightAndroid: Object.freeze({
+    dark: false,
+    surface: '#FFFFFF',
+    surfaceStrong: '#FFFFFF',
+    inner: '#F2F3F5',
+    border: 'rgba(15, 23, 42, 0.09)',
+    blur: 72,
+    chromeBlur: 65,
+  }),
+  lightOther: Object.freeze({
+    dark: false,
+    surface: 'rgba(255, 255, 255, 0.58)',
+    surfaceStrong: 'rgba(255, 255, 255, 0.78)',
+    inner: 'rgba(15, 23, 42, 0.045)',
+    border: 'rgba(15, 23, 42, 0.09)',
+    blur: 72,
+    chromeBlur: 65,
+  }),
+};
+
 export function glassTokens(colors: AppPalette = getCurrentPalette()) {
   const dark = colors.bg === '#000000' || colors.bg.startsWith('#0') || colors.bg.startsWith('#1');
-  // Android scroll: fully opaque card surfaces (precomposited solids, same
-  // tones). A translucent card over the ambient glow forces the GPU to
-  // blend every card pixel with the backdrop on every scroll frame and
-  // blocks occlusion culling, which reads as judder on cheap phones.
-  // Inner tiles stacked inside cards are solid on Android for the same
-  // reason. iOS keeps the lighter frosted surface with real blur chrome.
-  const android = Platform.OS === 'android';
-  return dark
-    ? {
-        dark: true,
-        surface: android ? '#10121A' : 'rgba(16, 18, 26, 0.46)',
-        surfaceStrong: android ? '#161824' : 'rgba(16, 18, 26, 0.68)',
-        inner: android ? '#1F2129' : 'rgba(255, 255, 255, 0.065)',
-        border: 'rgba(255, 255, 255, 0.18)',
-        blur: 72,
-        chromeBlur: 65,
-      }
-    : {
-        dark: false,
-        surface: android ? '#FFFFFF' : 'rgba(255, 255, 255, 0.58)',
-        surfaceStrong: android ? '#FFFFFF' : 'rgba(255, 255, 255, 0.78)',
-        inner: android ? '#F2F3F5' : 'rgba(15, 23, 42, 0.045)',
-        border: 'rgba(15, 23, 42, 0.09)',
-        blur: 72,
-        chromeBlur: 65,
-      };
+  if (Platform.OS === 'android') return dark ? GLASS_TOKENS.darkAndroid : GLASS_TOKENS.lightAndroid;
+  return dark ? GLASS_TOKENS.darkOther : GLASS_TOKENS.lightOther;
 }
 
 export const C: AppPalette = new Proxy({} as AppPalette, {

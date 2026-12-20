@@ -69,6 +69,11 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? meal;
+// Fixed English short names for the date strip. Building an Intl
+// formatter for every one of the 14 cells on every render was waste;
+// these match the en-US short weekday and month names exactly.
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 type SavedFoodCandidate = { serving: string; barcode: string; foodId: string; calories: number; protein: number; carbs: number; fat: number };
 const savedCandidate = (food: Food): SavedFoodCandidate => ({
   serving: food.serving.normalize('NFKC').toLowerCase().replace(/\s+/g, ''),
@@ -1837,9 +1842,9 @@ export default function LogScreen() {
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
         style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (Platform.OS === 'android' ? (isOled ? '#33201B' : '#FDECE4') : isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
-        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
+        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : WEEKDAY_SHORT[day.getDay()]}</Text>
         <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
-        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
+        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{MONTH_SHORT[day.getMonth()]}</Text>
       </FeedbackPressable>;
     })}
   </ScrollView> : null;

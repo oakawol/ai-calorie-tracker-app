@@ -140,12 +140,53 @@ export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly Fo
   }
   return sortRecent([...visible.values()].map(item => item.entry));
 }
+interface FrequentCandidate { entry: FoodHistoryEntry; time: number; index: number }
+/** Negative when a ranks before b: count, then recency, then id, then input order. */
+function frequentRank(a: FrequentCandidate, b: FrequentCandidate): number {
+  return b.entry.logCount - a.entry.logCount || b.time - a.time
+    || a.entry.id.localeCompare(b.entry.id) || a.index - b.index;
+}
+
 export function frequentFoods(history: readonly FoodHistoryEntry[], limit = 20): FoodHistoryEntry[] {
-  return history.map(entry => ({ entry, time: Date.parse(entry.lastLoggedAt) }))
-    .sort((a, b) => b.entry.logCount - a.entry.logCount || b.time - a.time
-      || b.entry.logCount - a.entry.logCount || a.entry.id.localeCompare(b.entry.id))
-    .slice(0, Math.max(0, limit))
-    .map(item => item.entry);
+  const cap = Math.min(history.length, Math.floor(limit));
+  if (!(cap > 0)) return [];
+  // Bounded selection: a heap holding only the best cap entries, worst of
+  // them at the root, instead of sorting the whole history for a short
+  // list. The rank order above is the old sort order, ties included.
+  const heap: FrequentCandidate[] = [];
+  const swap = (a: number, b: number) => {
+    const held = heap[a]!;
+    heap[a] = heap[b]!;
+    heap[b] = held;
+  };
+  for (let index = 0; index < history.length; index += 1) {
+    const entry = history[index]!;
+    const candidate: FrequentCandidate = { entry, time: Date.parse(entry.lastLoggedAt), index };
+    if (heap.length < cap) {
+      heap.push(candidate);
+      let child = heap.length - 1;
+      while (child > 0) {
+        const parent = (child - 1) >> 1;
+        if (frequentRank(heap[child]!, heap[parent]!) <= 0) break;
+        swap(child, parent);
+        child = parent;
+      }
+    } else if (frequentRank(candidate, heap[0]!) < 0) {
+      heap[0] = candidate;
+      let parent = 0;
+      for (;;) {
+        const left = parent * 2 + 1;
+        const right = left + 1;
+        let worst = parent;
+        if (left < heap.length && frequentRank(heap[left]!, heap[worst]!) > 0) worst = left;
+        if (right < heap.length && frequentRank(heap[right]!, heap[worst]!) > 0) worst = right;
+        if (worst === parent) break;
+        swap(parent, worst);
+        parent = worst;
+      }
+    }
+  }
+  return heap.sort(frequentRank).map(item => item.entry);
 }
 
 /** A routine is logged as one named snapshot with the sum of its saved portions. */

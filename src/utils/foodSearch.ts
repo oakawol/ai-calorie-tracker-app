@@ -194,6 +194,13 @@ function relevance(name: string, query: string, context: FoodQueryContext): numb
 }
 export function indianFoodToFood(food: IndianFood): Food {
   const per100 = food.serving_grams > 0 ? 100 / food.serving_grams : 1;
+  // Unknown stays unknown: a nutrient the catalogue does not report is
+  // named as missing instead of silently reading as zero downstream.
+  const missingNutrients = [
+    ...(food.micronutrients?.sugar_g === undefined ? ['sugar'] : []),
+    ...(food.micronutrients?.sodium_mg === undefined ? ['sodium'] : []),
+    ...(food.micronutrients?.saturated_fat_g === undefined ? ['saturated fat'] : []),
+  ];
   return { id: food.id, foodId: food.id, name: food.name, source: 'search', category: food.category,
     serving: /\d\s*g\b/i.test(food.serving_label) ? food.serving_label : `${food.serving_label} (~${food.serving_grams} g)`,
     servingGrams: food.serving_grams,
@@ -210,7 +217,10 @@ export function indianFoodToFood(food: IndianFood): Food {
       fat: Math.round(food.fat_g * per100 * 10) / 10,
       fiber: Math.round(food.fiber_g * per100 * 10) / 10,
       ...(food.micronutrients?.sugar_g !== undefined ? { sugar: Math.round(food.micronutrients.sugar_g * per100 * 10) / 10 } : {}),
+      ...(food.micronutrients?.sodium_mg !== undefined ? { sodiumMg: Math.round(food.micronutrients.sodium_mg * per100) } : {}),
+      ...(food.micronutrients?.saturated_fat_g !== undefined ? { saturatedFat: Math.round(food.micronutrients.saturated_fat_g * per100 * 10) / 10 } : {}),
     },
+    ...(missingNutrients.length ? { missingNutrients } : {}),
     sourceName: food.id.startsWith('usda-') ? 'USDA FoodData Central' : 'Oakawol curated database',
   };
 }
