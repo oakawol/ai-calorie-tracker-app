@@ -104,7 +104,7 @@ describe('round 13 chat client', () => {
     expect(roomChat).toContain('return plainValuesEqual(previous, candidate) ? previous : candidate;');
     expect(roomChat).toContain('merged.every((room, index) => room === roomsRef.current[index])');
     expect(roomChat).toContain('if (plainValuesEqual(existing, mergedMessage)) return current;');
-    expect(roomChat).toContain('if (plainValuesEqual(current[index], mergedMessage)) return current;');
+    expect(roomChat).toContain('if (plainValuesEqual(current[index], mergedMessage) && base === current) return current;');
     expect(roomChat).toContain('if (merged === current) return current;');
     expect(roomChat).toContain('return changed ? next : merged;');
   });

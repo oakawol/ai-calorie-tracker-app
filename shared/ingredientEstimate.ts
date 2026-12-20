@@ -1,3 +1,4 @@
+import { physicalNutritionIssues } from './nutrition';
 import type { IngredientEstimate, ScannerEstimate, UnknownNutrient } from './types';
 
 const BAD_WORDS = new Set(['null', 'undefined', 'unknown', 'none', 'nan']);
@@ -64,31 +65,56 @@ export function macroCaloriesPlausible(
 
 /**
  * Impossible optional nutrients become unknown, never clamped and never
- * a fake zero. Sugar and fiber are part of carbs and saturated fat is
- * part of total fat, so a value above its parent macro (beyond label
- * rounding) cannot be a real reading. The rest of the scan stays usable
- * and the missing nutrient is reported unknown by the caller.
+ * a fake zero. This uses the shared physical nutrition check: fiber and
+ * sugar are parts of carbs on their own and together, saturated fat is
+ * part of total fat, and no optional nutrient or sodium value can pass
+ * the serving weight. The rest of the scan stays usable and the missing
+ * nutrient is reported unknown by the caller. Core macros stay for the
+ * confirm preview, where the same shared check blocks saving until the
+ * user fixes them.
  */
 export function dropImpossibleOptionalNutrients<T extends {
+  estimated_calories?: number;
+  protein_g?: number;
   carbs_g: number;
   fat_g: number;
   fiber_g?: number;
   sugar_g?: number;
   saturated_fat_g?: number;
+  sodium_mg?: number;
+  serving_grams?: number;
+  pack_weight_grams?: number;
+  food_type?: ScannerEstimate['food_type'];
   unknown_nutrients?: UnknownNutrient[];
 }>(estimate: T): T {
-  const fiberImpossible = estimate.fiber_g !== undefined && estimate.fiber_g > estimate.carbs_g + 0.2;
-  const sugarImpossible = estimate.sugar_g !== undefined && estimate.sugar_g > estimate.carbs_g + 0.2;
-  const saturatedImpossible = estimate.saturated_fat_g !== undefined
-    && estimate.saturated_fat_g > estimate.fat_g + 0.2;
-  if (!fiberImpossible && !sugarImpossible && !saturatedImpossible) return estimate;
+  const servingGrams = estimate.serving_grams
+    ?? (estimate.food_type === 'packet' || estimate.food_type === 'back_label'
+      ? estimate.pack_weight_grams
+      : undefined);
+  const issues = physicalNutritionIssues({
+    calories: estimate.estimated_calories ?? 0,
+    protein: estimate.protein_g ?? 0,
+    carbs: estimate.carbs_g,
+    fat: estimate.fat_g,
+    fiber: estimate.fiber_g,
+    sugar: estimate.sugar_g,
+    saturatedFat: estimate.saturated_fat_g,
+    sodiumMg: estimate.sodium_mg,
+    servingGrams,
+  }, { carbPartToleranceG: 0.2, saturatedFatToleranceG: 0.2 });
+  const dropFiber = issues.some(issue => issue.field === 'fiber');
+  const dropSugar = issues.some(issue => issue.field === 'sugar');
+  const dropSaturated = issues.some(issue => issue.field === 'saturatedFat');
+  const dropSodium = issues.some(issue => issue.field === 'sodiumMg');
+  if (!dropFiber && !dropSugar && !dropSaturated && !dropSodium) return estimate;
   const next = { ...estimate };
-  if (fiberImpossible) delete next.fiber_g;
-  if (sugarImpossible) delete next.sugar_g;
-  if (saturatedImpossible) delete next.saturated_fat_g;
+  if (dropFiber) delete next.fiber_g;
+  if (dropSugar) delete next.sugar_g;
+  if (dropSaturated) delete next.saturated_fat_g;
+  if (dropSodium) delete next.sodium_mg;
   const unknown = new Set<UnknownNutrient>(next.unknown_nutrients ?? []);
-  if (fiberImpossible) unknown.add('fiber');
-  if (sugarImpossible) unknown.add('sugar');
+  if (dropFiber) unknown.add('fiber');
+  if (dropSugar) unknown.add('sugar');
   if (unknown.size) next.unknown_nutrients = [...unknown];
   return next;
 }
@@ -114,6 +140,12 @@ export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] |
     let sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, 1000) ?? undefined;
     if (carbs !== null && fiber !== undefined && fiber > carbs + 0.2) fiber = undefined;
     if (carbs !== null && sugar !== undefined && sugar > carbs + 0.2) sugar = undefined;
+    // Fiber plus sugar together must also fit inside carbs. When the sum
+    // is impossible neither reading can be trusted, so both stay unknown.
+    if (carbs !== null && fiber !== undefined && sugar !== undefined && fiber + sugar > carbs + 0.2) {
+      fiber = undefined;
+      sugar = undefined;
+    }
     if (calories !== null && protein !== null && carbs !== null && fat !== null &&
         !macroCaloriesPlausible(calories, protein, carbs, fat, fiber)) {
       const knownFiber = fiber ?? 0;

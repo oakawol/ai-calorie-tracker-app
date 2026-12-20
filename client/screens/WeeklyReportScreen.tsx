@@ -11,7 +11,7 @@ import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
 import { routineWeekScore } from '../../shared/routines';
-import { calculateTdee, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
+import { calculateTdee, resolveFiberGoalG, resolveWaterGoalMl, sumMacros, weeklyGoalMessage } from '../../shared/nutrition';
 import { getLoadedBundledFoods } from '../../src/services/indianFoods';
 import { useFoodCatalogueReady } from '../MicronutrientsCard';
 import { microSummary } from '../../shared/microSummary';
@@ -81,7 +81,7 @@ export default function WeeklyReportScreen() {
   const totals = useMemo(() => sumMacros(weekLogs), [weekLogs]);
   const avgCalories = loggedDays.length ? Math.round(totals.calories / loggedDays.length) : 0;
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
-  const fiberGoal = n.baseGoals.fiber ?? n.profile.fiberGoalG ?? 30;
+  const fiberGoal = resolveFiberGoalG(n.profile, n.baseGoals);
   const waterGoal = resolveWaterGoalMl(n.profile, n.baseGoals);
   const loggedGoalCalories = loggedDays.length
     ? Math.round(loggedDays.reduce((sum, date) => sum + n.goalsForDate(date).calories, 0) / loggedDays.length)
@@ -126,6 +126,9 @@ export default function WeeklyReportScreen() {
   const estimatedFatLossKg = maintenance && completedAvgCalories !== null
     ? Math.max(0, ((maintenance - completedAvgCalories) * completedWeekDays.length) / 7700)
     : null;
+  const estimatedGainKg = maintenance && completedAvgCalories !== null
+    ? Math.max(0, ((completedAvgCalories - maintenance) * completedWeekDays.length) / 7700)
+    : null;
 
   const catalogueReady = useFoodCatalogueReady();
   const microTotals = useMemo(() => {
@@ -141,8 +144,10 @@ export default function WeeklyReportScreen() {
   const fiberFloor = loggedDays.length > 0 && Boolean(microTotals.known.fiber_g) && (microTotals.coverage.fiber_g ?? 100) < 100;
   // Partial coverage is only a floor: unknown foods can add more, so a
   // nutrient is called low only at full coverage.
-  const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.coverage[item.key] ?? 0) >= 100 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
-  const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
+  // Fiber uses the user goal, never the hard coded table value.
+  const microTargets = MICRO_TARGETS.map((item) => item.key === 'fiber_g' ? { ...item, target: fiberGoal } : item);
+  const lowMicros = microTargets.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.coverage[item.key] ?? 0) >= 100 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
+  const quietWins = microTargets.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
   const methodSplit = useMemo(() => {
     const weekNames = new Set(weekLogs.map((log) => log.name.toLowerCase()));
@@ -310,13 +315,17 @@ export default function WeeklyReportScreen() {
           <Card>
             <Text style={s.label}>Goal check</Text>
             <Text style={s.sub}>
-              {loggedDays.length === 0
-                ? 'No food logs this week, so goal alignment cannot be judged honestly yet.'
-                : avgCalories <= loggedGoalCalories
-                  ? `Average logged calories ${avgCalories} kcal sit at or under your ${loggedGoalCalories} kcal goal. Energy alignment looks steady.`
-                  : `Average logged calories ${avgCalories} kcal sit above your ${loggedGoalCalories} kcal goal by ${avgCalories - loggedGoalCalories} kcal. Small trims beat big bans.`}
+              {weeklyGoalMessage(n.profile.goal, avgCalories, loggedGoalCalories, loggedDays.length)}
             </Text>
-            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{estimatedFatLossKg !== null && estimatedFatLossKg > 0 ? ` Estimated fat loss this week about ${formatWeightKg(estimatedFatLossKg, unitSystem)} from ${completedWeekDays.length} confirmed complete days.` : ' Confirm complete days to estimate fat loss from full diary days only.'}</Text>}
+            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{n.profile.goal === 'gain'
+              ? estimatedGainKg !== null && estimatedGainKg > 0
+                ? ` Estimated weight gain this week about ${formatWeightKg(estimatedGainKg, unitSystem)} from ${completedWeekDays.length} confirmed complete days.`
+                : ' Confirm complete days to estimate weight gain from full diary days only.'
+              : n.profile.goal === 'maintain'
+                ? ' Confirm complete days to judge maintenance from full diary days only.'
+                : estimatedFatLossKg !== null && estimatedFatLossKg > 0
+                  ? ` Estimated fat loss this week about ${formatWeightKg(estimatedFatLossKg, unitSystem)} from ${completedWeekDays.length} confirmed complete days.`
+                  : ' Confirm complete days to estimate fat loss from full diary days only.'}</Text>}
             <Text style={s.sub}>Highest leverage next: {nextActions[0]}</Text>
           </Card>
           <Card>

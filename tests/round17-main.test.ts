@@ -64,9 +64,9 @@ describe('round seventeen scanner validation', () => {
 
   it('valid and rounding level optional nutrients are kept', () => {
     const kept = dropImpossibleOptionalNutrients({
-      carbs_g: 20, fat_g: 7, fiber_g: 3, sugar_g: 20.2, saturated_fat_g: 7.2,
+      carbs_g: 20, fat_g: 7, fiber_g: 0, sugar_g: 20.2, saturated_fat_g: 7.2,
     });
-    expect(kept).toMatchObject({ fiber_g: 3, sugar_g: 20.2, saturated_fat_g: 7.2 });
+    expect(kept).toMatchObject({ fiber_g: 0, sugar_g: 20.2, saturated_fat_g: 7.2 });
     const dropped = dropImpossibleOptionalNutrients({
       carbs_g: 20, fat_g: 7, sugar_g: 20.3, saturated_fat_g: 7.3,
     });

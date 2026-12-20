@@ -15,6 +15,14 @@
 // chain: the server now holds that mark, so the next failure rolls
 // back only to the successful point. A late failure from an older
 // send that a newer success already covered rolls nothing back.
+//
+// The rollback floor only ever moves forward. A prev point ahead of
+// every mark sent or queued in the chain cannot be optimistic from
+// this chain: another device or a refresh confirmed it, so it is
+// the highest known floor and no failure order may roll back past
+// it. A prev point at or behind the newest chain mark is the
+// optimistic point of a send that may still fail, so it never
+// raises the floor.
 
 export const PENDING_READ_DELAY_MS = 450;
 
@@ -40,11 +48,23 @@ interface UnconfirmedChain {
   latestAt: number;
   latestSeq?: number;
   inFlight: number;
+  // Highest failed mark not yet rolled back or covered by a
+  // success. A newer mark can fail while an older send is still
+  // out; when that older send then succeeds, the failed newer
+  // mark still rolls back, to the successful point.
+  failedAt?: number;
+  failedSeq?: number;
 }
 
 function markAfter(at: number, seq: number | undefined, otherAt: number, otherSeq: number | undefined): boolean {
   if (at !== otherAt) return at > otherAt;
   return (seq ?? 0) > (otherSeq ?? 0);
+}
+
+interface ReadPoint { at: number; seq?: number }
+
+function laterPoint(a: ReadPoint, b: ReadPoint): ReadPoint {
+  return markAfter(b.at, b.seq, a.at, a.seq) ? b : a;
 }
 
 export function createPendingReadBatch(options: {
@@ -70,6 +90,34 @@ export function createPendingReadBatch(options: {
     timer = null;
   };
 
+  // Roll back once a chain settles: nothing in flight, nothing
+  // pending for the room, and a failed mark no success covered.
+  // The floor is the highest confirmed point the chain knows,
+  // and it only ever moved forward. The chain itself stays, so
+  // a retry that fails again lands on the same floor.
+  const settleChain = (roomId: string, chain: UnconfirmedChain) => {
+    if (unconfirmed.get(roomId) !== chain) return;
+    if (chain.inFlight > 0 || pending?.roomId === roomId) return;
+    if (chain.failedAt === undefined) return;
+    const known = confirmed.get(roomId);
+    if (known && !markAfter(chain.failedAt, chain.failedSeq, known.at, known.seq)) {
+      chain.failedAt = undefined;
+      chain.failedSeq = undefined;
+      return;
+    }
+    const failedAt = chain.failedAt;
+    const failedSeq = chain.failedSeq;
+    chain.failedAt = undefined;
+    chain.failedSeq = undefined;
+    options.onRollback({
+      roomId,
+      at: failedAt,
+      seq: failedSeq,
+      prevReadAt: chain.prevReadAt,
+      prevReadSeq: chain.prevReadSeq,
+    });
+  };
+
   const flush = () => {
     clearTimer();
     const mark = pending;
@@ -86,9 +134,22 @@ export function createPendingReadBatch(options: {
         inFlight: 0,
       };
       unconfirmed.set(mark.roomId, chain);
-    } else if (markAfter(mark.at, mark.seq, chain.latestAt, chain.latestSeq)) {
-      chain.latestAt = mark.at;
-      chain.latestSeq = mark.seq;
+    } else {
+      // A prev point ahead of the newest sent mark was confirmed
+      // outside this chain. Raise the floor to it before this send
+      // can fail, so every failure order lands on it or later.
+      if (markAfter(mark.prevReadAt, mark.prevReadSeq, chain.latestAt, chain.latestSeq)) {
+        const floor = laterPoint(
+          { at: chain.prevReadAt, seq: chain.prevReadSeq },
+          { at: mark.prevReadAt, seq: mark.prevReadSeq },
+        );
+        chain.prevReadAt = floor.at;
+        chain.prevReadSeq = floor.seq;
+      }
+      if (markAfter(mark.at, mark.seq, chain.latestAt, chain.latestSeq)) {
+        chain.latestAt = mark.at;
+        chain.latestSeq = mark.seq;
+      }
     }
     chain.inFlight += 1;
     let result: Promise<void>;
@@ -116,15 +177,26 @@ export function createPendingReadBatch(options: {
         if (!markAfter(chain.latestAt, chain.latestSeq, mark.at, mark.seq)) {
           unconfirmed.delete(mark.roomId);
         } else {
-          chain.prevReadAt = mark.at;
-          chain.prevReadSeq = mark.seq;
+          const floor = laterPoint(
+            { at: chain.prevReadAt, seq: chain.prevReadSeq },
+            { at: mark.at, seq: mark.seq },
+          );
+          chain.prevReadAt = floor.at;
+          chain.prevReadSeq = floor.seq;
         }
         // A pending newer mark now rolls back to this confirmed
-        // point, not to the earliest point before it.
+        // point, not to the earliest point before it. Forward only:
+        // a pending prev already ahead of this success was
+        // confirmed elsewhere and stays.
         if (pending?.roomId === mark.roomId
           && markAfter(pending.at, pending.seq, mark.at, mark.seq)) {
-          pending = { ...pending, prevReadAt: mark.at, prevReadSeq: mark.seq };
+          const floor = laterPoint(
+            { at: pending.prevReadAt, seq: pending.prevReadSeq },
+            { at: mark.at, seq: mark.seq },
+          );
+          pending = { ...pending, prevReadAt: floor.at, prevReadSeq: floor.seq };
         }
+        settleChain(mark.roomId, chain);
       },
       () => {
         if (sentGeneration !== generation) return;
@@ -134,37 +206,54 @@ export function createPendingReadBatch(options: {
           // A newer success already covers this mark.
           if (!markAfter(chain.latestAt, chain.latestSeq, known.at, known.seq)) {
             unconfirmed.delete(mark.roomId);
+          } else {
+            const floor = laterPoint(
+              { at: chain.prevReadAt, seq: chain.prevReadSeq },
+              known,
+            );
+            chain.prevReadAt = floor.at;
+            chain.prevReadSeq = floor.seq;
           }
+          // This covered failure may be the last send out while a
+          // newer failed mark still waits for its rollback.
+          settleChain(mark.roomId, chain);
           return;
+        }
+        if (chain.failedAt === undefined
+          || markAfter(mark.at, mark.seq, chain.failedAt, chain.failedSeq)) {
+          chain.failedAt = mark.at;
+          chain.failedSeq = mark.seq;
         }
         if (pending?.roomId === mark.roomId) {
           // The pending mark will send the newer point. It carries
           // the earliest unconfirmed rollback point with it, so
-          // its own failure lands there in one rollback.
-          pending = {
-            ...pending,
-            prevReadAt: chain.prevReadAt,
-            prevReadSeq: chain.prevReadSeq,
-          };
+          // its own failure lands there in one rollback. Forward
+          // only: a pending prev ahead of every sent mark was
+          // confirmed elsewhere, raises the chain floor, and is
+          // never overwritten back to the earliest point.
+          if (markAfter(pending.prevReadAt, pending.prevReadSeq, chain.latestAt, chain.latestSeq)) {
+            const floor = laterPoint(
+              { at: chain.prevReadAt, seq: chain.prevReadSeq },
+              { at: pending.prevReadAt, seq: pending.prevReadSeq },
+            );
+            chain.prevReadAt = floor.at;
+            chain.prevReadSeq = floor.seq;
+          }
+          const floor = laterPoint(
+            { at: chain.prevReadAt, seq: chain.prevReadSeq },
+            markAfter(pending.prevReadAt, pending.prevReadSeq, chain.latestAt, chain.latestSeq)
+              ? { at: pending.prevReadAt, seq: pending.prevReadSeq }
+              : { at: chain.prevReadAt, seq: chain.prevReadSeq },
+          );
+          pending = { ...pending, prevReadAt: floor.at, prevReadSeq: floor.seq };
           return;
         }
-        if (chain.inFlight > 0) {
-          // A newer send is still out. Its success clears the
-          // chain and its failure rolls back to the earliest
-          // point, so this older failure waits for that verdict.
-          return;
-        }
-        // Final failure in the chain. Roll back to the earliest
-        // unconfirmed point, and keep the chain until a success
-        // so a retry queued with a later prev point still lands
-        // on the same earliest point if it fails too.
-        options.onRollback({
-          ...mark,
-          at: chain.latestAt,
-          seq: chain.latestSeq,
-          prevReadAt: chain.prevReadAt,
-          prevReadSeq: chain.prevReadSeq,
-        });
+        // Another send may still be out, older or newer. Its
+        // verdict decides the floor: a covering success cancels
+        // the rollback, a lower success becomes the floor, and
+        // another failure keeps the earliest floor. Settle only
+        // when nothing is in flight or pending.
+        settleChain(mark.roomId, chain);
       },
     );
   };
@@ -177,12 +266,44 @@ export function createPendingReadBatch(options: {
       // only move the mark forward.
       const chain = unconfirmed.get(mark.roomId);
       const known = confirmed.get(mark.roomId);
-      const prev = pending && pending.roomId === mark.roomId
-        ? { prevReadAt: pending.prevReadAt, prevReadSeq: pending.prevReadSeq }
-        : chain && (!known || markAfter(mark.at, mark.seq, known.at, known.seq))
-          ? { prevReadAt: chain.prevReadAt, prevReadSeq: chain.prevReadSeq }
-          : { prevReadAt: mark.prevReadAt, prevReadSeq: mark.prevReadSeq };
-      pending = { ...mark, ...prev };
+      const sameRoomPending = pending?.roomId === mark.roomId ? pending : null;
+      // Newest point this chain has sent or queued. An incoming
+      // prev ahead of it was confirmed outside the chain and is
+      // the highest floor; an incoming prev at or behind it is
+      // optimistic and must not raise the floor.
+      let newest: ReadPoint | null = chain
+        ? { at: chain.latestAt, seq: chain.latestSeq }
+        : null;
+      if (sameRoomPending) {
+        newest = newest
+          ? laterPoint(newest, { at: sameRoomPending.at, seq: sameRoomPending.seq })
+          : { at: sameRoomPending.at, seq: sameRoomPending.seq };
+      }
+      const externalPrev = newest
+        && markAfter(mark.prevReadAt, mark.prevReadSeq, newest.at, newest.seq)
+        ? { at: mark.prevReadAt, seq: mark.prevReadSeq }
+        : null;
+      if (chain && externalPrev) {
+        const floor = laterPoint(
+          { at: chain.prevReadAt, seq: chain.prevReadSeq },
+          externalPrev,
+        );
+        chain.prevReadAt = floor.at;
+        chain.prevReadSeq = floor.seq;
+      }
+      let floor: ReadPoint;
+      if (sameRoomPending) {
+        floor = { at: sameRoomPending.prevReadAt, seq: sameRoomPending.prevReadSeq };
+        if (chain) {
+          floor = laterPoint(floor, { at: chain.prevReadAt, seq: chain.prevReadSeq });
+        }
+      } else if (chain && (!known || markAfter(mark.at, mark.seq, known.at, known.seq))) {
+        floor = { at: chain.prevReadAt, seq: chain.prevReadSeq };
+      } else {
+        floor = { at: mark.prevReadAt, seq: mark.prevReadSeq };
+      }
+      if (externalPrev) floor = laterPoint(floor, externalPrev);
+      pending = { ...mark, prevReadAt: floor.at, prevReadSeq: floor.seq };
       clearTimer();
       timer = setTimeout(flush, delayMs);
     },
@@ -198,6 +319,8 @@ export function createPendingReadBatch(options: {
       if (pending?.roomId !== roomId) return;
       clearTimer();
       pending = null;
+      const chain = unconfirmed.get(roomId);
+      if (chain) settleChain(roomId, chain);
     },
     peek() {
       return pending;

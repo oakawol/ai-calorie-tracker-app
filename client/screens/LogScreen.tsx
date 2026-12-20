@@ -40,7 +40,7 @@ import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberExceedsCarbs, fiberGoalG, mealForNow, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
+import { fiberExceedsCarbs, fiberGoalG, mealForNow, physicalNutritionError, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -48,7 +48,7 @@ import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarc
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutritionPick } from '../../src/store';
-import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
+import { applyCookingStyle, cookingStyleForTypedMacro, cookingStyleServingGrams, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
@@ -971,6 +971,19 @@ export default function LogScreen() {
     setMacroInputs(prev => ({ ...prev, [key]: text }));
     const value = Number(text);
     if (!text.trim() || !Number.isFinite(value) || value < 0) return;
+    // Typed below a positive cooking extra: switch to Home Normal so the
+    // typed total stays exact on Add, Save, Bookmark and quantity change
+    // instead of clamping the base food to zero and losing the number.
+    const nextStyle = cookingStyleForTypedMacro(effectiveCookingStyle, key, value, multiplier);
+    if (nextStyle !== effectiveCookingStyle) {
+      const nextBase = { ...baseMacros, [key]: value / Math.max(0.01, multiplier) };
+      setCookingStyle('normal');
+      setBaseMacros(nextBase);
+      syncInputs(nextBase, multiplier, 'normal');
+      setMacroInputs(prev => ({ ...prev, [key]: text }));
+      setMessage('Cooking style switched to Home Normal so your typed number stays exact.', 'info');
+      return;
+    }
     const option = COOKING_STYLE_OPTIONS.find(o => o.id === effectiveCookingStyle);
     const delta = (key === 'calories' ? option?.calorieDelta ?? 0 : key === 'fat' ? option?.fatDeltaG ?? 0 : 0) * Math.max(0.01, multiplier);
     setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.01, multiplier)) }));
@@ -1078,7 +1091,9 @@ export default function LogScreen() {
     (['fiber', 'sugar'] as const).every(key =>
       macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
   const extraCapsError = (): string | null => {
-    const finalGrams = baseQuantity.grams ? Math.round(baseQuantity.grams * multiplier * 10) / 10 : null;
+    const finalGrams = baseQuantity.grams
+      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier)
+      : null;
     for (const key of ['fiber', 'sugar'] as const) {
       if (!macroInputs[key].trim()) continue;
       const value = Number(macroInputs[key]);
@@ -1097,7 +1112,25 @@ export default function LogScreen() {
     if (sugarValue !== undefined && scaled && sugarValue > scaled.carbs + 0.5) {
       return 'Sugar cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower sugar or raise carbs.';
     }
-    return null;
+    if (!scaled || !food) return null;
+    // Shared physical check: fiber plus sugar inside carbs, macros inside
+    // the serving weight, and calories near nine kilocalories per gram
+    // at most, with label rounding room. Blank fiber or sugar stays
+    // unknown and is never checked as zero.
+    const rawSaturatedFat = food.saturatedFat === undefined
+      ? undefined
+      : Math.round(food.saturatedFat * multiplier * 10) / 10;
+    return physicalNutritionError({
+      calories: scaled.calories,
+      protein: scaled.protein,
+      carbs: scaled.carbs,
+      fat: scaled.fat,
+      fiber: fiberValue,
+      sugar: sugarValue,
+      saturatedFat: saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat),
+      sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
+      servingGrams: finalGrams ?? undefined,
+    }, { saturatedFatToleranceG: 0.2 });
   };
   const finalFood = (): Food | null => {
     if (!food || !scaled || !editName.trim()) return null;
@@ -1120,7 +1153,11 @@ export default function LogScreen() {
     if (fiber !== undefined) micronutrients.fiber_g = fiber;
     if (sugar !== undefined) micronutrients.sugar_g = sugar;
     const baseGrams = baseQuantity.grams;
-    const finalGrams = baseGrams ? exactUntouched && food.servingGrams !== undefined ? food.servingGrams : Math.round(baseGrams * multiplier * 10) / 10 : undefined;
+    const finalGrams = baseGrams
+      ? exactUntouched && food.servingGrams !== undefined
+        ? food.servingGrams
+        : cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier)
+      : undefined;
     const sodiumMg = food.sodiumMg !== undefined ? exactUntouched ? food.sodiumMg : Math.round(food.sodiumMg * multiplier) : undefined;
     const rawSaturatedFat = food.saturatedFat !== undefined
       ? exactUntouched ? food.saturatedFat : Math.round(food.saturatedFat * multiplier * 10) / 10
@@ -1664,6 +1701,20 @@ export default function LogScreen() {
         if (optionalValues.sodium !== undefined && optionalValues.sodium > sodiumLimit) {
           setMessage(servingGrams ? 'Sodium cannot be more than the serving weight.' : 'Sodium must be up to 100000 mg.'); return;
         }
+        // Shared physical check with the preview and scanner. Blank
+        // optional nutrients stay unknown and are never checked as zero.
+        const physicalError = physicalNutritionError({
+          calories: Number(quick.calories),
+          protein: Number(quick.protein),
+          carbs: Number(quick.carbs),
+          fat: Number(quick.fat),
+          fiber: optionalValues.fiber,
+          sugar: optionalValues.sugar,
+          saturatedFat: optionalValues.saturatedFat,
+          sodiumMg: optionalValues.sodium,
+          servingGrams,
+        });
+        if (physicalError) { setMessage(physicalError); return; }
         const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
         // Blank fiber or sugar stays unknown. A same-name catalogue entry
         // is a different portion and must not fill these numbers.
@@ -2002,7 +2053,7 @@ export default function LogScreen() {
         sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
         sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
         saturatedFat: previewSaturatedFat,
-      }, Math.round(baseQuantity.grams * multiplier * 10) / 10)
+      }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier))
       : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
           && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
           && baseExtras.fiber === food.fiber && baseExtras.sugar === food.sugar

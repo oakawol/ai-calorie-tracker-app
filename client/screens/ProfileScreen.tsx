@@ -25,7 +25,7 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, resolveWaterGoalMl } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveWaterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { effectivePacePlan, snapPace } from '../../shared/pace';
 import { calorieFloor } from '../../shared/gender';
@@ -346,12 +346,36 @@ export default function ProfileScreen() {
       if (changed.steps) patch.dailyStepsGoal = Math.max(1, Math.round(Number(stepsGoal)));
       if (changed.water) patch.waterGoalMl = Math.max(250, Math.round(waterMl));
       if (changed.weight) patch.targetWeight = targetKg;
+      // The real protein goal can be capped by the calorie budget or the
+      // bulk range. After save the field must show that capped goal, not
+      // the larger number that was typed. Manual calorie goals cap
+      // against the saved calories. Formula goals cap in the formula.
+      let cappedProteinGoal: number | null = null;
+      if (patch.proteinGoalG !== undefined) {
+        try {
+          const nextProfile = { ...n.profile, ...patch };
+          const formulaGoals = calculateDailyTargets(nextProfile);
+          const currentFormula = calculateDailyTargets(n.profile);
+          const goalsLookCustom = Boolean(n.baseGoals.manualGoals)
+            || Math.abs(currentFormula.calories - n.baseGoals.calories) > 0.5
+            || Math.abs(currentFormula.protein - n.baseGoals.protein) > 0.5
+            || Math.abs(currentFormula.carbs - n.baseGoals.carbs) > 0.5
+            || Math.abs(currentFormula.fat - n.baseGoals.fat) > 0.5;
+          const explicitFormulaChange = (patch.weeklyRateKg !== undefined && patch.weeklyRateKg !== n.profile.weeklyRateKg)
+            || (patch.targetWeight !== undefined && patch.targetWeight !== n.profile.targetWeight);
+          cappedProteinGoal = goalsLookCustom && !explicitFormulaChange
+            ? Math.min(proteinGoalG(nextProfile), Math.round(n.baseGoals.calories * 0.4 / 4))
+            : formulaGoals.protein;
+        } catch {
+          cappedProteinGoal = n.goals.protein;
+        }
+      }
       await n.updateProfile(patch);
       if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
       setP(prev => ({ ...prev, ...patch }));
       setSavedGoalProfile(prev => ({ ...prev, ...patch }));
       if (patch.weeklyRateKg !== undefined) setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg, unitSystem).toFixed(2))));
-      if (patch.proteinGoalG !== undefined) setProteinGoal(String(patch.proteinGoalG));
+      if (patch.proteinGoalG !== undefined) setProteinGoal(String(cappedProteinGoal ?? patch.proteinGoalG));
       if (patch.fiberGoalG !== undefined) setFiberGoal(String(patch.fiberGoalG));
       if (patch.dailyStepsGoal !== undefined) setStepsGoal(String(patch.dailyStepsGoal));
       if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
@@ -431,7 +455,7 @@ export default function ProfileScreen() {
         <NativeIntegrationsCard embedded />
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>

@@ -195,6 +195,41 @@ function svgReferenceUnsafe(rawValue) {
   return svgDataImageUnsafe(value);
 }
 
+// SMIL can rewrite an attribute after load. The attribute it
+// targets rides in attributeName, and a renderer entity decodes
+// that value first, so attributeName="&#104;ref" targets href
+// exactly like the plain spelling. Decode before deciding, with
+// or without a namespace prefix on the element, the attribute
+// name or the target. Animating href, src, action, formaction,
+// style or any on* handler is refused outright. The animated
+// values themselves (to, from, by, values) are entity decoded
+// and checked as references too, so an encoded javascript: or
+// external address cannot ride in as an animation value.
+function svgSmilUnsafe(text) {
+  const elementPattern = /<\s*(?:[A-Za-z_][\w.-]*:)?(animate|set|animateColor|animateMotion|animateTransform)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+  for (const match of text.matchAll(elementPattern)) {
+    const attrs = match[2] || '';
+    const attrValue = name => {
+      const found = new RegExp(`(?:^|\\s)(?:[A-Za-z_][\\w.-]*:)?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>]+))`, 'i').exec(attrs);
+      return found ? (found[1] ?? found[2] ?? found[3] ?? '') : null;
+    };
+    const rawTarget = attrValue('attributeName');
+    if (rawTarget !== null) {
+      const target = decodeSvgAttributeEntities(rawTarget).trim().toLowerCase();
+      const local = target.split(':').pop();
+      if (['href', 'src', 'action', 'formaction', 'style'].includes(local) || /^on[a-z]+$/.test(local)) return true;
+    }
+    for (const name of ['to', 'from', 'by', 'values']) {
+      const raw = attrValue(name);
+      if (raw === null) continue;
+      for (const piece of decodeSvgAttributeEntities(raw).split(';')) {
+        if (svgReferenceUnsafe(piece.trim())) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isSafeSvg(buffer) {
   if (buffer.length > SVG_MAX_BYTES) return false;
   const text = buffer.toString('utf8');
@@ -215,7 +250,7 @@ export function isSafeSvg(buffer) {
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;
   if (/<\s*(?:[A-Za-z_][\w.-]*:)?(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
   if (/\s(?:[A-Za-z_][\w.-]*:)?on[a-z]+\s*=/i.test(text)) return false;
-  if (/<\s*(?:[A-Za-z_][\w.-]*:)?(?:animate|set)\b[^>]*\b(?:[A-Za-z_][\w.-]*:)?attributeName\s*=\s*["']?\s*(?:[A-Za-z_][\w.-]*:)?(?:href|src)\b/i.test(text)) return false;
+  if (svgSmilUnsafe(text)) return false;
   const attributePattern = /(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
   for (const match of text.matchAll(attributePattern)) {
     if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;

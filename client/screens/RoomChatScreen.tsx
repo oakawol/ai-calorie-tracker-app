@@ -53,7 +53,7 @@ import {
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
 import { pendingChatRoomForAccount } from '../../shared/pendingChatRoom';
 import { createPendingReadBatch } from '../../shared/pendingRead';
-import { cachedPhotoBubbleSize, cachedPhotoBubbleUri, clearPhotoBubbleCache, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri } from '../../shared/photoBubbleCache';
+import { cachedPhotoBubbleUri, clearPhotoBubbleCache, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri } from '../../shared/photoBubbleCache';
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { formatFileSize, isHdRoomImage, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, formatFileSize, isHdRoomImage, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
@@ -1376,12 +1376,17 @@ function localPhotoNeedsOrientedDisplay(message: RoomMessage): boolean {
 function initialPhotoBubbleUri(roomId: string, message: RoomMessage, identity: string, localNeedsPreview: boolean, localNeedsOrientation: boolean): string | null {
   if (localNeedsPreview) return null;
   if (message.localUri && !localNeedsOrientation) return message.localUri;
-  if (message.localUri) return cachedPhotoBubbleUri(roomId, identity);
+  if (message.localUri) {
+    // Render safe peek, and never the raw local file: that is the
+    // unoriented fallback, not the oriented display copy.
+    const oriented = peekPhotoBubbleUri(roomId, identity);
+    return oriented && oriented !== message.localUri ? oriented : null;
+  }
   return roomMediaThumbCachedUriSync(roomId, message)
-    ?? cachedPhotoBubbleUri(roomId, identity);
+    ?? peekPhotoBubbleUri(roomId, identity);
 }
 
-function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
+function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, onSizeKnown }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean; onSizeKnown?: (size: { width: number; height: number }) => void }) {
   const dm = dmChatTheme(useColorScheme());
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
@@ -1401,14 +1406,24 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   const failed = failedState.identity === identity && failedState.failed;
   const [probed, setProbed] = useState<{ identity: string; size: { width: number; height: number } | null }>(() => ({
     identity,
-    size: cachedPhotoBubbleSize(roomId, identity),
+    size: peekPhotoBubbleSize(roomId, identity),
   }));
-  const probedSize = probed.identity === identity ? probed.size : cachedPhotoBubbleSize(roomId, identity);
+  const probedSize = probed.identity === identity ? probed.size : peekPhotoBubbleSize(roomId, identity);
   const bubbleSize = chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height);
   const bubbleBox = { width: bubbleSize.width, aspectRatio: bubbleSize.width / bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: dm.surfaceStrong };
   useEffect(() => {
     rememberPhotoBubbleSize(roomId, identity, message.width, message.height);
   }, [roomId, identity, message.width, message.height]);
+  // The caption shares this probed size. It used to read the cache
+  // during render, which mutated the cache order and still missed
+  // a probe that landed after the caption first painted.
+  const onSizeKnownRef = useRef(onSizeKnown);
+  onSizeKnownRef.current = onSizeKnown;
+  useEffect(() => {
+    const width = message.width ?? probedSize?.width;
+    const height = message.height ?? probedSize?.height;
+    if (width && height) onSizeKnownRef.current?.({ width, height });
+  }, [message.width, message.height, probedSize]);
   useEffect(() => {
     // Older photos may have no stored dimensions. Probe the shape
     // once per message and cache it, so a wide screenshot is not
@@ -1424,9 +1439,9 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   }, [roomId, identity, message.width, message.height, probedSize, uri]);
   useEffect(() => {
     let alive = true;
-    const show = (value: string | null) => {
+    const show = (value: string | null, remember = true) => {
       if (!alive) return;
-      if (value) rememberPhotoBubbleUri(roomId, identity, value);
+      if (value && remember) rememberPhotoBubbleUri(roomId, identity, value);
       setShown(current => (
         current.identity === identity && current.uri === value ? current : { identity, uri: value }
       ));
@@ -1442,10 +1457,13 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
       if (localNeedsPreview) { show(null); return () => { alive = false; }; }
       if (localNeedsOrientation) {
         const oriented = cachedPhotoBubbleUri(roomId, identity);
-        if (oriented) { show(oriented); return () => { alive = false; }; }
+        if (oriented && oriented !== message.localUri) { show(oriented); return () => { alive = false; }; }
         orientedPhotoDisplayUri(message.localUri, { maxSide: 1080, quality: 0.94 })
-          .then(value => show(value))
-          .catch(() => show(message.localUri ?? null));
+          .then(value => show(value, value !== message.localUri))
+          // The raw local file is only a fallback for this mount.
+          // Remembering it poisoned the cache: later mounts took
+          // it for the oriented copy and never generated one.
+          .catch(() => show(message.localUri ?? null, false));
         return () => { alive = false; };
       }
       show(message.localUri);
@@ -1500,6 +1518,45 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
 }
 
 
+// Photo plus caption. The caption width shares the size the
+// bubble probed, through state, instead of reading the photo
+// bubble cache during render. That read mutated the cache order
+// on every render and missed a probe landing after first paint,
+// so the caption kept the square default width beside a wide or
+// narrow photo.
+function ImageBubbleWithCaption({ roomId, message, own, memberNames, chatFontSize, safeMode = false, onOpen, onLongPress }: { roomId: string; message: RoomMessage; own: boolean; memberNames: string[]; chatFontSize: number; safeMode?: boolean; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void }) {
+  const dm = dmChatTheme(useColorScheme());
+  const identity = photoBubbleIdentity(message);
+  const [known, setKnown] = useState<{ identity: string; size: { width: number; height: number } | null }>(() => ({
+    identity,
+    size: peekPhotoBubbleSize(roomId, identity),
+  }));
+  const knownSize = known.identity === identity ? known.size : peekPhotoBubbleSize(roomId, identity);
+  const captionWidth = chatImageBubbleSize(
+    message.width ?? knownSize?.width,
+    message.height ?? knownSize?.height,
+  ).width;
+  return (
+    <View>
+      <ImageBubble
+        safeMode={safeMode}
+        roomId={roomId}
+        message={message}
+        onOpen={onOpen}
+        onLongPress={onLongPress}
+        onSizeKnown={size => setKnown(current => (
+          current.identity === identity
+            && current.size?.width === size.width
+            && current.size?.height === size.height
+            ? current
+            : { identity, size }
+        ))}
+      />
+      {!!message.text && <View style={{ marginTop: 6, maxWidth: captionWidth, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+    </View>
+  );
+}
+
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
@@ -1519,9 +1576,9 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
   const failed = failedState.identity === identity && failedState.failed;
   useEffect(() => {
     let alive = true;
-    const show = (value: string | null) => {
+    const show = (value: string | null, remember = true) => {
       if (!alive) return;
-      if (value) rememberPhotoBubbleUri(roomId, identity, value);
+      if (value && remember) rememberPhotoBubbleUri(roomId, identity, value);
       setShown(current => (
         current.identity === identity && current.uri === value ? current : { identity, uri: value }
       ));
@@ -1535,10 +1592,13 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
       if (localNeedsPreview) { show(null); return () => { alive = false; }; }
       if (localNeedsOrientation) {
         const oriented = cachedPhotoBubbleUri(roomId, identity);
-        if (oriented) { show(oriented); return () => { alive = false; }; }
+        if (oriented && oriented !== message.localUri) { show(oriented); return () => { alive = false; }; }
         orientedPhotoDisplayUri(message.localUri, { maxSide: 1080, quality: 0.92 })
-          .then(value => show(value))
-          .catch(() => show(message.localUri ?? null));
+          .then(value => show(value, value !== message.localUri))
+          // The raw local file is only a fallback for this mount.
+          // Remembering it poisoned the cache: later mounts took
+          // it for the oriented copy and never generated one.
+          .catch(() => show(message.localUri ?? null, false));
         return () => { alive = false; };
       }
       show(message.localUri);
@@ -1589,20 +1649,30 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
 
 function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
   const sorted = useMemo(() => [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages]);
-  // Safe mode shows only the first 4 thumbnails, same premium grid as normal.
-  const shown = sorted.slice(0, safeMode ? 4 : 5);
   const albumTotal = Math.max(sorted.length, ...sorted.map(message => message.albumCount ?? 0));
-  const extra = albumTotal - shown.length;
+  // Grid shape and height come from the album total, capped at
+  // the tiles shown, four in safe mode and five otherwise. A
+  // partly loaded album reserves the full layout height with
+  // blank slots, so the row never jumps as photos arrive. The
+  // overlay counts the photos past the layout, not past the
+  // photos loaded so far.
+  const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode);
+  const shown = sorted.slice(0, layoutCount);
   const width = 264;
   const gap = 3;
   const tile = (index: number) => {
-    const message = shown[index]!;
+    const message = shown[index];
+    if (!message) {
+      // Blank reserved slot. No placeholder design beyond the
+      // reserved area itself.
+      return <View key={`reserved-${index}`} style={{ flex: 1, height: '100%' }} />;
+    }
     return (
       <AlbumTile
         key={message.id}
         roomId={roomId}
         message={message}
-        overlay={index === shown.length - 1 && extra > 0 ? `+${extra}` : undefined}
+        overlay={index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined}
         onPress={() => onOpen(message, sorted)}
         onLongPress={() => onLongPress(message)}
         style={{ flex: 1, height: '100%' }}
@@ -1610,27 +1680,27 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
     );
   };
   let grid: React.ReactNode;
-  if (shown.length <= 1) {
-    grid = <View style={{ height: 240 }}>{sorted[0] ? tile(0) : null}</View>;
-  } else if (shown.length === 2) {
-    grid = <View style={{ flexDirection: 'row', gap, height: 190 }}>{tile(0)}{tile(1)}</View>;
-  } else if (shown.length === 3) {
+  if (layoutCount <= 1) {
+    grid = <View style={{ height }}>{tile(0)}</View>;
+  } else if (layoutCount === 2) {
+    grid = <View style={{ flexDirection: 'row', gap, height }}>{tile(0)}{tile(1)}</View>;
+  } else if (layoutCount === 3) {
     grid = (
-      <View style={{ flexDirection: 'row', gap, height: 210 }}>
+      <View style={{ flexDirection: 'row', gap, height }}>
         <View style={{ flex: 1.25 }}>{tile(0)}</View>
         <View style={{ flex: 1, gap }}><View style={{ flex: 1 }}>{tile(1)}</View><View style={{ flex: 1 }}>{tile(2)}</View></View>
       </View>
     );
-  } else if (shown.length === 4) {
+  } else if (layoutCount === 4) {
     grid = (
-      <View style={{ gap, height: 250 }}>
+      <View style={{ gap, height }}>
         <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(0)}{tile(1)}</View>
         <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(2)}{tile(3)}</View>
       </View>
     );
   } else {
     grid = (
-      <View style={{ gap, height: 280 }}>
+      <View style={{ gap, height }}>
         <View style={{ flex: 1.15, flexDirection: 'row', gap }}>{tile(0)}{tile(1)}</View>
         <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(2)}{tile(3)}{tile(4)}</View>
       </View>
@@ -2868,7 +2938,9 @@ export default function RoomChatScreen() {
     return {
       id: `local-${entry.clientId}`,
       roomId: entry.roomId,
-      userId: me || n.user?.id || 'me',
+      // Signed in user id first, so the local queued photo bubble
+      // identity matches the server message that replaces it.
+      userId: n.user?.id || me || 'me',
       senderName: n.profile.displayName,
       senderAvatar: ownAvatarRef,
       kind: entry.kind,
@@ -3698,8 +3770,14 @@ export default function RoomChatScreen() {
             const index = current.findIndex(item => item.id === event.message.id);
             if (index < 0) return current;
             const mergedMessage = mergeRoomMessageReceiptState(current[index], event.message);
-            if (plainValuesEqual(current[index], mergedMessage)) return current;
-            const next = [...current];
+            // A deleted album photo refreshes its siblings to the
+            // actual remaining count, so the grid stops reserving
+            // height and overlay for the deleted photo.
+            const base = event.message.deleted
+              ? refreshAlbumCountsAfterRemoval(current, [event.message.id])
+              : current;
+            if (plainValuesEqual(current[index], mergedMessage) && base === current) return current;
+            const next = [...base];
             next[index] = mergedMessage;
             return next;
           });
@@ -3718,7 +3796,8 @@ export default function RoomChatScreen() {
           setMessages(current => {
             if (event.hidden) {
               return current.some(item => item.id === event.messageId)
-                ? current.filter(item => item.id !== event.messageId)
+                ? refreshAlbumCountsAfterRemoval(current, [event.messageId])
+                  .filter(item => item.id !== event.messageId)
                 : current;
             }
             if (!event.message) return current;
@@ -3753,7 +3832,8 @@ export default function RoomChatScreen() {
         }
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => (current.some(item => gone.has(item.id))
-            ? current.filter(item => !gone.has(item.id))
+            ? refreshAlbumCountsAfterRemoval(current, gone)
+              .filter(item => !gone.has(item.id))
             : current));
           setPinnedIds(current => (current.some(id => gone.has(id))
             ? current.filter(id => !gone.has(id))
@@ -6482,6 +6562,8 @@ export default function RoomChatScreen() {
               android_ripple={BUBBLE_NESTED_RIPPLE}
               accessibilityLabel="Go to original message"
               onPress={() => message.replyTo && openReplyTarget(message.replyTo)}
+              onLongPress={message.deleted || (message.kind === 'game' && message.game?.status === 'active') ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}
+              delayLongPress={350}
               style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
             >
               <Text numberOfLines={1} style={{ color: own ? '#E9D5FF' : '#A855F7', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>
@@ -6503,10 +6585,7 @@ export default function RoomChatScreen() {
               {!!albumMessages.find(entry => entry.albumIndex === 0)?.text && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages.find(entry => entry.albumIndex === 0)!.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
             </View>
           ) : message.kind === 'image' ? (
-            <View>
-              <ImageBubble safeMode={heavyChat} roomId={room.id} message={message} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
-              {!!message.text && <View style={{ marginTop: 6, maxWidth: chatImageBubbleSize(message.width ?? cachedPhotoBubbleSize(room.id, photoBubbleIdentity(message))?.width, message.height ?? cachedPhotoBubbleSize(room.id, photoBubbleIdentity(message))?.height).width, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
-            </View>
+            <ImageBubbleWithCaption safeMode={heavyChat} roomId={room.id} message={message} own={own} memberNames={memberNames} chatFontSize={chatFontSize} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
           ) : message.kind === 'video' ? (
             <View>
               <VideoBubble roomId={room.id} message={message} colors={colors} onOpen={openFullVideoRef.current} onLongPress={item => { if (!item.deleted) { void hapticStrongSelection(); setActionFor(item); } }} />
@@ -8024,7 +8103,8 @@ export default function RoomChatScreen() {
             // touch the open chat if it is still this room.
             if (activeRoomRef.current === roomId) {
               setMessages(current => (current.some(item => item.id === target.id)
-                ? current.filter(item => item.id !== target.id)
+                ? refreshAlbumCountsAfterRemoval(current, [target.id])
+                  .filter(item => item.id !== target.id)
                 : current));
               setPinnedIds(current => (current.includes(target.id)
                 ? current.filter(id => id !== target.id)
@@ -8041,7 +8121,7 @@ export default function RoomChatScreen() {
                 // on the server always, but never insert the message
                 // into a different room's open chat.
                 if (restored && activeRoomRef.current === roomId) {
-                  setMessages(current => insertMessageInOrder(current, restored));
+                  setMessages(current => refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored));
                   if (pinPendingRef.current === 0) {
                     void roomMessages(roomId, undefined, undefined, 1).then(result => {
                       if (isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && pinPendingRef.current === 0) {
@@ -8068,7 +8148,8 @@ export default function RoomChatScreen() {
             handleDeletedMessage(roomId, target.id);
             if (!isCapturedAccountCurrent(captured)) return;
             if (activeRoomRef.current === roomId) {
-              setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+              setMessages(current => refreshAlbumCountsAfterRemoval(current, [target.id])
+                .map(item => item.id === updated.id ? updated : item));
             }
             showToast('Message unsent');
             void refreshRooms().catch(() => undefined);

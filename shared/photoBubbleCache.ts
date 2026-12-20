@@ -8,9 +8,13 @@
 // just sent photo dropped its local image for a spinner while the
 // server thumbnail loaded.
 //
-// Identity is the client message id when there is one, so the local
-// queued photo and the server message that replaces it share one
-// entry. The shown uri is the last image actually on screen for
+// Identity is the sender user id plus the client message id when
+// there is one, so the local queued photo and the server message
+// that replaces it share one entry. The sender part matters: two
+// senders can carry the same client message id in one room, and
+// their photos must never share a size or a shown image. A local
+// queued photo carries the signed in user id, matching the server
+// message that replaces it. The shown uri is the last image actually on screen for
 // that message: the local file, its oriented display copy, or the
 // thumbnail. It stays on screen until a replacement thumbnail is
 // ready, then swaps once with no spinner flash. Memory only, bounded,
@@ -28,9 +32,10 @@ const shownUris = new Map<string, string>();
 
 export function photoBubbleIdentity(message: {
   id: string;
+  userId?: string;
   clientMessageId?: string;
 }): string {
-  return message.clientMessageId || message.id;
+  return `${message.userId || 'unknown'}|${message.clientMessageId || message.id}`;
 }
 
 function cacheKey(roomId: string, identity: string): string {
@@ -53,6 +58,22 @@ function remember<T>(map: Map<string, T>, key: string, value: T): void {
     if (oldest === undefined) break;
     map.delete(oldest);
   }
+}
+
+// Render safe reads. The cached reads touch the LRU order, which
+// is a cache mutation, so render code uses these peeks instead.
+export function peekPhotoBubbleSize(
+  roomId: string,
+  identity: string,
+): PhotoBubbleSize | null {
+  return sizes.get(cacheKey(roomId, identity)) ?? null;
+}
+
+export function peekPhotoBubbleUri(
+  roomId: string,
+  identity: string,
+): string | null {
+  return shownUris.get(cacheKey(roomId, identity)) ?? null;
 }
 
 export function cachedPhotoBubbleSize(

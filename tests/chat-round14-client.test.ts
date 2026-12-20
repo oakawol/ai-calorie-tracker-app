@@ -74,7 +74,7 @@ describe('round 14 chat client', () => {
 
   it('uses ordered inserts and missing-message merges in the room screen', () => {
     expect(roomChat).toContain('return insertMessageInOrder(current, event.message);');
-    expect(roomChat).toContain('setMessages(current => insertMessageInOrder(current, restored));');
+    expect(roomChat).toContain('setMessages(current => refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored));');
     expect(roomChat).toContain('const merged = mergeMissingMessages(messagesRef.current, result.messages);');
     expect(roomChat).not.toContain('if (!merged.some(old => old.id === item.id)) merged.push(item);');
     expect(roomChat).toContain('].sort(compareMessageOrder));');

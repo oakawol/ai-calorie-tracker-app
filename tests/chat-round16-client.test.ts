@@ -174,7 +174,7 @@ describe('round 16 sync and layout details', () => {
 
   it('caption widths tie to media and badges sit top right', () => {
     expect(screen).toContain('maxWidth: 264, alignSelf: own');
-    expect(screen).toContain('maxWidth: chatImageBubbleSize(message.width ?? cachedPhotoBubbleSize(room.id, photoBubbleIdentity(message))?.width');
+    expect(screen).toContain('maxWidth: captionWidth');
     expect(screen).toContain('maxWidth: 236, alignSelf: own');
     expect(screen.match(/right: 8, top: 8/g)?.length).toBeGreaterThanOrEqual(3);
     expect(screen).not.toContain('right: 8, bottom: 8');

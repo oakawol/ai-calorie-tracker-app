@@ -371,11 +371,11 @@ describe('round 20 finding 6 photo size and shown uri cache', () => {
   afterEach(() => { clearPhotoBubbleCache(); });
 
   it('identity bridges local and server message for size and uri', () => {
-    const local = { id: 'local-client1', clientMessageId: 'client1' };
-    const server = { id: 'server9', clientMessageId: 'client1' };
-    expect(photoBubbleIdentity(local)).toBe('client1');
-    expect(photoBubbleIdentity(server)).toBe('client1');
-    expect(photoBubbleIdentity({ id: 'server9' })).toBe('server9');
+    const local = { id: 'local-client1', userId: 'user1', clientMessageId: 'client1' };
+    const server = { id: 'server9', userId: 'user1', clientMessageId: 'client1' };
+    expect(photoBubbleIdentity(local)).toBe('user1|client1');
+    expect(photoBubbleIdentity(server)).toBe('user1|client1');
+    expect(photoBubbleIdentity({ id: 'server9', userId: 'user1' })).toBe('user1|server9');
     rememberPhotoBubbleSize('room', photoBubbleIdentity(local), 1920, 1200);
     rememberPhotoBubbleUri('room', photoBubbleIdentity(local), 'file:///local.jpg');
     // The remounted server bubble paints the real shape and the
@@ -385,11 +385,11 @@ describe('round 20 finding 6 photo size and shown uri cache', () => {
     expect(cachedPhotoBubbleUri('room', photoBubbleIdentity(server)))
       .toBe('file:///local.jpg');
     // Replacement thumbnail swaps the shown uri once ready.
-    rememberPhotoBubbleUri('room', 'client1', 'file:///thumb.jpg');
-    expect(cachedPhotoBubbleUri('room', 'client1')).toBe('file:///thumb.jpg');
+    rememberPhotoBubbleUri('room', 'user1|client1', 'file:///thumb.jpg');
+    expect(cachedPhotoBubbleUri('room', 'user1|client1')).toBe('file:///thumb.jpg');
     // Another room or message never shares an entry.
-    expect(cachedPhotoBubbleSize('other', 'client1')).toBeNull();
-    expect(cachedPhotoBubbleUri('room', 'client2')).toBeNull();
+    expect(cachedPhotoBubbleSize('other', 'user1|client1')).toBeNull();
+    expect(cachedPhotoBubbleUri('room', 'user1|client2')).toBeNull();
   });
 
   it('invalid sizes and huge data uris are never retained', () => {
@@ -420,7 +420,7 @@ describe('round 20 finding 6 photo size and shown uri cache', () => {
       screen.indexOf('function ImageBubble'),
       screen.indexOf('function AlbumTile'),
     );
-    expect(image).toContain('size: cachedPhotoBubbleSize(roomId, identity)');
+    expect(image).toContain('size: peekPhotoBubbleSize(roomId, identity)');
     expect(image).toContain('rememberPhotoBubbleSize(roomId, identity, width, height);');
     expect(image).toContain(
       'chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height)',

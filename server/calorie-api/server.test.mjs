@@ -124,33 +124,41 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, 'openai/gpt-6-luna');
-  assert.equal(health.scannerFallbackModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
-  assert.deepEqual(health.scannerChain, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
-  assert.equal(health.scannerExtractionModel, 'openai/gpt-6-luna');
+  // No keys, no named models. Health chains come from actual keys.
+  assert.equal(health.scannerModel, null);
+  assert.equal(health.scannerFallbackModel, null);
+  assert.equal(health.scannerSecondFallbackModel, null);
+  assert.equal(health.scannerThirdFallbackModel, null);
+  assert.deepEqual(health.scannerChain, []);
+  assert.equal(health.scannerExtractionModel, null);
+  assert.deepEqual(health.scannerExtractionChain, []);
   assert.equal(health.pollinationsConfigured, false);
+  assert.equal(health.pollinationsModel, null);
   assert.equal(health.vercelGatewayConfigured, false);
-  assert.equal(health.vercelGatewayModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerProvider, 'pollinations');
+  assert.equal(health.vercelGatewayModel, null);
+  assert.equal(health.scannerProvider, null);
+  assert.equal(health.scannerFallbackProvider, null);
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
   assert.equal(health.foodSpriteConfigured, false);
-  assert.equal(health.foodSpriteModel, '@cf/black-forest-labs/flux-2-klein-4b');
-  assert.equal(health.foodImageModel, '@cf/black-forest-labs/flux-2-klein-4b');
+  assert.equal(health.foodSpriteModel, null);
+  assert.equal(health.foodImageModel, null);
   assert.equal(health.foodImageStyleVersion, 'flux-food-v1');
-  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
-  assert.equal(health.typedLoggingModel, 'openai/gpt-6-luna');
-  assert.equal(health.typedLoggingFallbackModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.typedLoggingSecondFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.voiceLoggingLiveModel, 'gemini-transcribe-live-1');
-  assert.equal(health.voiceLoggingParserModel, 'openai/gpt-6-luna');
-  assert.equal(health.voiceLoggingParserFallbackModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.voiceLoggingParserSecondFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.coachVoiceModel, 'gemini-4-live');
-  assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
+  assert.equal(health.chatConfigured, false);
+  assert.equal(health.chatModel, null);
+  assert.equal(health.chatFallbackModel, null);
+  assert.equal(health.typedLoggingModel, null);
+  assert.equal(health.typedLoggingFallbackModel, null);
+  assert.equal(health.typedLoggingSecondFallbackModel, null);
+  assert.deepEqual(health.typedLoggingChain, []);
+  assert.equal(health.voiceLoggingConfigured, false);
+  assert.equal(health.voiceLoggingLiveModel, null);
+  assert.equal(health.voiceLoggingParserModel, null);
+  assert.equal(health.voiceLoggingParserFallbackModel, null);
+  assert.equal(health.voiceLoggingParserSecondFallbackModel, null);
+  assert.equal(health.coachVoiceConfigured, false);
+  assert.equal(health.coachVoiceModel, null);
+  assert.equal(health.coachVoiceFallbackModel, null);
   assert.equal(health.cohereConfigured, false);
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
   assert.equal(health.updatesPublished.android, null);
@@ -470,8 +478,10 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
 
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.chatConfigured, true);
-  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
+  // Cloudflare only here: chat names the Cloudflare model, never
+  // a Gemini model whose key does not exist.
+  assert.equal(health.chatModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.chatFallbackModel, null);
 
   const anonymous = await fetch(`${base}/chat`, {
     method: 'POST',
@@ -1063,9 +1073,11 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
   assert.equal(health.pollinationsConfigured, true);
   assert.equal(health.scannerModel, 'openai/gpt-6-luna');
   assert.equal(health.scannerFallbackModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
-  assert.deepEqual(health.scannerChain, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
+  // Only Luna and Qwen keys exist here, so Gemini and Command
+  // are not named as fallbacks that cannot run.
+  assert.equal(health.scannerSecondFallbackModel, null);
+  assert.equal(health.scannerThirdFallbackModel, null);
+  assert.deepEqual(health.scannerChain, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash']);
   assert.equal(health.scannerExtractionModel, 'openai/gpt-6-luna');
   assert.equal(health.scannerExtractionFallbackModel, 'alibaba/qwen3.7-flash');
   assert.equal(health.scannerProvider, 'pollinations');
@@ -1350,9 +1362,10 @@ test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
 });
 
 
-test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => {
+test('packet search once per scan: differing fallback identity stays unknown', async t => {
   const models = [];
   let exaCalls = 0;
+  let offCalls = 0;
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1366,7 +1379,7 @@ test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => 
           highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
-      if (!body) return res.end(JSON.stringify({ hits: [], products: [] }));
+      if (!body) { offCalls += 1; return res.end(JSON.stringify({ hits: [], products: [] })); }
       const parsed = JSON.parse(body);
       models.push(parsed.model);
       const prompt = typeof parsed.messages[0].content === 'string'
@@ -1403,9 +1416,219 @@ test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => 
   });
   assert.equal(response.status, 200);
   const result = await response.json();
+  // Luna read Matpata and its one packet search found nothing.
+  // Qwen fallback still got the same copy and read Chatpata, but
+  // a differing identity never searches a second time in one
+  // scan. With no exact pack proven from the photo, the best
+  // unknown returns after the fallbacks, still needs pack weight.
   assert.equal(result.product_variant, 'Matpata Masala');
   assert.equal(result.needs_pack_weight, true);
+  assert.equal(result.pack_weight_grams, undefined);
   assert.equal(models[0], 'openai/gpt-6-luna');
+  assert.ok(models.includes('alibaba/qwen3.7-flash'), models.join(','));
+  assert.equal(exaCalls, 1);
+  // One Open Food Facts search execution tries its two endpoints.
+  // A second identity search would double this.
+  assert.equal(offCalls, 2);
+});
+
+test('packet search once per scan: fallback exact pack from photo still works', async t => {
+  const models = [];
+  const imageCopies = [];
+  let exaCalls = 0;
+  let offCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        return res.end(JSON.stringify({ results: [] }));
+      }
+      if (!body) { offCalls += 1; return res.end(JSON.stringify({ hits: [], products: [] })); }
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      const content = parsed.messages[0].content;
+      imageCopies.push(content.find(part => part.type === 'image_url')?.image_url?.url);
+      const estimate = parsed.model === 'openai/gpt-6-luna'
+        ? {
+          food_type: 'packet', food_name: 'Alpha Salted Chips', brand: 'Alpha',
+          product_variant: 'Salted', price_inr: 20, serving_description: '1 pack',
+          needs_pack_weight: true, estimated_calories: 125, protein_g: 2.5,
+          carbs_g: 15, fat_g: 6, confidence: 'medium',
+        }
+        : {
+          food_type: 'packet', food_name: 'Beta Masala Chips', brand: 'Beta',
+          product_variant: 'Masala', price_inr: 20,
+          serving_description: '1 pack (50 g)', quantity: '50 g', serving_grams: 50,
+          pack_weight_grams: 50, needs_pack_weight: false,
+          estimated_calories: 250, protein_g: 5, carbs_g: 30, fat_g: 12,
+          fiber_g: 3, sugar_g: 2, sodium_mg: 200, saturated_fat_g: 4,
+          confidence: 'high',
+        };
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  // Luna searched Alpha once and stayed unknown. Qwen read a
+  // different identity from the same scanner copy and proved the
+  // exact pack weight and full nutrition from the photo itself,
+  // so no second search was needed or allowed.
+  assert.equal(result.food_name, 'Beta Masala Chips');
+  assert.equal(result.needs_pack_weight, undefined);
+  assert.equal(result.pack_weight_grams, 50);
+  assert.equal(result.estimated_calories, 250);
+  assert.deepEqual(result.source_badges, ['front']);
+  assert.deepEqual(models, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash']);
+  assert.equal(imageCopies.length, 2);
+  assert.ok(imageCopies[0].startsWith('data:image/webp;base64,'));
+  assert.equal(imageCopies[1], imageCopies[0]);
+  assert.equal(exaCalls, 1);
+  assert.equal(offCalls, 2);
+});
+
+test('packet search once per scan: fallback reuses first candidate on identity match', async t => {
+  const models = [];
+  let exaCalls = 0;
+  let offCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        return res.end(JSON.stringify({ results: [{
+          title: 'Alpha Salted Chips 50 g',
+          url: 'https://blinkit.com/prn/alpha-salted-chips/prid/123',
+          highlights: ['Rs 20. 50 g pack. Per 100 g: 500 kcal, protein 10 g, carbs 60 g, fat 24 g, fiber 6 g, sugar 4 g, sodium 400 mg, saturated fat 8 g.'],
+        }] }));
+      }
+      if (!body) { offCalls += 1; return res.end(JSON.stringify({ hits: [], products: [] })); }
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      const prompt = typeof parsed.messages[0].content === 'string'
+        ? parsed.messages[0].content
+        : parsed.messages[0].content.map(part => part.text || '').join('\n');
+      if (prompt.includes('exa search results')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          exact_match: true, brand: 'Alpha', product_name: 'Salted Chips', variant: 'Salted',
+          price_inr: 20, claims: [], pack_weight_g: 50, serving_size_g: 50,
+          candidate_weights_g: [50],
+          nutrition_per_100g: { calories_kcal: 500, protein_g: 10, carbs_g: 60, fat_g: 24, fiber_g: 6, sugar_g: 4, sodium_mg: 400, saturated_fat_g: 8 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/alpha-salted-chips/prid/123',
+          confidence: 'high',
+        }) } }] }));
+      }
+      const estimate = {
+        food_type: 'packet', food_name: 'Alpha Salted Chips', brand: 'Alpha',
+        product_variant: 'Salted', price_inr: 20, serving_description: '1 pack',
+        needs_pack_weight: true, estimated_calories: 125, protein_g: 2.5,
+        carbs_g: 15, fat_g: 6, confidence: 'medium',
+        // Luna also claimed a wrong 100 g weight, so the first
+        // candidate could not merge into its estimate. Qwen reads
+        // the same identity with no weight claim.
+        ...(parsed.model === 'openai/gpt-6-luna' ? { pack_weight_grams: 100 } : {}),
+      };
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.food_name, 'Alpha Salted Chips');
+  assert.equal(result.needs_pack_weight, undefined);
+  assert.equal(result.pack_weight_grams, 50);
+  assert.equal(result.estimated_calories, 250);
+  assert.deepEqual(result.source_badges, ['front', 'web_search']);
+  assert.ok(models.includes('alibaba/qwen3.7-flash'), models.join(','));
+  assert.equal(exaCalls, 1);
+  assert.equal(offCalls, 0);
+});
+
+test('packet search once per scan: identity rescue differing identity does not research', async t => {
+  let exaCalls = 0;
+  let identityCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        return res.end(JSON.stringify({ results: [] }));
+      }
+      if (!body) return res.end(JSON.stringify({ hits: [], products: [] }));
+      const parsed = JSON.parse(body);
+      const prompt = typeof parsed.messages[0].content === 'string'
+        ? parsed.messages[0].content
+        : parsed.messages[0].content.map(part => part.text || '').join('\n');
+      if (prompt.includes('Read only the packaged food identity')) {
+        identityCalls += 1;
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          packaged: true, brand: 'Beta', food_name: 'Beta Masala Chips',
+          product_variant: 'Masala', price_inr: 20,
+        }) } }] }));
+      }
+      const estimate = parsed.model === 'openai/gpt-6-luna'
+        ? {
+          food_type: 'packet', food_name: 'Alpha Salted Chips', brand: 'Alpha',
+          product_variant: 'Salted', price_inr: 20, serving_description: '1 pack',
+          needs_pack_weight: true, estimated_calories: 125, protein_g: 2.5,
+          carbs_g: 15, fat_g: 6, confidence: 'medium',
+        }
+        : {
+          food_name: 'Unknown', serving_description: '1 pack',
+          estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0,
+          confidence: 'low',
+        };
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: REAL_SCANNER_JPEG_BASE64 }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  // Rescue read Beta after Alpha already spent the one search.
+  // It must not research Beta; the best unknown returns instead.
+  assert.equal(identityCalls, 1);
+  assert.equal(result.food_name, 'Alpha Salted Chips');
+  assert.equal(result.needs_pack_weight, true);
   assert.equal(exaCalls, 1);
 });
 
@@ -2476,7 +2699,8 @@ test('coach memory CRUD explicit remember forget preference learning full contex
   assert.equal(health.coachContextMaxChars, 7000);
   assert.equal(health.coachMemoryMax, 100);
   assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
+  // Gemini only here: no Cloudflare fallback is named.
+  assert.equal(health.chatFallbackModel, null);
   assert.equal(health.coachVoiceModel, 'gemini-4-live');
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
   assert.equal(health.coachVoiceDailyLimit, false);

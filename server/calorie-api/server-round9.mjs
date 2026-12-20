@@ -163,8 +163,14 @@ export function drainRequest(req, options = {}) {
 
 // Scanner copies are .scanner-<uuid>.<ext> beside the chat media.
 // A crash between write and unlink used to leave them forever
-// because the sweep never matched the name.
-const STALE_TEMP_PATTERN = /(\.upload-\d+-|\.tmp-\d+-|\.assembled-\d+-|\.orient-|\.profile-|\.sharp-source-|\.staging-|\.source-\d+-|\.lens-\d+-|^lens-[0-9a-f-]{36}\.png$|^\.scanner-[0-9a-f-]{36}\.[a-z0-9]+$)/i;
+// because the sweep never matched the name. The same crash left
+// metadata strip outputs (<file>.strip-<pid>-<hex>[.<ext>]) beside
+// chat originals and sprite work in the food sprite folder: the
+// compress input and output (.<uuid>.input and .<uuid>.webp) and
+// the final sprite staging file (<key>.<ext>.<uuid>.tmp). Real
+// sprites are <key>.<ext> with no leading dot and no uuid, so the
+// sprite patterns can never match one.
+const STALE_TEMP_PATTERN = /(\.upload-\d+-|\.tmp-\d+-|\.assembled-\d+-|\.orient-|\.profile-|\.sharp-source-|\.staging-|\.source-\d+-|\.lens-\d+-|\.strip-\d+-[0-9a-f]+|^lens-[0-9a-f-]{36}\.png$|^\.scanner-[0-9a-f-]{36}\.[a-z0-9]+$|^\.[0-9a-f-]{36}\.(?:input|webp)$|\.[0-9a-f-]{36}\.tmp$)/i;
 
 export function isStaleTempName(name) {
   return STALE_TEMP_PATTERN.test(String(name || ''));

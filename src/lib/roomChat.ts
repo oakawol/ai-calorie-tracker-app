@@ -10,6 +10,7 @@ import {
   cachedChatMediaUriSync,
   loadCachedChatMedia,
   loadCachedChatMediaThumb,
+  registerChatMemoryCacheClear,
   removeCachedChatMedia,
 } from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
@@ -1272,6 +1273,12 @@ async function withThumbDownloadLimit<T>(work: () => Promise<T>): Promise<T> {
 export function clearRoomThumbCache(): void {
   thumbCache.clear();
 }
+
+// The thumbnail data uri fallback entries live in thumbCache.
+// Register with the central chat media clear so Settings clear,
+// sign out, delete account and account switch drop them with
+// the saved files and the photo bubble cache.
+registerChatMemoryCacheClear(clearRoomThumbCache);
 
 export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): string | null {
   const kind = chatMediaCacheKind(message.kind);

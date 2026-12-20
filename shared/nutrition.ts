@@ -78,6 +78,18 @@ export function fiberGoalG(profile: Profile): number {
   assertProfile(profile);
   return fiberGoalUnchecked(profile);
 }
+/**
+ * One fiber goal source for weekly and profile surfaces. A custom profile
+ * goal wins, then a saved manual goal, then the age and basis formula.
+ * A stale default in saved goals must never hide the user goal.
+ */
+export function resolveFiberGoalG(profile: Profile, goals?: Goals | null): number {
+  if (profile.fiberGoalG && Number.isFinite(profile.fiberGoalG) && profile.fiberGoalG > 0) {
+    return Math.round(profile.fiberGoalG);
+  }
+  if (goals?.fiber && Number.isFinite(goals.fiber) && goals.fiber > 0) return Math.round(goals.fiber);
+  try { return fiberGoalG(profile); } catch { return 30; }
+}
 function waterGoalUnchecked(profile: Profile): number {
   if (profile.waterGoalMl) return Math.round(profile.waterGoalMl);
   return Math.ceil(profile.weight * 50 / 250) * 250;
@@ -276,6 +288,208 @@ export function saturatedFatAfterFatEdit(
     && saturatedFat <= editedFat + SATURATED_FAT_TOLERANCE_G
     ? saturatedFat
     : undefined;
+}
+
+export interface PhysicalNutritionInput {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  /** Optional nutrients stay undefined when unknown. Unknown is never zero. */
+  fiber?: number;
+  sugar?: number;
+  saturatedFat?: number;
+  sodiumMg?: number;
+  servingGrams?: number;
+}
+
+export type PhysicalNutritionField =
+  | 'calories' | 'protein' | 'carbs' | 'fat'
+  | 'fiber' | 'sugar' | 'saturatedFat' | 'sodiumMg' | 'servingGrams';
+
+export interface PhysicalNutritionIssue {
+  field: PhysicalNutritionField;
+  message: string;
+}
+
+const roundPhysical = (value: number): number => Math.round(value * 10) / 10;
+
+/**
+ * Shared physical nutrition check for Quick Add, the confirm preview and
+ * scanner validation.
+ *
+ * Fiber and sugar are both parts of total carbs, so each one and their
+ * sum must fit inside carbs. Saturated fat must fit inside total fat.
+ * When serving grams are known, no macro can pass the serving weight,
+ * protein plus carbs plus fat cannot pass the serving weight, sodium
+ * cannot pass the serving weight, and calories cannot pass about nine
+ * kilocalories per gram. Small allowances cover label rounding: half a
+ * gram on carb parts, a little room on each macro, and the larger of
+ * ten kilocalories or half a kilocalorie per gram on energy.
+ *
+ * Optional nutrients are checked only when present. A missing optional
+ * value is unknown and is never treated as zero here.
+ */
+export function physicalNutritionIssues(
+  input: PhysicalNutritionInput,
+  options: { carbPartToleranceG?: number; saturatedFatToleranceG?: number } = {},
+): PhysicalNutritionIssue[] {
+  const carbTolerance = options.carbPartToleranceG ?? CARB_PART_TOLERANCE_G;
+  const saturatedTolerance = options.saturatedFatToleranceG ?? SATURATED_FAT_TOLERANCE_G;
+  const issues: PhysicalNutritionIssue[] = [];
+  const core: [PhysicalNutritionField, string, number][] = [
+    ['calories', 'Calories', input.calories],
+    ['protein', 'Protein', input.protein],
+    ['carbs', 'Carbs', input.carbs],
+    ['fat', 'Fat', input.fat],
+  ];
+  for (const [field, label, value] of core) {
+    if (!Number.isFinite(value) || value < 0) {
+      issues.push({ field, message: label + ' must be a valid number.' });
+    }
+  }
+  const optional: [PhysicalNutritionField, string, number | undefined][] = [
+    ['fiber', 'Fiber', input.fiber],
+    ['sugar', 'Sugar', input.sugar],
+    ['saturatedFat', 'Saturated fat', input.saturatedFat],
+    ['sodiumMg', 'Sodium', input.sodiumMg],
+  ];
+  for (const [field, label, value] of optional) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      issues.push({ field, message: label + ' must be a valid number or stay blank if unknown.' });
+    }
+  }
+  if (issues.length) return issues;
+
+  if (input.fiber !== undefined && input.fiber > input.carbs + carbTolerance) {
+    issues.push({
+      field: 'fiber',
+      message: 'Fiber cannot be more than total carbs (' + roundPhysical(input.carbs) + ' g). Lower fiber or raise carbs.',
+    });
+  }
+  if (input.sugar !== undefined && input.sugar > input.carbs + carbTolerance) {
+    issues.push({
+      field: 'sugar',
+      message: 'Sugar cannot be more than total carbs (' + roundPhysical(input.carbs) + ' g). Lower sugar or raise carbs.',
+    });
+  }
+  if (input.fiber !== undefined && input.sugar !== undefined
+    && input.fiber + input.sugar > input.carbs + carbTolerance
+    && !issues.some(issue => issue.field === 'fiber' || issue.field === 'sugar')) {
+    // Neither part alone proves which reading is wrong, so both fields
+    // are named. Scanner callers drop both to unknown, never to zero.
+    const message = 'Fiber plus sugar cannot be more than total carbs (' + roundPhysical(input.carbs)
+      + ' g). Lower fiber or sugar, or raise carbs.';
+    issues.push({ field: 'fiber', message }, { field: 'sugar', message });
+  }
+  if (input.saturatedFat !== undefined && input.saturatedFat > input.fat + saturatedTolerance) {
+    issues.push({
+      field: 'saturatedFat',
+      message: 'Saturated fat cannot be more than total fat (' + roundPhysical(input.fat) + ' g). Lower saturated fat or raise fat.',
+    });
+  }
+
+  const serving = input.servingGrams;
+  if (serving !== undefined) {
+    if (!Number.isFinite(serving) || serving <= 0) {
+      issues.push({ field: 'servingGrams', message: 'Serving grams must be a valid number or stay blank if unknown.' });
+      return issues;
+    }
+    const eachTolerance = Math.max(0.5, serving * 0.02);
+    const gramFields: [PhysicalNutritionField, string, number | undefined][] = [
+      ['protein', 'Protein', input.protein],
+      ['carbs', 'Carbs', input.carbs],
+      ['fat', 'Fat', input.fat],
+      ['fiber', 'Fiber', input.fiber],
+      ['sugar', 'Sugar', input.sugar],
+      ['saturatedFat', 'Saturated fat', input.saturatedFat],
+    ];
+    for (const [field, label, value] of gramFields) {
+      if (value !== undefined && value > serving + eachTolerance
+        && !issues.some(issue => issue.field === field)) {
+        issues.push({
+          field,
+          message: label + ' cannot be more than the serving weight (' + roundPhysical(serving)
+            + ' g). Lower ' + label.toLowerCase() + ' or raise serving grams.',
+        });
+      }
+    }
+    const macroSum = input.protein + input.carbs + input.fat;
+    if (macroSum > serving + Math.max(1.5, serving * 0.05)) {
+      issues.push({
+        field: 'servingGrams',
+        message: 'Protein plus carbs plus fat (' + roundPhysical(macroSum)
+          + ' g) cannot be more than the serving weight (' + roundPhysical(serving)
+          + ' g). Lower the macros or raise serving grams.',
+      });
+    }
+    const calorieLimit = serving * 9 + Math.max(10, serving * 0.5);
+    if (input.calories > calorieLimit) {
+      issues.push({
+        field: 'calories',
+        message: 'Calories cannot be more than about 9 kcal per gram of this serving ('
+          + roundPhysical(serving) + ' g). Lower calories or raise serving grams.',
+      });
+    }
+    if (input.sodiumMg !== undefined && input.sodiumMg > serving * 1000 + Math.max(10, serving * 10)) {
+      issues.push({
+        field: 'sodiumMg',
+        message: 'Sodium cannot be more than the serving weight. Lower sodium or raise serving grams.',
+      });
+    }
+  }
+  return issues;
+}
+
+/** First physical nutrition problem as a user message, or null when sound. */
+export function physicalNutritionError(
+  input: PhysicalNutritionInput,
+  options: { carbPartToleranceG?: number; saturatedFatToleranceG?: number } = {},
+): string | null {
+  return physicalNutritionIssues(input, options)[0]?.message ?? null;
+}
+
+/**
+ * Weekly goal check wording by goal type. Plain English with no dashes.
+ * At or under goal is good news only for weight loss. Maintenance wants
+ * close to goal and weight gain wants at or above goal.
+ */
+export function weeklyGoalMessage(
+  goal: Profile['goal'],
+  averageCalories: number,
+  goalCalories: number,
+  loggedDays: number,
+): string {
+  if (loggedDays === 0) {
+    return 'No food logs this week, so goal alignment cannot be judged honestly yet.';
+  }
+  const average = Math.round(averageCalories);
+  const target = Math.round(goalCalories);
+  const difference = Math.abs(average - target);
+  if (goal === 'gain') {
+    return average >= target
+      ? 'Average logged calories ' + average + ' kcal sit at or above your ' + target
+        + ' kcal goal. That supports steady weight gain.'
+      : 'Average logged calories ' + average + ' kcal sit below your ' + target
+        + ' kcal goal by ' + difference + ' kcal. Adding a nourishing snack can help you gain weight.';
+  }
+  if (goal === 'maintain') {
+    const closeBand = Math.max(100, Math.round(target * 0.05));
+    if (difference <= closeBand) {
+      return 'Average logged calories ' + average + ' kcal sit close to your ' + target
+        + ' kcal goal. That supports steady maintenance.';
+    }
+    return average < target
+      ? 'Average logged calories ' + average + ' kcal sit below your ' + target
+        + ' kcal goal by ' + difference + ' kcal. Eating a little more can help you maintain weight.'
+      : 'Average logged calories ' + average + ' kcal sit above your ' + target
+        + ' kcal goal by ' + difference + ' kcal. Small trims can help you maintain weight.';
+  }
+  return average <= target
+    ? 'Average logged calories ' + average + ' kcal sit at or under your ' + target
+      + ' kcal goal. That supports steady weight loss.'
+    : 'Average logged calories ' + average + ' kcal sit above your ' + target
+      + ' kcal goal by ' + difference + ' kcal. Small trims beat big bans.';
 }
 function adherence(actual: number, goal: number): number {
   return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : 0;

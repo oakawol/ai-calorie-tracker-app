@@ -272,6 +272,99 @@ export function cleanAlbumFields(value: { albumId?: unknown; albumIndex?: unknow
   return { albumId, albumIndex, albumCount };
 }
 
+// Album grid shape comes from the album total, not from how many
+// photos have loaded so far. Pagination can hand the bubble two
+// photos of a nine photo album first; sizing the grid from the
+// loaded count jumped the row height as the rest arrived. The
+// layout count caps at the tiles the grid shows, four in safe
+// mode and five otherwise, the height is reserved for that
+// layout, and the overlay counts the photos past the layout.
+export function albumGridLayout(albumTotal: number, safeMode = false): {
+  layoutCount: number;
+  extra: number;
+  height: number;
+} {
+  const total = Number.isFinite(albumTotal) ? Math.max(1, Math.floor(albumTotal)) : 1;
+  const layoutCount = Math.min(total, safeMode ? 4 : 5);
+  const heights = [240, 190, 210, 250, 280];
+  return {
+    layoutCount,
+    extra: Math.max(0, total - layoutCount),
+    height: heights[layoutCount - 1]!,
+  };
+}
+
+export interface AlbumCountMessage {
+  id: string;
+  albumId?: string;
+  albumCount?: number;
+  deleted?: boolean;
+}
+
+// A deleted or hidden album photo leaves its siblings carrying
+// the old album count, so the grid kept reserving height and an
+// overlay for a photo that is gone. Refresh the siblings to the
+// actual remaining count: the known count minus the removed
+// photos of that album, never below the siblings still loaded.
+// Removed ids that are not in the list change nothing, because
+// their album is not known here.
+export function refreshAlbumCountsAfterRemoval<T extends AlbumCountMessage>(
+  messages: T[],
+  removedIds: Iterable<string>,
+): T[] {
+  const removed = new Set(removedIds);
+  if (!removed.size) return messages;
+  const removedByAlbum = new Map<string, number>();
+  for (const message of messages) {
+    if (removed.has(message.id) && message.albumId && !message.deleted) {
+      removedByAlbum.set(message.albumId, (removedByAlbum.get(message.albumId) ?? 0) + 1);
+    }
+  }
+  if (!removedByAlbum.size) return messages;
+  const loadedByAlbum = new Map<string, number>();
+  for (const message of messages) {
+    if (!removed.has(message.id) && message.albumId && !message.deleted) {
+      loadedByAlbum.set(message.albumId, (loadedByAlbum.get(message.albumId) ?? 0) + 1);
+    }
+  }
+  let changed = false;
+  const next = messages.map(message => {
+    if (removed.has(message.id) || !message.albumId || message.deleted) return message;
+    const gone = removedByAlbum.get(message.albumId);
+    if (!gone) return message;
+    const loaded = loadedByAlbum.get(message.albumId) ?? 0;
+    const known = typeof message.albumCount === 'number' && message.albumCount > 0
+      ? message.albumCount
+      : loaded + gone;
+    const actual = Math.max(loaded, known - gone);
+    if (actual === message.albumCount) return message;
+    changed = true;
+    return { ...message, albumCount: actual };
+  });
+  return changed ? next : messages;
+}
+
+// Undo of a delete for me restores one photo with the server
+// actual count on it. Siblings decremented at delete time take
+// that actual count back, forward only.
+export function refreshAlbumCountsAfterRestore<T extends AlbumCountMessage>(
+  messages: T[],
+  restored: AlbumCountMessage,
+): T[] {
+  if (!restored.albumId || typeof restored.albumCount !== 'number') return messages;
+  let changed = false;
+  const next = messages.map(message => {
+    if (message.id === restored.id || message.albumId !== restored.albumId || message.deleted) {
+      return message;
+    }
+    const actual = Math.max(message.albumCount ?? 0, restored.albumCount!);
+    if (actual === message.albumCount) return message;
+    changed = true;
+    return { ...message, albumCount: actual };
+  });
+  return changed ? next : messages;
+}
+
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;

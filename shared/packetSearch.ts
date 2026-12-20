@@ -157,6 +157,8 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
   if (nutrition.fiber_g !== undefined && nutrition.fiber_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
   if (nutrition.sugar_g !== undefined && nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
+  if (nutrition.fiber_g !== undefined && nutrition.sugar_g !== undefined
+    && nutrition.fiber_g + nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
   if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > (nutrition.fat_g ?? 0) + 0.2) return null;
   if ((nutrition.calories_kcal ?? 0) > 950) return null;
   if ((nutrition.protein_g ?? 0) + (nutrition.carbs_g ?? 0) + (nutrition.fat_g ?? 0) > 102) return null;

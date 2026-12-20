@@ -10,6 +10,7 @@ import {
   parseChatMediaCacheFileName,
   type ChatMediaCacheKind,
 } from '../../shared/chatMediaCacheLogic';
+import { clearPhotoBubbleCache } from '../../shared/photoBubbleCache';
 
 // Private phone storage for chat photos and videos.
 // Each chat keeps ten photos and ten videos under the signed in account.
@@ -608,7 +609,29 @@ export function chatMediaCacheStats(
   return { photos, videos, bytes, chats };
 }
 
+// In memory chat image caches that live outside this file: the
+// photo bubble size and shown uri cache, and the thumbnail data
+// uri fallback cache in roomChat. The thumbnail cache registers
+// its clear here so every central clear below drops it too.
+// Settings clear, sign out, delete account and account switch
+// all route through clearChatMediaCache, so none of them can
+// leave the old account photo or thumbnail data uri behind for
+// the next account or past a manual clear.
+const chatMemoryCacheClears = new Set<() => void>();
+
+export function registerChatMemoryCacheClear(clear: () => void): void {
+  chatMemoryCacheClears.add(clear);
+}
+
+export function clearChatMemoryCaches(): void {
+  clearPhotoBubbleCache();
+  for (const clear of chatMemoryCacheClears) {
+    try { clear(); } catch { /* best effort */ }
+  }
+}
+
 export function clearChatMediaCache(accountId: string | null | undefined = activeAccountId): void {
+  clearChatMemoryCaches();
   if (!accountId) return;
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {

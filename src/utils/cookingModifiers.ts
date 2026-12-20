@@ -18,6 +18,35 @@ export const COOKING_STYLE_OPTIONS: CookingStyleOption[] = [
 ];
 
 /**
+ * A typed calorie or fat total below a positive cooking extra cannot be
+ * stored as a negative base food. Keeping the style would clamp the base
+ * to zero and then Add, Save, Bookmark, a quantity change or switching
+ * to Home Normal would all lose the typed number. The honest fix is to
+ * switch to Home Normal so the typed total stays exact everywhere.
+ */
+export function cookingStyleForTypedMacro(
+  style: CookingStyle,
+  key: keyof Macros,
+  typedValue: number,
+  multiplier = 1,
+): CookingStyle {
+  const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
+  const delta = (key === 'calories' ? option.calorieDelta : key === 'fat' ? option.fatDeltaG : 0)
+    * Math.max(0.01, multiplier);
+  return delta > 0 && Number.isFinite(typedValue) && typedValue < delta - 0.001 ? 'normal' : style;
+}
+
+/** Added or removed oil and ghee also change the serving weight. */
+export function cookingStyleServingGrams(
+  baseGrams: number,
+  style: CookingStyle,
+  multiplier = 1,
+): number {
+  const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
+  return Math.max(0.1, Math.round((baseGrams + option.fatDeltaG * Math.max(0.01, multiplier)) * 10) / 10);
+}
+
+/**
  * Adjusts macro estimates for cooking oil, butter, or ghee without mutating the base food.
  */
 export function applyCookingStyle(base: Macros, style: CookingStyle, multiplier = 1): Macros {
