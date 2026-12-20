@@ -422,8 +422,10 @@ export async function oracleDeleteCoachMemory(id: string): Promise<void> {
 
 export async function oracleUploadProfilePhoto(rawBase64: string): Promise<number> {
   let imageBase64: string;
+  // Best effort only. The server strips metadata and crops square itself,
+  // so a normal photo must never fail here just because local parsing did.
   try { imageBase64 = stripJpegMetadataBase64(rawBase64); }
-  catch { throw new Error('That profile photo could not be saved. Try another photo.'); }
+  catch { imageBase64 = rawBase64; }
   const body = await call('/profile-photo', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
   if (typeof body.updatedAt !== 'number') throw new Error('Your profile photo could not be saved. Please try again.');
   return body.updatedAt;

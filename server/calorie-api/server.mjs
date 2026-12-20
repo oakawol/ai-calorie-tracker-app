@@ -5093,6 +5093,66 @@ async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide, jpegQuali
   }
 }
 
+// Normal camera photos carry EXIF and location data and are rarely square.
+// The profile route accepts them as they are. The server strips every
+// metadata segment itself and stores one clean square JPEG.
+function sniffImageMime(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg';
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (buffer.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buffer.toString('ascii', 8, 12).toLowerCase();
+    if (['heic', 'heix', 'hevc', 'heim', 'heis'].includes(brand)) return 'image/heic';
+    if (['heif', 'mif1', 'mif2', 'msf1'].includes(brand)) return 'image/heif';
+  }
+  return null;
+}
+function stripJpegMetadataBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
+  const parts = [buffer.subarray(0, 2)];
+  let offset = 2;
+  while (offset + 4 <= buffer.length) {
+    if (buffer[offset] !== 0xff) return null;
+    let marker = buffer[offset + 1];
+    while (marker === 0xff && offset + 2 < buffer.length) { offset += 1; marker = buffer[offset + 1]; }
+    if (marker === 0xda) { parts.push(buffer.subarray(offset)); return Buffer.concat(parts); }
+    if (marker === 0xd9) { parts.push(buffer.subarray(offset, offset + 2)); return Buffer.concat(parts); }
+    const length = buffer.readUInt16BE(offset + 2);
+    if (length < 2 || offset + 2 + length > buffer.length) return null;
+    const isMetadata = (marker >= 0xe1 && marker <= 0xef) || marker === 0xfe;
+    if (!isMetadata) parts.push(buffer.subarray(offset, offset + 2 + length));
+    offset += 2 + length;
+  }
+  return null;
+}
+async function normalizeProfilePhotoBuffer(buffer, mimeType, maxSide = 1024, jpegQuality = 3) {
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' }[mimeType];
+  if (!extension) return null;
+  const id = crypto.randomBytes(8).toString('hex');
+  const sourcePath = path.join(CHAT_MEDIA_DIR, `.profile-${id}.${extension}`);
+  const outputPath = path.join(CHAT_MEDIA_DIR, `.profile-${id}.out.jpg`);
+  try {
+    fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sourcePath, buffer, { mode: 0o600 });
+    const filter = `crop=w='min(iw,ih)':h='min(iw,ih)',scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':flags=lanczos,format=yuvj420p`;
+    await runFfmpeg(['-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
+      '-vf', filter, '-map_metadata', '-1', '-q:v', String(jpegQuality), outputPath], 30000);
+    const normalized = fs.readFileSync(outputPath);
+    if (!normalized.length) return null;
+    // The converter writes its own comment segment. Remove it too so the
+    // stored photo carries no metadata segments at all.
+    return stripJpegMetadataBuffer(normalized) || normalized;
+  } catch {
+    // A JPEG the converter cannot read can still be saved safely once its
+    // metadata segments are removed. Other formats have no safe fallback.
+    return mimeType === 'image/jpeg' ? stripJpegMetadataBuffer(buffer) : null;
+  } finally {
+    try { fs.unlinkSync(sourcePath); } catch {}
+    try { fs.unlinkSync(outputPath); } catch {}
+  }
+}
+
 async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, sourcePath) {
   const normalizedMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
   const variantPath = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ROOM_ASSET_IMAGE_TYPES[normalizedMimeType]}`);
@@ -9574,15 +9634,24 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000)) {
         return json(res, 429, { error: 'Too many profile photo uploads. Wait a few minutes.' });
       }
-      const body = await readBody(req, 6 * 1024 * 1024);
-      if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a square JPEG profile photo.' });
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The profile photo could not be read.' });
-      let buffer = Buffer.from(body.imageBase64, 'base64');
-      if (buffer.length < 1024 || buffer.length > 4 * 1024 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
-      buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', 512)).buffer;
-      if (buffer.length < 1024 || buffer.length > 512 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
+      const body = await readBody(req, 12 * 1024 * 1024);
+      if (typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Choose a photo and try again.' });
+      const rawBase64 = body.imageBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s/g, '');
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(rawBase64) || rawBase64.length % 4 !== 0) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+      const source = Buffer.from(rawBase64, 'base64');
+      if (source.length < 100 || source.length > 8 * 1024 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
+      const claimedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(body.mimeType) ? body.mimeType : null;
+      const mimeType = sniffImageMime(source) || claimedMime;
+      if (!mimeType) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+      let buffer = null;
+      for (const [side, quality] of [[1024, 3], [1024, 5], [768, 7], [512, 9]]) {
+        buffer = await normalizeProfilePhotoBuffer(source, mimeType, side, quality);
+        if (!buffer || buffer.length <= 512 * 1024) break;
+      }
+      if (!buffer || buffer.length < 100) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+      if (buffer.length > 512 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
       const info = jpegInfo(buffer);
-      if (!info || info.width !== info.height || info.width > 1024) return json(res, 400, { error: 'Upload a square JPEG profile photo without location metadata.' });
+      if (!info) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
       const updatedAt = now();
       const finalPath = profilePhotoPath(user.id);
       await fs.promises.mkdir(path.dirname(finalPath), { recursive: true, mode: 0o700 });

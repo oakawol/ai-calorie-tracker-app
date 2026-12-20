@@ -2957,6 +2957,48 @@ test('profile photo is private to self and shared room members', async t => {
   assert.equal((await fetch(`${base}/profile-photo/user-1`, { headers: h1 })).status, 404);
 });
 
+test('normal profile photos are cleaned and cropped square by the server', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-photo-fixture-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const wideJpegPath = path.join(dir, 'wide.jpg');
+  const pngPath = path.join(dir, 'wide.png');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1600x900:rate=1', '-frames:v', '1', wideJpegPath], { timeout: 30000 });
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1200x800:rate=1', '-frames:v', '1', pngPath], { timeout: 30000 });
+  const exifPayload = Buffer.from('Exif\0\0fake-location-data', 'binary');
+  const exifSegment = Buffer.alloc(4 + exifPayload.length);
+  exifSegment[0] = 0xff; exifSegment[1] = 0xe1;
+  exifSegment.writeUInt16BE(exifPayload.length + 2, 2);
+  exifPayload.copy(exifSegment, 4);
+  const wideJpeg = fs.readFileSync(wideJpegPath);
+  const normalPhoto = Buffer.concat([wideJpeg.subarray(0, 2), exifSegment, wideJpeg.subarray(2)]);
+  const jpegSize = buffer => {
+    let offset = 2;
+    while (offset + 4 <= buffer.length) {
+      const marker = buffer[offset + 1];
+      if (marker === 0xda) break;
+      const length = buffer.readUInt16BE(offset + 2);
+      if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+        return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+      }
+      offset += 2 + length;
+    }
+    return null;
+  };
+  for (const [mimeType, bytes, side] of [['image/jpeg', normalPhoto, 900], ['image/png', fs.readFileSync(pngPath), 800]]) {
+    const uploaded = await fetch(`${base}/profile-photo`, {
+      method: 'POST', headers: h1,
+      body: JSON.stringify({ mimeType, imageBase64: bytes.toString('base64') }),
+    });
+    assert.equal(uploaded.status, 201, await uploaded.clone().text());
+    const stored = Buffer.from(await (await fetch(`${base}/profile-photo/user-1`, { headers: h1 })).arrayBuffer());
+    assert.equal(stored.includes(Buffer.from('fake-location-data')), false);
+    assert.deepEqual(jpegSize(stored), { width: side, height: side });
+  }
+});
+
 test('chat push token mute and test endpoints work without exposing tokens', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
