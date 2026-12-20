@@ -68,7 +68,7 @@ describe('round ten main screens track', () => {
     const end = source.indexOf('function cleanupOrphanPhotos', start);
     const mutate = source.slice(start, end);
     expect(mutate).toContain('if (next === before) {');
-    expect(mutate.indexOf('if (next === before)')).toBeLessThan(mutate.indexOf('await persist(dataToPersist'));
+    expect(mutate.indexOf('if (next === before)')).toBeLessThan(mutate.indexOf('persist(dataToPersist'));
     expect(source).toContain('Object.entries(patch).every(([key, value]) => diaryValuesEqual(');
     expect(source).toContain('const deleted = current.logs.find(log => log.id === logId);');
     expect(source).toContain('result.before !== result.next');

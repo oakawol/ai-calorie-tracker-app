@@ -42,7 +42,7 @@ describe('secret chat command', () => {
 });
 
 describe('secret reveal triple tap', () => {
-  it('reveals on the third quick tap and hides on a fresh triple tap', () => {
+  it('reveals on the third quick tap and further taps keep showing', () => {
     let state = initialSecretRevealTapState();
     state = nextSecretRevealTap(state, 1000);
     expect(state.revealed).toBe(false);
@@ -52,9 +52,9 @@ describe('secret reveal triple tap', () => {
     expect(state).toEqual({ count: 0, lastTapAt: 0, revealed: true });
     state = nextSecretRevealTap(state, 2000);
     state = nextSecretRevealTap(state, 2300);
-    expect(state.revealed).toBe(true);
     state = nextSecretRevealTap(state, 2600);
-    expect(state.revealed).toBe(false);
+    state = nextSecretRevealTap(state, 60000);
+    expect(state).toEqual({ count: 0, lastTapAt: 0, revealed: true });
   });
 
   it('restarts the count after a slow tap and hides on reset', () => {
@@ -147,14 +147,15 @@ describe('secret chat wiring', () => {
     expect(screen).toContain("applyRoomFieldToRooms(roomsRef.current, event.roomId, 'secret', event.secret)");
   });
 
-  it('reveals from Groups, exits from All and Unread, and resets on every exit', () => {
+  it('reveals from Groups, keeps showing on further taps, and hides after grace or app close', () => {
     expect(screen).toContain('nextSecretRevealTap(secretTapRef.current, Date.now())');
-    expect(screen).toContain('hideSecretReveal();\n                    setRoomFilter(tab.id);');
+    expect(screen).toContain('scheduleSecretHide();\n                    setRoomFilter(tab.id);');
+    expect(screen).toContain('SECRET_REVEAL_GRACE_MS');
     expect(screen).toContain("if (state !== 'active') hideSecretReveal();");
-    expect(screen).toContain('cancelDeferredFocus(); hideSecretReveal();');
+    expect(screen).toContain('cancelDeferredFocus(); if (!activeRoomRef.current) scheduleSecretHide();');
     expect(screen).toContain('hideSecretReveal();\n      setRoomFilter(\'all\');');
     expect(screen).toContain('flushPendingRead();\n    hideSecretReveal();');
-    expect(screen).toContain('hideSecretReveal();\n      openRoomTokenRef.current += 1;');
+    expect(screen).toContain('scheduleSecretHide();');
     expect(screen).not.toContain('AsyncStorage.setItem(\'oakawol.secret');
   });
 

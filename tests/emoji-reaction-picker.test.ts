@@ -96,7 +96,7 @@ describe('emoji reaction picker', () => {
   it('dismisses on outside tap and drag down', () => {
     expect(overlay).toContain('accessibilityLabel="Close message options"');
     expect(overlay).toContain('onPress={onClose}');
-    expect(overlay).toContain('onStartShouldSetResponder={() => true}');
+    expect(overlay).toContain('box-none');
     expect(picker).toContain('gesture.dy > 64');
     expect(picker).toContain('gesture.vy > 1.2');
     expect(picker).toContain('onStartShouldSetResponder={() => true}');

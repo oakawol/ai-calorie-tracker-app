@@ -126,7 +126,7 @@ describe('unread contiguous viewedReadAt', () => {
   });
 
   it('viewable handler passes me and socket mark respects the hole', () => {
-    expect(roomChat).toContain('viewedReadMark(');
+    expect(roomChat).toContain('gatedViewedReadMark(');
     expect(roomChat).toContain("!showRoomSearchRef.current && hole === 0");
   });
 });

@@ -18,7 +18,7 @@ describe('round 16 chat layout', () => {
     expect(overlay).toContain('showsVerticalScrollIndicator={false}');
     // Outside tap still closes and content taps still stay inside.
     expect(overlay).toContain('accessibilityLabel="Close message options"');
-    expect(overlay).toContain('onStartShouldSetResponder={() => true}');
+    expect(overlay).toContain('box-none');
   });
 
   it('dismisses the composer keyboard and avoids it if it returns', () => {

@@ -1,5 +1,5 @@
 import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
-import { cleanIngredientEstimates, ingredientTotals, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
+import { cleanIngredientEstimates, dropImpossibleOptionalNutrients, ingredientTotals, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
 import { cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText, packetIdentityMatches, packetSearchPrompt, preserveHomeMealEstimate, preserveMixedPacketEstimate } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
@@ -180,7 +180,7 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'unknown'))]
     : [];
   const foodType = (['packet', 'back_label', 'home_meal', 'mixed', 'unclear'].includes(String(data.food_type)) ? data.food_type : undefined) as ScannerEstimate['food_type'];
-  return normalizeEstimateIngredients({ ...(foodType ? { food_type: foodType } : {}), food_name: foodName, serving_description: serving,
+  return normalizeEstimateIngredients(dropImpossibleOptionalNutrients({ ...(foodType ? { food_type: foodType } : {}), food_name: foodName, serving_description: serving,
     estimated_calories: Math.round(calories), protein_g: round1(protein),
     carbs_g: round1(carbs), fat_g: round1(fat), confidence,
     ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
@@ -190,11 +190,15 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     ...(data.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
     ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
     ...optionalNumber('label_serving_grams', 5000, round1),
-    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
+    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1),
+    // Impossible optional nutrients (sugar or fiber above carbs,
+    // saturated fat above total fat) become unknown in
+    // dropImpossibleOptionalNutrients below, never clamped or zeroed.
+    ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1),
     ...(ingredients ? { ingredients } : {}),
-    ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }, options);
+    ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }), options);
 }
 
 export interface PacketScanPhoto {

@@ -48,7 +48,8 @@ import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiC
 import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
 import { combineFoods } from '../../shared/foodHistory';
 import { firstNameFrom } from '../../shared/name';
-import { isIndoreWeather, type IndoreWeather } from '../../shared/weather';
+import type { IndoreWeather } from '../../shared/weather';
+import { getIndoreWeather, loadCachedIndoreWeather, peekIndoreWeather } from '../../src/services/weather';
 import {
   oracleChatConversationMessages, oracleChatConversations, oracleCreateChatConversation,
   oracleCreateCoachMemory, oracleDeleteChatConversation, oracleDeleteCoachMemory,
@@ -56,7 +57,6 @@ import {
   oracleUpdateCoachMemory,
   type ChatConversation, type ChatMessage, type CoachMemory,
 } from '../../src/lib/oracleAuth';
-import { CALORIE_API_URL } from '../../src/lib/oracleAuth';
 import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -451,7 +451,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [editingMemory, setEditingMemory] = useState<CoachMemory | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [voiceActionMessageId, setVoiceActionMessageId] = useState<string | null>(null);
-  const [weather, setWeather] = useState<IndoreWeather | null>(null);
+  const [weather, setWeather] = useState<IndoreWeather | null>(() => peekIndoreWeather());
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
@@ -713,9 +713,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       setSteps(calendarSummary?.steps ?? diarySummary?.steps ?? null);
       setHealthSleepHours(diarySummary?.sleepMinutes != null ? Math.round(diarySummary.sleepMinutes / 6) / 10 : null);
     }).catch(() => { if (active) { setSteps(null); setHealthSleepHours(null); } });
-    void fetch(`${CALORIE_API_URL}/weather/indore`)
-      .then(response => response.ok ? response.json() : null)
-      .then(body => { if (active && isIndoreWeather(body)) setWeather(body); })
+    // Cached weather service: focus returns inside the memory window
+    // reuse the Home weather read instead of a fresh network fetch.
+    void loadCachedIndoreWeather()
+      .then(cached => { if (active && cached) setWeather(current => current ?? cached); })
+      .catch(() => undefined);
+    void getIndoreWeather()
+      .then(body => { if (active) setWeather(body); })
       .catch(() => undefined);
     if (signedIn) {
       void refreshMemories().catch(() => undefined);

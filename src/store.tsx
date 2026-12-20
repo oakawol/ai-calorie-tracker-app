@@ -11,7 +11,7 @@ import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
-import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
+import { clearHealthSyncCaches, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
@@ -28,6 +28,7 @@ import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/so
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
 import { diaryValuesEqual, mergeDiaryData, type DiarySectionEdits } from '../shared/diaryMerge';
+import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
 export { pickNutritionFields };
 
@@ -293,7 +294,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const healthSyncQueued = useRef<boolean | null>(null);
   const [foregroundTick, setForegroundTick] = useState(0);
   const revision = useRef(0);
-  const persistQueue = useRef(Promise.resolve());
+  const persistQueueRef = useRef<CoalescingPersistQueue | null>(null);
+  if (!persistQueueRef.current) {
+    persistQueueRef.current = new CoalescingPersistQueue((key, payload) => AsyncStorage.setItem(key, payload));
+  }
+  const persistQueue = persistQueueRef.current;
   const mutationQueue = useRef<Promise<unknown>>(Promise.resolve());
   const apply = useCallback((next: AccountData) => {
     if (dataRef.current !== next) dataRevisionRef.current += 1;
@@ -309,11 +314,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     diaryJsonCache.current = { data, json };
     return json;
   }, []);
-  const persist = useCallback(async (next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY) => {
-    const payload = diaryJson(next);
-    const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
-    persistQueue.current = pending; await pending;
-  }, [diaryJson]);
+  // Superseded snapshots coalesce in the queue: rapid edits write only
+  // the newest diary, and a superseded snapshot is never stringified.
+  // The ready promise is the dirty flag write, so dirty still lands
+  // before the cache for every coalesced edit.
+  const persist = useCallback((next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY, ready?: Promise<unknown>) => {
+    return persistQueue.enqueue(key, () => diaryJson(next), ready);
+  }, [diaryJson, persistQueue]);
   const preserveCorruptRaw = useCallback(async (key: string, raw: string | null): Promise<boolean> => {
     if (!raw || readData(raw)) return false;
     const backupKey = corruptBackupKey(key);
@@ -344,14 +351,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     // Queued with cache writes so an older ancestor cannot land last.
     // The small meta value lands after the ancestor itself so a clean cold
     // start can prove the version match without parsing the ancestor diary.
-    const payload = `{"updatedAt":${JSON.stringify(updatedAt)},"data":${diaryJson(data)}}`;
-    const pending = persistQueue.current.catch(() => {}).then(async () => {
+    await persistQueue.enqueueTask(ancestorKey(owner), async () => {
+      const payload = `{"updatedAt":${JSON.stringify(updatedAt)},"data":${diaryJson(data)}}`;
       await AsyncStorage.setItem(ancestorKey(owner), payload);
       await AsyncStorage.setItem(ancestorMetaKey(owner), JSON.stringify({ updatedAt })).catch(() => undefined);
-    });
-    persistQueue.current = pending;
-    await pending.catch(() => undefined);
-  }, [diaryJson]);
+    }).catch(() => undefined);
+  }, [diaryJson, persistQueue]);
   const readAncestor = useCallback(async (owner: string): Promise<{ rawData: unknown; updatedAt: number | null } | null> => {
     try {
       const raw = await AsyncStorage.getItem(ancestorKey(owner));
@@ -1070,26 +1075,30 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     apply(next);
     setError(null);
     setSyncStatus(owner && authKind.current === 'oracle' ? 'syncing' : 'local');
-    if (owner) void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
-    const pending = mutationQueue.current.catch(() => {}).then(async () => {
-      try {
-        // Dirty before cache: a kill between the two must not leave an
-        // edited cache that looks clean and gets replaced by the cloud.
-        if (owner) await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
-        const dataToPersist = withoutFailedMeals(next, owner, turn);
-        await persist(dataToPersist, owner ? accountKey(owner) : GUEST_KEY);
-        if (turn === revision.current && owner) scheduleOracleSync(dataToPersist);
-        return { before, next: dataToPersist };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
-        if (turn === revision.current) {
-          // Roll the optimistic change back when nothing newer replaced it,
-          // so a failed save does not look saved until the next restart.
-          if (dataRef.current === next) apply(before);
-          setError(message); setSyncStatus('error');
-        }
-        throw new Error(message);
+    // Register the persist synchronously, in apply order, so a rapid
+    // next edit supersedes this snapshot in the queue instead of writing
+    // every intermediate diary. The dirty write is the queue ready
+    // promise: dirty lands before the cache, and a kill between the two
+    // must not leave an edited cache that looks clean. The dirty flag is
+    // never cleared here, so a failed coalesced write stays dirty and
+    // the next sync or merge still uploads or merges the local diary.
+    const dirtyWrite = owner
+      ? AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined)
+      : undefined;
+    const dataToPersist = withoutFailedMeals(next, owner, turn);
+    const pending = persist(dataToPersist, owner ? accountKey(owner) : GUEST_KEY, dirtyWrite).then(() => {
+      if (turn === revision.current && owner) scheduleOracleSync(dataToPersist);
+      return { before, next: dataToPersist };
+    }, (err: unknown) => {
+      const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
+      if (turn === revision.current) {
+        // Roll the optimistic change back when nothing newer replaced it,
+        // so a failed save does not look saved until the next restart.
+        // A newer edit stays applied with its dirty flag set.
+        if (dataRef.current === next) apply(before);
+        setError(message); setSyncStatus('error');
       }
+      throw new Error(message);
     });
     mutationQueue.current = pending;
     return await pending;
@@ -1265,6 +1274,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setHealthSyncMessage(`Syncing ${HEALTH_PROVIDER_NAME}…`);
+      // One batch read primes opt in, tombstones, pending deletes and
+      // export fingerprints before the ninety day export loop.
+      await primeHealthSyncReads(owner).catch(() => undefined);
       await flushHealthDeletes(owner);
       const stepsDate = localDate();
       const [imported, summary] = await Promise.all([
@@ -1422,6 +1434,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await unregisterChatNotifications().catch(() => undefined);
       await oracleDeleteAccount();
       clearAvatarCache(owner);
+      clearHealthSyncCaches(owner);
       clearChatMediaCache(owner);
       clearPrivatePhotoCache(owner);
       // Remove this account's device-only records too: phone and date of

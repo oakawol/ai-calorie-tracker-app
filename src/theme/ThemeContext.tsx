@@ -126,6 +126,34 @@ const ThemeContext = createContext<ThemeContextValue>({
   colors: PURE_BLACK_PALETTE,
 });
 
+const DEAD_THEME_KEYS_MIGRATION_KEY = 'reshape.themeDeadKeysRemoved.v1';
+let deadThemeKeysMigration: Promise<void> | null = null;
+
+/**
+ * One time removal of the dead saved theme keys. The marker is written
+ * only after both removals succeed, so a failed removal retries on the
+ * next start instead of being marked done. Later starts read only the
+ * marker. Theme itself stays automatic from the system scheme.
+ */
+function removeDeadThemeKeysOnce(): Promise<void> {
+  deadThemeKeysMigration ??= (async () => {
+    const done = await AsyncStorage.getItem(DEAD_THEME_KEYS_MIGRATION_KEY).catch(() => null);
+    if (done === 'true') return;
+    await AsyncStorage.multiRemove(['reshape.theme_id']);
+    try {
+      await SecureStore.deleteItemAsync('oakawol.theme_id');
+    } catch {
+      // Secure storage can be unavailable (for example on web). There is
+      // no saved key to remove there, so the migration can still finish.
+    }
+    await AsyncStorage.setItem(DEAD_THEME_KEYS_MIGRATION_KEY, 'true');
+  })().catch(() => {
+    // Retry on the next provider mount or app start.
+    deadThemeKeysMigration = null;
+  });
+  return deadThemeKeysMigration;
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const mode = themeForSystemScheme(systemScheme);
@@ -134,8 +162,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try { Appearance.setColorScheme('unspecified'); } catch { /* Native automatic style still applies on new builds. */ }
-    void AsyncStorage.multiRemove(['reshape.theme_id']).catch(() => undefined);
-    try { SecureStore.deleteItemAsync('oakawol.theme_id').catch(() => undefined); } catch { /* Nothing saved to remove. */ }
+    void removeDeadThemeKeysOnce();
   }, []);
 
   return (

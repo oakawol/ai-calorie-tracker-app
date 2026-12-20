@@ -101,7 +101,8 @@ describe('audit round 7 performance', () => {
     const connect = read('src/services/healthConnect.ts');
     expect(kit).toContain('dedupeHealth(statusInFlight, scope(accountId)');
     expect(kit).toContain('`${scope(accountId)}:${date}`');
-    expect(connect).toContain('dedupeHealth(summaryInFlight, `${scope(accountId)}:${date}`');
+    expect(connect).toContain('dedupeHealth(summaryInFlight, key,');
+    expect(connect).toContain('const key = `${scope(accountId)}:${date}`;');
     expect(connect).toContain('grantedPermissions(module)');
     expect(connect).toContain('invalidateHealthConnectCaches(accountId)');
     expect(kit).toContain('OPT_IN_CACHE_MS = 60 * 1000');

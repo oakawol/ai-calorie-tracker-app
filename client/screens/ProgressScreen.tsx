@@ -298,12 +298,17 @@ export default function ProgressScreen() {
     setSavingWeight(false);
   }, [n.user?.id]);
   useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
+  // Focus gated day clock: no half minute tick while Progress is
+  // hidden behind another tab. Returning checks the day at once.
   useEffect(() => {
+    if (!focused) return undefined;
     let day = localDate();
-    const timer = setInterval(() => {
+    const tick = () => {
       const nextDay = localDate();
-      if (nextDay !== day) { day = nextDay; setSteps(null); if (focused) void loadSteps(); }
-    }, 30000);
+      if (nextDay !== day) { day = nextDay; setSteps(null); void loadSteps(); }
+    };
+    tick();
+    const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
   }, [focused, loadSteps]);
 

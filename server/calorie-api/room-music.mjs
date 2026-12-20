@@ -1,5 +1,6 @@
 import { cancelProviderBody, readProviderJson } from './server-round5.mjs';
 import { SAAVN_ENCRYPTED_URL_MAX, SAAVN_RESULTS_MAX, providerList } from './server-round12.mjs';
+import { normalizeMusicThumbnailUrl, normalizeMusicUrl } from './server-round17.mjs';
 // Room music party helpers.
 // Playback uses JioSaavn audio streams via expo-audio on clients.
 // The server stores queue rows plus playback state with timestamps.
@@ -110,18 +111,13 @@ export function decryptSaavnMediaUrl(encryptedUrl) {
   const pad = combined[combined.length - 1];
   const unpadded = pad >= 1 && pad <= 8 ? combined.subarray(0, combined.length - pad) : combined;
   const url = unpadded.toString('utf8').trim();
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return parsed.toString().replace(/^http:\/\//i, 'https://');
-  } catch {
-    return null;
-  }
+  return normalizeMusicUrl(url);
 }
 
 export function saavnBitrateUrl(url, bitrate = '320') {
-  if (typeof url !== 'string' || !url) return null;
-  return url.replace(/_(96|160|320)\.mp4(\?.*)?$/i, `_${bitrate}.mp4$2`);
+  const normalized = normalizeMusicUrl(url);
+  if (!normalized) return null;
+  return normalized.replace(/_(96|160|320)\.mp4(\?.*)?$/i, `_${bitrate}.mp4$2`);
 }
 
 function cleanText(value, max = 200) {
@@ -136,14 +132,7 @@ function cleanText(value, max = 200) {
 }
 
 function cleanThumbnailUrl(value) {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    return url.toString().replace(/^http:\/\//i, 'https://').replace(/-(?:50x50|150x150)\./i, '-500x500.');
-  } catch {
-    return null;
-  }
+  return normalizeMusicThumbnailUrl(value);
 }
 
 export function parseSaavnSongId(input) {
@@ -200,7 +189,8 @@ function normalizeSaavnDevSong(raw) {
   if (!title) return null;
   const downloads = Array.isArray(raw.downloadUrl) ? raw.downloadUrl : [];
   const pick = (q) => downloads.find(entry => entry?.quality === q)?.url;
-  const streamUrl = pick('320kbps') || pick('160kbps') || pick('96kbps') || downloads[downloads.length - 1]?.url || null;
+  const streamUrl = [pick('320kbps'), pick('160kbps'), pick('96kbps'), downloads[downloads.length - 1]?.url]
+    .map(candidate => normalizeMusicUrl(candidate)).find(Boolean) || null;
   if (!streamUrl) return null;
   const images = Array.isArray(raw.image) ? raw.image : [];
   const thumb = images.find(entry => entry?.quality === '500x500')?.url || images[images.length - 1]?.url || (typeof raw.image === 'string' ? raw.image : null);
@@ -215,7 +205,7 @@ function normalizeSaavnDevSong(raw) {
     album: cleanText(raw.album?.name || '', 120),
     durationMs: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0,
     thumbnailUrl: cleanThumbnailUrl(thumb),
-    streamUrl: String(streamUrl).replace(/^http:\/\//i, 'https://'),
+    streamUrl,
   };
 }
 

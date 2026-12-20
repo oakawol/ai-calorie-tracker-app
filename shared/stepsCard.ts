@@ -55,3 +55,24 @@ export function stepsRemaining(snapshot: StepsSnapshot): number {
 export function stepsSnapshotText(snapshot: StepsSnapshot): string {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
+
+// Steps cards animate once per message in an app session. Scrolling a
+// card out and back, or leaving and returning to Social, shows the
+// final card instantly instead of replaying count up, glow and shimmer.
+const animatedStepsMessages = new Set<string>();
+const ANIMATED_STEPS_MESSAGE_LIMIT = 200;
+
+export function stepsCardAnimationClaimed(messageId: string): boolean {
+  return animatedStepsMessages.has(messageId);
+}
+
+export function claimStepsCardAnimation(messageId: string): boolean {
+  if (!messageId || animatedStepsMessages.has(messageId)) return false;
+  animatedStepsMessages.add(messageId);
+  while (animatedStepsMessages.size > ANIMATED_STEPS_MESSAGE_LIMIT) {
+    const oldest = animatedStepsMessages.values().next().value;
+    if (oldest === undefined) break;
+    animatedStepsMessages.delete(oldest);
+  }
+  return true;
+}

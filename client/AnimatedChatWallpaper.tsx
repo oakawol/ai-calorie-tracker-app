@@ -3,6 +3,7 @@ import { Animated, AppState, Easing, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polygon, Rect, Text as SvgText } from 'react-native-svg';
 import type { ChatThemePatternKind, ChatThemeSpec } from '../shared/chatThemes';
+import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './Motion';
 
 function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opacity: number }) {
@@ -103,6 +104,7 @@ function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opa
 
 export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { theme: ChatThemeSpec; paused?: boolean }) {
   const reducedMotion = useReducedMotion();
+  const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const drift = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
@@ -115,7 +117,7 @@ export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { 
   const pulseDirection = useRef<1 | -1>(1);
 
   useEffect(() => {
-    if (reducedMotion || paused || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
+    if (reducedMotion || paused || !focused || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
       // Freeze in place. Resetting drift/pulse to 0 here snapped the
       // pattern back to its start on every scroll pause and resume.
       return undefined;
@@ -173,7 +175,7 @@ export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { 
       driftAnim?.stop();
       pulseAnim?.stop();
     };
-  }, [appActive, drift, paused, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
+  }, [appActive, drift, focused, paused, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
 
   const tileRange = theme.pattern === 'rain' ? 180 : theme.pattern === 'carbon' ? 44 : 160;
   const translateY = drift.interpolate({

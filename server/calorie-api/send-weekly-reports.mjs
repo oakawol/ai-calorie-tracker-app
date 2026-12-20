@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { unsubscribeToken, weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
 import { readProviderJson } from './server-round5.mjs';
+import { SQLITE_BUSY_TIMEOUT_PRAGMA } from './server-round17.mjs';
 
 function loadEnvFile() {
 const envPath = process.env.ENV_PATH || path.join(process.cwd(), '.env');
@@ -97,6 +98,7 @@ const DB_PATH = process.env.DB_PATH || './calorie.db';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing'); process.exit(1); }
 if (!RESEND_API_KEY) { console.log('Weekly reports skipped. Email provider is not configured yet.'); process.exit(0); }
 const db = new DatabaseSync(DB_PATH);
+db.exec(SQLITE_BUSY_TIMEOUT_PRAGMA);
 db.exec('CREATE TABLE IF NOT EXISTS report_prefs (user_id TEXT PRIMARY KEY, weekly_enabled INTEGER NOT NULL DEFAULT 1, last_sent_week TEXT, updated_at INTEGER NOT NULL)');
 // Keep the provider message id so a missing email can be traced in the
 // Resend dashboard. Older databases do not have the column yet.

@@ -227,13 +227,18 @@ export default function TodayScreen() {
   // midnight. The clock state also rolls the greeting and steps over at
   // midnight and on the hour while Home stays open.
   const [clock, setClock] = useState(() => ({ date: localDate(), hour: new Date().getHours() }));
-  useEffect(() => {
-    const timer = setInterval(() => {
+  // Focus gated clock: Home stays mounted behind other tabs, so the
+  // half minute tick runs only while focused. Returning catches the
+  // date and hour up immediately instead of waiting for a tick.
+  useFocusEffect(useCallback(() => {
+    const tick = () => {
       const next = { date: localDate(), hour: new Date().getHours() };
       setClock(prev => (prev.date === next.date && prev.hour === next.hour ? prev : next));
-    }, 30000);
+    };
+    tick();
+    const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, []));
   useEffect(() => { setHealth(null); }, [clock.date, owner]);
   const refreshHealth = useCallback(async () => {
     const request = ++healthRequestRef.current;

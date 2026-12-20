@@ -43,6 +43,37 @@ export function macroCaloriesPlausible(
   return Math.abs(calories - macroCalories) <= tolerance;
 }
 
+/**
+ * Impossible optional nutrients become unknown, never clamped and never
+ * a fake zero. Sugar and fiber are part of carbs and saturated fat is
+ * part of total fat, so a value above its parent macro (beyond label
+ * rounding) cannot be a real reading. The rest of the scan stays usable
+ * and the missing nutrient is reported unknown by the caller.
+ */
+export function dropImpossibleOptionalNutrients<T extends {
+  carbs_g: number;
+  fat_g: number;
+  fiber_g?: number;
+  sugar_g?: number;
+  saturated_fat_g?: number;
+  unknown_nutrients?: UnknownNutrient[];
+}>(estimate: T): T {
+  const fiberImpossible = estimate.fiber_g !== undefined && estimate.fiber_g > estimate.carbs_g + 0.2;
+  const sugarImpossible = estimate.sugar_g !== undefined && estimate.sugar_g > estimate.carbs_g + 0.2;
+  const saturatedImpossible = estimate.saturated_fat_g !== undefined
+    && estimate.saturated_fat_g > estimate.fat_g + 0.2;
+  if (!fiberImpossible && !sugarImpossible && !saturatedImpossible) return estimate;
+  const next = { ...estimate };
+  if (fiberImpossible) delete next.fiber_g;
+  if (sugarImpossible) delete next.sugar_g;
+  if (saturatedImpossible) delete next.saturated_fat_g;
+  const unknown = new Set<UnknownNutrient>(next.unknown_nutrients ?? []);
+  if (fiberImpossible) unknown.add('fiber');
+  if (sugarImpossible) unknown.add('sugar');
+  if (unknown.size) next.unknown_nutrients = [...unknown];
+  return next;
+}
+
 export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) {
@@ -136,11 +167,12 @@ export function normalizeEstimateIngredients(
   options: { requireIngredients?: boolean; stripIngredients?: boolean } = {},
 ): ScannerEstimate {
   if (options.stripIngredients) {
-    const { ingredients: _ingredients, unknown_nutrients: _unknown, ...clean } = estimate;
-    if (!macroCaloriesPlausible(clean.estimated_calories, clean.protein_g, clean.carbs_g, clean.fat_g, clean.fiber_g)) {
+    const { ingredients: _ingredients, ...clean } = estimate;
+    const plausible = dropImpossibleOptionalNutrients(clean);
+    if (!macroCaloriesPlausible(plausible.estimated_calories, plausible.protein_g, plausible.carbs_g, plausible.fat_g, plausible.fiber_g)) {
       throw new Error('The nutrition total did not match its macros. Please try again.');
     }
-    return clean;
+    return plausible;
   }
   const ingredients = estimate.ingredients;
   // Mixed means packaged plus unpackaged food. One combined ingredient can
@@ -150,6 +182,7 @@ export function normalizeEstimateIngredients(
     throw new Error('The mixed meal ingredient breakdown was incomplete. Please try again.');
   }
   if (!ingredients?.length) {
+    estimate = dropImpossibleOptionalNutrients(estimate);
     const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
     const needsPackWeight = estimate.food_type === 'home_meal' ? false : estimate.needs_pack_weight;
     if (options.requireIngredients && !needsPackWeight && !searchedPacket) {
@@ -214,7 +247,7 @@ export function normalizeEstimateIngredients(
     pack_weight_grams: _packWeightGrams,
     ...rest
   } = estimate;
-  return {
+  return dropImpossibleOptionalNutrients({
     ...rest,
     ...(estimate.food_type !== 'home_meal' && estimate.needs_pack_weight ? { needs_pack_weight: estimate.needs_pack_weight } : {}),
     ...(estimate.food_type !== 'home_meal' && estimate.pack_weight_grams !== undefined
@@ -229,7 +262,7 @@ export function normalizeEstimateIngredients(
     ...(totals.sugar_g !== undefined ? { sugar_g: totals.sugar_g } : {}),
     ingredients: ingredients.map(item => ({ ...item })),
     ...(totals.unknown_nutrients.length ? { unknown_nutrients: totals.unknown_nutrients } : {}),
-  };
+  });
 }
 
 const VULGAR_FRACTIONS: Record<string, number> = {

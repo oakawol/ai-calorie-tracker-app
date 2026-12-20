@@ -19,7 +19,8 @@ test('round15 source wiring stays in place', () => {
   assert.match(serverSource, /const ctx = repairMusicSession\(room\);/);
   assert.match(serverSource, /invite: latestMusicInvite\(room\.id, state\.currentQueueId, ctx\)/);
   assert.match(serverSource, /memoryRateLimit\(`room-music-get:\$\{user\.id\}`, 240, 60000\)/);
-  assert.match(serverSource, /const MUSIC_THUMBNAIL_URL_MAX = 2048;/);
+  // Round17 moved the cap into the music host allowlist helper.
+  assert.match(serverSource, /normalizeMusicThumbnailUrl/);
   assert.match(serverSource, /memoryRateLimit\(`room-unread-total:\$\{user\.id\}`, 240, 60000\)/);
   // Game broadcast builds the shared message context once.
   assert.match(serverSource, /const messageCtx = buildRoomMessageContext\(roomId, \[broadcastRow\], members\);/);
@@ -118,18 +119,14 @@ test('health is minimal in public and full for session or direct loopback', asyn
   const publicHealth = await (await fetch(`${base}/health`, {
     headers: { 'x-forwarded-for': '203.0.113.9' },
   })).json();
-  assert.deepEqual(Object.keys(publicHealth).sort(), ['ok', 'service', 'videoStorage']);
+  assert.deepEqual(Object.keys(publicHealth).sort(), ['ok', 'service']);
   assert.equal(publicHealth.ok, true);
   assert.equal(publicHealth.service, 'oakawol-calorie-api');
-  assert.deepEqual(Object.keys(publicHealth.videoStorage).sort(), [
-    'alertLabel', 'alertLevel', 'cloudVideos', 'configured', 'freeBytes',
-    'reservedBytes', 'serverVideos', 'stopBytes', 'usedBytes',
-  ]);
 
   const badSessionHealth = await (await fetch(`${base}/health`, {
     headers: { 'x-forwarded-for': '203.0.113.9', Authorization: 'Bearer not-a-session' },
   })).json();
-  assert.deepEqual(Object.keys(badSessionHealth).sort(), ['ok', 'service', 'videoStorage']);
+  assert.deepEqual(Object.keys(badSessionHealth).sort(), ['ok', 'service']);
 
   const authedHealth = await (await fetch(`${base}/health`, {
     headers: { 'x-forwarded-for': '203.0.113.9', Authorization: `Bearer ${TOKEN}` },

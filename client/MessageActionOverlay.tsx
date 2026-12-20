@@ -286,10 +286,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <FeedbackPressable
-        feedback={false}
-        accessibilityLabel="Close message options"
-        onPress={onClose}
+      <View
         style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }, !pickerOpen && {
           paddingTop: Math.max(18, insets.top + 12),
           paddingBottom: Math.max(18, insets.bottom + 12),
@@ -298,11 +295,23 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         }]}
       >
         <GuardedBlurView androidParentSurface intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
+        {/* Backdrop is a sibling under the content, not its parent.
+            As a parent, the full area scroll view claimed outside
+            taps and the close press never fired. Content wrappers
+            are box-none so empty area taps reach this backdrop,
+            while the pill, menu and picker still claim their own. */}
+        <FeedbackPressable
+          feedback={false}
+          accessibilityLabel="Close message options"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
         {pickerOpen ? (
           // Without this the search keyboard covers the category bar and
           // the lower emoji rows, most visibly on iOS inside the modal.
           <KeyboardAvoidingView
             behavior={chatKeyboardBehavior(Platform.OS)}
+            pointerEvents="box-none"
             style={styles.pickerAvoider}
           >
             {EmojiPicker ? (
@@ -323,8 +332,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             )}
           </KeyboardAvoidingView>
         ) : (
-        <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={styles.contentAvoider}>
+        <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} pointerEvents="box-none" style={styles.contentAvoider}>
         <ScrollView
+          pointerEvents="box-none"
           style={styles.contentScroll}
           contentContainerStyle={styles.contentScrollContent}
           showsVerticalScrollIndicator={false}
@@ -332,7 +342,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           bounces={false}
           overScrollMode="never"
         >
-        <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
+        <Animated.View pointerEvents="box-none" style={[styles.content, { alignItems: align }, liftStyle]}>
           {!queued && <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView androidParentSurface intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {quickReactions.map((emoji, index) => (
@@ -352,7 +362,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             </FeedbackPressable>
           </View>}
 
-          {!reactionsOnly && <View style={[styles.selectedBubble, { alignSelf: align, backgroundColor: own ? dm.own : dm.other, shadowColor: dark ? '#000000' : '#888888' }]}>
+          {!reactionsOnly && <View pointerEvents="none" style={[styles.selectedBubble, { alignSelf: align, backgroundColor: own ? dm.own : dm.other, shadowColor: dark ? '#000000' : '#888888' }]}>
             {!own && <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
             <Text numberOfLines={5} maxFontSizeMultiplier={1.3} style={[styles.preview, { color: own ? dm.ownText : dm.otherText }]}>{previewLabel(message)}</Text>
             <Text maxFontSizeMultiplier={1.15} style={[styles.time, { color: own ? dm.ownMeta : dm.otherMeta }]}>
@@ -428,7 +438,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         </KeyboardAvoidingView>
         )}
         <ReactionBurstOverlay chargingEmoji={chargingEmoji} />
-      </FeedbackPressable>
+      </View>
     </Modal>
   );
 }

@@ -270,3 +270,50 @@ export function unviewedUnreadAfterMark(
   }
   return { count, mentions };
 }
+
+// Reconnect fetch with an existing anchor. The server count excludes
+// read marks it already received and includes viewed rows behind a
+// hole or a mark still in flight, so loaded rows still unread on the
+// server are the bridge between the server count and the unloaded
+// part. Subtracting only not viewed rows counted viewed loaded rows
+// as unloaded too and inflated the remaining badge.
+export function reconnectUnreadState(
+  anchor: UnreadAnchor & { unloadedCount?: number },
+  messages: UnreadMessageLike[],
+  me: string,
+  viewedIds: ReadonlySet<string>,
+  serverUnread: number,
+  lastReadAt?: number | null,
+  lastReadSeq?: number | null,
+): { count: number; unloadedCount: number; remaining: number } {
+  const ids = new Set(unreadMessageIds(messages, me, anchor));
+  const loadedServerUnread = messages.filter(message => (
+    ids.has(message.id)
+    && (lastReadAt === undefined && lastReadSeq === undefined
+      ? true
+      : isUnreadMessage(message, me, lastReadAt ?? 0, lastReadSeq ?? undefined))
+  ));
+  const unloadedCount = Math.max(0, Math.floor(serverUnread) - loadedServerUnread.length);
+  const remainingLoaded = loadedServerUnread.filter(message => !viewedIds.has(message.id)).length;
+  return {
+    count: ids.size + unloadedCount,
+    unloadedCount,
+    remaining: remainingLoaded + unloadedCount,
+  };
+}
+
+// Unloaded unread rows sit before the loaded page. Advancing the read
+// mark over viewed loaded rows would clear that unseen hole on the
+// server, so the mark stays put until the hole is loaded. The local
+// remaining badge still drops for the rows actually viewed.
+export function gatedViewedReadMark(
+  messages: UnreadMessageLike[],
+  viewedIds: ReadonlySet<string>,
+  previous: number,
+  me: string | undefined,
+  previousSeq: number | undefined,
+  unloadedCount: number,
+): ViewedReadMark {
+  if (unloadedCount > 0) return { at: previous, seq: previousSeq };
+  return viewedReadMark(messages, viewedIds, previous, me, previousSeq);
+}

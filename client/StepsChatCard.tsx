@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import Svg, { Circle, Defs, G, LinearGradient, Stop } from 'react-native-svg';
 import Reanimated, {
   cancelAnimation,
@@ -23,7 +24,7 @@ import Footprints from 'lucide-react-native/icons/footprints';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Target from 'lucide-react-native/icons/target';
 import { LinearGradient as ExpoLinearGradient } from 'expo-linear-gradient';
-import { stepsPercent, stepsProgress, stepsRemaining, type StepsSnapshot } from '../shared/stepsCard';
+import { claimStepsCardAnimation, stepsCardAnimationClaimed, stepsPercent, stepsProgress, stepsRemaining, type StepsSnapshot } from '../shared/stepsCard';
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 const RING_SIZE = 112;
@@ -110,13 +111,24 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   // label below still speaks the real percent.
   const badgePercent = percent > 999 ? '999+%' : `${percent}%`;
   const gradientId = useMemo(() => `stepsRing${messageId.replace(/[^a-zA-Z0-9]/g, '').slice(-18)}`, [messageId]);
-  const progress = useSharedValue(reducedMotion ? ratio : 0);
-  const entrance = useSharedValue(reducedMotion ? 1 : 0);
-  const glow = useSharedValue(reducedMotion ? 0.45 : 0.2);
-  const shimmer = useSharedValue(reducedMotion ? 1 : -1);
-  const burst = useSharedValue(reducedMotion ? 1 : 0);
-  const [displaySteps, setDisplaySteps] = useState(reducedMotion ? snapshot.steps : 0);
-  const lastDisplaySteps = useSharedValue(reducedMotion ? snapshot.steps : 0);
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+  // Once per message in this app session. A remount after scrolling or
+  // a tab return starts at the final card, with no replay.
+  const [shouldAnimate] = useState(() => !stepsCardAnimationClaimed(messageId));
+  const animationStartedRef = useRef(false);
+  const still = reducedMotion || !shouldAnimate;
+  const progress = useSharedValue(still ? ratio : 0);
+  const entrance = useSharedValue(still ? 1 : 0);
+  const glow = useSharedValue(still ? 0.45 : 0.2);
+  const shimmer = useSharedValue(still ? 1 : -1);
+  const burst = useSharedValue(still ? 1 : 0);
+  const [displaySteps, setDisplaySteps] = useState(still ? snapshot.steps : 0);
+  const lastDisplaySteps = useSharedValue(still ? snapshot.steps : 0);
   const countStep = Math.max(1, Math.ceil(snapshot.steps / 90));
   const stepsText = NUMBER_FORMAT.format(displaySteps);
   const stepsFontSize = Math.round((stepsText.length >= 7 ? 19 : stepsText.length >= 6 ? 22 : 26) * ringSize / RING_SIZE);
@@ -134,7 +146,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   );
 
   useEffect(() => {
-    if (reducedMotion) {
+    const settleFinal = () => {
       cancelAnimation(progress);
       cancelAnimation(entrance);
       cancelAnimation(glow);
@@ -146,8 +158,24 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
       shimmer.value = 1;
       burst.value = 1;
       setDisplaySteps(current => (current === snapshot.steps ? current : snapshot.steps));
-      return;
+    };
+    if (reducedMotion || !shouldAnimate) {
+      settleFinal();
+      return undefined;
     }
+    if (!focused || !appActive) {
+      // Hidden Social never animates. A card that already started
+      // settles final instead of replaying when the tab returns. A
+      // card that never started keeps its one animation for first view.
+      if (animationStartedRef.current) settleFinal();
+      return undefined;
+    }
+    if (animationStartedRef.current) return undefined;
+    if (!claimStepsCardAnimation(messageId)) {
+      settleFinal();
+      return undefined;
+    }
+    animationStartedRef.current = true;
     entrance.value = 0;
     progress.value = 0;
     burst.value = 0;
@@ -172,7 +200,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
       cancelAnimation(shimmer);
       cancelAnimation(burst);
     };
-  }, [burst, entrance, glow, goalDone, progress, ratio, reducedMotion, shimmer, snapshot.steps]);
+  }, [appActive, burst, entrance, focused, glow, goalDone, messageId, progress, ratio, reducedMotion, shimmer, shouldAnimate, snapshot.steps]);
 
   const cardStyle = useAnimatedStyle(() => ({
     opacity: entrance.value,

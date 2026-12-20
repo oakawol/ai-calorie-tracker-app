@@ -13,9 +13,9 @@ describe('OTA optimizations', () => {
     expect(roomChat).toContain('renderRowRef.current(item)');
   });
 
-  it('server chat thumbnail is near original 1080px', () => {
+  it('server chat thumbnail is 720px', () => {
     const server = read('server/calorie-api/server.mjs');
-    expect(server).toContain("scale=w='min(1080,iw)':h='min(1080,ih)'");
+    expect(server).toContain("scale=w='min(720,iw)':h='min(720,ih)'");
   });
 
   it('prefetch only visible photos', () => {
@@ -30,7 +30,7 @@ describe('OTA optimizations', () => {
     expect(roomChat).toContain('paused={chatScrolling}');
     expect(roomChat).toContain('onMomentumScrollBegin={() => {');
     expect(roomChat).toContain('onMomentumScrollEnd={() => setChatScrolling(false)}');
-    expect(wallpaper).toContain('paused || !appActive');
+    expect(wallpaper).toContain('paused || !focused || !appActive');
   });
 
   it('list batch tuning for cheap Android', () => {

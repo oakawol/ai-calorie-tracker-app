@@ -51,6 +51,10 @@ const optInCache = new Map<string, { value: boolean; at: number }>();
 const optInInFlight = new Map<string, Promise<boolean>>();
 const statusInFlight = new Map<string, Promise<HealthConnectStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthConnectSummary>>();
+// Short owner and date keyed summary cache. Tab switches and focus
+// returns inside the window reuse one native read instead of five.
+const SUMMARY_CACHE_MS = 30 * 1000;
+const summaryCache = new Map<string, { value: HealthConnectSummary; at: number }>();
 type GrantedPermissions = Awaited<ReturnType<HealthConnect['getGrantedPermissions']>>;
 let grantedCache: { value: GrantedPermissions; at: number } | null = null;
 let grantedInFlight: Promise<GrantedPermissions> | null = null;
@@ -70,6 +74,7 @@ function invalidateHealthConnectCaches(accountId?: string): void {
   grantedInFlight = null;
   statusInFlight.clear();
   summaryInFlight.clear();
+  summaryCache.clear();
   backgroundStatusInFlight = null;
 }
 async function optedIn(accountId?: string): Promise<boolean> {
@@ -81,6 +86,27 @@ async function optedIn(accountId?: string): Promise<boolean> {
     optInCache.set(key, { value, at: Date.now() });
     return value;
   });
+}
+/** Cached opt in read, shared with the fingerprint export gate. */
+export function healthConnectOptedIn(accountId?: string): Promise<boolean> {
+  return optedIn(accountId);
+}
+export function seedHealthConnectOptIn(accountId: string | undefined, value: boolean): void {
+  optInCache.set(scope(accountId), { value, at: Date.now() });
+}
+export function healthConnectSyncCachesWarm(accountId?: string): boolean {
+  const key = scope(accountId);
+  const optIn = optInCache.get(key);
+  return Boolean(optIn && Date.now() - optIn.at < OPT_IN_CACHE_MS && pendingDeleteCache.has(key));
+}
+export function clearHealthConnectSyncCaches(accountId?: string): void {
+  const key = scope(accountId);
+  optInCache.delete(key);
+  optInInFlight.delete(key);
+  pendingDeleteCache.delete(key);
+  for (const cacheKey of [...summaryCache.keys()]) {
+    if (cacheKey.startsWith(`${key}:`)) summaryCache.delete(cacheKey);
+  }
 }
 async function grantedPermissions(module: HealthConnect, force = false): Promise<GrantedPermissions> {
   if (!force && grantedCache && Date.now() - grantedCache.at < OPT_IN_CACHE_MS) return grantedCache.value;
@@ -190,7 +216,19 @@ function range(date: string): { start: Date; end: Date } {
 const between = (start: Date, end: Date) => ({ operator: 'between' as const, startTime: start.toISOString(), endTime: end.toISOString() });
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 export function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
-  return dedupeHealth(summaryInFlight, `${scope(accountId)}:${date}`, () => readHealthConnectSummaryOnce(date, accountId));
+  const key = `${scope(accountId)}:${date}`;
+  const cached = summaryCache.get(key);
+  if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  return dedupeHealth(summaryInFlight, key, async () => {
+    const value = await readHealthConnectSummaryOnce(date, accountId);
+    summaryCache.set(key, { value, at: Date.now() });
+    while (summaryCache.size > 32) {
+      const oldest = summaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      summaryCache.delete(oldest);
+    }
+    return value;
+  });
 }
 async function readHealthConnectSummaryOnce(date: string, accountId?: string): Promise<HealthConnectSummary> {
   const module = await connected(accountId);
@@ -432,12 +470,35 @@ async function ensureWrite(module: HealthConnect, recordType: 'Nutrition' | 'Wei
   if (!hasPermission(granted, 'write', recordType)) granted = await grantedPermissions(module, true);
   if (!hasPermission(granted, 'write', recordType)) throw new Error(`Allow Oakawol Calorie Tracker to write ${recordType === 'Nutrition' ? 'nutrition' : 'weight'} in Health Connect to finish syncing.`);
 }
-async function readPendingDeletes(accountId?: string): Promise<string[]> {
-  const raw = await AsyncStorage.getItem(pendingDeleteKey(accountId));
+// Pending deletes load once per account and stay in memory. A ninety
+// day sync used to reread this list for every meal it exported.
+const pendingDeleteCache = new Map<string, string[]>();
+const pendingDeleteInFlight = new Map<string, Promise<string[]>>();
+function parsePendingDeletes(raw: string | null): string[] {
   if (!raw) return [];
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 500)) throw new Error('Pending Health Connect deletions could not be read. Please try syncing again.');
   return [...new Set(value as string[])];
+}
+export function seedHealthConnectPendingDeletes(accountId: string | undefined, raw: string | null): void {
+  const key = scope(accountId);
+  if (pendingDeleteCache.has(key)) return;
+  try { pendingDeleteCache.set(key, parsePendingDeletes(raw)); } catch { /* Damaged outbox still errors on read. */ }
+}
+async function readPendingDeletes(accountId?: string): Promise<string[]> {
+  const key = scope(accountId);
+  const cached = pendingDeleteCache.get(key);
+  if (cached) return [...cached];
+  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async () => {
+    const value = parsePendingDeletes(await AsyncStorage.getItem(pendingDeleteKey(accountId)));
+    pendingDeleteCache.set(key, value);
+    return value;
+  });
+  return [...loaded];
+}
+async function storePendingDeletes(accountId: string | undefined, next: string[]): Promise<void> {
+  await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+  pendingDeleteCache.set(scope(accountId), [...next]);
 }
 async function deleteMeal(module: HealthConnect, id: string, accountId?: string): Promise<void> {
   await ensureWrite(module, 'Nutrition');
@@ -448,7 +509,9 @@ async function deleteWeightRecord(module: HealthConnect, date: string, accountId
   await module.deleteRecordsByUuids('Weight', [], [clientId('weight', date, accountId)]);
 }
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
-  await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify((await readPendingDeletes(accountId)).filter(item => item !== id)));
+  const pending = await readPendingDeletes(accountId);
+  if (!pending.includes(id)) return;
+  await storePendingDeletes(accountId, pending.filter(item => item !== id));
 }
 export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Promise<void> {
   return ordered(async () => {
@@ -471,7 +534,10 @@ export function removeMealFromHealthConnect(id: string, accountId?: string): Pro
   return ordered(async () => {
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
-    if (!pending.includes(id)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+    if (!pending.includes(id)) {
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+      pendingDeleteCache.set(scope(accountId), [...pending, id]);
+    }
     // Persist before the opt in check: deleting while disconnected
     // must still remove the old record when health connects again.
     if (!await optedIn(accountId)) return;
@@ -490,10 +556,14 @@ export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
   });
 }
 export function removeWeightFromHealthConnect(date: string, accountId?: string): Promise<void> {
+  summaryCache.delete(`${scope(accountId)}:${date}`);
   return ordered(async () => {
     const pendingId = `weight:${date}`;
     const pending = await readPendingDeletes(accountId);
-    if (!pending.includes(pendingId)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+    if (!pending.includes(pendingId)) {
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+      pendingDeleteCache.set(scope(accountId), [...pending, pendingId]);
+    }
     if (!await optedIn(accountId)) return;
     const module = await connected(accountId); if (!module) return;
     await deleteWeightRecord(module, date, accountId);
@@ -501,6 +571,7 @@ export function removeWeightFromHealthConnect(date: string, accountId?: string):
   });
 }
 export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<void> {
+  summaryCache.delete(`${scope(accountId)}:${log.date}`);
   return ordered(async () => {
     if (isImportedHealthWeight(log.note)) return;
     const module = await connected(accountId); if (!module) return;

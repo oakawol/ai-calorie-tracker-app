@@ -14,7 +14,7 @@ describe('full screen food camera', () => {
     expect(camera).toContain('Choose from gallery');
     expect(camera).toContain('Take photo');
     expect(camera).toContain('viewfinderResponder');
-    expect(camera).toContain('exposureResponder');
+    expect(camera.toLowerCase()).not.toContain('exposure');
   });
 
   it('shows capture preview with retake use photo and analyze sheet', () => {

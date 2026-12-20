@@ -17,7 +17,6 @@ import { CameraView, useCameraPermissions, type CameraType, type FlashMode } fro
 import * as ImagePicker from 'expo-image-picker';
 import Camera from 'lucide-react-native/icons/camera';
 import Images from 'lucide-react-native/icons/images';
-import Sun from 'lucide-react-native/icons/sun';
 import SwitchCamera from 'lucide-react-native/icons/switch-camera';
 import X from 'lucide-react-native/icons/x';
 import Zap from 'lucide-react-native/icons/zap';
@@ -58,12 +57,13 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const [error, setError] = useState('');
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
   const [autofocus, setAutofocus] = useState<'off' | 'on'>('off');
-  const [exposure, setExposure] = useState(0);
+  // Gallery first opens must not ask for camera permission. The camera
+  // is only requested after the gallery picker finishes or is cancelled.
+  const [galleryFirst, setGalleryFirst] = useState(initialGallery);
   const focusScale = useRef(new Animated.Value(1.35)).current;
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchDistance = useRef<number | null>(null);
   const pinchZoom = useRef(0);
-  const exposureStart = useRef(0);
   const [previewStage, setPreviewStage] = useState({ width: 0, height: 0 });
   const [previewZoomed, setPreviewZoomed] = useState(false);
   const [previewPinching, setPreviewPinching] = useState(false);
@@ -96,8 +96,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   };
 
   const prevVisibleRef = useRef(false);
-  const exposureRef = useRef(exposure);
-  exposureRef.current = exposure;
   const pickingRef = useRef(false);
 
   useEffect(() => {
@@ -115,19 +113,19 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       setCaptured(null);
       resetPreviewTransform(false);
       setError('');
-      setExposure(0);
       setFocusPoint(null);
+      setGalleryFirst(initialGallery);
       if (initialGallery) {
         const timer = setTimeout(() => { void pickGallery(); }, 350);
         return () => clearTimeout(timer);
       }
     }
-    if (permission && !permission.granted && permission.canAskAgain) {
+    if (!galleryFirst && permission && !permission.granted && permission.canAskAgain) {
       void requestPermission().catch(() => undefined);
     }
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, permission?.granted, permission?.canAskAgain]);
+  }, [visible, galleryFirst, permission?.granted, permission?.canAskAgain]);
 
   useEffect(() => () => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
@@ -143,7 +141,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     focusTimer.current = setTimeout(() => {
       setFocusPoint(null);
       setAutofocus('off');
-      setExposure(0);
     }, 2600);
   };
 
@@ -182,22 +179,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       tapFocus(event.nativeEvent.locationX, event.nativeEvent.locationY);
     },
     onPanResponderTerminate: () => { pinchDistance.current = null; },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), []);
-
-  const exposureResponder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => { exposureStart.current = exposureRef.current; },
-    onPanResponderMove: (_event, gesture) => {
-      setExposure(Math.max(-1, Math.min(1, exposureStart.current - gesture.dy / 110)));
-      if (focusTimer.current) clearTimeout(focusTimer.current);
-      focusTimer.current = setTimeout(() => {
-        setFocusPoint(null);
-        setAutofocus('off');
-        setExposure(0);
-      }, 2600);
-    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
@@ -279,13 +260,14 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   const pickGallery = async () => {
     if (pickingRef.current || busy) return;
+    let webPickerOpen = false;
     pickingRef.current = true;
     void hapticButtonPress();
     setError('');
     try {
       if (Platform.OS === 'web') {
         const doc = (globalThis as { document?: Document }).document;
-        if (!doc) { setError('Gallery is not available here. Use the camera instead.'); return; }
+        if (!doc) { setGalleryFirst(false); setError('Gallery is not available here. Use the camera instead.'); return; }
         const input = doc.createElement('input');
         input.type = 'file';
         input.accept = 'image/*';
@@ -311,10 +293,11 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
               setCaptured(photo);
             } catch (e) {
               setError(e instanceof Error ? e.message : 'Could not read that photo.');
-            } finally { pickingRef.current = false; setBusy(false); }
+            } finally { pickingRef.current = false; setBusy(false); setGalleryFirst(false); }
           })();
         };
-        input.oncancel = () => { pickingRef.current = false; setBusy(false); };
+        input.oncancel = () => { pickingRef.current = false; setBusy(false); setGalleryFirst(false); };
+        webPickerOpen = true;
         input.click();
         return;
       }
@@ -340,7 +323,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       setCaptured(photo);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not open that photo.');
-    } finally { pickingRef.current = false; setBusy(false); }
+    } finally { if (!webPickerOpen) { pickingRef.current = false; setBusy(false); setGalleryFirst(false); } }
   };
 
   const capture = async () => {
@@ -412,6 +395,27 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Choose from gallery</Text>
           </FeedbackPressable>
         </View>
+      </View>
+      <Text style={{ color: C.muted, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{chipLabel}</Text>
+    </View>
+  );
+
+  const galleryScreen = (
+    <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 18, paddingHorizontal: 26 }}>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
+        style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+        <X size={24} color={C.text} />
+      </FeedbackPressable>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+        <View style={{ width: 132, height: 132, borderRadius: 999, backgroundColor: C.bg === '#FFFFFF' ? '#FFE8D6' : '#2A1A0E', alignItems: 'center', justifyContent: 'center' }}>
+          <Images size={62} color="#FF8A3D" />
+        </View>
+        <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', textAlign: 'center' }}>Choose a food photo</Text>
+        {!!error && <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>{error}</Text>}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
+          style={{ width: '100%', minHeight: 58, borderRadius: 999, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: C.bg, fontSize: 16, fontWeight: '900' }}>Choose from gallery</Text>
+        </FeedbackPressable>
       </View>
       <Text style={{ color: C.muted, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{chipLabel}</Text>
     </View>
@@ -522,9 +526,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       </View>
       <View style={{ flex: 1, overflow: 'hidden' }} {...viewfinderResponder.panHandlers}>
         <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} flash={flash} zoom={zoom} autofocus={autofocus} />
-        {exposure !== 0 && (
-          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: exposure > 0 ? '#FFFFFF' : '#000000', opacity: Math.abs(exposure) * 0.18 }} />
-        )}
         {focusPoint && (
           <Animated.View pointerEvents="box-none" style={{
             position: 'absolute',
@@ -542,13 +543,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             ] as const).map((corner, index) => (
               <View key={index} pointerEvents="none" style={{ position: 'absolute', width: 24, height: 24, borderColor: '#FFD60A', ...corner }} />
             ))}
-            <View {...exposureResponder.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Exposure"
-              style={{ position: 'absolute', right: -34, top: 6, width: 28, height: 72, alignItems: 'center', justifyContent: 'center' }}>
-              <Sun size={16} color="#FFD60A" />
-              <View style={{ width: 3, height: 44, borderRadius: 999, backgroundColor: 'rgba(255,214,10,0.55)', marginTop: 4, justifyContent: 'flex-end' }}>
-                <View style={{ width: 3, height: Math.max(3, ((exposure + 1) / 2) * 44), borderRadius: 999, backgroundColor: '#FFD60A' }} />
-              </View>
-            </View>
           </Animated.View>
         )}
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 16, alignItems: 'center' }}>
@@ -594,7 +588,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
-      {captured ? capturePreview : permission === null ? <View style={{ flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Checking camera permission</Text></View> : permission.granted ? cameraScreen : permissionScreen}
+      {captured ? capturePreview : galleryFirst ? galleryScreen : permission === null ? <View style={{ flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Checking camera permission</Text></View> : permission.granted ? cameraScreen : permissionScreen}
     </Modal>
   );
 }

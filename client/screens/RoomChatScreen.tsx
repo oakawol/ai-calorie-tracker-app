@@ -2,7 +2,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayo
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -106,7 +106,7 @@ import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
-import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, roomVisibleInSocial, secretChatCommand, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
+import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { loadRoomQueue, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -114,7 +114,7 @@ import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRo
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
-import { anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, isAtOrAfterUnreadAnchor, recomputeUnreadUnloaded, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, unviewedUnreadAfterMark, viewedReadMark, type UnreadAnchor } from '../../shared/unreadChat';
+import { anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 
 
@@ -323,16 +323,30 @@ function mergeRoomSnapshotFields(current: ChatRoom, snapshot: ChatRoom, fields: 
   return next as unknown as ChatRoom;
 }
 
+/** Social stays mounted behind other tabs, so its loops run only while
+ *  the tab is focused and the app is active. */
+function useSocialAnimationActive(): boolean {
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+  return focused && appActive;
+}
+
 function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; size?: number }) {
+  const active = useSocialAnimationActive();
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (!active) return undefined;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 1, duration: 650, useNativeDriver: true }),
       Animated.timing(pulse, { toValue: 0, duration: 650, useNativeDriver: true }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [active, pulse]);
   return (
     <Animated.View
       accessibilityLabel="Recording audio"
@@ -354,28 +368,20 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
 
 function SocialBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
+  const active = useSocialAnimationActive();
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduced || Platform.OS === 'android') { pulse.setValue(0.35); return; }
-    let loop: Animated.CompositeAnimation | null = null;
-    const startLoop = () => {
-      if (loop) return;
-      loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-          Animated.timing(pulse, { toValue: 0, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        ]),
-      );
-      loop.start();
-    };
-    const stopLoop = () => { loop?.stop(); loop = null; };
-    if (AppState.currentState === 'active') startLoop();
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') startLoop();
-      else stopLoop();
-    });
-    return () => { sub.remove(); stopLoop(); };
-  }, [pulse, reduced]);
+    if (reduced || Platform.OS === 'android') { pulse.setValue(0.35); return undefined; }
+    if (!active) return undefined;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [active, pulse, reduced]);
   return (
     <View style={{ position: 'relative' }}>
       <Animated.View
@@ -611,6 +617,7 @@ function RecordingBubble({ recorders, members, colors }: { recorders: VoiceRecor
   );
 }
 function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: ReturnType<typeof useAppTheme>['colors'] }) {
+  const active = useSocialAnimationActive();
   const dm = dmChatTheme(useColorScheme());
   const [shown, setShown] = useState<TyperPresence[]>(typers);
   const anim = useRef(new Animated.Value(typers.length ? 1 : 0)).current;
@@ -629,7 +636,7 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
     }
   }, [anim, typers]);
   useEffect(() => {
-    if (!shown.length) return;
+    if (!shown.length || !active) return undefined;
     const loops = dots.map((dot, index) => Animated.loop(Animated.sequence([
       Animated.delay(index * 140),
       Animated.timing(dot, { toValue: 1, duration: 280, useNativeDriver: true }),
@@ -638,7 +645,7 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
     ])));
     loops.forEach(loop => loop.start());
     return () => loops.forEach(loop => loop.stop());
-  }, [dots, shown.length]);
+  }, [active, dots, shown.length]);
   if (!shown.length) return null;
   const first = shown[0]!;
   return (
@@ -815,7 +822,11 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
       delayLongPress={350}
       style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: cardBackground }}
     >
-      {!!imageUri && <FastImage uri={imageUri} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
+      {!!preview.hasImage && (
+        <View style={{ width: '100%', height: 132, backgroundColor: own ? 'rgba(255,255,255,0.10)' : dm.surfaceStrong }}>
+          {!!imageUri && <FastImage uri={imageUri} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
+        </View>
+      )}
       <View style={{ paddingHorizontal: 11, paddingVertical: 9 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {faviconUri ? (
@@ -1368,7 +1379,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setFailed(false); setUri(saved); return () => { alive = false; }; }
     setUri(null);
-    // Bubble shows the near original 1080px thumbnail. Tap opens the original.
+    // Bubble shows the 720px thumbnail. Tap opens the original.
     roomImageThumbDataUri(roomId, message.id, message)
       .then(value => { if (!alive) return; if (value) setUri(value); else setFailed(true); })
       .catch(() => { if (alive) setFailed(true); });
@@ -1740,16 +1751,18 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
 
 // Skeleton bubbles show only on a first open with no cache at all.
 function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
+  const active = useSocialAnimationActive();
   const dm = dmChatTheme(useColorScheme());
   const pulse = useRef(new Animated.Value(0.45)).current;
   useEffect(() => {
+    if (!active) return undefined;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 0.9, duration: 620, useNativeDriver: true }),
       Animated.timing(pulse, { toValue: 0.45, duration: 620, useNativeDriver: true }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [active, pulse]);
   const rows = [
     { own: false, width: '58%', height: 44 },
     { own: true, width: '46%', height: 40 },
@@ -2087,10 +2100,32 @@ export default function RoomChatScreen() {
   // path below hides it again.
   const [secretRevealed, setSecretRevealed] = useState(false);
   const secretTapRef = useRef(initialSecretRevealTapState());
+  const secretRevealedRef = useRef(false);
+  secretRevealedRef.current = secretRevealed;
+  const secretHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSecretHideTimer = useCallback(() => {
+    if (secretHideTimerRef.current) clearTimeout(secretHideTimerRef.current);
+    secretHideTimerRef.current = null;
+  }, []);
   const hideSecretReveal = useCallback(() => {
+    clearSecretHideTimer();
     secretTapRef.current = hiddenSecretRevealTapState();
     setSecretRevealed(false);
-  }, []);
+  }, [clearSecretHideTimer]);
+  // Leaving a secret chat or the secret list keeps secret chats
+  // visible for ten minutes while the app stays open. Opening a
+  // secret chat again cancels the timer. Closing or backgrounding
+  // the app hides at once through hideSecretReveal.
+  const scheduleSecretHide = useCallback(() => {
+    if (!secretTapRef.current.revealed) return;
+    clearSecretHideTimer();
+    secretHideTimerRef.current = setTimeout(() => {
+      secretHideTimerRef.current = null;
+      secretTapRef.current = hiddenSecretRevealTapState();
+      if (secretRevealedRef.current) setRoomFilter('all');
+      setSecretRevealed(false);
+    }, SECRET_REVEAL_GRACE_MS);
+  }, [clearSecretHideTimer]);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
     setAiInitialPrompt(prompt);
@@ -2825,6 +2860,7 @@ export default function RoomChatScreen() {
     const token = ++openRoomTokenRef.current;
     activeRoomRef.current = room.id;
     setActiveRoomId(room.id);
+    if (room.secret) clearSecretHideTimer();
     setDraft(draftsByRoomRef.current.get(room.id) ?? '');
     setHeavyDisplayLimit(25);
     setReplyTo(null);
@@ -2996,7 +3032,9 @@ export default function RoomChatScreen() {
       draftsByRoomRef.current.clear();
       queueRef.current = [];
       busyRef.current = false;
-      setSocialUnread(0);
+      // No zero badge write here. The layout reset on account
+      // change drops back to unhydrated until the new account poll
+      // lands. Writing zero would hydrate it and clear the OS badge.
       setActiveChatRoom(null);
       cancelVoiceSession();
       setRooms([]);
@@ -3486,14 +3524,21 @@ export default function RoomChatScreen() {
           setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
           setHasMore(result.hasMore);
           if (pinPendingRef.current === 0) setPinnedIds(result.pinnedMessageIds ?? []);
+          if (typeof result.lastReadAt === 'number') {
+            lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, result.lastReadAt);
+          }
+          if (typeof result.lastReadSeq === 'number') {
+            lastMarkedReadSeqRef.current = Math.max(lastMarkedReadSeqRef.current ?? 0, result.lastReadSeq);
+          }
           const existingAnchor = anchorRef.current?.roomId === roomId ? anchorRef.current : null;
           if (existingAnchor && typeof result.unread === 'number') {
-            const ids = unreadMessageIds(merged, meRef.current, existingAnchor);
-            const notViewed = countNotViewed(ids, viewedIdsRef.current);
-            const unloadedCount = Math.max(0, result.unread - notViewed);
-            anchorRef.current = { ...existingAnchor, count: ids.length + unloadedCount, unloadedCount };
+            const reconnect = reconnectUnreadState(
+              existingAnchor, merged, meRef.current, viewedIdsRef.current,
+              result.unread, result.lastReadAt, result.lastReadSeq,
+            );
+            anchorRef.current = { ...existingAnchor, count: reconnect.count, unloadedCount: reconnect.unloadedCount };
             setUnreadAnchor(anchorRef.current);
-            setUnreadRemaining(notViewed + unloadedCount);
+            setUnreadRemaining(reconnect.remaining);
           } else if (!existingAnchor && (result.unread ?? 0) > 0) {
             const freshAnchor = deriveUnreadAnchor(merged, meRef.current, result.lastReadAt ?? 0, {
               firstUnreadId: result.firstUnreadId, firstUnreadAt: result.firstUnreadAt, firstUnreadSeq: result.firstUnreadSeq, count: result.unread, lastReadSeq: result.lastReadSeq,
@@ -3511,7 +3556,7 @@ export default function RoomChatScreen() {
       }
     });
     socketRef.current = socket;
-    return () => { cancelDeferredFocus(); hideSecretReveal(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { cancelDeferredFocus(); if (!activeRoomRef.current) scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -3670,10 +3715,20 @@ export default function RoomChatScreen() {
       if (viewedIdsRef.current.has(id)) newBelowIdsRef.current.delete(id);
     }
     setNewBelowCount(newBelowIdsRef.current.size);
-    const mark = viewedReadMark(
-      messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current, lastMarkedReadSeqRef.current,
-    );
     const anchor = anchorRef.current;
+    const anchorUnloaded = anchor && anchor.roomId === roomId
+      ? anchor.unloadedCount ?? Math.max(0, anchor.count - unreadMessageIds(messagesRef.current, meRef.current, anchor).length)
+      : 0;
+    // Unloaded unread is an unseen hole before the loaded page. The
+    // read mark must not jump it, and a pending mark queued before
+    // the hole was known must not flush over it either.
+    if (anchorUnloaded > 0 && pendingReadRef.current?.roomId === roomId) {
+      if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
+      pendingReadRef.current = null;
+    }
+    const mark = gatedViewedReadMark(
+      messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current, lastMarkedReadSeqRef.current, anchorUnloaded,
+    );
     if (anchor && anchor.roomId === roomId) {
       const ids = unreadMessageIds(messagesRef.current, meRef.current, anchor);
       const unloadedCount = anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length);
@@ -4822,7 +4877,25 @@ export default function RoomChatScreen() {
     const optimisticReactions = mine
       ? previous.filter(r => r.userId !== me)
       : [...previous.filter(r => r.userId !== me), { userId: me, emoji }];
-    setMessages(current => current.map(item => item.id === targetId ? { ...item, reactions: optimisticReactions } : item));
+    // One reaction per person per album. Clear my copy on sibling
+    // photos at once, matching the server delete across the album,
+    // so the aggregate chip never shows the old emoji winning.
+    const albumId = target.albumId && (target.albumCount ?? 0) > 1 ? target.albumId : null;
+    const previousAlbumReactions = new Map<string, RoomMessage['reactions']>();
+    if (albumId) {
+      for (const item of messagesRef.current) {
+        if (item.albumId === albumId && item.id !== targetId && item.reactions.some(r => r.userId === me)) {
+          previousAlbumReactions.set(item.id, item.reactions);
+        }
+      }
+    }
+    setMessages(current => current.map(item => {
+      if (item.id === targetId) return { ...item, reactions: optimisticReactions };
+      if (albumId && item.albumId === albumId && item.reactions.some(r => r.userId === me)) {
+        return { ...item, reactions: item.reactions.filter(r => r.userId !== me) };
+      }
+      return item;
+    }));
     close();
     void reactToMessage(roomId, targetId, mine ? '' : emoji, burst)
       .then(updated => {
@@ -4831,9 +4904,16 @@ export default function RoomChatScreen() {
       })
       .catch(e => {
         if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
-        setMessages(current => current.map(item => item.id === targetId && JSON.stringify(item.reactions) === JSON.stringify(optimisticReactions)
-          ? { ...item, reactions: previous }
-          : item));
+        setMessages(current => current.map(item => {
+          if (item.id === targetId && JSON.stringify(item.reactions) === JSON.stringify(optimisticReactions)) {
+            return { ...item, reactions: previous };
+          }
+          const siblingPrevious = previousAlbumReactions.get(item.id);
+          if (siblingPrevious && !item.reactions.some(r => r.userId === me)) {
+            return { ...item, reactions: siblingPrevious };
+          }
+          return item;
+        }));
         setError(e instanceof Error ? e.message : 'Reaction could not be updated.');
       });
   };
@@ -5350,7 +5430,7 @@ export default function RoomChatScreen() {
     });
     const usingPreview = !message.queued && roomImageUsesSafePreview(message);
     const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
-    // Three copies, same size and crop on screen. The 1080px thumbnail
+    // Three copies, same size and crop on screen. The 720px thumbnail
     // shows first, the 2048px preview replaces it, then the untouched
     // original crossfades over the preview with no blink or jump.
     const thumbUri = message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
@@ -5817,8 +5897,8 @@ export default function RoomChatScreen() {
       // Normal Social and its search hide secret rooms. Revealed
       // Social shows secret rooms only, whatever their size.
       if (!roomVisibleInSocial(room, secretRevealed)) return false;
-      if (roomFilter === 'unread' && room.unread <= 0) return false;
-      if (roomFilter === 'groups' && Math.max(room.memberCount, room.members.length) <= 2) return false;
+      if (!secretRevealed && roomFilter === 'unread' && room.unread <= 0) return false;
+      if (!secretRevealed && roomFilter === 'groups' && Math.max(room.memberCount, room.members.length) <= 2) return false;
       if (!query) return true;
       const title = roomDisplayTitle(room, me).toLowerCase();
       const preview = previewText(room.lastMessage, me, room.memberCount, room.members).toLowerCase();
@@ -6456,15 +6536,23 @@ export default function RoomChatScreen() {
                   if (tab.id === 'groups') {
                     const nextTap = nextSecretRevealTap(secretTapRef.current, Date.now());
                     secretTapRef.current = nextTap;
-                    if (nextTap.revealed !== secretRevealed) {
+                    if (nextTap.revealed) {
+                      // Unlock on tap three. Every further Groups tap
+                      // keeps secret chats showing, never empty.
+                      clearSecretHideTimer();
                       setRoomFilter('all');
-                      if (nextTap.revealed) setSearch('');
+                      setSearch('');
+                      setSecretRevealed(true);
                     } else {
                       setRoomFilter('groups');
+                      setSecretRevealed(false);
                     }
-                    setSecretRevealed(nextTap.revealed);
                   } else {
-                    hideSecretReveal();
+                    // Normal list now. Unlock grace keeps running, so
+                    // one Groups tap inside ten minutes shows secret
+                    // chats again. Timer expiry resets the count.
+                    setSecretRevealed(false);
+                    scheduleSecretHide();
                     setRoomFilter(tab.id);
                   }
                 }}
@@ -6744,7 +6832,11 @@ export default function RoomChatScreen() {
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
-      hideSecretReveal();
+      if (secretTapRef.current.revealed) {
+        setRoomFilter('all');
+        setSecretRevealed(true);
+        scheduleSecretHide();
+      }
       openRoomTokenRef.current += 1;
       flushPendingRead();
       if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
@@ -7209,12 +7301,14 @@ export default function RoomChatScreen() {
           </View>
         );
       })}
+      {/* Absolute overlay pills. In flow they pushed the composer
+          and list whenever they appeared or cleared. */}
       {unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && (
         <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel={`${unreadRemaining} unread messages above. Tap to jump to new messages`}
           onPress={() => { void hapticButtonPress(); jumpToMessage(unreadAnchor.firstUnreadId); }}
-          style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginBottom: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
+          style={{ position: 'absolute', alignSelf: 'center', bottom: composerBottomTarget + 72 + (activeRoom.secret ? 37 : 0) + (activeRoom.silentSend ? 37 : 0), zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
         >
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↑ {unreadRemaining} unread</Text>
         </FeedbackPressable>
@@ -7224,7 +7318,7 @@ export default function RoomChatScreen() {
           accessibilityRole="button"
           accessibilityLabel={`${newBelowCount} new messages. Tap to scroll to latest`}
           onPress={() => { void hapticButtonPress(); atBottomRef.current = true; setChatAtBottom(true); newBelowIdsRef.current.clear(); setNewBelowCount(0); listRef.current?.scrollToEnd({ animated: true }); }}
-          style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginBottom: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
+          style={{ position: 'absolute', alignSelf: 'center', bottom: composerBottomTarget + 72 + (activeRoom.secret ? 37 : 0) + (activeRoom.silentSend ? 37 : 0), zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
         >
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↓ {newBelowCount} new messages</Text>
         </FeedbackPressable>

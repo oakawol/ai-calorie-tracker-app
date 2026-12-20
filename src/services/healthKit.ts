@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
-import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
+import { clearHealthConnectSyncCaches, flushHealthConnectDeletes, getHealthConnectStatus, healthConnectOptedIn, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, healthConnectSyncCachesWarm, seedHealthConnectOptIn, seedHealthConnectPendingDeletes, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
@@ -43,6 +43,11 @@ const optInCache = new Map<string, { value: boolean; at: number }>();
 const optInInFlight = new Map<string, Promise<boolean>>();
 const statusInFlight = new Map<string, Promise<HealthStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthSummary>>();
+// Short owner and date keyed summary cache. Tab switches and focus
+// returns inside the window reuse one native read. Android keeps its
+// own cache in healthConnect so background steps share it too.
+const SUMMARY_CACHE_MS = 30 * 1000;
+const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
   const existing = map.get(key);
   if (existing) return existing;
@@ -57,8 +62,10 @@ function invalidateHealthCaches(accountId?: string): void {
   optInInFlight.delete(scope(accountId));
   statusInFlight.clear();
   summaryInFlight.clear();
+  summaryCache.clear();
 }
 async function optedIn(accountId?: string): Promise<boolean> {
+  if (Platform.OS === 'android') return healthConnectOptedIn(accountId);
   const key = scope(accountId);
   const cached = optInCache.get(key);
   if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
@@ -131,7 +138,23 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
 export function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
-  return dedupeHealth(summaryInFlight, `${scope(accountId)}:${date}`, () => readHealthSummaryOnce(date, accountId));
+  const key = `${scope(accountId)}:${date}`;
+  if (Platform.OS !== 'android') {
+    const cached = summaryCache.get(key);
+    if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  }
+  return dedupeHealth(summaryInFlight, key, async () => {
+    const value = await readHealthSummaryOnce(date, accountId);
+    if (Platform.OS !== 'android') {
+      summaryCache.set(key, { value, at: Date.now() });
+      while (summaryCache.size > 32) {
+        const oldest = summaryCache.keys().next().value;
+        if (oldest === undefined) break;
+        summaryCache.delete(oldest);
+      }
+    }
+    return value;
+  });
 }
 async function readHealthSummaryOnce(date: string, accountId?: string): Promise<HealthSummary> {
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId);
@@ -170,9 +193,13 @@ async function readHealthWeightsRaw(days = 90, accountId?: string): Promise<Weig
 }
 const weightTombstoneKey = (accountId?: string) => `@reshape/health-weight-tombstones/${scope(accountId)}/v1`;
 interface WeightTombstone { date: string; weight?: number }
-async function readWeightTombstones(accountId?: string): Promise<WeightTombstone[]> {
+// Tombstones load once per account. Clearing one during a ninety day
+// weight export used to reread storage for every weight, even when no
+// tombstone had ever existed. Storage is written only on a real change.
+const tombstoneCache = new Map<string, WeightTombstone[]>();
+const tombstoneInFlight = new Map<string, Promise<WeightTombstone[]>>();
+function parseWeightTombstones(raw: string | null): WeightTombstone[] {
   try {
-    const raw = await AsyncStorage.getItem(weightTombstoneKey(accountId));
     const value: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is WeightTombstone => Boolean(item)
@@ -180,15 +207,29 @@ async function readWeightTombstones(accountId?: string): Promise<WeightTombstone
       && ((item as WeightTombstone).weight === undefined || Number.isFinite((item as WeightTombstone).weight)));
   } catch { return []; }
 }
+async function readWeightTombstones(accountId?: string): Promise<WeightTombstone[]> {
+  const key = scope(accountId);
+  const cached = tombstoneCache.get(key);
+  if (cached) return [...cached];
+  const loaded = await dedupeHealth(tombstoneInFlight, key, async () => {
+    const value = parseWeightTombstones(await AsyncStorage.getItem(weightTombstoneKey(accountId)).catch(() => null));
+    tombstoneCache.set(key, value);
+    return value;
+  });
+  return [...loaded];
+}
 async function addWeightTombstone(date: string, weight: number | undefined, accountId?: string): Promise<void> {
   const current = await readWeightTombstones(accountId);
   const next = [...current.filter(item => item.date !== date), { date, weight }].slice(-400);
   await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(next));
+  tombstoneCache.set(scope(accountId), next);
 }
 async function clearWeightTombstone(date: string, accountId?: string): Promise<void> {
   const current = await readWeightTombstones(accountId);
   if (!current.some(item => item.date === date)) return;
-  await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(current.filter(item => item.date !== date)));
+  const next = current.filter(item => item.date !== date);
+  await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(next));
+  tombstoneCache.set(scope(accountId), next);
 }
 export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
   const [imported, tombstones] = await Promise.all([
@@ -333,8 +374,11 @@ function ensureSharing(module: HealthKit, types: readonly (typeof WRITE_TYPES[nu
     throw new Error('Allow Oakawol Calorie Tracker to write nutrition and weight in Apple Health to finish syncing.');
   }
 }
-async function readPendingDeletes(accountId?: string): Promise<string[]> {
-  const raw = await AsyncStorage.getItem(pendingDeleteKey(accountId));
+// Pending deletes load once per account. Exporting ninety days of
+// meals used to reread this list before every single meal write.
+const pendingDeleteCache = new Map<string, string[]>();
+const pendingDeleteInFlight = new Map<string, Promise<string[]>>();
+function parsePendingDeletes(raw: string | null): string[] {
   if (!raw) return [];
   // A damaged outbox must surface an error instead of silently dropping deletions.
   const value: unknown = JSON.parse(raw);
@@ -342,6 +386,17 @@ async function readPendingDeletes(accountId?: string): Promise<string[]> {
     throw new Error('Pending Apple Health deletions could not be read. Please try syncing again.');
   }
   return [...new Set(value as string[])];
+}
+async function readPendingDeletes(accountId?: string): Promise<string[]> {
+  const key = scope(accountId);
+  const cached = pendingDeleteCache.get(key);
+  if (cached) return [...cached];
+  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async () => {
+    const value = parsePendingDeletes(await AsyncStorage.getItem(pendingDeleteKey(accountId)));
+    pendingDeleteCache.set(key, value);
+    return value;
+  });
+  return [...loaded];
 }
 async function deleteMealSamples(module: HealthKit, id: string, accountId?: string): Promise<void> {
   ensureSharing(module, NUTRITION_TYPES);
@@ -355,8 +410,11 @@ async function deleteWeightSamples(module: HealthKit, date: string, accountId?: 
   await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId('weight', date, accountId) } });
 }
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
-  const remaining = (await readPendingDeletes(accountId)).filter(item => item !== id);
+  const pending = await readPendingDeletes(accountId);
+  if (!pending.includes(id)) return;
+  const remaining = pending.filter(item => item !== id);
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(remaining));
+  pendingDeleteCache.set(scope(accountId), remaining);
 }
 // Exported fingerprints. Automatic sync used to rewrite ninety days of
 // meals and weights into the health store on every app open and every
@@ -373,19 +431,22 @@ function exportOrdered<T>(action: () => Promise<T>): Promise<T> {
   exportQueue = next;
   return next;
 }
-async function loadExported(accountId?: string): Promise<Record<string, string>> {
-  const account = scope(accountId);
-  if (exportedCache?.account === account) return exportedCache.map;
-  let map: Record<string, string> = {};
+function parseExportedMap(raw: string | null): Record<string, string> {
+  const map: Record<string, string> = {};
   try {
-    const raw = await AsyncStorage.getItem(exportedKey(accountId));
     const parsed = raw ? JSON.parse(raw) as unknown : null;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
         if (typeof value === 'string') map[key] = value;
       }
     }
-  } catch { map = {}; }
+  } catch { /* A damaged fingerprint map only costs one full export. */ }
+  return map;
+}
+async function loadExported(accountId?: string): Promise<Record<string, string>> {
+  const account = scope(accountId);
+  if (exportedCache?.account === account) return exportedCache.map;
+  const map = parseExportedMap(await AsyncStorage.getItem(exportedKey(accountId)).catch(() => null));
   exportedCache = { account, map };
   return map;
 }
@@ -412,7 +473,9 @@ async function writeWithFingerprint(
     if (before) await before();
     // Never mark a record exported while health sync is off. Enabling
     // it later must still export the full history.
-    const opted = await AsyncStorage.getItem(healthOptInKey(accountId)).catch(() => null) === 'true';
+    // Cached opt in: one storage read per minute at most, refreshed
+    // immediately by connect and disconnect, not one per record.
+    const opted = await optedIn(accountId).catch(() => false);
     if (!opted) { await write(); return; }
     const map = await loadExported(accountId);
     const key = healthExportKey(kind, id);
@@ -462,7 +525,10 @@ function removeMealNow(id: string, accountId?: string): Promise<void> {
   return ordered(async () => {
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
-    if (!pending.includes(id)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+    if (!pending.includes(id)) {
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+      pendingDeleteCache.set(scope(accountId), [...pending, id]);
+    }
     // Persist before the opt in, native availability and permission
     // checks: deleting while disconnected must still remove the old
     // sample when health is connected again.
@@ -490,7 +556,10 @@ function removeWeightNow(date: string, accountId?: string): Promise<void> {
   return ordered(async () => {
     const pendingId = `weight:${date}`;
     const pending = await readPendingDeletes(accountId);
-    if (!pending.includes(pendingId)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+    if (!pending.includes(pendingId)) {
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+      pendingDeleteCache.set(scope(accountId), [...pending, pendingId]);
+    }
     if (!await optedIn(accountId)) return;
     const module = await connected(accountId); if (!module) return;
     await deleteWeightSamples(module, date, accountId);
@@ -512,6 +581,58 @@ function writeWeightNow(log: WeightLog, accountId?: string): Promise<void> {
   });
 }
 
+/**
+ * Batch prime for a full health sync: opt in, weight tombstones,
+ * pending deletes and export fingerprints load in one multiGet instead
+ * of four separate storage reads, and only for caches not already warm.
+ * A damaged pending delete list is not seeded, so its read still errors.
+ */
+export async function primeHealthSyncReads(accountId?: string): Promise<void> {
+  const account = scope(accountId);
+  const optInFresh = Platform.OS === 'android'
+    ? healthConnectSyncCachesWarm(accountId)
+    : Boolean(optInCache.get(account) && Date.now() - optInCache.get(account)!.at < OPT_IN_CACHE_MS);
+  const pendingWarm = Platform.OS === 'android' ? optInFresh : pendingDeleteCache.has(account);
+  if (optInFresh && pendingWarm && tombstoneCache.has(account) && exportedCache?.account === account) return;
+  const pendingKey = Platform.OS === 'android'
+    ? `@reshape/health-connect/${account}/pending-meal-deletes/v1`
+    : pendingDeleteKey(accountId);
+  const entries = await AsyncStorage.multiGet([
+    healthOptInKey(accountId), weightTombstoneKey(accountId), pendingKey, exportedKey(accountId),
+  ]).catch(() => null);
+  if (!entries) return;
+  const raw = new Map(entries);
+  const opted = raw.get(healthOptInKey(accountId)) === 'true';
+  if (Platform.OS === 'android') seedHealthConnectOptIn(accountId, opted);
+  else optInCache.set(account, { value: opted, at: Date.now() });
+  if (!tombstoneCache.has(account)) {
+    tombstoneCache.set(account, parseWeightTombstones(raw.get(weightTombstoneKey(accountId)) ?? null));
+  }
+  if (Platform.OS === 'android') {
+    seedHealthConnectPendingDeletes(accountId, raw.get(pendingKey) ?? null);
+  } else if (!pendingDeleteCache.has(account)) {
+    try { pendingDeleteCache.set(account, parsePendingDeletes(raw.get(pendingKey) ?? null)); }
+    catch { /* Damaged outbox still errors on read. */ }
+  }
+  if (exportedCache?.account !== account) {
+    exportedCache = { account, map: parseExportedMap(raw.get(exportedKey(accountId)) ?? null) };
+  }
+}
+
+/** Account deletion: forget every in memory health cache for the owner. */
+export function clearHealthSyncCaches(accountId?: string): void {
+  const account = scope(accountId);
+  optInCache.delete(account);
+  optInInFlight.delete(account);
+  tombstoneCache.delete(account);
+  pendingDeleteCache.delete(account);
+  for (const key of [...summaryCache.keys()]) {
+    if (key.startsWith(`${account}:`)) summaryCache.delete(key);
+  }
+  if (exportedCache?.account === account) exportedCache = null;
+  clearHealthConnectSyncCaches(accountId);
+}
+
 export function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
   return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
 }
@@ -522,6 +643,7 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
   });
 }
 export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
+  summaryCache.delete(`${scope(accountId)}:${log.date}`);
   return writeWithFingerprint(
     'weight', log.date, weightExportFingerprint(log), accountId, options,
     () => writeWeightNow(log, accountId),
@@ -529,6 +651,7 @@ export function writeWeightToHealth(log: WeightLog, accountId?: string, options?
   );
 }
 export function removeWeightFromHealth(date: string, weight: number | undefined, accountId?: string): Promise<void> {
+  summaryCache.delete(`${scope(accountId)}:${date}`);
   return exportOrdered(async () => {
     await addWeightTombstone(date, weight, accountId);
     await forgetExported('weight', date, accountId);

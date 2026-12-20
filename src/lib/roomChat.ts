@@ -1185,7 +1185,12 @@ export async function roomVideoBytes(
 
 export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
   try {
-    const response = await fetch(`${CALORIE_API_URL}/health`);
+    // Storage detail is behind the session. Public health only says
+    // the service is up, so send the stored token when there is one.
+    const token = await oracleSessionToken().catch(() => null);
+    const response = await fetch(`${CALORIE_API_URL}/health`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
     if (!response.ok) return null;
     const body = await response.json() as { videoStorage?: unknown };
     return parseVideoStorageStatus(body.videoStorage);
@@ -1214,7 +1219,7 @@ function roomImageCacheFormat(
   return resolved ? { extension: roomImageExtension(resolved), mimeType: resolved } : null;
 }
 
-// The bubble reads the near original 1080px server thumbnail first.
+// The bubble reads the 720px server thumbnail first.
 // The thumbnail and the original both live in private phone storage.
 // Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, { job: Promise<string>; uri?: string }>();

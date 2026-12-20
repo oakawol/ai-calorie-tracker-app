@@ -133,7 +133,7 @@ describe('round 16 presence secret and commands', () => {
 
   it('secret hides on inactive and reveal resets filters', () => {
     expect(screen).toContain("if (state !== 'active') hideSecretReveal();");
-    expect(screen).toContain("if (roomFilter === 'unread' && room.unread <= 0) return false;");
+    expect(screen).toContain("if (!secretRevealed && roomFilter === 'unread' && room.unread <= 0) return false;");
     expect(screen).toContain("setRoomFilter('all');\n                      if (nextTap.revealed) setSearch('');");
   });
 

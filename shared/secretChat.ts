@@ -4,6 +4,7 @@
 
 export const SECRET_NOTIFICATION_TEXT = 'Check your steps.';
 export const SECRET_REVEAL_TAP_WINDOW_MS = 800;
+export const SECRET_REVEAL_GRACE_MS = 10 * 60 * 1000;
 
 export interface SecretRoomLike {
   secret?: boolean;
@@ -68,20 +69,22 @@ export function hiddenSecretRevealTapState(): SecretRevealTapState {
   return initialSecretRevealTapState(false);
 }
 
-// Three quick taps on the Groups pill toggle the reveal. A slow tap
-// restarts the count. The third tap resets the count, so hiding the
-// secret list takes a fresh triple tap.
+// Three quick taps on the Groups pill unlock the reveal. Further
+// taps keep it showing. It hides only after the grace timer that
+// starts when leaving the secret chat or list, or when the app
+// closes. A slow tap before unlock restarts the count.
 export function nextSecretRevealTap(
   state: SecretRevealTapState,
   now: number,
   windowMs = SECRET_REVEAL_TAP_WINDOW_MS,
 ): SecretRevealTapState {
+  if (state.revealed) return { count: 0, lastTapAt: 0, revealed: true };
   const withinWindow = state.lastTapAt > 0 && now >= state.lastTapAt && now - state.lastTapAt <= windowMs;
   const count = withinWindow ? state.count + 1 : 1;
   if (count >= 3) {
-    return { count: 0, lastTapAt: 0, revealed: !state.revealed };
+    return { count: 0, lastTapAt: 0, revealed: true };
   }
-  return { count, lastTapAt: now, revealed: state.revealed };
+  return { count, lastTapAt: now, revealed: false };
 }
 
 export function isSecretNotificationData(data: Record<string, unknown> | null | undefined): boolean {

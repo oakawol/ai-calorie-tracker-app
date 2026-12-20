@@ -45,6 +45,7 @@ function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
  * the render thread. Writes and clears invalidate the index.
  */
 const directoryIndex = new Map<string, File[]>();
+const DIRECTORY_INDEX_ACCOUNT_LIMIT = 4;
 
 export function setActiveAvatarCacheAccount(accountId: string | null): void {
   activeAccountId = accountId || null;
@@ -69,7 +70,11 @@ function ensureDirectory(directory: Directory): void {
 
 function indexedFiles(accountId: string): File[] {
   const cached = directoryIndex.get(accountId);
-  if (cached) return cached;
+  if (cached) {
+    directoryIndex.delete(accountId);
+    directoryIndex.set(accountId, cached);
+    return cached;
+  }
   const directory = accountDirectory(accountId);
   let files: File[] = [];
   try {
@@ -80,6 +85,11 @@ function indexedFiles(accountId: string): File[] {
     files = [];
   }
   directoryIndex.set(accountId, files);
+  while (directoryIndex.size > DIRECTORY_INDEX_ACCOUNT_LIMIT) {
+    const oldest = directoryIndex.keys().next().value;
+    if (oldest === undefined) break;
+    directoryIndex.delete(oldest);
+  }
   return files;
 }
 
@@ -108,17 +118,21 @@ export function cachedAvatarUriSync(
   if (!accountId || !id || !version) return null;
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
-  if (remembered) return remembered;
-  if (fallbackMemory.has(key)) return fallbackMemory.get(key) ?? null;
+  if (remembered) { setBounded(memory, key, remembered); return remembered; }
+  if (fallbackMemory.has(key)) {
+    const fallback = fallbackMemory.get(key) ?? null;
+    setBounded(fallbackMemory, key, fallback);
+    return fallback;
+  }
   const file = exactFile(accountId, kind, id, version) ?? newestStoredFile(accountId, kind, id);
   if (!file) {
-    fallbackMemory.set(key, null);
+    setBounded(fallbackMemory, key, null);
     return null;
   }
   if (file.name === avatarCacheFileName(kind, id, version, file.name.split('.').pop() || 'jpg')) {
-    memory.set(key, file.uri);
+    setBounded(memory, key, file.uri);
   } else {
-    fallbackMemory.set(key, file.uri);
+    setBounded(fallbackMemory, key, file.uri);
   }
   return file.uri;
 }
@@ -159,7 +173,7 @@ export async function loadCachedAvatarUri(
   if (!accountId) throw new Error('Sign in again.');
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
-  if (remembered) return remembered;
+  if (remembered) { setBounded(memory, key, remembered); return remembered; }
   const stored = exactFile(accountId, kind, id, version);
   if (stored) {
     setBounded(memory, key, stored.uri);

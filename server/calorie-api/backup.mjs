@@ -10,6 +10,7 @@ import {
   acquireFileLock, backupArchiveName, fsyncDirectorySync, fsyncFileSync,
 } from './server-round12.mjs';
 import { backupEntryCounted, backupRetentionAllowed } from './server-round14.mjs';
+import { SQLITE_BUSY_TIMEOUT_PRAGMA } from './server-round17.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -96,6 +97,7 @@ try {
   const dbCopy = path.join(staging, 'calorie.db');
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   try {
+    db.exec(SQLITE_BUSY_TIMEOUT_PRAGMA);
     db.exec(`VACUUM INTO '${dbCopy.replaceAll("'", "''")}'`);
   } finally {
     db.close();

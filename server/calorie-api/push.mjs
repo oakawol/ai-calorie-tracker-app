@@ -3,6 +3,9 @@ import { appendCappedText } from './server-round10.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http2 from 'node:http2';
+import {
+  apnsErrorCode, apnsProviderTokenRejected, cappedPushBadge,
+} from './server-round17.mjs';
 
 const base64url = value => Buffer.from(value).toString('base64url');
 const jsonBase64url = value => base64url(JSON.stringify(value));
@@ -183,7 +186,7 @@ export function fcmPayload(message) {
           channel_id: channelId,
           sound: 'default',
           visibility: 'PUBLIC',
-          notification_count: Number(message.badge || 0) || undefined,
+          notification_count: cappedPushBadge(message.badge) || undefined,
           // One tag per message. A room tag replaced the previous tray
           // notification, so a burst could hide every earlier alert.
           // No click_action: FCM_PLUGIN_ACTIVITY belongs to a Cordova
@@ -224,9 +227,9 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
 }
 
 let apnsJwt = { token: '', issuedAt: 0, key: '' };
-function apnsAuthorization(config) {
+function apnsAuthorization(config, forceFresh = false) {
   const cacheKey = `${config.teamId}:${config.keyId}:${keyFingerprint(config.key)}`;
-  if (apnsJwt.token && apnsJwt.key === cacheKey && Date.now() - apnsJwt.issuedAt < 45 * 60 * 1000) return apnsJwt.token;
+  if (!forceFresh && apnsJwt.token && apnsJwt.key === cacheKey && Date.now() - apnsJwt.issuedAt < 45 * 60 * 1000) return apnsJwt.token;
   const token = signJwt(
     { alg: 'ES256', kid: config.keyId, typ: 'JWT' },
     { iss: config.teamId, iat: Math.floor(Date.now() / 1000) },
@@ -235,6 +238,11 @@ function apnsAuthorization(config) {
   );
   apnsJwt = { token, issuedAt: Date.now(), key: cacheKey };
   return token;
+}
+function invalidateApnsAuthorization(token) {
+  // Only the token Apple rejected is dropped. A newer token minted
+  // by a parallel send stays cached.
+  if (apnsJwt.token === token) apnsJwt = { token: '', issuedAt: 0, key: '' };
 }
 
 export function apnsDeliveredPayload(message) {
@@ -256,7 +264,7 @@ export function apnsPayload(message) {
     aps: {
       alert: { title: message.title, body: message.body },
       sound: 'default',
-      badge: Number(message.badge || 0),
+      badge: cappedPushBadge(message.badge),
       category: message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
       'content-available': 1,
@@ -266,19 +274,42 @@ export function apnsPayload(message) {
   };
 }
 
-function sendApns(message, config, payload = apnsPayload(message)) {
+// One HTTP/2 session per APNs host, reused across sends. Apple
+// expects connection reuse and a fresh TLS plus HTTP/2 handshake per
+// notification was slow and could trip provider limits. A session
+// that errors, closes or gets a GOAWAY is evicted so the next send
+// opens a fresh one. The connect function is injectable for tests.
+const apnsSessions = new Map();
+function apnsSession(host, connectImpl) {
+  const cached = apnsSessions.get(host);
+  if (cached && !cached.destroyed && !cached.closed) return cached;
+  const client = connectImpl(host);
+  apnsSessions.set(host, client);
+  const evict = () => {
+    if (apnsSessions.get(host) === client) apnsSessions.delete(host);
+  };
+  client.on('error', evict);
+  client.on('close', evict);
+  client.on('goaway', evict);
+  return client;
+}
+function dropApnsSession(host, client) {
+  if (apnsSessions.get(host) === client) apnsSessions.delete(host);
+  try { client.destroy(); } catch {}
+}
+
+function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken) {
   return new Promise(resolve => {
     let settled = false;
     const finish = result => { if (!settled) { settled = true; resolve(result); } };
-    let client;
-    try { client = http2.connect(config.host); } catch { finish({ ok: false, invalidToken: false }); return; }
-    const timer = setTimeout(() => { try { client.destroy(); } catch {} finish({ ok: false, invalidToken: false }); }, 10000);
-    client.on('error', () => { clearTimeout(timer); finish({ ok: false, invalidToken: false }); });
     let authorization;
-    try { authorization = apnsAuthorization(config); } catch {
-      clearTimeout(timer);
-      try { client.close(); } catch {}
-      finish({ ok: false, invalidToken: false });
+    try { authorization = apnsAuthorization(config, forceFreshToken); } catch {
+      finish({ ok: false, status: 0, errorCode: 'APNS_AUTH_FAILED', invalidToken: false });
+      return;
+    }
+    let client;
+    try { client = apnsSession(config.host, connectImpl); } catch {
+      finish({ ok: false, status: 0, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
       return;
     }
     const isBackground = !payload?.aps?.alert && payload?.aps?.['content-available'] === 1;
@@ -295,29 +326,55 @@ function sendApns(message, config, payload = apnsPayload(message)) {
         'content-type': 'application/json',
       });
     } catch {
-      clearTimeout(timer);
-      try { client.close(); } catch {}
-      finish({ ok: false, invalidToken: false });
+      dropApnsSession(config.host, client);
+      finish({ ok: false, status: 0, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
       return;
     }
+    const timer = setTimeout(() => {
+      try { request.close(); } catch {}
+      dropApnsSession(config.host, client);
+      finish({ ok: false, status: 0, errorCode: 'APNS_TIMEOUT', invalidToken: false, authorization });
+    }, 10000);
+    timer.unref?.();
     let status = 0;
     let responseBody = '';
     request.setEncoding('utf8');
     request.on('response', headers => { status = Number(headers[':status'] || 0); });
     request.on('data', chunk => { responseBody = appendCappedText(responseBody, chunk); });
-    request.on('error', () => { clearTimeout(timer); try { client.close(); } catch {} finish({ ok: false, invalidToken: false }); });
+    request.on('error', () => {
+      clearTimeout(timer);
+      dropApnsSession(config.host, client);
+      finish({ ok: false, status, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
+    });
     request.on('end', () => {
       clearTimeout(timer);
-      try { client.close(); } catch {}
       let reason = '';
       try { reason = JSON.parse(responseBody || '{}').reason || ''; } catch {}
       finish({
         ok: status === 200,
+        status,
+        reason,
+        errorCode: apnsErrorCode(status, reason),
         invalidToken: status === 410 || ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered'].includes(reason),
+        authorization,
       });
     });
     request.end(JSON.stringify(payload));
   });
+}
+
+async function sendApns(message, config, payload = apnsPayload(message), connectImpl = host => http2.connect(host)) {
+  const first = await sendApnsOnce(message, config, payload, connectImpl, false);
+  if (!apnsProviderTokenRejected(first.status, first.reason)) {
+    const { authorization, reason, ...result } = first;
+    return result;
+  }
+  // The cached provider token was rejected. Drop exactly that token
+  // and retry once with a fresh JWT on the same session.
+  invalidateApnsAuthorization(first.authorization);
+  const second = await sendApnsOnce(message, config, payload, connectImpl, true);
+  const { authorization, reason, ...result } = second;
+  return result;
 }
 
 async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
@@ -330,9 +387,10 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => (
-          message.data?.roomId && message.data?.createdAt ? { ...message, _contentAvailable: true } : message
-        ))),
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => {
+          const capped = message.badge === undefined ? message : { ...message, badge: cappedPushBadge(message.badge) };
+          return capped.data?.roomId && capped.data?.createdAt ? { ...capped, _contentAvailable: true } : capped;
+        })),
       });
       const payload = await readProviderJson(response, 1048576).catch(() => null);
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
@@ -409,9 +467,9 @@ export async function sendPushMessages(messages, options = {}) {
       }
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
       if (!message.ackOnly) {
-        queueDirect(message, 'visible', () => sendApns(message, config.apns));
+        queueDirect(message, 'visible', () => sendApns(message, config.apns, apnsPayload(message), options.apnsConnect));
       } else if (message.data?.roomId && message.data?.createdAt) {
-        queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message)));
+        queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message), options.apnsConnect));
       }
     } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {
       expoMessages.push(message);
@@ -441,7 +499,7 @@ export async function sendPushMessages(messages, options = {}) {
       // A visible message counts through its visible alert.
       if (message.ackOnly ? kind === 'delivered' : kind === 'visible') acceptedMessages.add(message);
     } else {
-      noteFailure(kind === 'delivered' ? `FCM_ACK_${result.errorCode || 'FAILED'}` : (result.errorCode || 'PUSH_FAILED'));
+      noteFailure(kind === 'delivered' ? `${message.platform === 'ios' ? 'APNS' : 'FCM'}_ACK_${result.errorCode || 'FAILED'}` : (result.errorCode || 'PUSH_FAILED'));
     }
     if (result.invalidToken && !deletedTokens.has(message.to)) {
       deletedTokens.add(message.to);

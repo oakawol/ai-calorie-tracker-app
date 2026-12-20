@@ -245,7 +245,7 @@ function pruneDirectory(
     else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) { deleteFile(file); deleted.add(file); }
   }
   const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
-  // A photo keeps two files in this folder: the original and its 1080px
+  // A photo keeps two files in this folder: the original and its 2048px
   // preview. Pruning photos to ten files kept only five photos and the
   // viewer evicted originals it had just saved. Ten photos means twenty
   // photo files. Videos and thumbnails keep ten each.
