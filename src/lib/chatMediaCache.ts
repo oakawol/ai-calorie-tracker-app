@@ -197,7 +197,9 @@ function repairExistingFile(
     if (!extension || extension === parsed.extension) return file;
     deleteIdentityFiles(accountId, roomId, kind, messageId, thumb, file.uri);
     file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, parsed.lastAccessAt, extension));
-    return storedFile(accountId, roomId, kind, messageId, thumb) ?? file;
+    // rename moves this File object to the new name, so relisting the
+    // folder to find it again only repeated the same directory scan.
+    return file;
   } catch {
     return file;
   }
@@ -208,32 +210,43 @@ function pruneDirectory(
   roomId: string,
   kind: ChatMediaCacheKind,
   thumb = false,
-): void {
+): File[] {
   const directory = mediaDirectory(accountId, roomId, kind, thumb);
+  // One listing for the whole prune. This used to list the folder three
+  // times (raw, usable, remaining) plus once per pruned file for its
+  // thumbnail, and every save and touch pays that scan.
+  const rawFiles = listRawFiles(directory);
+  const deleted = new Set<File>();
   // listFiles hides zero-byte and .tmp files, so prune never saw them:
   // a crash mid-write leaked a partial file per attempt, forever.
-  for (const file of listRawFiles(directory)) {
+  for (const file of rawFiles) {
     const tmp = file.name.match(/^\.tmp-[a-z0-9]+-(\d+)-/i);
-    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) deleteFile(file);
-    else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) deleteFile(file);
+    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { deleteFile(file); deleted.add(file); }
+    else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) { deleteFile(file); deleted.add(file); }
   }
-  const files = listFiles(directory);
+  const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
   // A photo keeps two files in this folder: the original and its 1080px
   // preview. Pruning photos to ten files kept only five photos and the
   // viewer evicted originals it had just saved. Ten photos means twenty
   // photo files. Videos and thumbnails keep ten each.
   const limit = thumb ? 10 : kind === 'photo' ? 20 : 10;
+  const prunedIdentities = new Set<string>();
   for (const file of chatMediaCacheFilesToPrune(files, limit)) {
     const parsed = parseChatMediaCacheFileName(file.name);
     deleteFile(file);
-    if (!thumb && parsed) {
-      for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
-        if (parseChatMediaCacheFileName(candidate.name)?.identity === parsed.identity) deleteFile(candidate);
-      }
+    deleted.add(file);
+    if (parsed) prunedIdentities.add(parsed.identity);
+  }
+  if (!thumb && prunedIdentities.size) {
+    // One thumbnail listing for every pruned identity, not one per file.
+    for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
+      const identity = parseChatMediaCacheFileName(candidate.name)?.identity;
+      if (identity && prunedIdentities.has(identity)) deleteFile(candidate);
     }
   }
+  const survivors = files.filter(file => !deleted.has(file));
   const remainingIdentities = new Set(
-    listFiles(directory)
+    survivors
       .map(file => parseChatMediaCacheFileName(file.name)?.identity)
       .filter((identity): identity is string => Boolean(identity)),
   );
@@ -247,6 +260,7 @@ function pruneDirectory(
       addMiss(key);
     }
   }
+  return survivors;
 }
 
 function touchFile(
@@ -263,9 +277,17 @@ function touchFile(
   if (parsed.lastAccessAt >= now - 1000) return file;
   try {
     file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, now, parsed.extension));
-    setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), file.uri);
-    pruneDirectory(accountId, roomId, kind, thumb);
-    return storedFile(accountId, roomId, kind, messageId, thumb) ?? file;
+    // Prune returns its survivors from the same single listing, so the
+    // touched file needs no second folder scan to confirm it stayed.
+    // rename already moved this File object to the new name and uri.
+    const survivors = pruneDirectory(accountId, roomId, kind, thumb);
+    const survivor = survivors.find(candidate => candidate.uri === file.uri)
+      ?? findChatMediaCacheFile(survivors, messageId);
+    if (survivor) {
+      setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), survivor.uri);
+      return survivor;
+    }
+    return file;
   } catch {
     return file;
   }
@@ -422,8 +444,8 @@ async function loadCachedFile(options: {
     }
     // Memory is set only after prune confirms the file survived.
     // A stale temp uri in memory served a broken image after prune.
-    pruneDirectory(accountId, options.roomId, options.kind, thumb);
-    const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
+    const survivors = pruneDirectory(accountId, options.roomId, options.kind, thumb);
+    const ready = findChatMediaCacheFile(survivors, options.messageId);
     if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
     setMemory(key, ready.uri);
     misses.delete(key);

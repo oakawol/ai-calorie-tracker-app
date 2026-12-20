@@ -35,8 +35,10 @@ describe('whole app smoothness guards', () => {
     const coach = read('client/screens/AiChatScreen.tsx');
     const icons = read('client/AppIconPicker.tsx');
     expect(coach).toContain('data={signedIn ? displayedMessageItems : []}');
-    expect(coach).toContain('initialNumToRender={12}');
-    expect(coach).toContain('windowSize={5}');
+    expect(coach).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
+    expect(coach).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
+    expect(coach).toContain("windowSize={Platform.OS === 'android' ? 3 : 5}");
+    expect(coach).toContain("updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}");
     // Android clipping broke list rendering, so clipping stays off.
     expect(coach).toContain('removeClippedSubviews={false}');
     expect(coach).not.toContain("removeClippedSubviews={Platform.OS === 'android'}");

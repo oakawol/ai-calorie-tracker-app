@@ -151,6 +151,28 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.updatesPublished.android, null);
 });
 
+test('diary save over an existing diary requires the exact base version', async t => {
+  const { base } = await startServer(t);
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const put = body => fetch(`${base}/diary`, { method: 'PUT', headers, body: JSON.stringify(body) });
+  // First save with a null base is fine: no cloud diary exists yet.
+  const first = await put({ data: { logs: [{ id: 'a' }] }, baseUpdatedAt: null });
+  assert.equal(first.status, 200);
+  const { updatedAt } = await first.json();
+  assert.equal(typeof updatedAt, 'number');
+  // A null or stale base must not overwrite the existing diary.
+  const nullBase = await put({ data: { logs: [] }, baseUpdatedAt: null });
+  assert.equal(nullBase.status, 409);
+  const staleBase = await put({ data: { logs: [] }, baseUpdatedAt: updatedAt - 1 });
+  assert.equal(staleBase.status, 409);
+  const after = await (await fetch(`${base}/diary`, { headers })).json();
+  assert.deepEqual(after.data, { logs: [{ id: 'a' }] });
+  assert.equal(after.updatedAt, updatedAt);
+  // The exact base the client merged from saves fine.
+  const merged = await put({ data: { logs: [{ id: 'a' }, { id: 'b' }] }, baseUpdatedAt: updatedAt });
+  assert.equal(merged.status, 200);
+});
+
 test('scanner requires login, then reports missing GEMINI_API_KEY clearly', async t => {
   const { base } = await startServer(t);
   const anonymous = await fetch(`${base}/scanner/photo`, {
@@ -1049,6 +1071,179 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
   const result = await response.json();
   assert.equal(result.pack_weight_grams, 56.2);
   assert.equal(result.estimated_calories, 292);
+  assert.deepEqual(models, ['openai/gpt-6-luna', 'openai/gpt-6-luna']);
+});
+
+
+test('GPT-6 Luna mixed meal searches packet component once and preserves home food', async t => {
+  const models = [];
+  let exaCalls = 0;
+  const mixed = {
+    food_type: 'mixed',
+    food_name: 'Dal rice and Kurkure Jowar Puffs Chatpata Masala',
+    brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
+    claims: ['Made with No Palm Oil'],
+    serving_description: '1 plate dal rice and 1 pack Kurkure',
+    serving_grams: 406.2, quantity: '1 plate and 1 pack', needs_pack_weight: true,
+    estimated_calories: 554, protein_g: 17, carbs_g: 84, fat_g: 17,
+    unknown_nutrients: ['fiber', 'sugar'],
+    ingredients: [
+      { name: 'Dal', quantity: '1 katori', source: 'typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 24, fat_g: 5, fiber_g: 6, sugar_g: 2 },
+      { name: 'Rice', quantity: '1 plate', source: 'typical recipe estimate', estimated_calories: 270, protein_g: 6, carbs_g: 48, fat_g: 6, fiber_g: 2, sugar_g: 1 },
+      { name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'label unknown', estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6 },
+    ],
+    confidence: 'medium', source_badges: ['front', 'unknown'],
+  };
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        const query = JSON.parse(body).query;
+        assert.match(query, /Kurkure Jowar Puffs Chatpata Masala/);
+        assert.doesNotMatch(query, /Dal rice/);
+        return res.end(JSON.stringify({ results: [{
+          title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+          url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
+          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+        }] }));
+      }
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      assert.equal(parsed.model, 'openai/gpt-6-luna');
+      const prompt = typeof parsed.messages[0].content === 'string'
+        ? parsed.messages[0].content
+        : parsed.messages[0].content.map(part => part.text || '').join('\n');
+      if (prompt.includes('exa search results')) {
+        assert.match(prompt, /Search only the packaged component/);
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: ['Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
+          candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) } }] }));
+      }
+      assert.match(prompt, /For mixed, ingredients are mandatory/);
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(mixed) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    POLLINATIONS_API_KEY: 'test-pollinations-key',
+    POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key',
+    EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.food_type, 'mixed');
+  assert.equal(result.serving_description, '1 plate dal rice and 1 pack Kurkure');
+  assert.equal(result.serving_grams, 406.2);
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.needs_pack_weight, undefined);
+  assert.equal(result.estimated_calories, 742);
+  assert.equal(result.fiber_g, undefined);
+  assert.equal(result.sodium_mg, undefined);
+  assert.deepEqual(result.unknown_nutrients, ['fiber']);
+  assert.deepEqual(result.source_badges, ['front', 'web_search', 'unknown']);
+  assert.equal(result.ingredients.length, 3);
+  assert.deepEqual(result.ingredients[0], mixed.ingredients[0]);
+  assert.equal(result.ingredients[2].estimated_calories, 292);
+  assert.equal(exaCalls, 1);
+  assert.deepEqual(models, ['openai/gpt-6-luna', 'openai/gpt-6-luna']);
+});
+
+test('GPT-6 Luna home meal never searches and mixed search failure preserves meal', async t => {
+  const models = [];
+  let exaCalls = 0;
+  let visionCalls = 0;
+  const home = {
+    food_type: 'home_meal', food_name: 'Paneer and roti', brand: 'Amul',
+    serving_description: '100 g paneer and 2 roti', serving_grams: 160,
+    needs_pack_weight: true, pack_weight_grams: 500,
+    estimated_calories: 505, protein_g: 24.3, carbs_g: 45.2, fat_g: 24.8,
+    fiber_g: 4, sugar_g: 2,
+    ingredients: [
+      { name: 'Paneer', quantity: '100 g', source: 'typical recipe estimate', estimated_calories: 265, protein_g: 18.3, carbs_g: 1.2, fat_g: 20.8, fiber_g: 0, sugar_g: 1 },
+      { name: 'Roti', quantity: '2 roti', source: 'typical recipe estimate', estimated_calories: 240, protein_g: 6, carbs_g: 44, fat_g: 4, fiber_g: 4, sugar_g: 1 },
+    ],
+    confidence: 'medium', source_badges: ['front', 'unknown'],
+  };
+  const mixed = {
+    food_type: 'mixed',
+    food_name: 'Dal rice and Kurkure Jowar Puffs Chatpata Masala',
+    brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
+    serving_description: '1 plate dal rice and 1 pack Kurkure',
+    serving_grams: 406.2, quantity: '1 plate and 1 pack', needs_pack_weight: true,
+    estimated_calories: 554, protein_g: 17, carbs_g: 84, fat_g: 17,
+    unknown_nutrients: ['fiber', 'sugar'],
+    ingredients: [
+      { name: 'Dal', quantity: '1 katori', source: 'typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 24, fat_g: 5, fiber_g: 6, sugar_g: 2 },
+      { name: 'Rice', quantity: '1 plate', source: 'typical recipe estimate', estimated_calories: 270, protein_g: 6, carbs_g: 48, fat_g: 6, fiber_g: 2, sugar_g: 1 },
+      { name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'label unknown', estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6 },
+    ],
+    confidence: 'medium', source_badges: ['front', 'unknown'],
+  };
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        return res.end(JSON.stringify({ results: [] }));
+      }
+      if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl')) {
+        return res.end(JSON.stringify({ hits: [], products: [] }));
+      }
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      assert.equal(parsed.model, 'openai/gpt-6-luna');
+      visionCalls += 1;
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(visionCalls === 1 ? home : mixed) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    POLLINATIONS_API_KEY: 'test-pollinations-key',
+    POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key',
+    EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const request = () => fetch(`${base}/scanner/photo`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+  }).then(response => response.json());
+
+  const homeResult = await request();
+  assert.equal(homeResult.food_type, 'home_meal');
+  assert.equal(homeResult.serving_description, '100 g paneer and 2 roti');
+  assert.equal(homeResult.needs_pack_weight, undefined);
+  assert.equal(homeResult.pack_weight_grams, undefined);
+  assert.equal(homeResult.ingredients.length, 2);
+  assert.equal(exaCalls, 0);
+
+  const mixedResult = await request();
+  assert.equal(mixedResult.food_type, 'mixed');
+  assert.equal(mixedResult.serving_description, '1 plate dal rice and 1 pack Kurkure');
+  assert.equal(mixedResult.serving_grams, 406.2);
+  assert.equal(mixedResult.estimated_calories, 554);
+  assert.equal(mixedResult.needs_pack_weight, true);
+  assert.deepEqual(mixedResult.unknown_nutrients, ['fiber', 'sugar']);
+  assert.deepEqual(mixedResult.source_badges, ['front', 'unknown']);
+  assert.equal(mixedResult.ingredients.length, 3);
+  assert.equal(exaCalls, 1);
   assert.deepEqual(models, ['openai/gpt-6-luna', 'openai/gpt-6-luna']);
 });
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Platform, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
@@ -28,7 +28,7 @@ function orbitStageIndex(state: CoachVoiceState): number {
   return 0;
 }
 
-export default function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300, active = true }: Props & { active?: boolean }) {
+function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300, active = true }: Props & { active?: boolean }) {
   const ring = useRef(new Animated.Value(0)).current;
   const sparkle = useRef(new Animated.Value(0)).current;
   const gaze = useRef(new Animated.Value(0)).current;
@@ -164,3 +164,8 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
     </View>
   );
 }
+
+// Memoised: every assistant row renders a bot, and screen rerenders
+// (composer, busy, scroll state) must not rebuild each row's SVG tree.
+// Props are primitives plus the stable volume Animated.Value.
+export default memo(OrbitCoachBot);

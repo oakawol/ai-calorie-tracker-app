@@ -39,8 +39,8 @@ describe('food confirm fiber and sugar fields', () => {
 
   it('carries fiber and sugar from AI voice text and correction estimates', () => {
     expect(screen).toContain('openPreview(foodFromEstimate(estimate, {}))');
-    expect(screen).toContain('estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g }');
-    expect(screen).toContain('estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g }');
+    expect(readFileSync('shared/scannerFood.ts', 'utf8')).toContain('keepOptional && estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g }');
+    expect(readFileSync('shared/scannerFood.ts', 'utf8')).toContain('keepOptional && estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g }');
     expect(screen).toContain('ingredients: next.ingredients');
   });
 });
@@ -52,7 +52,7 @@ describe('fiber and sugar generation', () => {
     expect(buildVoiceParsePrompt('chia seeds')).toContain('one ingredient object for every distinct food');
     expect(buildVoiceParsePrompt('chia seeds')).toContain('Never use fake zero for unknown');
     expect(AI_MEAL_PROMPT).toContain('estimate fiber_g and sugar_g for every ingredient');
-    expect(AI_MEAL_PROMPT).toContain('front pack photo with unknown pack weight');
+    expect(AI_MEAL_PROMPT).toContain('front pack photo with food_type packet and unknown pack weight');
   });
 
   it('finds chia seeds with real fiber and sugar and scales totals', () => {

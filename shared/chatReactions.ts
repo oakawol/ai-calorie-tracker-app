@@ -1,4 +1,55 @@
-export type ChatReactionLike = { emoji: string };
+export type ChatReactionLike = { emoji: string; userId?: string };
+
+export interface AlbumMessageLike {
+  id: string;
+  albumIndex?: number;
+  createdAt: number;
+  reactions?: readonly ChatReactionLike[];
+}
+
+// An album is one bubble, so it needs one canonical message for swipe
+// reply, reactions, pin and the time tick: the lowest album index
+// present, which carries the caption. A partial page that starts mid
+// album still picks its lowest loaded index instead of the last photo
+// that happened to be grouped.
+export function albumCanonicalMessage<T extends AlbumMessageLike>(messages: readonly T[]): T | undefined {
+  let best: T | undefined;
+  for (const message of messages) {
+    if (!best) { best = message; continue; }
+    const index = message.albumIndex ?? Number.MAX_SAFE_INTEGER;
+    const bestIndex = best.albumIndex ?? Number.MAX_SAFE_INTEGER;
+    if (index < bestIndex
+      || (index === bestIndex && (message.createdAt < best.createdAt
+        || (message.createdAt === best.createdAt && message.id < best.id)))) {
+      best = message;
+    }
+  }
+  return best;
+}
+
+// Reactions left on any photo of the album belong to the one bubble.
+// One reaction per person wins, taken from the lowest album index they
+// reacted on, so reacting to two photos never counts one person twice.
+export function aggregateAlbumReactions<T extends AlbumMessageLike>(messages: readonly T[]): ChatReactionLike[] {
+  const ordered = [...messages].sort((a, b) => (
+    (a.albumIndex ?? Number.MAX_SAFE_INTEGER) - (b.albumIndex ?? Number.MAX_SAFE_INTEGER)
+    || a.createdAt - b.createdAt
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  ));
+  const seenUsers = new Set<string>();
+  const aggregate: ChatReactionLike[] = [];
+  for (const message of ordered) {
+    for (const reaction of message.reactions ?? []) {
+      if (!reaction.emoji) continue;
+      if (reaction.userId) {
+        if (seenUsers.has(reaction.userId)) continue;
+        seenUsers.add(reaction.userId);
+      }
+      aggregate.push(reaction);
+    }
+  }
+  return aggregate;
+}
 
 export const REACTION_CHIP_HEIGHT = 24;
 export const REACTION_CHIP_BELOW_BUBBLE = 18;

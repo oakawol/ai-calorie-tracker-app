@@ -24,6 +24,7 @@ import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
+import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
 import { fiberGoalG, mealForNow, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
@@ -972,94 +973,7 @@ export default function LogScreen() {
     readingLabel?: boolean;
     packet?: boolean;
     dataUri?: string;
-  }): Food => {
-    const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
-    const needsPackWeight = estimate.needs_pack_weight === true;
-    const searchedForGrams = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
-    const wholePackBasis = Boolean(options.packet || searchedForGrams || estimate.brand);
-    const servingGrams = needsPackWeight ? undefined
-      : options.readingLabel
-        ? (estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined)
-        : wholePackBasis && estimate.pack_weight_grams && estimate.pack_weight_grams > 0 &&
-            !(estimate.serving_grams && estimate.serving_grams > estimate.pack_weight_grams * 1.01)
-          ? estimate.pack_weight_grams
-          : estimate.serving_grams && estimate.serving_grams > 0
-            ? estimate.serving_grams
-            : estimate.pack_weight_grams && estimate.pack_weight_grams > 0
-              ? estimate.pack_weight_grams
-              : undefined;
-    const per100 = servingGrams ? 100 / servingGrams : undefined;
-    const round1 = (value: number) => Math.round(value * 10) / 10;
-    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
-    const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket ? [
-      ...(estimate.fiber_g === undefined ? ['fiber'] : []),
-      ...(estimate.sugar_g === undefined ? ['sugar'] : []),
-      ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
-      ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
-    ] : [...(estimate.unknown_nutrients ?? [])];
-    const badges = new Set<ScanSourceBadge>(estimate.source_badges ?? []);
-    if (options.packet) {
-      badges.add('front');
-      badges.add('back_label');
-    } else if (options.readingLabel) {
-      badges.add('back_label');
-    } else if (needsPackWeight) {
-      badges.add('front');
-    }
-    if (needsPackWeight || missingNutrients.length) badges.add('unknown');
-    const quantity = needsPackWeight
-      ? undefined
-      : wholePackBasis && estimate.pack_weight_grams && servingGrams === estimate.pack_weight_grams
-        ? `${estimate.pack_weight_grams} g`
-        : estimate.quantity ?? (estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined);
-    return {
-      id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
-      name: estimate.food_name,
-      serving: needsPackWeight ? '1 pack' : estimate.serving_description,
-      source: options.barcodeCode ? 'barcode' : 'ai_scan',
-      ...(options.dataUri ? { image: options.dataUri } : {}),
-      ...(estimate.transcript ? { transcript: estimate.transcript } : {}),
-      ...(!needsPackWeight && !searchedPacket && !options.packet && !options.readingLabel && estimate.ingredients?.length
-        ? { ingredients: estimate.ingredients.map(item => ({ ...item })) }
-        : {}),
-      ...(estimate.brand ? { brand: estimate.brand } : {}),
-      ...(quantity ? { quantity } : {}),
-      ...(servingGrams ? { servingGrams } : {}),
-      ...(!needsPackWeight && estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
-      ...(!needsPackWeight && estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
-      ...(!needsPackWeight && estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
-      ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
-      ...(options.packet
-        ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
-        : options.readingLabel
-          ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read your packet label' }
-          : searchedPacket
-            ? { category: 'Packaged food', sourceName: estimate.source_name || 'Exact product search' }
-            : {}),
-      ...(estimate.source_url ? { sourceUrl: estimate.source_url } : {}),
-      ...(estimate.source_confidence ? { scanSourceConfidence: estimate.source_confidence } : {}),
-      ...(options.barcodeCode ? { barcode: options.barcodeCode } : {}),
-      ...(needsPackWeight ? {
-        needsPackWeight: true,
-        nutritionWarnings: [options.packet
-          ? 'Pack weight or exact nutrition is still not readable from the two photos. Replace the back label with a clearer photo or check the printed numbers before saving.'
-          : 'Pack weight and exact nutrition are not visible in this photo. Scan the back label or check the pack weight and label numbers before saving.'],
-      } : {}),
-      ...(missingNutrients.length ? { missingNutrients } : {}),
-      ...(badges.size ? { scanSourceBadges: [...badges] } : {}),
-      ...(per100 ? { nutritionPer100g: {
-        calories: Math.round(macros.calories * per100),
-        protein: round1(macros.protein * per100),
-        carbs: round1(macros.carbs * per100),
-        fat: round1(macros.fat * per100),
-        ...(!needsPackWeight && estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
-        ...(!needsPackWeight && estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
-        ...(!needsPackWeight && estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
-        ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
-      } } : {}),
-      macros,
-    };
-  };
+  }): Food => foodFromScannerEstimate(estimate, options);
 
   const correctedFoodFromEstimate = (snapshot: Food, estimate: ScannerEstimate): Food => {
     const next = foodFromEstimate(estimate, {});
@@ -1227,7 +1141,7 @@ export default function LogScreen() {
           dataUri,
         });
         setPendingPhoto({ base64, dataUri }); pendingPhotoOwnerRef.current = item.id;
-        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
+        if (item.scanFoodType !== 'mixed' && (estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
           setPacketPhotos({ front: { base64, dataUri } }); packetPhotosOwnerRef.current = item.id;
         } else {
           setPacketPhotos({}); packetPhotosOwnerRef.current = null;
@@ -1237,9 +1151,11 @@ export default function LogScreen() {
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
           : estimate.needs_pack_weight
-            ? 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
+            ? item.scanFoodType === 'mixed'
+              ? 'Exact pack part could not be matched safely. Your mixed meal is preserved. Check the pack weight and label numbers for the packet part before saving.'
+              : 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
             : estimate.source_name
-              ? 'Exact pack matched from ' + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
+              ? (item.scanFoodType === 'mixed' ? 'Exact packet part matched from ' : 'Exact pack matched from ') + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
               : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
       },
       onError: error => setMessage(error.message),
@@ -1737,7 +1653,7 @@ export default function LogScreen() {
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
-  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')));
+  const showPacketPhotos = Boolean(food && food.scanFoodType !== 'mixed' && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')));
   const packetSourceBadges = food?.scanSourceBadges ?? [];
   const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
     <View style={s.row}>
@@ -1887,7 +1803,7 @@ export default function LogScreen() {
               <PrivateMealPhoto food={food} size={tiny ? 50 : 56} />
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text maxFontSizeMultiplier={1.18} style={[s.title, { fontSize: tiny ? 19 : 21, lineHeight: tiny ? 26 : 28, letterSpacing: -0.25 }]}>{editName || food.name}</Text>
-                {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? ' · Pack ' + food.quantity : ''}</Text>}
+                {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? (food.scanFoodType === 'mixed' || food.scanFoodType === 'home_meal' ? ' · ' + food.quantity : ' · Pack ' + food.quantity) : ''}</Text>}
                 <Text style={s.sub}>{food.serving}{food.barcode ? ' · Barcode ' + food.barcode : ''}</Text>
               </View>
               <FeedbackPressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
@@ -1948,11 +1864,13 @@ export default function LogScreen() {
             </View>}
             {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Confirm pack weight</Text>
-              <Text style={s.sub}>{food.scanSourceBadges?.includes('back_label')
-                ? 'The back label still does not prove pack weight or exact nutrition. Replace it with a clearer photo, or check the pack weight and edit the numbers below from the printed label.'
-                : 'The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.'}</Text>
-              {packetSecondaryButton(packetPhotos.back ? 'Scan back label again' : 'Scan back label', () => openPacketPhotoPicker('back', false))}
-              {packetSecondaryButton('Choose back label from gallery', () => openPacketPhotoPicker('back', true))}
+              <Text style={s.sub}>{food.scanFoodType === 'mixed'
+                ? 'The packet part is not proven yet. Your mixed meal ingredients, serving and totals are preserved. Check the pack weight and edit the numbers below from the printed label.'
+                : food.scanSourceBadges?.includes('back_label')
+                  ? 'The back label still does not prove pack weight or exact nutrition. Replace it with a clearer photo, or check the pack weight and edit the numbers below from the printed label.'
+                  : 'The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.'}</Text>
+              {food.scanFoodType !== 'mixed' && packetSecondaryButton(packetPhotos.back ? 'Scan back label again' : 'Scan back label', () => openPacketPhotoPicker('back', false))}
+              {food.scanFoodType !== 'mixed' && packetSecondaryButton('Choose back label from gallery', () => openPacketPhotoPicker('back', true))}
               {packetSecondaryButton(packWeightChecked ? 'Back label checked' : 'I checked the back label', () => setPackWeightChecked(true), packWeightChecked)}
             </View>}
             <View style={{ gap: 8 }}>

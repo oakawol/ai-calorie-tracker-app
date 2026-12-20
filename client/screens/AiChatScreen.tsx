@@ -314,12 +314,24 @@ type CoachMessageItem = { message: ChatMessage; day: string; showDay: boolean };
  * Memoised coach row. Composer and voice state rerenders of the screen do
  * not rerender visible bubbles while the item and renderer stay stable.
  */
-const MemoCoachRow = React.memo(function MemoCoachRow({ item, renderRow }: {
+type CoachRowProps = {
   item: CoachMessageItem;
-  renderRow: (item: CoachMessageItem) => React.ReactNode;
-}) {
-  return <>{renderRow(item)}</>;
-});
+  // Only this row's card, never the whole actionCards record. Passing the
+  // record (or a renderer closing over it) rerendered every visible row
+  // when any one card changed status.
+  actionCard: ActionCardState | undefined;
+  renderRow: (item: CoachMessageItem, actionCard: ActionCardState | undefined) => React.ReactNode;
+};
+const MemoCoachRow = React.memo(function MemoCoachRow({ item, actionCard, renderRow }: CoachRowProps) {
+  return <>{renderRow(item, actionCard)}</>;
+}, (prev, next) =>
+  // messageItems rebuilds item wrappers when messages change, so compare
+  // the fields the row actually reads instead of wrapper identity.
+  prev.item.message === next.item.message
+  && prev.item.day === next.item.day
+  && prev.item.showDay === next.item.showDay
+  && prev.actionCard === next.actionCard
+  && prev.renderRow === next.renderRow);
 
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
@@ -418,6 +430,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [contextNow, setContextNow] = useState(() => Date.now());
   const [screenFocused, setScreenFocused] = useState(true);
+  const [coachScrolling, setCoachScrolling] = useState(false);
+  const coachScrollResumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
+  }, []);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -1492,8 +1509,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const query = drawerSearch.trim().toLowerCase();
     return query ? conversations.filter(item => item.title.toLowerCase().includes(query)) : conversations;
   }, [conversations, drawerSearch]);
-  function renderActionCard(messageId: string) {
-    const card = actionCards[messageId];
+  function renderActionCard(messageId: string, card: ActionCardState | undefined) {
     if (!card) return null;
     const busyCard = card.status === 'busy';
     const undoButton = card.status === 'done' ? (
@@ -1619,7 +1635,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     [isInverted, messageItems],
   );
 
-  const renderMessageRow = useCallback((item: CoachMessageItem) => {
+  const renderMessageRow = useCallback((item: CoachMessageItem, actionCard: ActionCardState | undefined) => {
     const { message, day, showDay } = item;
     return (
       <View style={{ gap: 8 }}>
@@ -1668,19 +1684,22 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                   ))}
                 </Text>
               </View>
-              {renderActionCard(message.id)}
+              {renderActionCard(message.id, actionCard)}
               <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
             </View>
           </View>
         )}
       </View>
     );
-  // renderActionCard reads the current action card state.
+  // The row's own action card arrives as a prop, so this renderer stays
+  // stable across card status changes and memoised rows can skip.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actionCards, activeAiTheme, compactChat, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
+  }, [activeAiTheme, compactChat, n.appSettings.unitSystem, n.appSettings.waterUnit, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
   const renderMessage = useCallback(
-    ({ item }: { item: CoachMessageItem }) => <MemoCoachRow item={item} renderRow={renderMessageRow} />,
-    [renderMessageRow],
+    ({ item }: { item: CoachMessageItem }) => (
+      <MemoCoachRow item={item} actionCard={actionCards[item.message.id]} renderRow={renderMessageRow} />
+    ),
+    [actionCards, renderMessageRow],
   );
 
   const handleCoachScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1696,7 +1715,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
-      {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} paused={!screenFocused} />}
+      {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} paused={!screenFocused || coachScrolling} />}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden' }}>
         {!activeAiTheme && <GuardedBlurView intensity={55} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />}
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
@@ -1745,12 +1764,29 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScroll={handleCoachScroll}
+        onScrollBeginDrag={() => {
+          if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
+          setCoachScrolling(true);
+        }}
+        onScrollEndDrag={() => {
+          // A fling continues as momentum after the finger lifts. Wait a
+          // beat: onMomentumScrollBegin cancels this resume, so the
+          // wallpaper stays paused for the whole fling, while a slow drag
+          // with no momentum still resumes.
+          if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
+          coachScrollResumeRef.current = setTimeout(() => setCoachScrolling(false), 120);
+        }}
+        onMomentumScrollBegin={() => {
+          if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
+          setCoachScrolling(true);
+        }}
+        onMomentumScrollEnd={() => setCoachScrolling(false)}
         scrollEventThrottle={64}
         bounces
-        initialNumToRender={12}
-        maxToRenderPerBatch={8}
-        windowSize={5}
-        updateCellsBatchingPeriod={16}
+        initialNumToRender={Platform.OS === 'android' ? 6 : 12}
+        maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}
+        windowSize={Platform.OS === 'android' ? 3 : 5}
+        updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
         removeClippedSubviews={false}
         onEndReached={isInverted && hasMoreHistory ? () => { void loadEarlierMessages(); } : undefined}
         onEndReachedThreshold={0.2}
@@ -1861,7 +1897,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         conversationId={activeId}
         onConversation={applyVoiceResult}
         onUserTranscript={handleVoiceTranscript}
-        actionOverlay={voiceActionMessageId ? renderActionCard(voiceActionMessageId) : null}
+        actionOverlay={voiceActionMessageId ? renderActionCard(voiceActionMessageId, actionCards[voiceActionMessageId]) : null}
         onClose={result => { applyVoiceResult(result); setVoiceOpen(false); setVoiceActionMessageId(null); }}
       />
 

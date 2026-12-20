@@ -61,11 +61,37 @@ export function countNotViewed(unreadIds: string[], viewedIds: ReadonlySet<strin
   return unreadIds.filter(id => !viewedIds.has(id)).length;
 }
 
-// Read receipts only move forward to the newest message actually viewed.
-export function viewedReadAt(messages: UnreadMessageLike[], viewedIds: ReadonlySet<string>, previous: number): number {
+// Read receipts only move forward through a contiguous run of viewed
+// messages. Viewing the newest message while an older unread message
+// was never seen must not mark that older message read on the server,
+// so the walk stops at the first unviewed message from someone else.
+// Own, deleted and system messages are transparent: they never block
+// the walk and never advance it on their own. Messages sharing one
+// timestamp advance together or not at all, because a read time equal
+// to that timestamp would clear every message stamped with it.
+export function viewedReadAt(
+  messages: UnreadMessageLike[],
+  viewedIds: ReadonlySet<string>,
+  previous: number,
+  me?: string,
+): number {
+  const ordered = [...messages].sort((a, b) => a.createdAt - b.createdAt);
   let at = previous;
-  for (const message of messages) {
-    if (viewedIds.has(message.id) && message.createdAt > at) at = message.createdAt;
+  let index = 0;
+  while (index < ordered.length) {
+    const stamp = (ordered[index] as UnreadMessageLike).createdAt;
+    let end = index;
+    while (end < ordered.length && (ordered[end] as UnreadMessageLike).createdAt === stamp) end += 1;
+    if (stamp > at) {
+      const group = ordered.slice(index, end).filter(message => (
+        message.userId !== me && !message.deleted && message.kind !== 'system'
+      ));
+      if (group.length) {
+        if (!group.every(message => viewedIds.has(message.id))) break;
+        at = stamp;
+      }
+    }
+    index = end;
   }
   return at;
 }

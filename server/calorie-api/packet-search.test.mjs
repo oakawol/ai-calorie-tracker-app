@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanPacketSearchCandidate,
+  mergeMixedPacketComponentEstimate,
   mergePacketSearchEstimate,
   openFoodFactsCandidate,
   packetCandidateWithSourceEvidence,
+  preserveHomeMealEstimate,
+  preserveMixedPacketEstimate,
 } from './packet-search.mjs';
 
 const kurkure = {
@@ -327,4 +330,130 @@ test('printed per-serve macros scale to the pack in packet flow', () => {
   }, cleanPacketSearchCandidate(kurkure), 'packet');
   assert.equal(merged.serving_grams, 56.2);
   assert.equal(merged.estimated_calories, 292);
+});
+
+
+const mixedKurkureMeal = () => ({
+  food_type: 'mixed',
+  food_name: 'Dal rice and Kurkure Jowar Puffs Chatpata Masala',
+  brand: 'Kurkure',
+  product_variant: 'Chatpata Masala',
+  price_inr: 20,
+  claims: kurkure.claims,
+  serving_description: '1 plate dal rice and 1 pack Kurkure',
+  serving_grams: 406.2,
+  quantity: '1 plate and 1 pack',
+  needs_pack_weight: true,
+  estimated_calories: 554,
+  protein_g: 17,
+  carbs_g: 84,
+  fat_g: 17,
+  unknown_nutrients: ['fiber', 'sugar'],
+  ingredients: [
+    { name: 'Dal', quantity: '1 katori', source: 'typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 24, fat_g: 5, fiber_g: 6, sugar_g: 2 },
+    { name: 'Rice', quantity: '1 plate', source: 'typical recipe estimate', estimated_calories: 270, protein_g: 6, carbs_g: 48, fat_g: 6, fiber_g: 2, sugar_g: 1 },
+    { name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'label unknown', estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6 },
+  ],
+  confidence: 'medium',
+  source_badges: ['front', 'unknown'],
+});
+
+test('mixed search merges only the packet component and preserves the meal', () => {
+  const estimate = mixedKurkureMeal();
+  const merged = mergePacketSearchEstimate(estimate, cleanPacketSearchCandidate(kurkure), 'photo');
+  assert.equal(merged.food_type, 'mixed');
+  assert.equal(merged.serving_description, '1 plate dal rice and 1 pack Kurkure');
+  assert.equal(merged.serving_grams, 406.2);
+  assert.equal(merged.quantity, '1 plate and 1 pack');
+  assert.equal(merged.pack_weight_grams, 56.2);
+  assert.equal(merged.needs_pack_weight, undefined);
+  assert.equal(merged.estimated_calories, 742);
+  assert.equal(merged.protein_g, 19.8);
+  assert.equal(merged.carbs_g, 105.3);
+  assert.equal(merged.fat_g, 27);
+  assert.equal(merged.fiber_g, undefined);
+  assert.equal(merged.sugar_g, 4.9);
+  assert.equal(merged.sodium_mg, undefined);
+  assert.deepEqual(merged.unknown_nutrients, ['fiber']);
+  assert.deepEqual(merged.source_badges, ['front', 'google_search', 'unknown']);
+  assert.deepEqual(merged.ingredients[0], estimate.ingredients[0]);
+  assert.deepEqual(merged.ingredients[1], estimate.ingredients[1]);
+  assert.equal(merged.ingredients[2].quantity, '1 pack (56.2 g)');
+  assert.equal(merged.ingredients[2].estimated_calories, 292);
+  assert.equal(merged.ingredients[2].protein_g, 3.77);
+  assert.equal(merged.ingredients[2].fiber_g, undefined);
+});
+
+test('mixed unsafe amount never whole merges and preserve keeps the meal', () => {
+  const estimate = mixedKurkureMeal();
+  estimate.ingredients[2].quantity = '1 bowl chips';
+  estimate.ingredients[2].fiber_g = 2;
+  estimate.ingredients[2].sugar_g = 1;
+  estimate.fiber_g = 10;
+  estimate.sugar_g = 4;
+  estimate.sodium_mg = 900;
+  assert.equal(mergeMixedPacketComponentEstimate(estimate, cleanPacketSearchCandidate(kurkure), 'photo'), null);
+  const preserved = preserveMixedPacketEstimate(estimate, 'photo');
+  assert.equal(preserved.serving_description, estimate.serving_description);
+  assert.equal(preserved.estimated_calories, 554);
+  assert.equal(preserved.needs_pack_weight, true);
+  assert.deepEqual(preserved.unknown_nutrients, ['fiber', 'sugar']);
+  assert.deepEqual(preserved.source_badges, ['front', 'unknown']);
+  assert.equal(preserved.ingredients.length, 3);
+  assert.equal(preserved.ingredients[0].fiber_g, 6);
+  assert.equal(preserved.ingredients[2].fiber_g, undefined);
+  assert.equal(preserved.fiber_g, undefined);
+  assert.equal(preserved.sodium_mg, undefined);
+});
+
+test('home meal never whole merges and printed mixed label wins', () => {
+  const home = {
+    food_type: 'home_meal',
+    food_name: 'Paneer and roti',
+    brand: 'Amul',
+    serving_description: '100 g paneer and 2 roti',
+    needs_pack_weight: true,
+    pack_weight_grams: 500,
+    estimated_calories: 505,
+    protein_g: 24.3,
+    carbs_g: 45.2,
+    fat_g: 24.8,
+    ingredients: [
+      { name: 'Paneer', quantity: '100 g', source: 'typical recipe estimate', estimated_calories: 265, protein_g: 18.3, carbs_g: 1.2, fat_g: 20.8, fiber_g: 0, sugar_g: 1 },
+      { name: 'Roti', quantity: '2 roti', source: 'typical recipe estimate', estimated_calories: 240, protein_g: 6, carbs_g: 44, fat_g: 4, fiber_g: 4, sugar_g: 1 },
+    ],
+    confidence: 'medium',
+    source_badges: ['front', 'unknown'],
+  };
+  assert.equal(mergePacketSearchEstimate(home, cleanPacketSearchCandidate(kurkure), 'photo'), null);
+  const preservedHome = preserveHomeMealEstimate(home);
+  assert.equal(preservedHome.needs_pack_weight, undefined);
+  assert.equal(preservedHome.pack_weight_grams, undefined);
+  assert.equal(preservedHome.ingredients.length, 2);
+
+  const printed = {
+    food_type: 'mixed',
+    food_name: 'Dal and Kurkure Jowar Puffs Chatpata Masala',
+    brand: 'Kurkure',
+    product_variant: 'Chatpata Masala',
+    price_inr: 20,
+    serving_description: '1 katori dal and 1 pack Kurkure',
+    pack_weight_grams: 56.2,
+    estimated_calories: 470,
+    protein_g: 13.7,
+    carbs_g: 57,
+    fat_g: 20.9,
+    ingredients: [
+      { name: 'Dal', quantity: '1 katori', source: 'typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 24, fat_g: 5, fiber_g: 6, sugar_g: 2 },
+      { name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'printed label', estimated_calories: 290, protein_g: 3.7, carbs_g: 33, fat_g: 15.9, fiber_g: 1.2 },
+    ],
+    confidence: 'high',
+    source_badges: ['front', 'back_label', 'unknown'],
+  };
+  const merged = mergeMixedPacketComponentEstimate(printed, cleanPacketSearchCandidate(kurkure), 'photo');
+  assert.equal(merged.ingredients[1].estimated_calories, 290);
+  assert.equal(merged.ingredients[1].fiber_g, 1.2);
+  assert.equal(merged.ingredients[1].sugar_g, 1.91);
+  assert.equal(merged.estimated_calories, 470);
+  assert.equal(merged.fiber_g, 7.2);
 });

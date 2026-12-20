@@ -4,6 +4,7 @@ import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
+import { isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
@@ -24,6 +25,7 @@ const AUDIO_MIME_TYPES = new Set([
 const RESPONSE_SCHEMA = {
   type: ['object', 'null'], additionalProperties: false,
   properties: {
+    food_type: { type: 'string', enum: ['packet', 'back_label', 'home_meal', 'mixed', 'unclear', 'not_food'] },
     food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
     estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
@@ -44,7 +46,7 @@ const RESPONSE_SCHEMA = {
     unknown_nutrients: { type: 'array', items: { type: 'string', enum: ['fiber', 'sugar'] } },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
+  required: ['food_type', 'food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
 };
 
 
@@ -236,13 +238,18 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
       const validated = validateEstimate(estimate, { requireIngredients: true });
       const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      if (matched.food_type === 'home_meal') {
+        const homeMeal = preserveHomeMealEstimate(matched);
+        assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
+        return homeMeal;
+      }
       const branded = Boolean(matched.brand || matched.product_variant || matched.needs_pack_weight);
-      if (!branded) { assertFiberSugarKnownOrHonestlyUnknown(matched); return matched; }
-      const enriched = (matched.ingredients?.length ?? 0) > 1
-        ? gateUnsearchedPacket(matched, 'voice')
-        : await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
+      if (!branded && !isMixedPacketEstimate(matched, 'voice')) { assertFiberSugarKnownOrHonestlyUnknown(matched); return matched; }
+      const enriched = await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
       let gated = gateUnsearchedPacket(enriched, 'voice');
-      if (!gated.needs_pack_weight) {
+      // A mixed component merge already accounts for the amount eaten.
+      // Scaling here would multiply the home food by the pack count as well.
+      if (!gated.needs_pack_weight && !isMixedPacketEstimate(gated, 'voice')) {
         const text = `${matched.serving_description} ${matched.ingredients?.[0]?.quantity ?? ''} ${transcript}`.toLowerCase();
         const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|five|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
         const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5, aadha: 0.5, aadhi: 0.5, half: 0.5 };

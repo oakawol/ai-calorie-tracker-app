@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
+import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2, XCircle } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { firstChatLinkUrl } from '../shared/linkPreview';
@@ -111,7 +111,7 @@ function HoldableReactionButton({
   );
 }
 
-export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onSaveVideo, onOpenLink, onCopyLink, onShareLink }: {
+export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onCancelSending, onSaveVideo, onOpenLink, onCopyLink, onShareLink }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
@@ -119,6 +119,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   onClose: () => void;
   onReact: (emoji: string, options?: { burst?: boolean }) => void;
   onReply: () => void;
+  onCancelSending?: () => void;
   onPin: () => void;
   onDeleteForMe: () => void;
   onUnsend: () => void;
@@ -157,7 +158,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const prefsLoadedRef = useRef(false);
   const recentRef = useRef<string[]>([]);
   recentRef.current = recentReactions;
-  const visible = !!message && !message.deleted;
+  const visible = !!message && !message.deleted && !(reactionsOnly && message.queued);
 
   useEffect(() => {
     reactionClaimedRef.current = false;
@@ -221,6 +222,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   };
 
   if (!visible || !message) return null;
+  // A queued message has no server id yet, so reactions, reply, pin
+  // and unsend cannot target it. Its only action is Cancel sending.
+  const queued = Boolean(message.queued);
   const align = own ? 'flex-end' : 'flex-start';
   const linkUrl = message.linkPreview?.finalUrl || message.linkPreview?.url || firstChatLinkUrl(message.text);
   const menuBackground = Platform.OS === 'android' ? (dark ? 'rgba(24,24,32,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
@@ -262,7 +266,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           </KeyboardAvoidingView>
         ) : (
         <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
-          <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
+          {!queued && <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView androidParentSurface intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {quickReactions.map((emoji, index) => (
               <EnterMotion key={`${index}-${emoji}`} delay={index * 35} style={{ flex: 1, maxWidth: 48 }}>
@@ -279,7 +283,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             <FeedbackPressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setPickerOpen(true); }} style={styles.reactionButton}>
               <Plus size={27} color={mutedColor} strokeWidth={2.2} />
             </FeedbackPressable>
-          </View>
+          </View>}
 
           {!reactionsOnly && <View style={[styles.selectedBubble, { alignSelf: align, backgroundColor: own ? dm.own : dm.other, shadowColor: dark ? '#000000' : '#888888' }]}>
             {!own && <Text numberOfLines={1} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
@@ -291,42 +295,48 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, overflow: 'hidden', backgroundColor: menuBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#888888' }]}>
             <GuardedBlurView androidParentSurface intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
-            {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
+            {!queued && message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
               <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
               </FeedbackPressable>
             )}
-            {!!linkUrl && onOpenLink && (
+            {!queued && !!linkUrl && onOpenLink && (
               <FeedbackPressable accessibilityLabel="Open link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Open link</Text>
               </FeedbackPressable>
             )}
-            {!!linkUrl && onCopyLink && (
+            {!queued && !!linkUrl && onCopyLink && (
               <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Copy link</Text>
               </FeedbackPressable>
             )}
-            {!!linkUrl && onShareLink && (
+            {!queued && !!linkUrl && onShareLink && (
               <FeedbackPressable accessibilityLabel="Share link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Share link</Text>
               </FeedbackPressable>
             )}
-            <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            {queued && onCancelSending && (
+              <FeedbackPressable accessibilityLabel="Cancel sending" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onCancelSending(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+                <XCircle size={24} color="#FF5C73" strokeWidth={2.1} />
+                <Text style={[styles.menuText, { color: '#FF5C73' }]}>Cancel sending</Text>
+              </FeedbackPressable>
+            )}
+            {!queued && <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
               <Text style={[styles.menuText, { color: textColor }]}>Reply</Text>
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            </FeedbackPressable>}
+            {!queued && <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               {pinned ? <PinOff size={24} color={textColor} strokeWidth={2.1} /> : <Pin size={24} color={textColor} strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+            </FeedbackPressable>}
+            {!queued && <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
               {own ? <RotateCcw size={24} color="#FF5C73" strokeWidth={2.1} /> : <Trash2 size={24} color="#FF5C73" strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
-            </FeedbackPressable>
+            </FeedbackPressable>}
           </View>}
         </Animated.View>
         )}

@@ -69,7 +69,7 @@ describe('optional meal hint', () => {
     expect(prompt).toContain('estimate fiber_g and sugar_g for every ingredient');
     expect(prompt).toContain('one ingredient object for every distinct visible food');
     expect(prompt).toContain('total calories, protein, carbs and fat must equal the sum');
-    expect(prompt).toContain('front pack photo with unknown pack weight');
+    expect(prompt).toContain('front pack photo with food_type packet and unknown pack weight');
     expect(cleanMealHint('x'.repeat(400))).toHaveLength(300);
   });
 });

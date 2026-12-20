@@ -26,13 +26,14 @@ describe('OTA optimizations', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
     const wallpaper = read('client/AnimatedChatWallpaper.tsx');
     expect(roomChat).toContain('paused={chatScrolling}');
-    expect(roomChat).toContain('onScrollBeginDrag={() => setChatScrolling(true)}');
+    expect(roomChat).toContain('onMomentumScrollBegin={() => {');
+    expect(roomChat).toContain('onMomentumScrollEnd={() => setChatScrolling(false)}');
     expect(wallpaper).toContain('paused || !appActive');
   });
 
   it('list batch tuning for cheap Android', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
-    expect(roomChat).toContain("maxToRenderPerBatch={8}");
+    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
     expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}");
   });
 });

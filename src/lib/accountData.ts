@@ -1,24 +1,9 @@
-import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, Milestone, Profile, ProgressPhoto, Routine, SavedFood, SleepLog, WaterLog, WeightLog, CoachCheckin } from '../../shared/types';
+import type { AppSettingsState, BiomarkerLog, BodyLog, Food, Milestone, ProgressPhoto, Routine, SleepLog } from '../../shared/types';
+import type { DiaryData } from '../../shared/diaryMerge';
 import { foodHistoryKey } from '../../shared/foodHistory';
 
-export interface AccountData {
-  logs: FoodLog[];
-  weights: WeightLog[];
-  goals: Goals;
-  profile: Profile;
-  completedDays: string[];
-  foodHistory: FoodHistoryEntry[];
-  savedFoods: SavedFood[];
-  waterLogs: WaterLog[];
-  coachCheckins: CoachCheckin[];
-  sleepLogs: SleepLog[];
-  routines: Routine[];
-  milestones: Milestone[];
-  bodyLogs: BodyLog[];
-  biomarkers: BiomarkerLog[];
-  progressPhotos: ProgressPhoto[];
-  appSettings: AppSettingsState;
-}
+/** The diary document shape lives with the pure merge helper in shared/. */
+export type AccountData = DiaryData;
 
 export const DEFAULT_APP_SETTINGS: AppSettingsState = {
   language: 'English',

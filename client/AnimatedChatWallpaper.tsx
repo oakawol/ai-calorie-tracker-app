@@ -112,39 +112,66 @@ export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { 
     return () => sub.remove();
   }, []);
 
+  const pulseDirection = useRef<1 | -1>(1);
+
   useEffect(() => {
     if (reducedMotion || paused || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
-      drift.setValue(0);
-      pulse.setValue(0);
-      return;
+      // Freeze in place. Resetting drift/pulse to 0 here snapped the
+      // pattern back to its start on every scroll pause and resume.
+      return undefined;
     }
 
+    let cancelled = false;
+    let driftAnim: Animated.CompositeAnimation | null = null;
+    let pulseAnim: Animated.CompositeAnimation | null = null;
     const duration = theme.pattern === 'rain' ? 4200 : 18000;
-    const driftLoop = theme.pattern !== 'none'
-      ? Animated.loop(
-          Animated.timing(drift, {
-            toValue: 1,
-            duration,
-            easing: Easing.linear,
-            useNativeDriver: true,
-          }),
-        )
-      : null;
 
-    const pulseLoop = theme.glowColor
-      ? Animated.loop(
-          Animated.sequence([
-            Animated.timing(pulse, { toValue: 1, duration: 5000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-            Animated.timing(pulse, { toValue: 0, duration: 5000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-          ]),
-        )
-      : null;
+    const startDrift = (from: number) => {
+      if (cancelled || theme.pattern === 'none') return;
+      const phase = Math.min(1, Math.max(0, from));
+      if (phase >= 1) {
+        drift.setValue(0);
+        startDrift(0);
+        return;
+      }
+      // Resume from the frozen phase with only the remaining time, so
+      // the pattern neither snaps nor changes speed after a pause.
+      driftAnim = Animated.timing(drift, {
+        toValue: 1,
+        duration: Math.max(1, duration * (1 - phase)),
+        easing: Easing.linear,
+        useNativeDriver: true,
+      });
+      driftAnim.start(({ finished }) => {
+        if (!finished || cancelled) return;
+        drift.setValue(0);
+        startDrift(0);
+      });
+    };
 
-    driftLoop?.start();
-    pulseLoop?.start();
+    const startPulse = (from: number) => {
+      if (cancelled || !theme.glowColor) return;
+      const phase = Math.min(1, Math.max(0, from));
+      const target = pulseDirection.current === 1 ? 1 : 0;
+      pulseAnim = Animated.timing(pulse, {
+        toValue: target,
+        duration: Math.max(1, 5000 * Math.abs(target - phase)),
+        easing: Easing.inOut(Easing.sin),
+        useNativeDriver: true,
+      });
+      pulseAnim.start(({ finished }) => {
+        if (!finished || cancelled) return;
+        pulseDirection.current = pulseDirection.current === 1 ? -1 : 1;
+        startPulse(target);
+      });
+    };
+
+    drift.stopAnimation(value => { if (!cancelled) startDrift(value); });
+    pulse.stopAnimation(value => { if (!cancelled) startPulse(value); });
     return () => {
-      driftLoop?.stop();
-      pulseLoop?.stop();
+      cancelled = true;
+      driftAnim?.stop();
+      pulseAnim?.stop();
     };
   }, [appActive, drift, paused, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
 

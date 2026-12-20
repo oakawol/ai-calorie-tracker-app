@@ -28,6 +28,7 @@ export interface Food {
   micronutrients?: Partial<Micronutrients>;
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
+  scanFoodType?: ScannerEstimate['food_type'];
   scanSourceBadges?: ScanSourceBadge[];
   scanSourceConfidence?: 'high' | 'medium' | 'low';
   ingredients?: IngredientEstimate[];

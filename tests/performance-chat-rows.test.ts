@@ -18,6 +18,6 @@ describe('memoised chat rows', () => {
 
   it('memoises AI Coach rows', () => {
     expect(aiChat).toContain('const MemoCoachRow = React.memo');
-    expect(aiChat).toContain('<MemoCoachRow item={item} renderRow={renderMessageRow} />');
+    expect(aiChat).toContain('actionCard={actionCards[item.message.id]}');
   });
 });

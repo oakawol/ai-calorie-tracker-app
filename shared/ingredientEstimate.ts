@@ -143,11 +143,19 @@ export function normalizeEstimateIngredients(
     return clean;
   }
   const ingredients = estimate.ingredients;
+  // Mixed means packaged plus unpackaged food. One combined ingredient can
+  // never prove both parts, so the caller must retry or use a fallback model
+  // instead of letting packet search replace the whole meal.
+  if (estimate.food_type === 'mixed' && (ingredients?.length ?? 0) < 2) {
+    throw new Error('The mixed meal ingredient breakdown was incomplete. Please try again.');
+  }
   if (!ingredients?.length) {
     const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
-    if (options.requireIngredients && !estimate.needs_pack_weight && !searchedPacket) {
+    const needsPackWeight = estimate.food_type === 'home_meal' ? false : estimate.needs_pack_weight;
+    if (options.requireIngredients && !needsPackWeight && !searchedPacket) {
+      const { needs_pack_weight: _needs, pack_weight_grams: _packWeight, ...homeEstimate } = estimate;
       return normalizeEstimateIngredients({
-        ...estimate,
+        ...(estimate.food_type === 'home_meal' ? homeEstimate : estimate),
         confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
         ingredients: [{
           name: estimate.food_name,
@@ -170,6 +178,10 @@ export function normalizeEstimateIngredients(
       estimate.fiber_g,
     )) {
       throw new Error('The nutrition total did not match its macros. Please try again.');
+    }
+    if (estimate.food_type === 'home_meal') {
+      const { needs_pack_weight: _needs, pack_weight_grams: _packWeight, ...homeMeal } = estimate;
+      return homeMeal;
     }
     return estimate;
   }
@@ -198,10 +210,16 @@ export function normalizeEstimateIngredients(
     fiber_g: _fiber,
     sugar_g: _sugar,
     unknown_nutrients: _unknown,
+    needs_pack_weight: _needsPackWeight,
+    pack_weight_grams: _packWeightGrams,
     ...rest
   } = estimate;
   return {
     ...rest,
+    ...(estimate.food_type !== 'home_meal' && estimate.needs_pack_weight ? { needs_pack_weight: estimate.needs_pack_weight } : {}),
+    ...(estimate.food_type !== 'home_meal' && estimate.pack_weight_grams !== undefined
+      ? { pack_weight_grams: estimate.pack_weight_grams }
+      : {}),
     ...(totalMismatch && estimate.confidence === 'high' ? { confidence: 'medium' as const } : {}),
     estimated_calories: totals.estimated_calories,
     protein_g: totals.protein_g,

@@ -17,6 +17,7 @@ import {
   type CoachVoiceAudioMode,
 } from '../shared/coachVoice';
 import type { Food, MealType, ScannerEstimate } from '../shared/types';
+import { foodFromScannerEstimate } from '../shared/scannerFood';
 import { Card, Button, s, C } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import IngredientBreakdown from './IngredientBreakdown';
@@ -625,49 +626,15 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, [parseTranscript, transcribeRecorded, transcript]);
 
   const foodFromEstimate = useCallback((result: ScannerEstimate): Food => {
-    const needsPackWeight = result.needs_pack_weight === true;
-    const servingGrams = needsPackWeight ? undefined
-      : result.pack_weight_grams && !(result.serving_grams && result.serving_grams > result.pack_weight_grams * 1.01)
-        ? result.pack_weight_grams
-        : result.serving_grams;
-    const missing = [
-      ...(result.unknown_nutrients ?? []),
-      ...(needsPackWeight || result.brand ? [
-        ...(result.fiber_g === undefined ? ['fiber'] : []),
-        ...(result.sugar_g === undefined ? ['sugar'] : []),
-        ...(result.sodium_mg === undefined ? ['sodium'] : []),
-        ...(result.saturated_fat_g === undefined ? ['saturated fat'] : []),
-      ] : []),
-    ];
+    const food = foodFromScannerEstimate(result, { kind: 'voice' });
     return {
+      ...food,
       id: `voice-${Date.now()}`,
-      name: result.food_name,
-      serving: needsPackWeight ? '1 pack' : result.serving_description,
-      source: 'ai_scan',
       transcript: result.transcript || transcript,
-      ...(result.brand ? { brand: result.brand, category: 'Packaged food' } : {}),
-      ...(!needsPackWeight && result.quantity ? { quantity: result.quantity } : {}),
-      ...(servingGrams ? { servingGrams } : {}),
-      fiber: needsPackWeight ? undefined : result.fiber_g,
-      sugar: needsPackWeight ? undefined : result.sugar_g,
-      ...(!needsPackWeight && result.sodium_mg !== undefined ? { sodiumMg: result.sodium_mg } : {}),
-      ...(!needsPackWeight && result.saturated_fat_g !== undefined ? { saturatedFat: result.saturated_fat_g } : {}),
-      ingredients: needsPackWeight ? undefined : result.ingredients,
-      ...(needsPackWeight ? {
-        needsPackWeight: true,
-        nutritionWarnings: ['Pack weight and exact nutrition are not proven from your words. Scan the back label or check the pack weight and label numbers before saving.'],
-      } : {}),
+      ...(result.brand && food.scanFoodType !== 'mixed' && food.scanFoodType !== 'home_meal'
+        ? { category: 'Packaged food' }
+        : {}),
       ...(result.source_name ? { sourceName: result.source_name } : {}),
-      ...(result.source_url ? { sourceUrl: result.source_url } : {}),
-      ...(result.source_confidence ? { scanSourceConfidence: result.source_confidence } : {}),
-      ...(result.source_badges?.length ? { scanSourceBadges: result.source_badges } : {}),
-      ...(missing.length ? { missingNutrients: [...new Set(missing)] } : {}),
-      macros: {
-        calories: result.estimated_calories,
-        protein: result.protein_g,
-        carbs: result.carbs_g,
-        fat: result.fat_g,
-      },
     };
   }, [transcript]);
 

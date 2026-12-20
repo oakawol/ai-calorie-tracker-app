@@ -41,7 +41,7 @@ describe('performance jump guards', () => {
   });
 
   it('stops hidden and per row orbit loops', () => {
-    expect(aiChat).toContain('paused={!screenFocused}');
+    expect(aiChat).toContain('paused={!screenFocused || coachScrolling}');
     expect(aiChat).toContain('size={38} active={false}');
     expect(aiChat).toContain('active={screenFocused}');
   });

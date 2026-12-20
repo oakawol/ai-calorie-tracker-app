@@ -26,6 +26,7 @@ import { sha256 } from '../shared/sha256';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
+import { diaryValuesEqual, mergeDiaryData, type DiarySectionEdits } from '../shared/diaryMerge';
 export { pickNutritionFields };
 
 export interface AppUser { id: string; email?: string }
@@ -125,6 +126,10 @@ const accountKey = (id: string) => `@reshape/account/${id}/v1`;
 const LAST_ORACLE_USER_KEY = '@reshape/lastOracleUser/v1';
 const GUEST_CLAIMED_KEY = '@reshape/guestClaimedBy/v1';
 const dirtyKey = (id: string) => `@reshape/account/${id}/dirty/v1`;
+// Last cloud diary version this device loaded or saved, per account. It is
+// the three way merge ancestor: without it a dirty cache can only be
+// unioned with the cloud copy, which resurrects deletions.
+const ancestorKey = (id: string) => `@reshape/account/${id}/syncAncestor/v1`;
 const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
 const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -166,6 +171,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const diaryLoadedRef = useRef(false);
   const diaryBlockedRef = useRef<string | null>(null);
   const diaryUpdatedAtRef = useRef<number | null>(null);
+  // Upload gate: no cloud save until the initial cloud load for this
+  // account finished and the base version is known. Cached diary still
+  // opens instantly and local edits still apply and persist meanwhile.
+  const diaryBaseKnownRef = useRef(false);
+  const diaryRemoteExistsRef = useRef(false);
+  const diaryAncestorRef = useRef<AccountData | null>(null);
+  const diaryBaseLoadTurnRef = useRef<number | null>(null);
+  const dataRevisionRef = useRef(0);
+  const loadOracleAccountRef = useRef<((user: AppUser, options?: { preserveLocal?: boolean; attempt?: number }) => Promise<void>) | null>(null);
   const [syncStatus, setSyncStatusState] = useState<NutritionContext['syncStatus']>('local');
   const syncStatusRef = useRef<NutritionContext['syncStatus']>('local');
   const setSyncStatus = useCallback((status: NutritionContext['syncStatus']) => { syncStatusRef.current = status; setSyncStatusState(status); }, []);
@@ -183,12 +197,108 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const revision = useRef(0);
   const persistQueue = useRef(Promise.resolve());
   const mutationQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const apply = useCallback((next: AccountData) => { dataRef.current = next; setData(next); }, []);
+  const apply = useCallback((next: AccountData) => {
+    if (dataRef.current !== next) dataRevisionRef.current += 1;
+    dataRef.current = next; setData(next);
+  }, []);
   const persist = useCallback(async (next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY) => {
     const payload = JSON.stringify(next);
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
   }, []);
+  const persistAncestor = useCallback(async (owner: string, data: AccountData, updatedAt: number | null) => {
+    // Best effort: the in memory ancestor still protects this session, and
+    // a stale stored ancestor only weakens the next merge to a union.
+    // Queued with cache writes so an older ancestor cannot land last.
+    const payload = JSON.stringify({ updatedAt, data });
+    const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(ancestorKey(owner), payload));
+    persistQueue.current = pending;
+    await pending.catch(() => undefined);
+  }, []);
+  const readAncestor = useCallback(async (owner: string): Promise<{ data: AccountData; updatedAt: number | null } | null> => {
+    try {
+      const raw = await AsyncStorage.getItem(ancestorKey(owner));
+      if (!raw) return null;
+      const envelope = JSON.parse(raw) as { updatedAt?: unknown; data?: unknown };
+      const data = envelope.data ? readData(JSON.stringify(envelope.data)) : null;
+      if (!data) return null;
+      return { data, updatedAt: typeof envelope.updatedAt === 'number' ? envelope.updatedAt : null };
+    } catch { return null; }
+  }, []);
+  /**
+   * Merge the latest local diary with a freshly loaded cloud diary and
+   * adopt the result. Revision checked: an edit landing while the merged
+   * copy persists triggers a re-merge of the newest local copy instead of
+   * being overwritten by the older merged snapshot. The cloud base and
+   * ancestor only move after the merged cache is safely persisted, so a
+   * kill mid merge still merges correctly on the next open. Returns the
+   * adopted diary, or null when the account changed or edits kept landing
+   * faster than the merge could settle (caller retries the load).
+   */
+  const mergeAndAdoptDiary = useCallback(async (input: {
+    owner: string; turn: number; remote: AccountData; remoteUpdatedAt: number;
+    ancestor: AccountData | null;
+    localEdited: boolean | DiarySectionEdits | ((local: AccountData) => boolean | DiarySectionEdits);
+  }): Promise<AccountData | null> => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const local = dataRef.current;
+      const localRevision = dataRevisionRef.current;
+      const merged = mergeDiaryData(local, input.remote, {
+        ancestor: input.ancestor,
+        localEdited: typeof input.localEdited === 'function' ? input.localEdited(local) : input.localEdited,
+      });
+      // Dirty first: if the app dies after the merged cache lands but
+      // before upload, the next open must merge again, not adopt cloud.
+      await AsyncStorage.setItem(dirtyKey(input.owner), String(Date.now())).catch(() => undefined);
+      await persist(merged, accountKey(input.owner));
+      if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
+      if (dataRevisionRef.current !== localRevision || dataRef.current !== local) continue;
+      apply(merged);
+      diaryUpdatedAtRef.current = input.remoteUpdatedAt;
+      diaryAncestorRef.current = input.remote;
+      diaryRemoteExistsRef.current = true;
+      diaryBaseKnownRef.current = true;
+      await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
+      if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
+      // An edit during the ancestor write sits on top of the merged diary
+      // with a known base, so it is safe for the caller to upload it.
+      return dataRef.current;
+    }
+    return null;
+  }, [apply, persist, persistAncestor]);
+  /**
+   * Adopt a cloud diary over a clean local copy. If the user edits while
+   * it persists, fall back to merging that edit with the cloud copy.
+   */
+  const adoptRemoteDiary = useCallback(async (input: {
+    owner: string; turn: number; remote: AccountData; remoteUpdatedAt: number;
+    cleanLocal: AccountData; ancestor: AccountData | null;
+  }): Promise<{ data: AccountData; mergedLocalEdits: boolean } | null> => {
+    const localRevision = dataRevisionRef.current;
+    await persist(input.remote, accountKey(input.owner));
+    if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
+    if (dataRevisionRef.current !== localRevision || dataRef.current !== input.cleanLocal) {
+      const merged = await mergeAndAdoptDiary({
+        owner: input.owner, turn: input.turn, remote: input.remote,
+        remoteUpdatedAt: input.remoteUpdatedAt,
+        ancestor: input.ancestor ?? input.cleanLocal,
+        localEdited: local => ({
+          profile: !diaryValuesEqual(local.profile, input.cleanLocal.profile),
+          goals: !diaryValuesEqual(local.goals, input.cleanLocal.goals),
+          appSettings: !diaryValuesEqual(local.appSettings, input.cleanLocal.appSettings),
+        }),
+      });
+      return merged ? { data: merged, mergedLocalEdits: true } : null;
+    }
+    apply(input.remote);
+    diaryUpdatedAtRef.current = input.remoteUpdatedAt;
+    diaryAncestorRef.current = input.remote;
+    diaryRemoteExistsRef.current = true;
+    diaryBaseKnownRef.current = true;
+    await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
+    if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
+    return { data: dataRef.current, mergedLocalEdits: dataRef.current !== input.remote };
+  }, [apply, mergeAndAdoptDiary, persist, persistAncestor]);
   const oracleSyncRunning = useRef(false);
   const oracleSyncPending = useRef(false);
   const mergeMigratedPhotos = (current: AccountData, migrated: AccountData): AccountData => {
@@ -215,9 +325,27 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (!retry) setSyncStatus('syncing');
     void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
+    if (!diaryBaseKnownRef.current) {
+      // Never upload before the initial cloud load establishes the base
+      // version: a save with an unknown (null) base would overwrite
+      // whatever another device put in the cloud. The edit is already
+      // applied and persisted locally and marked dirty; the load merges
+      // it with the cloud copy and then uploads. If that load already
+      // failed, retry it with backoff instead of uploading blind.
+      setSyncStatus('syncing');
+      if (diaryBaseLoadTurnRef.current === null) {
+        oracleSyncTimer.current = setTimeout(() => {
+          if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner || diaryBaseKnownRef.current) return;
+          const user = userRef.current;
+          if (user) void loadOracleAccountRef.current?.(user, { preserveLocal: diaryLoadedRef.current, attempt });
+        }, Math.max(delay, mealAddRetryDelayMs(attempt)));
+      }
+      return;
+    }
     oracleSyncTimer.current = setTimeout(() => {
       void (async () => {
         if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner) return;
+        if (!diaryBaseKnownRef.current) { scheduleOracleSync(dataRef.current, delay, attempt, true); return; }
         if (oracleSyncRunning.current) { oracleSyncPending.current = true; return; }
         oracleSyncRunning.current = true;
         setSyncStatus('syncing');
@@ -232,10 +360,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
               await persist(migrated.data, accountKey(owner));
               if (userRef.current?.id === owner && dataRef.current === source) apply(migrated.data);
             } else {
-              const merged = mergeMigratedPhotos(dataRef.current, migrated.data);
               const beforePersist = dataRef.current;
-              await persist(merged, accountKey(owner));
-              if (userRef.current?.id === owner && dataRef.current === beforePersist) apply(merged);
+              const merged = mergeMigratedPhotos(beforePersist, migrated.data);
+              // Persist race guard: only write the merged snapshot while it
+              // is still the newest local diary, otherwise its write could
+              // land after a newer edit's write and stale the cache.
+              if (dataRef.current === beforePersist) {
+                await persist(merged, accountKey(owner));
+                if (userRef.current?.id === owner && dataRef.current === beforePersist) apply(merged);
+              }
               oracleSyncPending.current = true;
               return;
             }
@@ -244,18 +377,70 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             oracleSyncPending.current = true;
             return;
           }
-          diaryUpdatedAtRef.current = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current);
+          if (diaryRemoteExistsRef.current && diaryUpdatedAtRef.current === null) {
+            // A cloud diary exists but its base version is unknown. Saving
+            // with a null base would overwrite it, so reload and merge.
+            diaryBaseKnownRef.current = false;
+            scheduleOracleSync(dataRef.current, 0, attempt, true);
+            return;
+          }
+          const savedUpdatedAt = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current);
+          if (userRef.current?.id !== owner) return;
+          diaryUpdatedAtRef.current = savedUpdatedAt;
+          diaryAncestorRef.current = dataToSave;
+          diaryRemoteExistsRef.current = true;
+          await persistAncestor(owner, dataToSave, savedUpdatedAt);
           if (userRef.current?.id !== owner) return;
           if (seq === oracleSyncSeq.current && dataRef.current === dataToSave) {
             await AsyncStorage.removeItem(dirtyKey(owner)).catch(() => undefined);
-            setSyncStatus('synced'); setError(null);
+            if (seq !== oracleSyncSeq.current || dataRef.current !== dataToSave) {
+              // An edit landed while the dirty flag was being cleared and
+              // its own dirty write may have been removed after it.
+              await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
+              oracleSyncPending.current = true;
+            } else { setSyncStatus('synced'); setError(null); }
           } else {
             oracleSyncPending.current = true;
           }
         } catch (error) {
           if (seq === oracleSyncSeq.current && userRef.current?.id === owner) {
-            setSyncStatus('error');
             const status = (error as { status?: number })?.status;
+            if (status === 409 && attempt < 5) {
+              // Another device saved first. Load its diary, merge the
+              // latest local edits into it, then retry on the new base
+              // instead of overwriting or giving up.
+              try {
+                const remoteResult = await oracleLoadDiary<AccountData>();
+                if (userRef.current?.id !== owner) return;
+                const parsed = remoteResult.data ? readData(JSON.stringify(remoteResult.data)) : null;
+                if (remoteResult.data && !parsed) throw new Error('The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.');
+                if (!parsed) {
+                  diaryUpdatedAtRef.current = null;
+                  diaryAncestorRef.current = null;
+                  diaryRemoteExistsRef.current = false;
+                  diaryBaseKnownRef.current = true;
+                } else if (remoteResult.updatedAt === null) {
+                  throw new Error('Cloud sync could not confirm the diary version. Your diary is safe on this device.');
+                } else {
+                  const merged = await mergeAndAdoptDiary({
+                    owner, turn: revision.current, remote: parsed,
+                    remoteUpdatedAt: remoteResult.updatedAt,
+                    ancestor: diaryAncestorRef.current, localEdited: true,
+                  });
+                  if (!merged) { if (userRef.current?.id === owner) scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true); return; }
+                }
+                if (userRef.current?.id !== owner) return;
+                setError(null);
+                scheduleOracleSync(dataRef.current, 0, attempt + 1, true);
+                return;
+              } catch (mergeError) {
+                if (userRef.current?.id !== owner) return;
+                setSyncStatus('error');
+                setError(mergeError instanceof Error && mergeError.message ? mergeError.message : 'Cloud sync failed.');
+                return;
+              }
+            }
+            setSyncStatus('error');
             const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
             if (retryable) { setError(null); scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true); }
             else {
@@ -324,105 +509,225 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     }
     return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures, firstError };
   }, []);
-  const loadOracleAccount = useCallback(async (oracleUser: AppUser) => {
+  const loadOracleAccount = useCallback(async (oracleUser: AppUser, options?: { preserveLocal?: boolean; attempt?: number }) => {
+    const preserveLocal = Boolean(options?.preserveLocal && userRef.current?.id === oracleUser.id && diaryLoadedRef.current);
     cancelOracleSync();
-    setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
-    if (userRef.current && userRef.current.id !== oracleUser.id) {
-      clearAvatarCache(userRef.current.id);
-      clearChatMediaCache(userRef.current.id);
+    if (!preserveLocal) {
+      setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
+      if (userRef.current && userRef.current.id !== oracleUser.id) {
+        clearAvatarCache(userRef.current.id);
+        clearChatMediaCache(userRef.current.id);
+      }
+      diaryLoadedRef.current = false;
+      setHealthSteps(null);
     }
     setActiveAvatarCacheAccount(oracleUser.id);
     setActiveChatMediaCacheAccount(oracleUser.id);
-    diaryLoadedRef.current = false;
     diaryBlockedRef.current = null;
     diaryUpdatedAtRef.current = null;
-    setHealthSteps(null);
+    diaryBaseKnownRef.current = false;
+    diaryRemoteExistsRef.current = false;
+    diaryAncestorRef.current = null;
     const turn = ++revision.current;
+    diaryBaseLoadTurnRef.current = turn;
     void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
     setAuthKind('oracle');
-    userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
+    userRef.current = oracleUser; setUser(oracleUser);
+    if (!preserveLocal) { setReady(false); setHealthSyncMessage(null); }
+    setError(null);
+    let pendingUpload = false;
+    let settledRevision = dataRevisionRef.current;
+    let retryLoad = false;
     try {
       const cachedRaw = await AsyncStorage.getItem(accountKey(oracleUser.id));
+      if (turn !== revision.current) return;
       const cached = readData(cachedRaw);
       if (cached) {
-        apply(cached);
-        diaryLoadedRef.current = true;
-        const cachedToday = diaryDateFor(new Date(), cached.appSettings.dayCutoffHour);
-        todayRef.current = cachedToday; setToday(cachedToday); setSelectedDate(cachedToday);
-        setReady(true);
+        if (!preserveLocal) {
+          // Instant open: cached diary on screen and editable before the
+          // cloud load finishes. Uploads stay blocked until the cloud
+          // base is known, then local edits merge instead of overwriting.
+          apply(cached);
+          diaryLoadedRef.current = true;
+          const cachedToday = diaryDateFor(new Date(), cached.appSettings.dayCutoffHour);
+          todayRef.current = cachedToday; setToday(cachedToday); setSelectedDate(cachedToday);
+          setReady(true);
+        }
+      } else if (!preserveLocal) {
+        // Never leave the previous account on screen for this account.
+        apply(emptyAccount());
       }
+      if (preserveLocal) { diaryLoadedRef.current = true; setReady(true); }
+      const localBaseline: AccountData | null = preserveLocal ? dataRef.current : cached;
       setSyncStatus('syncing');
-      const remoteResult = await oracleLoadDiary<AccountData>();
+      const [remoteResult, dirtyRaw, storedAncestor] = await Promise.all([
+        oracleLoadDiary<AccountData>(),
+        AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null),
+        readAncestor(oracleUser.id),
+      ]);
       if (turn !== revision.current) return;
       const remote = remoteResult.data;
-      diaryUpdatedAtRef.current = remoteResult.updatedAt;
-      const remoteRaw = remote ? JSON.stringify(remote) : null;
-      const parsed = remoteRaw ? readData(remoteRaw) : null;
-      if (remote && !parsed) {
-        // Never show the previous account while this diary is blocked, and
-        // never let a later edit overwrite the unreadable cloud diary.
-        if (!cached) apply(emptyAccount());
+      const parsed = remote ? readData(JSON.stringify(remote)) : null;
+      if (remote && (!parsed || remoteResult.updatedAt === null)) {
+        // Never let a later edit overwrite a cloud diary we could not
+        // read or version. Local diary stays visible, uploads blocked.
         diaryLoadedRef.current = false;
-        diaryBlockedRef.current = 'The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.';
+        diaryBlockedRef.current = parsed
+          ? 'Cloud sync could not confirm the diary version. It was not overwritten, so your data stays safe. Try again in a moment.'
+          : 'The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.';
         setSyncStatus('error');
         setError(diaryBlockedRef.current);
         return;
       }
-      const editedWhileSyncing = Boolean(cached && dataRef.current !== cached);
-      if (editedWhileSyncing) {
-        scheduleOracleSyncRef.current(dataRef.current, 800);
-        return;
+      const dirty = Boolean(dirtyRaw);
+      const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && JSON.stringify(localBaseline) !== JSON.stringify(cached));
+      const editedWhileSyncing = Boolean(localBaseline && (dataRef.current !== localBaseline || localDiffersFromCache));
+      // Merge ancestor: the stored last shared version when it is not
+      // newer than the cloud copy. A clean cache is itself the previous
+      // shared version, so edits made while syncing still merge three way
+      // on installs that predate stored ancestors.
+      let ancestor: AccountData | null = null;
+      if (parsed && remoteResult.updatedAt !== null && storedAncestor?.updatedAt !== null && storedAncestor?.updatedAt !== undefined && storedAncestor.updatedAt <= remoteResult.updatedAt) {
+        ancestor = storedAncestor.updatedAt === remoteResult.updatedAt ? parsed : storedAncestor.data;
+      } else if (parsed && !dirty && cached) {
+        ancestor = cached;
       }
-      const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null));
-      let guest: AccountData | null = null;
-      if (!parsed && !cached) {
-        const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-        if (!claimedBy || claimedBy === oracleUser.id) guest = readData(await AsyncStorage.getItem(GUEST_KEY));
-      }
-      const unchanged = Boolean(cached && parsed && !dirty && JSON.stringify(cached) === JSON.stringify(parsed));
-      const source = dirty && cached ? cached : parsed ?? cached ?? guest;
-      if (source && guest && source === guest) {
-        await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
-        await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
-      }
-      if (unchanged) {
-        diaryLoadedRef.current = true;
-        void activateReminderAccount(oracleUser.id, cached!.appSettings).catch(() => {});
-      } else if (source) {
-        const migrated = await migrateInlinePhotos(source);
-        if (turn !== revision.current) return;
-        if (cached && dataRef.current !== cached && dataRef.current !== source) {
-          scheduleOracleSyncRef.current(dataRef.current, 800);
-          return;
+      if (parsed && remoteResult.updatedAt !== null) {
+        const unchanged = Boolean(cached && parsed && !dirty && !editedWhileSyncing && dataRef.current === cached && JSON.stringify(cached) === JSON.stringify(parsed));
+        if (unchanged) {
+          diaryUpdatedAtRef.current = remoteResult.updatedAt;
+          diaryAncestorRef.current = parsed;
+          diaryRemoteExistsRef.current = true;
+          diaryBaseKnownRef.current = true;
+          diaryLoadedRef.current = true;
+          settledRevision = dataRevisionRef.current;
+          await persistAncestor(oracleUser.id, parsed, remoteResult.updatedAt);
+          if (turn !== revision.current) return;
+          pendingUpload = dataRevisionRef.current !== settledRevision || hasInlineMealPhoto(dataRef.current) || Boolean(dataRef.current.profile.profilePhotoDataUri);
+          void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
+        } else if (localBaseline && (dirty || editedWhileSyncing)) {
+          // Dirty cached diary or edits made during the load: merge with
+          // the cloud copy on its real base, never upload over it.
+          const merged = await mergeAndAdoptDiary({
+            owner: oracleUser.id, turn, remote: parsed,
+            remoteUpdatedAt: remoteResult.updatedAt, ancestor,
+            localEdited: dirty ? true : (local: AccountData) => {
+              const sectionBaseline = localDiffersFromCache && cached ? cached : localBaseline;
+              return {
+                profile: !diaryValuesEqual(local.profile, sectionBaseline.profile),
+                goals: !diaryValuesEqual(local.goals, sectionBaseline.goals),
+                appSettings: !diaryValuesEqual(local.appSettings, sectionBaseline.appSettings),
+              };
+            },
+          });
+          if (!merged) {
+            if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); retryLoad = true; }
+            return;
+          }
+          diaryLoadedRef.current = true;
+          settledRevision = dataRevisionRef.current;
+          pendingUpload = true;
+          void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
+        } else {
+          const adopted = await adoptRemoteDiary({
+            owner: oracleUser.id, turn, remote: parsed,
+            remoteUpdatedAt: remoteResult.updatedAt,
+            cleanLocal: localBaseline ?? dataRef.current, ancestor,
+          });
+          if (!adopted) {
+            if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); retryLoad = true; }
+            return;
+          }
+          diaryLoadedRef.current = true;
+          settledRevision = dataRevisionRef.current;
+          pendingUpload = adopted.mergedLocalEdits || dirty || hasInlineMealPhoto(adopted.data) || Boolean(adopted.data.profile.profilePhotoDataUri);
+          void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
         }
-        await persist(migrated.data, accountKey(oracleUser.id));
-        if (turn !== revision.current) return;
-        apply(migrated.data);
-        if (migrated.failures > 0) { diaryLoadedRef.current = true; setError(null); setSyncStatus('syncing'); scheduleOracleSyncRef.current(migrated.data, 1500, 0, true); return; }
-        diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, dirty && cached ? null : diaryUpdatedAtRef.current);
-        if (turn !== revision.current) return;
-        await AsyncStorage.removeItem(dirtyKey(oracleUser.id)).catch(() => undefined);
-        if (turn !== revision.current) return;
-        diaryLoadedRef.current = true;
-        void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
       } else {
-        // Brand new account with no cloud, cached or claimable guest diary:
-        // start empty instead of leaving the previous account on screen with
-        // every save blocked as still loading.
-        const fresh = emptyAccount();
-        apply(fresh);
-        await persist(fresh, accountKey(oracleUser.id)).catch(() => undefined);
-        if (turn !== revision.current) return;
-        diaryLoadedRef.current = true;
-        void activateReminderAccount(oracleUser.id, fresh.appSettings).catch(() => {});
+        // Cloud load finished and there is no cloud diary: the base is
+        // known empty, so uploading the local or guest diary is safe. A
+        // diary created elsewhere in the meantime conflicts on the server
+        // and merges through the 409 path instead of being overwritten.
+        diaryUpdatedAtRef.current = null;
+        diaryAncestorRef.current = null;
+        diaryRemoteExistsRef.current = false;
+        diaryBaseKnownRef.current = true;
+        let guest: AccountData | null = null;
+        if (!cached && !preserveLocal) {
+          const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+          if (turn !== revision.current) return;
+          if (!claimedBy || claimedBy === oracleUser.id) guest = readData(await AsyncStorage.getItem(GUEST_KEY));
+          if (turn !== revision.current) return;
+        }
+        const source = localBaseline ? dataRef.current : guest;
+        if (source && guest && source === guest) {
+          await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
+          await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+          if (turn !== revision.current) return;
+        }
+        if (source) {
+          await AsyncStorage.setItem(dirtyKey(oracleUser.id), String(Date.now())).catch(() => undefined);
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const local = localBaseline ? dataRef.current : source;
+            const localRevision = dataRevisionRef.current;
+            await persist(local, accountKey(oracleUser.id));
+            if (turn !== revision.current) return;
+            if (localBaseline && (dataRevisionRef.current !== localRevision || dataRef.current !== local)) continue;
+            apply(local);
+            break;
+          }
+          diaryLoadedRef.current = true;
+          settledRevision = dataRevisionRef.current;
+          pendingUpload = true;
+          void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
+        } else {
+          // Brand new account with no cloud, cached or claimable guest
+          // diary: start empty with a known empty base.
+          const fresh = emptyAccount();
+          apply(fresh);
+          await persist(fresh, accountKey(oracleUser.id)).catch(() => undefined);
+          if (turn !== revision.current) return;
+          diaryLoadedRef.current = true;
+          settledRevision = dataRevisionRef.current;
+          void activateReminderAccount(oracleUser.id, fresh.appSettings).catch(() => {});
+        }
       }
-      const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
-      todayRef.current = diaryToday; setToday(diaryToday); setSelectedDate(diaryToday);
-      if (turn === revision.current) { setSyncStatus('synced'); setError(null); }
+      if (!preserveLocal) {
+        const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
+        todayRef.current = diaryToday; setToday(diaryToday); setSelectedDate(diaryToday);
+      }
+      if (pendingUpload) {
+        if (hasInlineMealPhoto(dataRef.current) || dataRef.current.profile.profilePhotoDataUri) {
+          const beforeMigration = dataRef.current;
+          const migrated = await migrateInlinePhotos(beforeMigration);
+          if (turn !== revision.current) return;
+          if (migrated.failures > 0) {
+            diaryLoadedRef.current = true; setError(null); setSyncStatus('syncing');
+            scheduleOracleSyncRef.current(migrated.data, 1500, 0, true);
+            return;
+          }
+          if (migrated.data !== beforeMigration && dataRef.current === beforeMigration) {
+            await persist(migrated.data, accountKey(oracleUser.id));
+            if (turn !== revision.current) return;
+            if (dataRef.current === beforeMigration) apply(migrated.data);
+          }
+        }
+        scheduleOracleSyncRef.current(dataRef.current, 0);
+      } else if (turn === revision.current && dataRevisionRef.current === settledRevision) {
+        setSyncStatus('synced'); setError(null);
+      }
     } catch {
-      if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); }
-    } finally { if (turn === revision.current) setReady(true); }
-  }, [apply, cancelOracleSync, migrateInlinePhotos, persist, setAuthKind, setMealAddStatus, setSyncStatus]);
+      if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); retryLoad = diaryLoadedRef.current; }
+    } finally {
+      if (diaryBaseLoadTurnRef.current === turn) diaryBaseLoadTurnRef.current = null;
+      if (turn === revision.current) setReady(true);
+      const attempt = options?.attempt ?? 0;
+      if (retryLoad && turn === revision.current && attempt < 5 && authKind.current === 'oracle' && userRef.current?.id === oracleUser.id && !diaryBaseKnownRef.current) {
+        scheduleOracleSyncRef.current(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true);
+      }
+    }
+  }, [adoptRemoteDiary, apply, cancelOracleSync, mergeAndAdoptDiary, migrateInlinePhotos, persist, persistAncestor, readAncestor, setAuthKind, setMealAddStatus, setSyncStatus]);
+  loadOracleAccountRef.current = loadOracleAccount;
   const loadGuestAccount = useCallback(async () => {
     cancelOracleSync();
     setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
@@ -434,6 +739,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     setActiveChatMediaCacheAccount(null);
     diaryBlockedRef.current = null;
     diaryUpdatedAtRef.current = null;
+    diaryBaseKnownRef.current = false;
+    diaryRemoteExistsRef.current = false;
+    diaryAncestorRef.current = null;
+    diaryBaseLoadTurnRef.current = null;
     setHealthSteps(null);
     setHealthSyncMessage(null);
     const turn = ++revision.current;
@@ -509,7 +818,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, [mealAddStatus, setMealAddStatus]);
   useEffect(() => {
     if (!foregroundTick || authKind.current !== 'oracle' || !userRef.current || syncStatus !== 'error') return;
-    scheduleOracleSync(dataRef.current, 0);
+    // Without a known cloud base, retry the load and merge. Uploading
+    // first would overwrite the cloud diary with an unknown base.
+    if (!diaryBaseKnownRef.current) {
+      if (diaryBaseLoadTurnRef.current === null) void loadOracleAccountRef.current?.(userRef.current, { preserveLocal: diaryLoadedRef.current });
+    } else scheduleOracleSync(dataRef.current, 0);
   // Foreground return is a natural retry point for queued diary saving.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foregroundTick]);
@@ -526,6 +839,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (owner) void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
+        // Dirty before cache: a kill between the two must not leave an
+        // edited cache that looks clean and gets replaced by the cloud.
+        if (owner) await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
         await persist(next, owner ? accountKey(owner) : GUEST_KEY);
         if (turn === revision.current && owner) scheduleOracleSync(next);
         return { before, next };
@@ -593,27 +909,73 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   async function refreshDataInternal(): Promise<void> {
     const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour); todayRef.current = diaryToday; setToday(diaryToday);
     const owner = userRef.current?.id;
+    const turn = revision.current;
     if (authKind.current === 'oracle' && owner) {
-      const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
-      if (dirty) {
-        scheduleOracleSync(dataRef.current, 0);
+      if (!diaryBaseKnownRef.current) {
+        // No known cloud base yet: reload and merge local edits with the
+        // cloud copy. Refresh must never push local over cloud blind, and
+        // never pull cloud over local edits either.
+        if (diaryBaseLoadTurnRef.current === null && userRef.current) {
+          await loadOracleAccountRef.current?.(userRef.current, { preserveLocal: diaryLoadedRef.current });
+        }
       } else {
+        const localAtStart = dataRef.current;
         try {
+          const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
+          if (turn !== revision.current || userRef.current?.id !== owner) return;
           setSyncStatus('syncing');
           const remoteResult = await oracleLoadDiary<AccountData>();
-          if (userRef.current?.id !== owner) return;
+          if (turn !== revision.current || userRef.current?.id !== owner) return;
           const parsed = remoteResult.data ? readData(JSON.stringify(remoteResult.data)) : null;
-          if (parsed && (remoteResult.updatedAt ?? 0) >= (diaryUpdatedAtRef.current ?? 0)) {
-            diaryUpdatedAtRef.current = remoteResult.updatedAt;
-            await persist(parsed, accountKey(owner));
-            if (userRef.current?.id === owner) apply(parsed);
+          if (remoteResult.data && (!parsed || remoteResult.updatedAt === null)) {
+            diaryBlockedRef.current = parsed
+              ? 'Cloud sync could not confirm the diary version. It was not overwritten, so your data stays safe. Try again in a moment.'
+              : 'The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.';
+            diaryBaseKnownRef.current = false;
+            setSyncStatus('error'); setError(diaryBlockedRef.current);
+          } else if (!parsed) {
+            // Cloud diary is gone: local copy is the truth on a known
+            // empty base, upload recreates it.
+            diaryUpdatedAtRef.current = null;
+            diaryAncestorRef.current = null;
+            diaryRemoteExistsRef.current = false;
+            diaryBaseKnownRef.current = true;
+            scheduleOracleSync(dataRef.current, 0);
+          } else if (!dirty && dataRef.current === localAtStart && remoteResult.updatedAt !== null && remoteResult.updatedAt <= (diaryUpdatedAtRef.current ?? 0)) {
+            setSyncStatus('synced'); setError(null);
+          } else if (!dirty && dataRef.current === localAtStart && remoteResult.updatedAt !== null) {
+            // Clean local, newer cloud: adopt, revision guarded so an
+            // edit landing mid persist merges instead of being replaced.
+            const adopted = await adoptRemoteDiary({
+              owner, turn, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
+              cleanLocal: localAtStart, ancestor: diaryAncestorRef.current,
+            });
+            if (turn !== revision.current || userRef.current?.id !== owner) return;
+            if (!adopted) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); }
+            else if (adopted.mergedLocalEdits) scheduleOracleSync(dataRef.current, 0);
+            else { setSyncStatus('synced'); setError(null); }
+          } else if (remoteResult.updatedAt !== null) {
+            // Dirty local or edits during refresh: merge latest local
+            // with the cloud copy, then upload on the cloud base.
+            const merged = await mergeAndAdoptDiary({
+              owner, turn, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
+              ancestor: diaryAncestorRef.current ?? (dirty ? null : localAtStart),
+              localEdited: dirty ? true : (local: AccountData) => ({
+                profile: !diaryValuesEqual(local.profile, localAtStart.profile),
+                goals: !diaryValuesEqual(local.goals, localAtStart.goals),
+                appSettings: !diaryValuesEqual(local.appSettings, localAtStart.appSettings),
+              }),
+            });
+            if (turn !== revision.current || userRef.current?.id !== owner) return;
+            if (!merged) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); }
+            else scheduleOracleSync(dataRef.current, 0);
           }
-          setSyncStatus('synced');
         } catch {
-          setSyncStatus('error');
+          if (turn === revision.current && userRef.current?.id === owner) setSyncStatus('error');
         }
       }
     }
+    if (turn !== revision.current) return;
     await syncHealthInternal(false).catch(() => undefined);
   }
   async function syncHealthInternal(manual = true): Promise<void> {
@@ -722,7 +1084,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // birth, reminder and health opt-ins, coach voice and chat wallpaper.
       const scope = sha256(owner).slice(0, 24);
       await AsyncStorage.multiRemove([
-        accountKey(owner), dirtyKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY,
+        accountKey(owner), dirtyKey(owner), ancestorKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY,
         `oakawol.settings.local.v2.${scope}`,
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
