@@ -3,6 +3,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { ChunkBuffer } from './server-round10.mjs';
 
+export const GEMINI_LIVE_WRITE_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
 export const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
 export const GEMINI_LIVE_FALLBACK_MODEL = process.env.GEMINI_LIVE_FALLBACK_MODEL || 'gemini-3.8-live';
 export const GEMINI_TRANSCRIBE_LIVE_MODEL = process.env.GEMINI_TRANSCRIBE_LIVE_MODEL || 'gemini-transcribe-live-1';
@@ -672,6 +673,11 @@ export class GeminiLiveSocket {
 
   sendFrame(opcode, payload) {
     if (!this.socket || this.socket.destroyed || !this.socket.writable) return false;
+    if (opcode !== 0x8 && this.socket.writableLength > GEMINI_LIVE_WRITE_BUFFER_MAX_BYTES) {
+      this.fail(new Error('Gemini Live stopped reading voice data'));
+      this.socket.destroy();
+      return false;
+    }
     try {
       this.socket.write(encodeClientFrame(opcode, payload));
       return true;

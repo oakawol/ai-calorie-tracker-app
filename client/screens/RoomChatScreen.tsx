@@ -111,7 +111,7 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, mergeFetchedMessages, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, mergeFetchedMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { countNotViewed, deriveUnreadAnchor, isAtOrAfterUnreadAnchor, remainingMentionUnread, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, viewedReadMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 
@@ -258,14 +258,21 @@ function dayLabel(at: number): string {
   return chatDayLabel(at, 'weekday');
 }
 function withReceiptState(current: RoomMessage[], merged: RoomMessage[]): RoomMessage[] {
+  if (merged === current) return current;
   const byId = new Map(current.map(message => [message.id, message]));
   const byClientId = new Map(
     current.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
   );
-  return merged.map(item => mergeRoomMessageReceiptState(
-    byId.get(item.id) ?? (item.clientMessageId ? byClientId.get(item.clientMessageId) : undefined),
-    item,
-  ));
+  let changed = false;
+  const next = merged.map(item => {
+    const withReceipt = mergeRoomMessageReceiptState(
+      byId.get(item.id) ?? (item.clientMessageId ? byClientId.get(item.clientMessageId) : undefined),
+      item,
+    );
+    if (withReceipt !== item) changed = true;
+    return withReceipt;
+  });
+  return changed ? next : merged;
 }
 function previewText(message: RoomMessage | null, me: string, memberCount = 2, members: ChatRoom['members'] = []): string {
   if (!message) return 'Room created. Send the first message.';
@@ -2610,11 +2617,14 @@ export default function RoomChatScreen() {
                 : previous.lastMessage.createdAt > fieldRoom.lastMessage.createdAt))
             ? previous.lastMessage
             : fieldRoom.lastMessage;
+          let candidate: ChatRoom;
           if (local && local.seq > (options.unreadSeqAtStart ?? 0)) {
-            return { ...fieldRoom, lastMessage: keepLocalPreview, unread: local.unread, mentionUnread: local.mentionUnread };
+            candidate = { ...fieldRoom, lastMessage: keepLocalPreview, unread: local.unread, mentionUnread: local.mentionUnread };
+          } else {
+            localUnreadRef.current.delete(room.id);
+            candidate = keepLocalPreview === fieldRoom.lastMessage ? fieldRoom : { ...fieldRoom, lastMessage: keepLocalPreview };
           }
-          localUnreadRef.current.delete(room.id);
-          return keepLocalPreview === fieldRoom.lastMessage ? fieldRoom : { ...fieldRoom, lastMessage: keepLocalPreview };
+          return plainValuesEqual(previous, candidate) ? previous : candidate;
         });
       for (const previous of roomsRef.current) {
         if (nextIds.has(previous.id)) continue;
@@ -2665,6 +2675,7 @@ export default function RoomChatScreen() {
       merged = next.map(room => {
         const previous = previousById.get(room.id);
         if (!previous) return room;
+        let candidate: ChatRoom;
         if (options?.unread === 'local') {
           if (previous.unread !== room.unread || previous.mentionUnread !== room.mentionUnread) {
             localUnreadSeqRef.current += 1;
@@ -2672,12 +2683,20 @@ export default function RoomChatScreen() {
               unread: room.unread, mentionUnread: room.mentionUnread, seq: localUnreadSeqRef.current,
             });
           }
-          return room;
+          candidate = room;
+        } else {
+          candidate = previous.unread === room.unread && previous.mentionUnread === room.mentionUnread
+            ? room
+            : { ...room, unread: previous.unread, mentionUnread: previous.mentionUnread };
         }
-        return previous.unread === room.unread && previous.mentionUnread === room.mentionUnread
-          ? room
-          : { ...room, unread: previous.unread, mentionUnread: previous.mentionUnread };
+        return plainValuesEqual(previous, candidate) ? previous : candidate;
       });
+    }
+    if (merged.length === roomsRef.current.length
+      && merged.every((room, index) => room === roomsRef.current[index])
+      && (nextMe === undefined || nextMe === meRef.current)) {
+      setSocialUnread(merged.reduce((sum, room) => sum + (room.unread || 0), 0));
+      return;
     }
     roomsRef.current = merged;
     setRooms(merged);
@@ -3138,10 +3157,12 @@ export default function RoomChatScreen() {
               if (duplicateSocket
                 && (existing.read || !event.message.read)
                 && (existing.delivered || existing.read || !event.message.delivered)) return current;
-              const next = [...current];
-              next[existingIndex] = duplicateSocket
+              const mergedMessage = duplicateSocket
                 ? mergeRoomMessageReceiptState(event.message, existing)
                 : mergeRoomMessageReceiptState(existing, event.message);
+              if (plainValuesEqual(existing, mergedMessage)) return current;
+              const next = [...current];
+              next[existingIndex] = mergedMessage;
               return next;
             }
             const localIndex = event.message.clientMessageId
@@ -3220,8 +3241,10 @@ export default function RoomChatScreen() {
           setMessages(current => {
             const index = current.findIndex(item => item.id === event.message.id);
             if (index < 0) return current;
+            const mergedMessage = mergeRoomMessageReceiptState(current[index], event.message);
+            if (plainValuesEqual(current[index], mergedMessage)) return current;
             const next = [...current];
-            next[index] = mergeRoomMessageReceiptState(current[index], event.message);
+            next[index] = mergedMessage;
             return next;
           });
           if (event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
@@ -3501,15 +3524,30 @@ export default function RoomChatScreen() {
     // Album grid shows only the first tiles (4 in heavy safe mode).
     // Only shown photos count as viewed; hidden album photos stay
     // unread instead of clearing with the row.
-    const room = roomsRef.current.find(item => item.id === roomId);
-    const heavy = Boolean(room?.largeAlbum) || (room?.imageCount ?? 0) >= 50
-      || messagesRef.current.filter(message => message.kind === 'image' && !message.deleted).length >= 10;
+    let heavy: boolean | null = null;
     for (const entry of info.viewableItems) {
       const item = entry.item;
+      let shownAlbum: RoomMessage[] | null = null;
       if (item.kind === 'message') viewableMessages.push(item.message);
-      else if (item.kind === 'album') viewableMessages.push(...shownAlbumMessages(item.messages, heavy));
+      else if (item.kind === 'album') {
+        if (heavy === null) {
+          const room = roomsRef.current.find(candidate => candidate.id === roomId);
+          heavy = Boolean(room?.largeAlbum) || (room?.imageCount ?? 0) >= 50;
+          if (!heavy) {
+            let images = 0;
+            for (const message of messagesRef.current) {
+              if (message.kind === 'image' && !message.deleted) {
+                images += 1;
+                if (images >= 10) { heavy = true; break; }
+              }
+            }
+          }
+        }
+        shownAlbum = shownAlbumMessages(item.messages, heavy);
+        viewableMessages.push(...shownAlbum);
+      }
       const ids = item.kind === 'message' ? [item.message.id]
-        : item.kind === 'album' ? shownAlbumMessages(item.messages, heavy).map(message => message.id)
+        : shownAlbum ? shownAlbum.map(message => message.id)
         : item.kind === 'stack' ? item.messages.map(message => message.id)
         : [];
       for (const id of ids) {
@@ -5518,10 +5556,14 @@ export default function RoomChatScreen() {
     if (!query) return messages;
     return searchResults ?? messages.filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
   }, [messages, roomSearch, searchResults]);
-  const memberNames = useMemo(
-    () => activeRoom?.members.map(member => memberDisplayName(member)) ?? [],
-    [activeRoom?.members],
-  );
+  const memberNamesRef = useRef<string[]>([]);
+  const memberNames = useMemo(() => {
+    const names = activeRoom?.members.map(member => memberDisplayName(member)) ?? [];
+    const previous = memberNamesRef.current;
+    if (names.length === previous.length && names.every((name, index) => name === previous[index])) return previous;
+    memberNamesRef.current = names;
+    return names;
+  }, [activeRoom?.members]);
   const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
@@ -5551,7 +5593,7 @@ export default function RoomChatScreen() {
           // Canonical album message is the lowest album index, not
           // the last photo grouped. Swipe, reactions, pin and time
           // all target that one message.
-          existing.message = albumCanonicalMessage(existing.messages) ?? message;
+          existing.message = albumCanonicalMessage([existing.message, message]) ?? message;
         } else {
           const item = { kind: 'album', key: `album-${message.albumId}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
           albumItems.set(message.albumId, item);

@@ -259,27 +259,30 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   const firstDate = dates[0]!;
   const lastDate = dates[6]!;
   const byDate = new Map(dates.map(date => [date, { macros: { ...ZERO_MACROS }, logged: false }]));
+  let lastLogDate = '';
+  let lastDay: { macros: Macros; logged: boolean } | null = null;
   for (const log of logs) {
-    if (log.date < firstDate || log.date > lastDate) continue;
-    const day = byDate.get(log.date);
-    if (!day) continue;
-    day.logged = true;
-    day.macros.calories += log.macros.calories;
-    day.macros.protein += log.macros.protein;
-    day.macros.carbs += log.macros.carbs;
-    day.macros.fat += log.macros.fat;
+    if (log.date !== lastLogDate) {
+      lastLogDate = log.date;
+      lastDay = log.date < firstDate || log.date > lastDate ? null : byDate.get(log.date) ?? null;
+    }
+    if (!lastDay) continue;
+    lastDay.logged = true;
+    lastDay.macros.calories += log.macros.calories;
+    lastDay.macros.protein += log.macros.protein;
+    lastDay.macros.carbs += log.macros.carbs;
+    lastDay.macros.fat += log.macros.fat;
   }
-  const days = dates.map(date => {
-    const day = byDate.get(date)!;
-    return { date, macros: day.macros, logged: day.logged, adherence: day.logged ? adherence(day.macros.calories, goals.calories) : 0 };
-  });
+  const days: WeeklySummary['days'] = [];
   let count = 0;
   let adherenceTotal = 0;
   const totals: Macros = { calories: 0, protein: 0, carbs: 0, fat: 0 };
-  for (const day of days) {
+  for (const [date, day] of byDate) {
+    const dayAdherence = day.logged ? adherence(day.macros.calories, goals.calories) : 0;
+    days.push({ date, macros: day.macros, logged: day.logged, adherence: dayAdherence });
     if (!day.logged) continue;
     count += 1;
-    adherenceTotal += day.adherence;
+    adherenceTotal += dayAdherence;
     totals.calories += day.macros.calories;
     totals.protein += day.macros.protein;
     totals.carbs += day.macros.carbs;

@@ -99,6 +99,9 @@ import {
   trimSavedMessages,
 } from './server-round12.mjs';
 import {
+  R2ByteReservations, ROOM_MEDIA_QUOTA_SQL, videoUploadOrigin,
+} from './server-round13.mjs';
+import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
   audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
@@ -418,6 +421,9 @@ db.exec("CREATE INDEX IF NOT EXISTS room_messages_video_migration_pending ON roo
 db.exec(`CREATE INDEX IF NOT EXISTS room_messages_link_loading ON room_messages(link_preview_url_hash) WHERE link_preview_url_hash IS NOT NULL AND deleted = 0 AND link_preview_json LIKE '%"status":"loading"%'`);
 db.exec('CREATE INDEX IF NOT EXISTS room_message_hidden_message_user ON room_message_hidden(message_id, user_id)');
 db.exec('CREATE INDEX IF NOT EXISTS link_preview_cache_fetched ON link_preview_cache(fetched_at)');
+db.exec('CREATE INDEX IF NOT EXISTS link_preview_cache_expires ON link_preview_cache(expires_at)');
+db.exec('CREATE INDEX IF NOT EXISTS packet_search_cache_expires ON packet_search_cache(expires_at)');
+db.exec(`CREATE INDEX IF NOT EXISTS room_messages_media_quota ON room_messages(room_id, user_id, kind, media_original_bytes, bytes, media_preview_bytes) WHERE mime_type IS NOT NULL AND deleted = 0`);
 if (!db.prepare("SELECT value FROM server_state WHERE key = 'document_preview_bytes_zero_v1'").get()) {
   db.exec("UPDATE room_messages SET media_preview_bytes = 0 WHERE kind = 'document' AND media_preview_mime = 'application/json' AND COALESCE(media_preview_bytes, 0) != 0");
   db.prepare("INSERT OR REPLACE INTO server_state (key, value, updated_at) VALUES ('document_preview_bytes_zero_v1', '1', ?)").run(Date.now());
@@ -4324,11 +4330,10 @@ function setServerStateValue(key, value) {
   db.prepare('INSERT INTO server_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
     .run(key, String(value), now());
 }
-const r2ReservedBytes = new Map();
+const r2ByteReservations = new R2ByteReservations();
 function r2ReservedTotal() {
-  let total = 0;
-  for (const bytes of r2ReservedBytes.values()) total += bytes;
-  return total;
+  if (!r2ByteReservations.size) return 0;
+  return r2ByteReservations.total(referencedR2Keys(r2ByteReservations.keys()));
 }
 function parseR2ImageObjects(row) {
   if (!row?.media_r2_image_json) return null;
@@ -4483,17 +4488,17 @@ async function storeVideoInR2Once(row, finalPath, finalBytes, sha256, localGrace
   }
   const key = makeR2VideoKey();
   if (!r2CanStore(r2UsedBytes(), r2ReservedTotal(), finalBytes)) return null;
-  r2ReservedBytes.set(key, finalBytes);
+  r2ByteReservations.reserve(key, finalBytes);
   try {
     await r2VideoStorage.putFile(key, finalPath, { bytes: finalBytes, mimeType: 'video/mp4', sha256 });
     const head = await r2VideoStorage.head(key);
     if (!head || head.bytes !== finalBytes || (head.sha256 && head.sha256 !== sha256)) {
-      await r2VideoStorage.delete(key).catch(() => false);
       throw new Error('R2 video verification failed.');
     }
     return { key, deduped: false, created: true, localUntil: now() + localGraceMs };
-  } finally {
-    r2ReservedBytes.delete(key);
+  } catch (error) {
+    if (await r2VideoStorage.delete(key).catch(() => false)) r2ByteReservations.release(key);
+    throw error;
   }
 }
 async function deleteR2VideoIfUnreferenced(key, exceptMessageId = null) {
@@ -4506,6 +4511,7 @@ async function deleteR2VideoIfUnreferenced(key, exceptMessageId = null) {
   if (refs > 0) return false;
   try {
     await r2VideoStorage.delete(key);
+    r2ByteReservations.release(key);
     db.prepare('UPDATE room_messages SET media_r2_key = NULL, media_storage = ? WHERE media_r2_key = ?')
       .run('local', key);
     noteR2StorageAlert();
@@ -4570,6 +4576,7 @@ async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null) {
     if (r2ObjectReferenced(key, exceptMessageId)) return false;
     try {
       await r2VideoStorage.delete(key);
+      r2ByteReservations.release(key);
       noteR2StorageAlert();
       return true;
     } catch {
@@ -6803,17 +6810,17 @@ async function storeImageVariantInR2Once(variant, filePath, mimeType, stat, sha2
   }
   if (!r2CanStore(r2UsedBytes(), r2ReservedTotal(), stat.size)) return null;
   const key = makeR2ImageKey(variant, roomMediaExtensionForMime(mimeType));
-  r2ReservedBytes.set(key, stat.size);
+  r2ByteReservations.reserve(key, stat.size);
   try {
     await r2VideoStorage.putFile(key, filePath, { bytes: stat.size, mimeType, sha256 });
     const head = await r2VideoStorage.head(key);
     if (!head || head.bytes !== stat.size || (head.sha256 && head.sha256 !== sha256)) {
-      await r2VideoStorage.delete(key).catch(() => false);
       throw new Error('R2 image verification failed.');
     }
     return { key, bytes: stat.size, sha256, mimeType, created: true };
-  } finally {
-    r2ReservedBytes.delete(key);
+  } catch (error) {
+    if (await r2VideoStorage.delete(key).catch(() => false)) r2ByteReservations.release(key);
+    throw error;
   }
 }
 async function migrateOneImageToR2(row) {
@@ -7092,7 +7099,10 @@ async function runR2OrphanCleanup() {
           if (r2ObjectReferenced(object.key)) return false;
           return r2VideoStorage.delete(object.key).catch(() => false);
         });
-        if (deleted) removed += 1;
+        if (deleted) {
+          removed += 1;
+          r2ByteReservations.release(object.key);
+        }
         if (removed >= 100) break;
       }
       token = orphanNextToken(seenTokens, page, removed, pageCount);
@@ -8323,18 +8333,12 @@ function handleTranscribeLiveSocket(req, socket) {
 const directVideoReservations = new Map();
 function roomMediaQuotaDenied(roomId, userId, addBytes, excludeReservationId = null) {
   const bytes = Math.max(0, Math.floor(Number(addBytes) || 0));
-  const userRoom = db.prepare(`SELECT COUNT(*) AS count,
-      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + CASE WHEN kind = 'document' THEN 0 ELSE COALESCE(media_preview_bytes, 0) END), 0) AS bytes
-    FROM room_messages WHERE room_id = ? AND user_id = ? AND mime_type IS NOT NULL AND deleted = 0`)
-    .get(roomId, userId);
+  const totals = db.prepare(ROOM_MEDIA_QUOTA_SQL).get(userId, userId, roomId);
   const reserved = quotaReservations.totals(roomId, userId, excludeReservationId);
-  if (userRoom.count + reserved.userCount >= 10000 || userRoom.bytes + reserved.userBytes + bytes > 4 * 1024 * 1024 * 1024) {
+  if (totals.user_count + reserved.userCount >= 10000 || totals.user_bytes + reserved.userBytes + bytes > 4 * 1024 * 1024 * 1024) {
     return { status: 507, error: 'Your media space in this room is full. Delete some old media first.' };
   }
-  const roomTotal = db.prepare(`SELECT COUNT(*) AS count,
-      COALESCE(SUM(COALESCE(media_original_bytes, bytes, 0) + CASE WHEN kind = 'document' THEN 0 ELSE COALESCE(media_preview_bytes, 0) END), 0) AS bytes
-    FROM room_messages WHERE room_id = ? AND mime_type IS NOT NULL AND deleted = 0`).get(roomId);
-  if (roomTotal.count + reserved.roomCount >= 50000 || roomTotal.bytes + reserved.roomBytes + bytes > 20 * 1024 * 1024 * 1024) {
+  if (totals.room_count + reserved.roomCount >= 50000 || totals.room_bytes + reserved.roomBytes + bytes > 20 * 1024 * 1024 * 1024) {
     return { status: 507, error: 'This room media space is full. Delete some old media first.' };
   }
   try {
@@ -8469,10 +8473,7 @@ function videoUploadStatus(row) {
   };
 }
 function videoUploadPartUrls(req, row, token) {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const protocol = forwardedProto === 'http' || forwardedProto === 'https' ? forwardedProto : 'https';
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'oakawol.online').split(',')[0].trim();
-  const prefix = host === 'oakawol.online' || host === 'www.oakawol.online' ? '/calorie-api' : '';
+  const { protocol, host, prefix } = videoUploadOrigin(req.headers);
   return Array.from({ length: row.part_count }, (_, index) => (
     `${protocol}://${host}${prefix}/video-uploads/${row.id}/parts/${index + 1}?token=${encodeURIComponent(token)}`
   ));

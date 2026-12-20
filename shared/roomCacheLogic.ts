@@ -91,6 +91,41 @@ export interface MergeResult<T> {
   freshIds: string[];
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function plainValuesEqualAt(a: unknown, b: unknown, depth: number): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth > 12) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index += 1) {
+      if (!plainValuesEqualAt(a[index], b[index], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
+  let defined = 0;
+  for (const key of Object.keys(a)) {
+    const value = a[key];
+    if (value === undefined) continue;
+    defined += 1;
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (!plainValuesEqualAt(value, b[key], depth + 1)) return false;
+  }
+  for (const key of Object.keys(b)) {
+    if (b[key] !== undefined) defined -= 1;
+  }
+  return defined === 0;
+}
+
+export function plainValuesEqual(a: unknown, b: unknown): boolean {
+  return plainValuesEqualAt(a, b, 0);
+}
+
 // Which copy of one message is newer. A fetch snapshot can predate a
 // socket edit, delete, game move or media finish that already landed
 // locally, so the fetched copy must not blindly win. Deletes are
@@ -107,7 +142,7 @@ export function fresherMessage<T extends CacheMessageLike>(local: T, fetched: T)
   const fetchedGame = fetched.game?.version ?? 0;
   if (localGame !== fetchedGame) return localGame > fetchedGame ? local : fetched;
   if (local.mediaStatus && fetched.mediaStatus === 'processing' && local.mediaStatus !== 'processing') return local;
-  return fetched;
+  return plainValuesEqual(local, fetched) ? local : fetched;
 }
 
 // Merge a fetched page into the list currently on screen. The
@@ -161,7 +196,10 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
     if (!message.queued && snapshotById.has(message.id) && insideFreshWindowFrom(message, oldestFresh, options?.freshComplete)) continue;
     merged.push(message);
   }
-  return merged.sort(compareMessageOrder);
+  merged.sort(compareMessageOrder);
+  return merged.length === current.length && merged.every((message, index) => message === current[index])
+    ? current
+    : merged;
 }
 
 // Fresh page wins for matching ids, unless the cached copy is
@@ -188,6 +226,9 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   const keptQueued = queued.filter(message => !freshClientIds.has(message.clientMessageId));
   const messages = [...keptCached, ...mergedFresh, ...keptQueued]
     .sort(compareMessageOrder);
+  if (messages.length === cached.length && messages.every((message, index) => message === cached[index])) {
+    return { messages: cached, freshIds };
+  }
   return { messages, freshIds };
 }
 
@@ -326,7 +367,7 @@ export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends Cac
     const counts = message.deleted
       ? removedCounts(room, message.id, { ...info, message: info?.message ?? (isLast ? room.lastMessage : message) })
       : { unread: room.unread, mentionUnread: room.mentionUnread ?? 0 };
-    if ((!isLast || room.lastMessage === (message as unknown as R['lastMessage']))
+    if ((!isLast || plainValuesEqual(room.lastMessage, message))
       && counts.unread === room.unread
       && counts.mentionUnread === (room.mentionUnread ?? 0)) return room;
     changed = true;

@@ -71,47 +71,56 @@ export function calendarDayNumber(value: string): number {
   const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
   return era * 146097 + dayOfEra - 719468;
 }
-export function formatDate(value: string, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }): string {
-  return parseLocalDate(value).toLocaleDateString('en-US', options);
+const FORMAT_DATE_DEFAULT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+let formatDateFormatter: Intl.DateTimeFormat | null | undefined;
+export function formatDate(value: string, options: Intl.DateTimeFormatOptions = FORMAT_DATE_DEFAULT): string {
+  const date = parseLocalDate(value);
+  if (options !== FORMAT_DATE_DEFAULT) return date.toLocaleDateString('en-US', options);
+  if (formatDateFormatter === undefined) {
+    try {
+      formatDateFormatter = new Intl.DateTimeFormat('en-US', FORMAT_DATE_DEFAULT);
+    } catch {
+      formatDateFormatter = null;
+    }
+  }
+  return formatDateFormatter ? formatDateFormatter.format(date) : date.toLocaleDateString('en-US', options);
 }
 export function weekDates(endDate: string = localDate()): string[] {
-  const base = parseLocalDate(endDate);
-  const baseDay = base.getDate();
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(base);
-    date.setDate(baseDay + index - 6);
-    return localDate(date);
-  });
-}
-
-let lastTodayYear = Number.NaN;
-let lastTodayMonth = Number.NaN;
-let lastTodayDay = Number.NaN;
-let lastTodayKey = '';
-
-function todayKeyFor(now: Date): string {
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const day = now.getDate();
-  if (year === lastTodayYear && month === lastTodayMonth && day === lastTodayDay) return lastTodayKey;
-  const key = localDate(now);
-  if (Number.isFinite(year)) {
-    lastTodayYear = year;
-    lastTodayMonth = month;
-    lastTodayDay = day;
-    lastTodayKey = key;
+  const shifted = calendarDayNumber(endDate) - 6 + 719468;
+  const era = Math.floor(shifted / 146097);
+  const dayOfEra = shifted - era * 146097;
+  const yearOfEra = Math.floor(
+    (dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365,
+  );
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const monthPrime = Math.floor((5 * dayOfYear + 2) / 153);
+  let day = dayOfYear - Math.floor((153 * monthPrime + 2) / 5) + 1;
+  let month = monthPrime + (monthPrime < 10 ? 3 : -9);
+  let year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+  const dates = new Array<string>(7);
+  for (let index = 0; index < 7; index += 1) {
+    dates[index] = `${year}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`;
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const daysInMonth = month === 2 ? (leap ? 29 : 28)
+      : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+    day += 1;
+    if (day > daysInMonth) {
+      day = 1;
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
   }
-  return key;
+  return dates;
 }
 
-// Chat day headings. Every message row used to build dates and run
-// locale formatting again for the same calendar day. The label only
-// depends on the local day, the style and which day is today, so that
-// triple is the cache key. A new today makes a new key, so Today and
-// Yesterday can never go stale across midnight.
 export type ChatDayLabelStyle = 'plain' | 'weekday';
 const DAY_LABEL_CACHE_MAX = 128;
-const dayLabelCache = new Map<string, string>();
+const dayLabelCache = new Map<number, string>();
+const clockLabels = new Array<string | undefined>(1440);
+const shortDayLabels = new Array<string | undefined>(372);
 
 type LabelFormatKind = 'day' | 'weekday' | 'shortDay' | 'clock';
 const LABEL_FORMAT_OPTIONS: Record<LabelFormatKind, Intl.DateTimeFormatOptions> = {
@@ -138,60 +147,68 @@ function formatLabel(kind: LabelFormatKind, date: Date): string {
     : date.toLocaleDateString([], LABEL_FORMAT_OPTIONS[kind]);
 }
 
-let yesterdayForKey = '';
-let yesterdayKey = '';
-
-function yesterdayKeyFor(todayKey: string): string {
-  if (todayKey !== yesterdayForKey) {
-    yesterdayForKey = todayKey;
-    yesterdayKey = shiftDate(todayKey, -1);
-  }
-  return yesterdayKey;
-}
-
-export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
-  if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
-  const dayKey = localDate(new Date(at));
-  const todayKey = todayKeyFor(now);
-  const key = `${style}|${todayKey}|${dayKey}`;
-  const cached = dayLabelCache.get(key);
-  if (cached !== undefined) return cached;
-  let label: string;
-  if (dayKey === todayKey) label = 'Today';
-  else if (dayKey === yesterdayKeyFor(todayKey)) label = 'Yesterday';
-  else if (style === 'weekday') {
-    label = formatLabel('weekday', parseLocalDate(dayKey));
-  } else {
-    label = formatLabel('day', parseLocalDate(dayKey));
-  }
-  dayLabelCache.set(key, label);
-  while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
-    const oldest = dayLabelCache.keys().next().value;
-    if (oldest === undefined) break;
-    dayLabelCache.delete(oldest);
+function clockLabel(date: Date): string {
+  const minute = date.getHours() * 60 + date.getMinutes();
+  let label = clockLabels[minute];
+  if (label === undefined) {
+    label = formatLabel('clock', date);
+    clockLabels[minute] = label;
   }
   return label;
 }
 
-const TIME_LABEL_CACHE_MAX = 512;
-interface TimeLabelEntry {
-  todayKey: string;
-  label: string;
-}
-const timeLabelCache = new Map<number, TimeLabelEntry>();
+let cachedTodayInt = Number.NaN;
+let cachedYesterdayInt = Number.NaN;
 
-function timeLabelKey(at: number, date: Date, listLabel: boolean): number {
-  return Math.floor(at / 60000) * 8192 + (date.getTimezoneOffset() + 2048) * 2 + (listLabel ? 1 : 0);
-}
-
-function rememberTimeLabel(key: number, todayKey: string, label: string): string {
-  timeLabelCache.delete(key);
-  timeLabelCache.set(key, { todayKey, label });
-  while (timeLabelCache.size > TIME_LABEL_CACHE_MAX) {
-    const oldest = timeLabelCache.keys().next().value;
-    if (oldest === undefined) break;
-    timeLabelCache.delete(oldest);
+function todayAndYesterday(now: Date): number {
+  const todayInt = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+  if (todayInt !== cachedTodayInt) {
+    cachedTodayInt = todayInt;
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    cachedYesterdayInt = yesterday.getFullYear() * 10000 + (yesterday.getMonth() + 1) * 100 + yesterday.getDate();
   }
+  return todayInt;
+}
+
+let lastDayInt = Number.NaN;
+let lastDayStyle: ChatDayLabelStyle = 'plain';
+let lastDayTodayInt = Number.NaN;
+let lastDayLabel = '';
+
+export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
+  if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) {
+    if (!Number.isFinite(now.getTime())) return 'Today';
+    throw new RangeError('Expected a date in YYYY-MM-DD format.');
+  }
+  if (!Number.isFinite(now.getTime())) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+  const dateInt = date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+  const todayInt = todayAndYesterday(now);
+  if (dateInt === lastDayInt && style === lastDayStyle && todayInt === lastDayTodayInt) return lastDayLabel;
+  let label: string;
+  if (dateInt === todayInt) label = 'Today';
+  else if (dateInt === cachedYesterdayInt) label = 'Yesterday';
+  else {
+    const key = dateInt * 2 + (style === 'weekday' ? 1 : 0);
+    const cached = dayLabelCache.get(key);
+    if (cached !== undefined) {
+      label = cached;
+    } else {
+      label = formatLabel(style === 'weekday' ? 'weekday' : 'day', date);
+      dayLabelCache.set(key, label);
+      while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
+        const oldest = dayLabelCache.keys().next().value;
+        if (oldest === undefined) break;
+        dayLabelCache.delete(oldest);
+      }
+    }
+  }
+  lastDayInt = dateInt;
+  lastDayStyle = style;
+  lastDayTodayInt = todayInt;
+  lastDayLabel = label;
   return label;
 }
 
@@ -200,10 +217,7 @@ export function chatClockLabel(at: number): string {
   if (!Number.isFinite(date.getTime())) {
     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   }
-  const key = timeLabelKey(at, date, false);
-  const cached = timeLabelCache.get(key);
-  if (cached) return cached.label;
-  return rememberTimeLabel(key, '', formatLabel('clock', date));
+  return clockLabel(date);
 }
 
 export function chatTimeLabel(at: number, now: Date = new Date()): string {
@@ -211,14 +225,17 @@ export function chatTimeLabel(at: number, now: Date = new Date()): string {
   if (!Number.isFinite(date.getTime()) || !Number.isFinite(now.getTime())) {
     return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
   }
-  const todayKey = todayKeyFor(now);
-  const key = timeLabelKey(at, date, true);
-  const cached = timeLabelCache.get(key);
-  if (cached && cached.todayKey === todayKey) return cached.label;
-  const dayKey = localDate(date);
-  let label: string;
-  if (dayKey === todayKey) label = formatLabel('clock', date);
-  else if (dayKey === yesterdayKeyFor(todayKey)) label = 'Yesterday';
-  else label = formatLabel('shortDay', date);
-  return rememberTimeLabel(key, todayKey, label);
+  const month = date.getMonth();
+  const day = date.getDate();
+  const dateInt = date.getFullYear() * 10000 + (month + 1) * 100 + day;
+  const todayInt = todayAndYesterday(now);
+  if (dateInt === todayInt) return clockLabel(date);
+  if (dateInt === cachedYesterdayInt) return 'Yesterday';
+  const index = month * 31 + day - 1;
+  let label = shortDayLabels[index];
+  if (label === undefined) {
+    label = formatLabel('shortDay', date);
+    shortDayLabels[index] = label;
+  }
+  return label;
 }

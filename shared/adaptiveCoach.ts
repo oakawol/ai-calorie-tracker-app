@@ -61,17 +61,25 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const firstEvidenceDate = days[0]!;
   const lastEvidenceDate = days[days.length - 1]!;
   const byDate = new Map<string, { count: number; total: number; negative: boolean }>();
+  let lastLogDate = '';
+  let lastDay: { count: number; total: number; negative: boolean } | null = null;
   for (const log of logs) {
-    if (log.date < firstEvidenceDate || log.date > lastEvidenceDate) continue;
-    if (!confirmedSet.has(log.date)) continue;
-    let day = byDate.get(log.date);
-    if (!day) {
-      day = { count: 0, total: 0, negative: false };
-      byDate.set(log.date, day);
+    if (log.date !== lastLogDate) {
+      lastLogDate = log.date;
+      if (log.date < firstEvidenceDate || log.date > lastEvidenceDate || !confirmedSet.has(log.date)) {
+        lastDay = null;
+      } else {
+        lastDay = byDate.get(log.date) ?? null;
+        if (!lastDay) {
+          lastDay = { count: 0, total: 0, negative: false };
+          byDate.set(log.date, lastDay);
+        }
+      }
     }
-    day.count += 1;
-    day.total += log.macros.calories;
-    if (log.macros.calories < 0) day.negative = true;
+    if (!lastDay) continue;
+    lastDay.count += 1;
+    lastDay.total += log.macros.calories;
+    if (log.macros.calories < 0) lastDay.negative = true;
   }
   let calories = 0;
   for (const date of confirmedDays) {

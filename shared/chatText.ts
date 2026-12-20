@@ -40,6 +40,7 @@ export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incom
   const merged: T[] = [];
   const seenIds = new Set<string>();
   const seenClientIds = new Set<string>();
+  let changed = false;
   const add = (message: T, replaceOptimistic: boolean) => {
     const clientId = message.clientMessageId;
     if (seenIds.has(message.id)) return;
@@ -50,6 +51,7 @@ export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incom
           seenIds.delete(merged[index]!.id);
           merged[index] = message;
           seenIds.add(message.id);
+          changed = true;
         }
       }
       return;
@@ -57,8 +59,12 @@ export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incom
     merged.push(message);
     seenIds.add(message.id);
     if (clientId) seenClientIds.add(clientId);
+    if (replaceOptimistic) changed = true;
   };
   current.forEach(message => add(message, false));
   incoming.forEach(message => add(message, true));
-  return merged.sort((a, b) => a.createdAt - b.createdAt);
+  merged.sort((a, b) => a.createdAt - b.createdAt);
+  if (!changed && merged.length === current.length
+    && merged.every((message, index) => message === current[index])) return current;
+  return merged;
 }

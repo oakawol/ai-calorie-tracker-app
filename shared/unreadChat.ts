@@ -71,9 +71,11 @@ export function deriveUnreadAnchor(
 
 export function unreadMessageIds(messages: UnreadMessageLike[], me: string, anchor: UnreadAnchor | null): string[] {
   if (!anchor) return [];
-  return messages
-    .filter(message => message.userId !== me && !message.deleted && isAtOrAfterUnreadAnchor(message, anchor))
-    .map(message => message.id);
+  const ids: string[] = [];
+  for (const message of messages) {
+    if (message.userId !== me && !message.deleted && isAtOrAfterUnreadAnchor(message, anchor)) ids.push(message.id);
+  }
+  return ids;
 }
 
 // Messages below the viewport that the user has not seen yet. Background
@@ -109,10 +111,17 @@ export function viewedReadMark(
   me?: string,
   previousSeq?: number,
 ): ViewedReadMark {
-  const ordered = [...messages].sort((a, b) => {
+  const compare = (a: UnreadMessageLike, b: UnreadMessageLike): number => {
     if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) return a.seq - b.seq;
     return a.createdAt - b.createdAt;
-  });
+  };
+  let ordered = messages;
+  for (let index = 1; index < messages.length; index += 1) {
+    if (compare(messages[index - 1]!, messages[index]!) > 0) {
+      ordered = [...messages].sort(compare);
+      break;
+    }
+  }
   let at = previous;
   let seq = previousSeq;
   let index = 0;
@@ -122,16 +131,23 @@ export function viewedReadMark(
     if (typeof first.seq !== 'number') {
       while (end < ordered.length && (ordered[end] as UnreadMessageLike).createdAt === first.createdAt) end += 1;
     }
-    const group = ordered.slice(index, end);
-    const countable = group.filter(message => message.userId !== me && !message.deleted);
-    const beyond = countable.some(message => (
-      typeof message.seq === 'number' && typeof seq === 'number'
+    let countable = 0;
+    let beyond = false;
+    let allViewed = true;
+    for (let groupIndex = index; groupIndex < end; groupIndex += 1) {
+      const message = ordered[groupIndex] as UnreadMessageLike;
+      if (message.userId === me || message.deleted) continue;
+      countable += 1;
+      if (typeof message.seq === 'number' && typeof seq === 'number'
         ? message.seq > seq
-        : typeof message.seq === 'number' ? message.createdAt >= at : message.createdAt > at
-    ));
-    if (countable.length && beyond) {
-      if (!countable.every(message => viewedIds.has(message.id))) break;
-      for (const message of countable) {
+        : typeof message.seq === 'number' ? message.createdAt >= at : message.createdAt > at) beyond = true;
+      if (!viewedIds.has(message.id)) allViewed = false;
+    }
+    if (countable && beyond) {
+      if (!allViewed) break;
+      for (let groupIndex = index; groupIndex < end; groupIndex += 1) {
+        const message = ordered[groupIndex] as UnreadMessageLike;
+        if (message.userId === me || message.deleted) continue;
         at = Math.max(at, message.createdAt);
         if (typeof message.seq === 'number') seq = Math.max(seq ?? 0, message.seq);
       }
@@ -159,9 +175,13 @@ export function remainingUnread(totalKnown: number, viewedUnread: number): numbe
 // count as viewed when the album row is viewable; the hidden photos
 // stay unread until the album is actually opened.
 export function shownAlbumMessages<T extends UnreadMessageLike>(messages: T[], safeMode = false): T[] {
-  return [...messages]
-    .sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt)
-    .slice(0, safeMode ? 4 : 5);
+  const compare = (a: T, b: T): number => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt;
+  for (let index = 1; index < messages.length; index += 1) {
+    if (compare(messages[index - 1]!, messages[index]!) > 0) {
+      return [...messages].sort(compare).slice(0, safeMode ? 4 : 5);
+    }
+  }
+  return messages.slice(0, safeMode ? 4 : 5);
 }
 
 // Mention badge left after some unread messages were viewed. Known

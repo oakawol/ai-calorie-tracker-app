@@ -7,9 +7,37 @@ import http2 from 'node:http2';
 const base64url = value => Buffer.from(value).toString('base64url');
 const jsonBase64url = value => base64url(JSON.stringify(value));
 
+const secretFileCache = new Map();
+
 function readSecretFile(filePath) {
   if (!filePath) return '';
-  try { return fs.readFileSync(filePath, 'utf8').trim(); } catch { return ''; }
+  let stat;
+  try { stat = fs.statSync(filePath); } catch {
+    secretFileCache.delete(filePath);
+    return '';
+  }
+  const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  const cached = secretFileCache.get(filePath);
+  if (cached && cached.stamp === stamp) {
+    secretFileCache.delete(filePath);
+    secretFileCache.set(filePath, cached);
+    return cached.value;
+  }
+  let value;
+  try { value = fs.readFileSync(filePath, 'utf8').trim(); } catch {
+    secretFileCache.delete(filePath);
+    return '';
+  }
+  secretFileCache.delete(filePath);
+  secretFileCache.set(filePath, { stamp, value });
+  while (secretFileCache.size > 8) {
+    secretFileCache.delete(secretFileCache.keys().next().value);
+  }
+  return value;
+}
+
+function keyFingerprint(value) {
+  return crypto.createHash('sha256').update(String(value || '')).digest('hex');
 }
 
 function parseServiceAccount(env) {
@@ -64,7 +92,7 @@ let fcmAccess = { token: '', expiresAt: 0, key: '' };
 let fcmAccessPromise = null;
 let fcmAccessPromiseKey = '';
 async function fcmAccessToken(config, fetchImpl, force = false) {
-  const cacheKey = `${config.clientEmail}:${config.projectId}`;
+  const cacheKey = `${config.clientEmail}:${config.projectId}:${keyFingerprint(config.privateKey)}`;
   if (!force && fcmAccess.token && fcmAccess.key === cacheKey && fcmAccess.expiresAt > Date.now() + 60000) return fcmAccess.token;
   if (fcmAccessPromise && fcmAccessPromiseKey === cacheKey) return fcmAccessPromise;
   const work = fetchFcmAccessToken(config, fetchImpl, cacheKey);
@@ -197,7 +225,7 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
 
 let apnsJwt = { token: '', issuedAt: 0, key: '' };
 function apnsAuthorization(config) {
-  const cacheKey = `${config.teamId}:${config.keyId}`;
+  const cacheKey = `${config.teamId}:${config.keyId}:${keyFingerprint(config.key)}`;
   if (apnsJwt.token && apnsJwt.key === cacheKey && Date.now() - apnsJwt.issuedAt < 45 * 60 * 1000) return apnsJwt.token;
   const token = signJwt(
     { alg: 'ES256', kid: config.keyId, typ: 'JWT' },

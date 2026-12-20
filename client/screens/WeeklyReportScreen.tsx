@@ -67,7 +67,7 @@ export default function WeeklyReportScreen() {
   const feedbackDraftRef = useRef({ rating, feedback });
   feedbackDraftRef.current = { rating, feedback };
 
-  const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
+  const weekLogs = useMemo(() => n.logs.filter((log) => log.date >= days[0]! && log.date <= today), [n.logs, days, today]);
   const weekLogsByDate = useMemo(() => {
     const grouped = new Map<string, typeof weekLogs>();
     for (const log of weekLogs) {
@@ -101,12 +101,12 @@ export default function WeeklyReportScreen() {
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
   const waterByDay = useMemo(() => {
-    const weekWaterLogs = n.waterLogs.filter((log) => days.includes(log.date));
+    const weekWaterLogs = n.waterLogs.filter((log) => log.date >= days[0]! && log.date <= today);
     return Object.fromEntries(days.map((date) => [
       date,
       waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date),
     ])) as Record<string, number>;
-  }, [days, n.waterLogs, weekLogsByDate]);
+  }, [days, n.waterLogs, today, weekLogsByDate]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
   const weekWaterFloor = waterIsFloor(weekLogs);
   const sortedWeights = useMemo(() => [...n.weights]
@@ -146,6 +146,7 @@ export default function WeeklyReportScreen() {
     const weekNames = new Set(weekLogs.map((log) => log.name.toLowerCase()));
     const earlierNames = new Set<string>();
     for (const log of n.logs) {
+      if (earlierNames.size === weekNames.size) break;
       if (log.date >= days[0]!) continue;
       const name = log.name.toLowerCase();
       if (weekNames.has(name)) earlierNames.add(name);

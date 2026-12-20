@@ -68,7 +68,33 @@ const MEALS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const round = (value: number) => Math.round(value);
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
+const isRegexSpace = (code: number) => code === 32
+  || (code >= 9 && code <= 13)
+  || code === 160 || code === 5760
+  || (code >= 8192 && code <= 8202)
+  || code === 8232 || code === 8233 || code === 8239 || code === 8287 || code === 12288 || code === 65279;
 const clean = (value: string, max: number) => {
+  if (value.length > 4096 && max <= 1000) {
+    let result = '';
+    let started = false;
+    let pendingSpace = false;
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index);
+      if (isRegexSpace(code)) {
+        if (started) pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace) {
+        result += ' ';
+        if (result.length >= max) return result.slice(0, max);
+        pendingSpace = false;
+      }
+      started = true;
+      result += value[index];
+      if (result.length >= max) return result.slice(0, max);
+    }
+    return result;
+  }
   if (!/^\s|\s$|\s\s|[^\S ]/.test(value)) return value.length <= max ? value : value.slice(0, max);
   return value.replace(/\s+/g, ' ').trim().slice(0, max);
 };
@@ -88,6 +114,49 @@ function fitWholeLines(lines: readonly string[], budget: number): { lines: strin
     used += cost;
   }
   return { lines: kept, dropped };
+}
+
+function addCleanLowerBound(
+  current: number,
+  value: string,
+  max: number,
+  remaining: number,
+  emptyFallback = 0,
+): number {
+  if (current > remaining) return current;
+  const needed = remaining + 1 - current;
+  let count = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code > 32 && code < 160) {
+      count += 1;
+      if (count >= needed || count >= max) break;
+    }
+  }
+  if (count === 0) return current + emptyFallback;
+  return current + Math.min(count, max);
+}
+
+function savedLineLowerBound(saved: SavedFood, remaining: number): number {
+  if (!Array.isArray(saved.foods)) return 0;
+  let bound = 13 + (typeof saved.meal === 'string' ? saved.meal.length : String(saved.meal).length) + 3 + 39 + 9 + 1;
+  bound = addCleanLowerBound(bound, saved.name, 48, remaining, 10);
+  if (bound > remaining) return bound;
+  if (!saved.foods.length) return bound + 14;
+  const shown = Math.min(8, saved.foods.length);
+  bound += 2 * (shown - 1);
+  if (saved.foods.length > 8) bound += 18 + String(saved.foods.length - 8).length;
+  for (let index = 0; index < shown; index += 1) {
+    const food = saved.foods[index]!;
+    if (!food || !food.macros) return 0;
+    bound += 24;
+    if (bound > remaining) return bound;
+    bound = addCleanLowerBound(bound, food.name, 40, remaining);
+    if (bound > remaining) return bound;
+    bound = addCleanLowerBound(bound, food.serving, 28, remaining);
+    if (bound > remaining) return bound;
+  }
+  return bound;
 }
 
 function goalText(profile: Profile): string {
@@ -133,20 +202,46 @@ export function buildChatContext(input: ChatContextInput): string {
   const newestRecentDate = recentDates[0]!;
   const logsByDate = new Map<string, FoodLog[]>();
   const foodWaterByDate = new Map<string, number>();
+  let lastLogDate = '';
+  let lastDayLogs: FoodLog[] | null = null;
+  let lastFoodWater = 0;
   for (const log of input.logs) {
-    if (log.date < oldestNeededDate || log.date > today) continue;
-    if (!neededDates.has(log.date)) continue;
-    const dayLogs = logsByDate.get(log.date);
-    if (dayLogs) dayLogs.push(log);
-    else logsByDate.set(log.date, [log]);
-    foodWaterByDate.set(log.date, (foodWaterByDate.get(log.date) ?? 0) + (log.waterMl ?? 0));
+    if (log.date !== lastLogDate) {
+      if (lastDayLogs) foodWaterByDate.set(lastLogDate, lastFoodWater);
+      lastLogDate = log.date;
+      if (log.date < oldestNeededDate || log.date > today || !neededDates.has(log.date)) {
+        lastDayLogs = null;
+      } else {
+        const existingDayLogs = logsByDate.get(log.date);
+        if (existingDayLogs) {
+          lastDayLogs = existingDayLogs;
+        } else {
+          lastDayLogs = [];
+          logsByDate.set(log.date, lastDayLogs);
+        }
+        lastFoodWater = foodWaterByDate.get(log.date) ?? 0;
+      }
+    }
+    if (lastDayLogs) {
+      lastDayLogs.push(log);
+      lastFoodWater += log.waterMl ?? 0;
+    }
   }
+  if (lastDayLogs) foodWaterByDate.set(lastLogDate, lastFoodWater);
   const loggedWaterByDate = new Map<string, number>();
+  let lastWaterDate = '';
+  let lastWaterInRange = false;
+  let lastWaterTotal = 0;
   for (const log of input.waterLogs) {
-    if (log.date < oldestNeededDate || log.date > today) continue;
-    if (!neededDates.has(log.date)) continue;
-    loggedWaterByDate.set(log.date, (loggedWaterByDate.get(log.date) ?? 0) + log.amountMl);
+    if (log.date !== lastWaterDate) {
+      if (lastWaterInRange) loggedWaterByDate.set(lastWaterDate, lastWaterTotal);
+      lastWaterDate = log.date;
+      lastWaterInRange = log.date >= oldestNeededDate && log.date <= today && neededDates.has(log.date);
+      lastWaterTotal = lastWaterInRange ? loggedWaterByDate.get(log.date) ?? 0 : 0;
+    }
+    if (lastWaterInRange) lastWaterTotal += log.amountMl;
   }
+  if (lastWaterInRange) loggedWaterByDate.set(lastWaterDate, lastWaterTotal);
   const waterForDate = (date: string) => round(
     (loggedWaterByDate.get(date) ?? 0) + (foodWaterByDate.get(date) ?? 0),
   );
@@ -256,33 +351,64 @@ export function buildChatContext(input: ChatContextInput): string {
 
   // Saved meals with their usual meal, total macros and component foods.
   const savedFoods = input.savedFoods ?? [];
-  const allSavedLines: string[] = [];
+  const savedLines: string[] = [];
+  let savedUsed = 0;
+  let savedDropped = 0;
   for (const saved of savedFoods) {
+    const remaining = 950 - savedUsed - (savedLines.length ? 1 : 0);
+    if (savedLineLowerBound(saved, remaining) > remaining) {
+      savedDropped += 1;
+      continue;
+    }
     const savedTotal = sumMacros(saved.foods);
     const foods = saved.foods
       .slice(0, 8)
       .map(food => `${clean(food.name, 40)} (${clean(food.serving, 28)}, ${round(food.macros.calories)} kcal, protein ${round(food.macros.protein)} g)`);
     const extra = saved.foods.length > foods.length ? `; plus ${saved.foods.length - foods.length} more foods` : '';
-    allSavedLines.push(`${clean(saved.name, 48) || 'Saved meal'} (usual meal ${saved.meal}): ${macroText(savedTotal)}. Foods: ${foods.join('; ') || 'no foods saved'}${extra}.`);
+    const line = `${clean(saved.name, 48) || 'Saved meal'} (usual meal ${saved.meal}): ${macroText(savedTotal)}. Foods: ${foods.join('; ') || 'no foods saved'}${extra}.`;
+    if (line.length > remaining) {
+      savedDropped += 1;
+      continue;
+    }
+    savedLines.push(line);
+    savedUsed += line.length + (savedLines.length > 1 ? 1 : 0);
   }
-  const savedFit = fitWholeLines(allSavedLines, 950);
-  const savedLines = savedFit.lines;
   const savedText = input.savedFoods === undefined
     ? 'Saved meals: not provided.'
     : savedFoods.length
-      ? `Saved meals (${savedFoods.length}): ${savedLines.join(' ')}${savedLines.length < savedFoods.length ? ` Plus ${savedFit.dropped} more saved meals not shown.` : ''}`
+      ? `Saved meals (${savedFoods.length}): ${savedLines.join(' ')}${savedLines.length < savedFoods.length ? ` Plus ${savedDropped} more saved meals not shown.` : ''}`
       : 'Saved meals: none saved yet.';
 
   // Saved coach memories, newest last as stored, within a fixed budget.
-  const memoryTexts = (input.memories ?? [])
-    .map(memory => clean(typeof memory === 'string' ? memory : memory.text ?? memory.content ?? memory.memory ?? '', 1000))
-    .filter(Boolean);
-  const memoryFit = fitWholeLines(memoryTexts, 750);
-  const memoryLines = memoryFit.lines;
+  const memoryLines: string[] = [];
+  let memoryUsed = 0;
+  let memoryDropped = 0;
+  let memoryCount = 0;
+  for (const memory of input.memories ?? []) {
+    const raw = typeof memory === 'string' ? memory : memory.text ?? memory.content ?? memory.memory ?? '';
+    const remaining = 750 - memoryUsed - (memoryLines.length ? 1 : 0);
+    if (remaining < Math.min(raw.length, 1000)) {
+      const bound = addCleanLowerBound(0, raw, 1000, Math.max(remaining, 0));
+      if (bound > remaining && bound > 0) {
+        memoryCount += 1;
+        memoryDropped += 1;
+        continue;
+      }
+    }
+    const line = clean(raw, 1000);
+    if (!line) continue;
+    memoryCount += 1;
+    if (line.length > remaining) {
+      memoryDropped += 1;
+      continue;
+    }
+    memoryLines.push(line);
+    memoryUsed += line.length + (memoryLines.length > 1 ? 1 : 0);
+  }
   const memoriesText = input.memories === undefined
     ? 'Coach memories: not provided.'
-    : memoryTexts.length
-      ? `Coach memories (${memoryTexts.length}): ${memoryLines.join(' | ')}${memoryLines.length < memoryTexts.length ? ` Plus ${memoryFit.dropped} more memories not shown.` : ''}`
+    : memoryCount
+      ? `Coach memories (${memoryCount}): ${memoryLines.join(' | ')}${memoryLines.length < memoryCount ? ` Plus ${memoryDropped} more memories not shown.` : ''}`
       : 'Coach memories: none saved yet.';
 
   // Previous 14 days, one honest line per day, missing days included.
@@ -343,14 +469,33 @@ export function buildChatContext(input: ChatContextInput): string {
     ? `Weather: ${weatherParts.join(', ')}.`
     : 'Weather: not available.';
 
-  const allRoutineLines = (input.routines ?? []).map(routine =>
-    `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.at(-1) === today || routine.doneDates.includes(today) ? 'done today' : 'not done today'}`);
-  const routineFit = fitWholeLines(allRoutineLines, 350);
-  const routineLines = routineFit.lines;
+  const routines = input.routines ?? [];
+  const routineLines: string[] = [];
+  let routineUsed = 0;
+  let routineDropped = 0;
+  for (const routine of routines) {
+    const remaining = 350 - routineUsed - (routineLines.length ? 1 : 0);
+    if (remaining < 84 && Array.isArray(routine.doneDates)) {
+      let bound = 12 + (routine.time ? 4 : 0);
+      bound = addCleanLowerBound(bound, routine.name, 48, remaining);
+      if (routine.time) bound = addCleanLowerBound(bound, routine.time, 16, remaining);
+      if (bound > remaining) {
+        routineDropped += 1;
+        continue;
+      }
+    }
+    const line = `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.at(-1) === today || routine.doneDates.includes(today) ? 'done today' : 'not done today'}`;
+    if (line.length > remaining) {
+      routineDropped += 1;
+      continue;
+    }
+    routineLines.push(line);
+    routineUsed += line.length + (routineLines.length > 1 ? 1 : 0);
+  }
   const routinesText = input.routines === undefined
     ? 'Routines: not provided.'
-    : allRoutineLines.length
-      ? `Routines today: ${routineLines.join('; ')}${routineFit.dropped ? `; plus ${routineFit.dropped} more routines not shown` : ''}.`
+    : routines.length
+      ? `Routines today: ${routineLines.join('; ')}${routineDropped ? `; plus ${routineDropped} more routines not shown` : ''}.`
       : 'Routines: none saved yet.';
   let latestBody: BodyLog | undefined;
   for (const log of input.bodyLogs ?? []) {

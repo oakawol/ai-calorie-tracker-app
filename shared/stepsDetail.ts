@@ -183,7 +183,7 @@ export function mergeBucketValues(
     }
     if (index >= 0) merged[index] = (merged[index] ?? 0) + item.value;
   }
-  return anyUsable ? merged : skeleton.map(() => null);
+  return anyUsable ? merged : new Array<number | null>(skeleton.length).fill(null);
 }
 
 export function sumNullable(values: (number | null)[]): number | null {
@@ -224,14 +224,23 @@ function proratedBySource(
   end: number,
 ): Map<string, number> {
   const totals = new Map<string, number>();
+  let lastKey: string | null = null;
+  let lastTotal = 0;
   for (const record of records) {
     if (!(record.value > 0) || !(record.end > record.start)) continue;
     const overlap = Math.min(end, record.end) - Math.max(start, record.start);
     if (overlap <= 0) continue;
     const share = record.value * (overlap / (record.end - record.start));
     const key = record.origin ?? record.source ?? '';
-    totals.set(key, (totals.get(key) ?? 0) + share);
+    if (key === lastKey) {
+      lastTotal += share;
+    } else {
+      if (lastKey !== null) totals.set(lastKey, lastTotal);
+      lastKey = key;
+      lastTotal = (totals.get(key) ?? 0) + share;
+    }
   }
+  if (lastKey !== null) totals.set(lastKey, lastTotal);
   return totals;
 }
 
@@ -347,12 +356,21 @@ function proratedBySourcePrepared(
   visit(1, 0, prepared.treeSize);
   if (overlapping.length > 1024) return proratedBySource(prepared.records, start, end);
   overlapping.sort((a, b) => a.index - b.index);
+  let lastKey: string | null = null;
+  let lastTotal = 0;
   for (const entry of overlapping) {
     const overlap = Math.min(end, entry.end) - Math.max(start, entry.start);
     if (overlap <= 0) continue;
     const share = entry.record.value * (overlap / (entry.end - entry.start));
-    totals.set(entry.key, (totals.get(entry.key) ?? 0) + share);
+    if (entry.key === lastKey) {
+      lastTotal += share;
+    } else {
+      if (lastKey !== null) totals.set(lastKey, lastTotal);
+      lastKey = entry.key;
+      lastTotal = (totals.get(entry.key) ?? 0) + share;
+    }
   }
+  if (lastKey !== null) totals.set(lastKey, lastTotal);
   return totals;
 }
 
@@ -383,12 +401,22 @@ export function intervalValueForWindow(
     const matchingOrigins = prepared
       ? prepared.originsBySource?.get(preferredSource)
       : new Set(records.filter(r => r.source === preferredSource).map(r => r.origin ?? r.source ?? ''));
-    const values = [...(matchingOrigins ?? [])]
-      .map(key => totals.get(key))
-      .filter((v): v is number => v !== undefined);
-    if (values.length) preferred = Math.max(...values);
+    if (matchingOrigins) {
+      for (const key of matchingOrigins) {
+        const candidate = totals.get(key);
+        if (candidate !== undefined && (preferred === undefined || candidate > preferred)) {
+          preferred = candidate;
+        }
+      }
+    }
   }
-  const value = preferred !== undefined ? preferred : Math.max(...totals.values());
+  let value = preferred;
+  if (value === undefined) {
+    value = Number.NEGATIVE_INFINITY;
+    for (const candidate of totals.values()) {
+      if (candidate > value) value = candidate;
+    }
+  }
   return value > 0 ? value : null;
 }
 
@@ -404,21 +432,32 @@ export function fillZeroStepBuckets(
     start: number;
     end: number;
     byOrigin: Map<string, number>;
+    lastKey: string | null;
+    lastTotal: number;
   }[] = [];
-  stepBuckets.forEach((aggregate, index) => {
-    if (aggregate !== 0) return;
+  for (let index = 0; index < stepBuckets.length; index += 1) {
+    if (stepBuckets[index] !== 0) continue;
     const bucket = skeleton[index];
-    if (!bucket) return;
+    if (!bucket) continue;
     const start = bucket.start.getTime();
     const end = bucket.end.getTime();
-    if (end > start) zeroBuckets.push({ index, start, end, byOrigin: new Map() });
-  });
+    if (end > start) zeroBuckets.push({ index, start, end, byOrigin: new Map(), lastKey: null, lastTotal: 0 });
+  }
   if (!zeroBuckets.length) return result;
+  const addShare = (bucket: (typeof zeroBuckets)[number], key: string, share: number) => {
+    if (key === bucket.lastKey) {
+      bucket.lastTotal += share;
+    } else {
+      if (bucket.lastKey !== null) bucket.byOrigin.set(bucket.lastKey, bucket.lastTotal);
+      bucket.lastKey = key;
+      bucket.lastTotal = (bucket.byOrigin.get(key) ?? 0) + share;
+    }
+  };
   let ordered = true;
   for (let index = 1; index < zeroBuckets.length; index += 1) {
-    const previous = zeroBuckets[index - 1];
-    const current = zeroBuckets[index];
-    if (!previous || !current || current.start < previous.start || current.end < previous.end) {
+    const previous = zeroBuckets[index - 1]!;
+    const current = zeroBuckets[index]!;
+    if (current.start < previous.start || current.end < previous.end) {
       ordered = false;
       break;
     }
@@ -430,38 +469,65 @@ export function fillZeroStepBuckets(
         const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
         if (overlap <= 0) continue;
         const share = record.count * (overlap / (record.end - record.start));
-        const key = record.origin ?? record.source ?? '';
-        bucket.byOrigin.set(key, (bucket.byOrigin.get(key) ?? 0) + share);
+        addShare(bucket, record.origin ?? record.source ?? '', share);
       }
     }
   } else {
-    const zeroEnds = zeroBuckets.map(bucket => bucket.end);
+    let pointer = 0;
+    let previousStart = Number.NEGATIVE_INFINITY;
+    let sweepFailed = false;
     for (const record of records) {
       if (!(record.count > 0) || !(record.end > record.start)) continue;
-      const key = record.origin ?? record.source ?? '';
-      let low = 0;
-      let high = zeroEnds.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (zeroEnds[middle]! <= record.start) low = middle + 1;
-        else high = middle;
+      if (record.start < previousStart) {
+        sweepFailed = true;
+        break;
       }
-      for (
-        let bucketIndex = low;
-        bucketIndex < zeroBuckets.length;
-        bucketIndex += 1
-      ) {
-        const bucket = zeroBuckets[bucketIndex];
-        if (!bucket || bucket.start >= record.end) break;
+      previousStart = record.start;
+      while (pointer < zeroBuckets.length && zeroBuckets[pointer]!.end <= record.start) pointer += 1;
+      const key = record.origin ?? record.source ?? '';
+      for (let bucketIndex = pointer; bucketIndex < zeroBuckets.length; bucketIndex += 1) {
+        const bucket = zeroBuckets[bucketIndex]!;
+        if (bucket.start >= record.end) break;
         const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
         if (overlap <= 0) continue;
-        const share = record.count * (overlap / (record.end - record.start));
-        bucket.byOrigin.set(key, (bucket.byOrigin.get(key) ?? 0) + share);
+        addShare(bucket, key, record.count * (overlap / (record.end - record.start)));
+      }
+    }
+    if (sweepFailed) {
+      for (const bucket of zeroBuckets) {
+        bucket.byOrigin.clear();
+        bucket.lastKey = null;
+        bucket.lastTotal = 0;
+      }
+      const zeroEnds = zeroBuckets.map(bucket => bucket.end);
+      for (const record of records) {
+        if (!(record.count > 0) || !(record.end > record.start)) continue;
+        const key = record.origin ?? record.source ?? '';
+        let low = 0;
+        let high = zeroEnds.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (zeroEnds[middle]! <= record.start) low = middle + 1;
+          else high = middle;
+        }
+        for (let bucketIndex = low; bucketIndex < zeroBuckets.length; bucketIndex += 1) {
+          const bucket = zeroBuckets[bucketIndex]!;
+          if (bucket.start >= record.end) break;
+          const overlap = Math.min(bucket.end, record.end) - Math.max(bucket.start, record.start);
+          if (overlap <= 0) continue;
+          addShare(bucket, key, record.count * (overlap / (record.end - record.start)));
+        }
       }
     }
   }
   for (const bucket of zeroBuckets) {
-    if (bucket.byOrigin.size) result[bucket.index] = Math.round(Math.max(...bucket.byOrigin.values()));
+    if (bucket.lastKey !== null) bucket.byOrigin.set(bucket.lastKey, bucket.lastTotal);
+    if (!bucket.byOrigin.size) continue;
+    let best = Number.NEGATIVE_INFINITY;
+    for (const candidate of bucket.byOrigin.values()) {
+      if (candidate > best) best = candidate;
+    }
+    result[bucket.index] = Math.round(best);
   }
   return result;
 }
@@ -503,12 +569,24 @@ export function deriveWalkingSessions(
   } = {},
 ): WalkingSession[] {
   const bySource = new Map<string, StepRecordInput[]>();
+  let lastGroupKey: string | null = null;
+  let lastGroupList: StepRecordInput[] | null = null;
   for (const record of stepRecords) {
     if (!(record.count > 0) || !(record.end > record.start)) continue;
     const key = record.origin ?? record.source ?? '';
+    if (key === lastGroupKey && lastGroupList) {
+      lastGroupList.push(record);
+      continue;
+    }
     const list = bySource.get(key);
-    if (list) list.push(record);
-    else bySource.set(key, [record]);
+    if (list) {
+      list.push(record);
+      lastGroupList = list;
+    } else {
+      lastGroupList = [record];
+      bySource.set(key, lastGroupList);
+    }
+    lastGroupKey = key;
   }
 
   const candidates: DerivedCandidate[] = [];
@@ -542,12 +620,19 @@ export function deriveWalkingSessions(
     flush();
   }
 
-  const plausible = candidates.filter(candidate => {
+  let plausibleWrite = 0;
+  for (let read = 0; read < candidates.length; read += 1) {
+    const candidate = candidates[read]!;
     const minutes = (candidate.end - candidate.start) / 60000;
-    return minutes >= DERIVED_MIN_MINUTES
+    if (minutes >= DERIVED_MIN_MINUTES
       && candidate.steps >= DERIVED_MIN_STEPS
-      && candidate.steps / minutes >= DERIVED_MIN_CADENCE;
-  });
+      && candidate.steps / minutes >= DERIVED_MIN_CADENCE) {
+      candidates[plausibleWrite] = candidate;
+      plausibleWrite += 1;
+    }
+  }
+  candidates.length = plausibleWrite;
+  const plausible = candidates;
   const excludeWindows = options.excludeWindows ?? [];
   let walks = plausible;
   if (excludeWindows.length && plausible.length) {

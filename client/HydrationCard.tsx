@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { FeedbackPressable } from './Motion';
 import Droplets from 'lucide-react-native/icons/droplets';
@@ -42,20 +42,20 @@ export function hasKnownWater(
 // and useAppTheme keeps its colours correct across a theme flip.
 export default React.memo(function HydrationCard({ date }: { date?: string }) {
   useAppTheme();
-  const n = useNutritionPick(['addWater', 'appSettings', 'deleteWater', 'goals', 'logs', 'profile', 'selectedDate', 'waterLogs']);
+  const n = useNutritionPick(['addWater', 'appSettings', 'baseGoals', 'deleteWater', 'logs', 'profile', 'selectedDate', 'waterLogs']);
   const focused = useIsFocused();
   const day = date ?? n.selectedDate;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState('');
-  const entries = n.logs.filter(l => l.date === day);
-  const total = waterTotalMl(n.waterLogs, entries, day);
-  const floor = waterIsFloor(entries);
-  const goal = resolveWaterGoalMl(n.profile, n.goals);
+  const entries = useMemo(() => n.logs.filter(l => l.date === day), [day, n.logs]);
+  const dayWaterLogs = useMemo(() => n.waterLogs.filter(l => l.date === day), [day, n.waterLogs]);
+  const total = useMemo(() => waterTotalMl(dayWaterLogs, entries, day), [day, dayWaterLogs, entries]);
+  const floor = useMemo(() => waterIsFloor(entries), [entries]);
+  const goal = resolveWaterGoalMl(n.profile, n.baseGoals);
   const glass = n.appSettings.glassSizeMl > 0 ? Math.round(n.appSettings.glassSizeMl) : 250;
   const waterUnit = n.appSettings.waterUnit;
-  const logs = n.waterLogs.filter(l => l.date === day);
-  const latest = logs.reduce<typeof logs[number] | undefined>((best, item) => (!best || item.createdAt.localeCompare(best.createdAt) > 0 ? item : best), undefined);
+  const latest = dayWaterLogs.reduce<typeof dayWaterLogs[number] | undefined>((best, item) => (!best || item.createdAt.localeCompare(best.createdAt) > 0 ? item : best), undefined);
   const act = async (fn: () => Promise<void>) => {
     // The disabled state only lands after a rerender, so a rapid double
     // tap could add two glasses. The ref closes that window.

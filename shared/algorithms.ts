@@ -204,6 +204,8 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
  * days earns 1 freeze, up to 3 saved. A freeze is auto used for one missed
  * day and protects the chain without adding a fake logging day.
  */
+const ISO_DIGIT_POSITIONS = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22];
+
 export function calculateStreak(
   logged: readonly (string | Pick<FoodLog, 'date' | 'createdAt'>)[],
   asOfDate = localDate(),
@@ -211,42 +213,117 @@ export function calculateStreak(
 ): Streak {
   const cutoff = Number.isFinite(dayCutoffHour) ? Math.max(0, Math.min(6, Math.round(dayCutoffHour))) : 0;
   const asOfDay = dayNumber(asOfDate);
-  // Dedupe by diary date first. One qualifying log proves the day so the
-  // rest of that day needs no date parsing at all.
-  const dayState = new Map<string, boolean | null>();
+  const dayState = new Map<string, number>();
+  let lastDate = '';
+  let lastCode: number | undefined;
   for (const entry of logged) {
     const date = typeof entry === 'string' ? entry : entry.date;
-    const state = dayState.get(date);
-    if (state !== undefined && state !== false) continue;
-    if (state === undefined) {
-      try { dayNumber(date); } catch { dayState.set(date, null); continue; }
-      if (date > asOfDate) { dayState.set(date, null); continue; }
-      dayState.set(date, false);
+    if (date === lastDate && lastCode !== undefined && (lastCode < 0 || lastCode % 2 === 1)) continue;
+    let code = date === lastDate ? lastCode : dayState.get(date);
+    if (code !== undefined && (code < 0 || code % 2 === 1)) {
+      lastDate = date;
+      lastCode = code;
+      continue;
     }
-    if (typeof entry === 'string') { dayState.set(date, true); continue; }
-    const created = new Date(entry.createdAt);
-    const createdTime = created.getTime();
-    if (Number.isFinite(createdTime)
-      && localDate(cutoff === 0 ? created : new Date(createdTime - cutoff * 60 * 60 * 1000)) === date) {
-      dayState.set(date, true);
+    if (code === undefined) {
+      let day: number;
+      try { day = dayNumber(date); } catch { dayState.set(date, -1); lastDate = date; lastCode = -1; continue; }
+      if (date > asOfDate) { dayState.set(date, -1); lastDate = date; lastCode = -1; continue; }
+      code = (day + 1000000) * 2;
+      dayState.set(date, code);
     }
+    if (typeof entry === 'string') {
+      code += 1;
+      dayState.set(date, code);
+      lastDate = date;
+      lastCode = code;
+      continue;
+    }
+    let qualifies = false;
+    let checked = false;
+    const createdAt = entry.createdAt;
+    if (createdAt.length === 24
+      && createdAt.charCodeAt(4) === 45 && createdAt.charCodeAt(7) === 45
+      && createdAt.charCodeAt(10) === 84 && createdAt.charCodeAt(13) === 58
+      && createdAt.charCodeAt(16) === 58 && createdAt.charCodeAt(19) === 46
+      && createdAt.charCodeAt(23) === 90) {
+      const digits = new Array<number>(17);
+      let valid = true;
+      for (let index = 0; index < 17; index += 1) {
+        const digit = createdAt.charCodeAt(ISO_DIGIT_POSITIONS[index]!) - 48;
+        if (digit < 0 || digit > 9) { valid = false; break; }
+        digits[index] = digit;
+      }
+      if (valid) {
+        const year = digits[0]! * 1000 + digits[1]! * 100 + digits[2]! * 10 + digits[3]!;
+        const month = digits[4]! * 10 + digits[5]!;
+        const dayOfMonth = digits[6]! * 10 + digits[7]!;
+        const hour = digits[8]! * 10 + digits[9]!;
+        const minute = digits[10]! * 10 + digits[11]!;
+        const second = digits[12]! * 10 + digits[13]!;
+        const millisecond = digits[14]! * 100 + digits[15]! * 10 + digits[16]!;
+        const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+        const daysInMonth = month === 2 ? (leap ? 29 : 28)
+          : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+        if (month >= 1 && month <= 12 && dayOfMonth >= 1 && dayOfMonth <= daysInMonth
+          && hour < 24 && minute < 60 && second < 60) {
+          checked = true;
+          const shiftedYear = month <= 2 ? year - 1 : year;
+          const era = Math.floor(shiftedYear / 400);
+          const yearOfEra = shiftedYear - era * 400;
+          const monthPrime = (month + 9) % 12;
+          const dayOfYear = Math.floor((153 * monthPrime + 2) / 5) + dayOfMonth - 1;
+          const createdDay = era * 146097 + yearOfEra * 365 + Math.floor(yearOfEra / 4)
+            - Math.floor(yearOfEra / 100) + dayOfYear - 719468;
+          const epoch = createdDay * 86400000
+            + ((hour * 60 + minute) * 60 + second) * 1000 + millisecond
+            - cutoff * 3600000;
+          const local = new Date(epoch);
+          const diaryYear = (date.charCodeAt(0) - 48) * 1000 + (date.charCodeAt(1) - 48) * 100
+            + (date.charCodeAt(2) - 48) * 10 + date.charCodeAt(3) - 48;
+          const diaryMonth = (date.charCodeAt(5) - 48) * 10 + date.charCodeAt(6) - 48;
+          const diaryDay = (date.charCodeAt(8) - 48) * 10 + date.charCodeAt(9) - 48;
+          qualifies = local.getFullYear() === diaryYear
+            && local.getMonth() + 1 === diaryMonth
+            && local.getDate() === diaryDay;
+        }
+      }
+    }
+    if (!checked) {
+      const created = new Date(createdAt);
+      const createdTime = created.getTime();
+      qualifies = Number.isFinite(createdTime)
+        && localDate(cutoff === 0 ? created : new Date(createdTime - cutoff * 3600000)) === date;
+    }
+    if (qualifies) {
+      code += 1;
+      dayState.set(date, code);
+    }
+    lastDate = date;
+    lastCode = code;
   }
   const realDates: string[] = [];
+  const realDays: number[] = [];
   let realDatesAscending = true;
-  for (const [date, qualifies] of dayState) {
-    if (!qualifies) continue;
-    if (realDates.length && date < realDates[realDates.length - 1]!) realDatesAscending = false;
+  for (const [date, code] of dayState) {
+    if (code < 0 || code % 2 === 0) continue;
+    const day = (code - 1) / 2 - 1000000;
+    if (realDays.length && day < realDays[realDays.length - 1]!) realDatesAscending = false;
     realDates.push(date);
+    realDays.push(day);
   }
-  if (!realDatesAscending) realDates.sort();
+  let order: number[] | null = null;
+  if (!realDatesAscending) {
+    order = realDays.map((_, index) => index).sort((a, b) => realDays[a]! - realDays[b]!);
+  }
 
   let chain = 0;
   let longest = 0;
   let freezes = 0;
   let freezesUsed = 0;
   const protectedDates: string[] = [];
-  const earnedMilestones = new Set<number>();
   let previous: string | undefined;
+  let previousDay = 0;
 
   const applyMissedDays = (previousDate: string, missed: number) => {
     if (chain > 0 && freezes > 0) {
@@ -256,28 +333,22 @@ export function calculateStreak(
       }
       freezes -= used;
       freezesUsed += used;
-      if (used < missed) {
-        chain = 0;
-        earnedMilestones.clear();
-      }
+      if (used < missed) chain = 0;
     } else {
       chain = 0;
-      earnedMilestones.clear();
     }
   };
 
-  let previousDay = 0;
-  for (const date of realDates) {
-    const day = dayNumber(date);
+  for (let index = 0; index < realDates.length; index += 1) {
+    const position = order ? order[index]! : index;
+    const date = realDates[position]!;
+    const day = realDays[position]!;
     if (previous && day - previousDay > 1) {
       applyMissedDays(previous, day - previousDay - 1);
     }
     chain++;
     longest = Math.max(longest, chain);
-    if (chain % 5 === 0 && !earnedMilestones.has(chain)) {
-      earnedMilestones.add(chain);
-      freezes = Math.min(3, freezes + 1);
-    }
+    if (chain % 5 === 0) freezes = Math.min(3, freezes + 1);
     previous = date;
     previousDay = day;
   }
@@ -322,17 +393,43 @@ export function completedIntakeFromLogs(
   confirmedDates: readonly string[], asOfDate = localDate(),
 ): DailyIntake[] {
   dayNumber(asOfDate);
-  const dates = [...new Set(confirmedDates)].sort().filter(date => { dayNumber(date); return date < asOfDate; });
+  const seen = new Set<string>();
+  const dates: string[] = [];
+  let ascending = true;
+  for (const date of confirmedDates) {
+    if (seen.has(date)) continue;
+    seen.add(date);
+    if (dates.length && date < dates[dates.length - 1]!) ascending = false;
+    dates.push(date);
+  }
+  if (!ascending) dates.sort();
+  let write = 0;
+  for (let read = 0; read < dates.length; read += 1) {
+    const date = dates[read]!;
+    dayNumber(date);
+    if (date < asOfDate) {
+      dates[write] = date;
+      write += 1;
+    }
+  }
+  dates.length = write;
   if (!dates.length) return [];
   const firstDate = dates[0]!;
   const lastDate = dates[dates.length - 1]!;
   const wanted = new Set(dates);
   const caloriesByDate = new Map<string, number>();
+  let lastLogDate = '';
+  let lastWanted = false;
+  let lastCalories = 0;
   for (const log of logs) {
-    if (log.date < firstDate || log.date > lastDate) continue;
-    if (wanted.has(log.date)) {
-      caloriesByDate.set(log.date, (caloriesByDate.get(log.date) ?? 0) + log.macros.calories);
+    if (log.date !== lastLogDate) {
+      if (lastWanted) caloriesByDate.set(lastLogDate, lastCalories);
+      lastLogDate = log.date;
+      lastWanted = log.date >= firstDate && log.date <= lastDate && wanted.has(log.date);
+      lastCalories = lastWanted ? caloriesByDate.get(log.date) ?? 0 : 0;
     }
+    if (lastWanted) lastCalories += log.macros.calories;
   }
+  if (lastWanted) caloriesByDate.set(lastLogDate, lastCalories);
   return dates.map(date => ({ date, complete: true, calories: caloriesByDate.get(date) ?? 0 }));
 }

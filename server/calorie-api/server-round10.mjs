@@ -6,6 +6,7 @@ export const BACKUP_KEEP_NEWEST = 3;
 export class ChunkBuffer {
   constructor() {
     this.chunks = [];
+    this.headIndex = 0;
     this.headOffset = 0;
     this.length = 0;
   }
@@ -16,17 +17,31 @@ export class ChunkBuffer {
     this.length += chunk.length;
   }
 
+  compact() {
+    if (!this.length) {
+      this.chunks = [];
+      this.headIndex = 0;
+      this.headOffset = 0;
+      return;
+    }
+    if (this.headIndex >= 1024 && this.headIndex * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.headIndex);
+      this.headIndex = 0;
+    }
+  }
+
   head(maxBytes = 14) {
     const wanted = Math.min(maxBytes, this.length);
     if (!wanted) return Buffer.alloc(0);
-    const first = this.chunks[0];
+    const first = this.chunks[this.headIndex];
     const available = first.length - this.headOffset;
     if (available >= wanted) return first.subarray(this.headOffset, this.headOffset + wanted);
     const parts = [];
     let remaining = wanted;
     let offset = this.headOffset;
-    for (const chunk of this.chunks) {
+    for (let index = this.headIndex; index < this.chunks.length; index += 1) {
       if (!remaining) break;
+      const chunk = this.chunks[index];
       const take = Math.min(remaining, chunk.length - offset);
       parts.push(chunk.subarray(offset, offset + take));
       remaining -= take;
@@ -38,26 +53,26 @@ export class ChunkBuffer {
   consume(count) {
     const wanted = Math.min(Math.max(0, Math.floor(count) || 0), this.length);
     if (!wanted) return Buffer.alloc(0);
-    const first = this.chunks[0];
+    const first = this.chunks[this.headIndex];
     let result;
     if (first.length - this.headOffset >= wanted) {
       result = Buffer.from(first.subarray(this.headOffset, this.headOffset + wanted));
       this.headOffset += wanted;
       if (this.headOffset >= first.length) {
-        this.chunks.shift();
+        this.headIndex += 1;
         this.headOffset = 0;
       }
     } else {
       const parts = [];
       let remaining = wanted;
       while (remaining > 0) {
-        const chunk = this.chunks[0];
+        const chunk = this.chunks[this.headIndex];
         const available = chunk.length - this.headOffset;
         const take = Math.min(remaining, available);
         parts.push(chunk.subarray(this.headOffset, this.headOffset + take));
         remaining -= take;
         if (take === available) {
-          this.chunks.shift();
+          this.headIndex += 1;
           this.headOffset = 0;
         } else {
           this.headOffset += take;
@@ -66,10 +81,7 @@ export class ChunkBuffer {
       result = Buffer.concat(parts, wanted);
     }
     this.length -= wanted;
-    if (!this.length) {
-      this.chunks = [];
-      this.headOffset = 0;
-    }
+    this.compact();
     return result;
   }
 

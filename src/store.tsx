@@ -214,6 +214,32 @@ function goalsForWeightChange(current: AccountData, profile: Profile): Goals {
     ? targetedGoals(current, profile, { weight: profile.weight })
     : calculateDailyTargets(profile);
 }
+function diaryDataEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const aArray = Array.isArray(a);
+  const bArray = Array.isArray(b);
+  if (aArray || bArray) {
+    if (!aArray || !bArray) return false;
+    const left = a as unknown[];
+    const right = b as unknown[];
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!diaryDataEqual(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let index = 0; index < leftKeys.length; index += 1) {
+    const key = leftKeys[index]!;
+    if (key !== rightKeys[index] || !diaryDataEqual(left[key], right[key])) return false;
+  }
+  return true;
+}
 function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
   return [...weights]
     .filter(entry => entry.date <= today && isValidWeightKg(entry.weight))
@@ -717,7 +743,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (turn !== revision.current) return;
       const remote = remoteResult.data;
       const dirty = Boolean(dirtyRaw);
-      const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && JSON.stringify(localBaseline) !== JSON.stringify(cached));
+      const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && !diaryDataEqual(localBaseline, cached));
       const editedWhileSyncing = Boolean(localBaseline && (dataRef.current !== localBaseline || localDiffersFromCache));
       const metaMatchesRemote = Boolean(remote && remoteResult.updatedAt !== null && ancestorMeta !== null && ancestorMeta === remoteResult.updatedAt);
       const cleanSource = localBaseline && dataRef.current === localBaseline ? localBaseline : null;
@@ -1359,7 +1385,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await rescheduleReminders(userRef.current?.id, settings).catch(() => undefined);
       }
     },
-    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const goals = goalsForProfilePatch(current, profile, patch); return diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) ? current : { ...current, profile, goals }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const goals = goalsForProfilePatch(current, profile, patch); const appSettings = patch.dynamicCalories !== undefined && current.appSettings.dynamicCalories !== patch.dynamicCalories ? { ...current.appSettings, dynamicCalories: patch.dynamicCalories } : current.appSettings; return diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) && appSettings === current.appSettings ? current : { ...current, profile, goals, appSettings }; }); },
     async uploadMealPhoto(imageBase64) {
       if (authKind.current !== 'oracle') return null;
       const owner = userRef.current?.id;
@@ -1576,6 +1602,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           routine.foods.every((food, index) => {
             try { return foodHistoryKey(food) === snapshots[index]!.id; } catch { return false; }
           }) && identity.length > 0);
+        if (existing && existing === current.savedFoods[0] && existing.meal === meal && diaryValuesEqual(existing.foods, snapshots)) return current;
         const routine: SavedFood = {
           id: existing?.id ?? id(), name: name.trim(), foods: snapshots, meal,
           createdAt: existing?.createdAt ?? stamp, updatedAt: stamp,
@@ -1663,7 +1690,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async deleteWeight(date = today) {
       parseLocalDate(date);
       const deleted = dataRef.current.weights.find(w => w.date === date);
+      if (!deleted) return;
       const result = await mutate(current => {
+        if (!current.weights.some(w => w.date === date)) return current;
         const weights = current.weights.filter(w => w.date !== date);
         const latest = latestPastWeight(weights, localDate());
         const restored = latest?.weight ?? (isValidWeightKg(current.profile.startWeight) ? current.profile.startWeight : undefined);
@@ -1671,7 +1700,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const goals = restored !== undefined ? goalsForWeightChange(current, profile) : current.goals;
         return diaryValuesEqual(weights, current.weights) && diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) ? current : { ...current, weights, profile, goals };
       });
-      if (deleted && result) {
+      if (result && result.before !== result.next) {
         const owner = userRef.current?.id;
         void healthWrite(() => removeWeightFromHealth(date, deleted.weight, owner), owner);
       }

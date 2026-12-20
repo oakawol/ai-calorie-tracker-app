@@ -242,7 +242,9 @@ export default function TodayScreen() {
       if (request !== healthRequestRef.current) return;
       if (!status.enabled) { setHealth(null); return; }
       const summary = await readHealthSummary(clock.date, owner).catch(() => null);
-      if (request === healthRequestRef.current) setHealth(summary);
+      if (request === healthRequestRef.current) {
+        setHealth(prev => prev && summary && prev.date === summary.date && prev.steps === summary.steps && prev.activeCalories === summary.activeCalories && prev.weightKg === summary.weightKg && prev.sleepMinutes === summary.sleepMinutes ? prev : summary);
+      }
     } catch {
       if (request === healthRequestRef.current) setHealth(null);
     }

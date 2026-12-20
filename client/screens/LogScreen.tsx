@@ -594,7 +594,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
     [savedFoods],
   );
 
-  const results = useMemo(() => {
+  const searchData = useMemo(() => {
     const normalized = normalizeFoodName(debouncedQuery);
     if (!normalized) return null;
     const words = normalized.split(' ').filter(word => word.length > 2);
@@ -606,6 +606,12 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       .slice(0, 6);
     const indianResults = searchIndianFoods(debouncedQuery, indianFoods, logs, 20);
     const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
+    return { recentMatches, savedMatches, indianResults, packagedResults };
+  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged]);
+
+  const results = useMemo(() => {
+    if (!searchData) return null;
+    const { recentMatches, savedMatches, indianResults, packagedResults } = searchData;
     return <>
       {!!recentMatches.length && <><Text style={s.label}>Recent meals with this name</Text>{recentMatches.map(item => renderFoodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
       {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => {
@@ -626,7 +632,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
       {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
     </>;
-  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged, busy, renderFoodRow, onAddSaved, showAllResults]);
+  }, [searchData, busy, renderFoodRow, onAddSaved, showAllResults]);
 
   return <>
     <Card>
@@ -977,6 +983,7 @@ export default function LogScreen() {
     const photoId = await n.uploadMealPhoto(pendingPhoto.base64);
     return photoId ? { ...item, image: undefined, photoId } : { ...item, image: pendingPhoto.dataUri };
   };
+  const attachGeneratedFoodImage = n.attachGeneratedFoodImage;
   const queueGeneratedFoodImage = React.useCallback((item: Food, addPromise: Promise<FoodLog>) => {
     if (item.source !== 'ai_scan' || item.image || item.photoId || item.generatedSpriteKey || item.barcode) return;
     const jobOwner = accountOwnerRef.current;
@@ -988,12 +995,12 @@ export default function LogScreen() {
           : '';
         const key = await oracleGenerateFoodSprite(item.name, ingredientQuantity || item.quantity || item.serving);
         if (accountOwnerRef.current !== jobOwner) return;
-        await n.attachGeneratedFoodImage(log.id, key);
+        await attachGeneratedFoodImage(log.id, key);
       } catch {
-        if (accountOwnerRef.current === jobOwner) await n.attachGeneratedFoodImage(log.id, null).catch(() => undefined);
+        if (accountOwnerRef.current === jobOwner) await attachGeneratedFoodImage(log.id, null).catch(() => undefined);
       }
     }).catch(() => undefined);
-  }, [n]);
+  }, [attachGeneratedFoodImage]);
   const foodImageRetryStartedAt = React.useRef(Date.now());
   const foodImageRetryIds = React.useRef(new Set<string>());
   useEffect(() => {

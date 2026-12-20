@@ -214,7 +214,7 @@ export default function ProgressScreen() {
     () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
     [n.logs, today],
   );
-  const todayLogs = useMemo(() => n.logs.filter((log) => log.date === today), [n.logs, today]);
+  const todayLogs = useMemo(() => weekLogs.filter((log) => log.date === today), [weekLogs, today]);
   const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
   const avgProteinG = useMemo(
     () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : null,

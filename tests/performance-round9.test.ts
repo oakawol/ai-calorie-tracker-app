@@ -90,10 +90,9 @@ describe('audit round 9 chat time label cache', () => {
     for (let index = 1; index <= 600; index += 1) chatClockLabel(base + index * 60000);
     expect(chatClockLabel(base)).toBe(first);
     const dates = read('shared/dates.ts');
-    expect(dates).toContain('TIME_LABEL_CACHE_MAX = 512');
+    expect(dates).toContain('new Array<string | undefined>(1440)');
+    expect(dates).toContain('new Array<string | undefined>(372)');
     expect(dates).toContain('new Intl.DateTimeFormat');
-    expect(dates).toContain('date.getTimezoneOffset()');
-    expect(dates).toContain('cached.todayKey === todayKey');
     expect(read('client/screens/RoomChatScreen.tsx')).toContain('return chatTimeLabel(at);');
     expect(read('client/screens/AiChatScreen.tsx')).toContain('return chatClockLabel(at);');
     expect(read('client/screens/AiChatScreen.tsx')).toContain('return chatTimeLabel(at);');
