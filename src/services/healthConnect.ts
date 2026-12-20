@@ -126,19 +126,25 @@ export async function readHealthConnectSummary(date: string, accountId?: string)
   const { start, end } = range(date);
   const sleepStart = new Date(start); sleepStart.setHours(-6, 0, 0, 0);
   const sleepEnd = new Date(start); sleepEnd.setHours(12, 0, 0, 0);
-  const [steps, energy, weights, sleep] = await Promise.all([
+  const [steps, stepRecords, energy, weights, sleep] = await Promise.all([
     module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null),
+    module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
     module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(start, end) }).catch(() => null),
     module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => ({ records: [] })),
     module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => ({ records: [] })),
   ]);
-  const intervals = sleep.records.map(record => [Math.max(sleepStart.getTime(), Date.parse(record.startTime)), Math.min(sleepEnd.getTime(), Date.parse(record.endTime))] as const)
+  const asleepStages = new Set([2, 4, 5, 6]);
+  const stageIntervals = sleep.records.flatMap(record => (record.stages ?? [])
+    .filter(stage => asleepStages.has(stage.stage))
+    .map(stage => [Math.max(sleepStart.getTime(), Date.parse(stage.startTime)), Math.min(sleepEnd.getTime(), Date.parse(stage.endTime))] as const));
+  const hasStages = sleep.records.some(record => (record.stages?.length ?? 0) > 0);
+  const intervals = (hasStages ? stageIntervals : sleep.records.map(record => [Math.max(sleepStart.getTime(), Date.parse(record.startTime)), Math.min(sleepEnd.getTime(), Date.parse(record.endTime))] as const))
     .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a).sort((a, b) => a[0] - b[0]);
   let sleepMs = 0; let cursor = 0;
   for (const [from, to] of intervals) { const begin = Math.max(from, cursor); if (to > begin) sleepMs += to - begin; cursor = Math.max(cursor, to); }
   return {
     date,
-    steps: nonnegative(steps?.COUNT_TOTAL),
+    steps: stepRecords && stepRecords.records.length ? nonnegative(steps?.COUNT_TOTAL) : null,
     activeCalories: nonnegative(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
     sleepMinutes: intervals.length ? Math.round(sleepMs / 60000) : null,
@@ -277,7 +283,10 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     origin: record.metadata?.dataOrigin ?? null,
   }));
   const aggregateStepTotal = sumNullable(stepBuckets);
-  if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
+  if (stepRecords && stepRecords.records.length === 0) {
+    stepBuckets = skeleton.map(() => null);
+    notes.push('Health Connect returned no step records for this range so steps are unknown.');
+  } else if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
@@ -361,6 +370,10 @@ async function deleteMeal(module: HealthConnect, id: string, accountId?: string)
   await ensureWrite(module, 'Nutrition');
   await module.deleteRecordsByUuids('Nutrition', [], [clientId('meal', id, accountId)]);
 }
+async function deleteWeightRecord(module: HealthConnect, date: string, accountId?: string): Promise<void> {
+  await ensureWrite(module, 'Weight');
+  await module.deleteRecordsByUuids('Weight', [], [clientId('weight', date, accountId)]);
+}
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify((await readPendingDeletes(accountId)).filter(item => item !== id)));
 }
@@ -394,7 +407,22 @@ export function removeMealFromHealthConnect(id: string, accountId?: string): Pro
 export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
-    for (const id of await readPendingDeletes(accountId)) { await deleteMeal(module, id, accountId); await clearPendingDelete(id, accountId); }
+    for (const id of await readPendingDeletes(accountId)) {
+      if (id.startsWith('weight:')) await deleteWeightRecord(module, id.slice(7), accountId);
+      else await deleteMeal(module, id, accountId);
+      await clearPendingDelete(id, accountId);
+    }
+  });
+}
+export function removeWeightFromHealthConnect(date: string, accountId?: string): Promise<void> {
+  return ordered(async () => {
+    const pendingId = `weight:${date}`;
+    const pending = await readPendingDeletes(accountId);
+    if (!pending.includes(pendingId)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+    if (!await optedIn(accountId)) return;
+    const module = await connected(accountId); if (!module) return;
+    await deleteWeightRecord(module, date, accountId);
+    await clearPendingDelete(pendingId, accountId);
   });
 }
 export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<void> {

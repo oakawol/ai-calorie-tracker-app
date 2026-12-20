@@ -1,3 +1,4 @@
+import { readProviderJson } from './server-round5.mjs';
 export const INDORE_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=22.7196&longitude=75.8577&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,visibility&hourly=temperature_2m,weather_code,precipitation_probability,is_day,visibility&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&timezone=Asia%2FKolkata&forecast_days=2';
 export const WEATHER_CACHE_MS = 10 * 60 * 1000;
 export const WEATHER_FORCE_MIN_MS = 60 * 1000;
@@ -96,7 +97,7 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
         try {
           const response = await fetchImpl(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
           if (!response.ok) throw new Error(`Weather source returned ${response.status}.`);
-          const payload = await response.json();
+          const payload = await readProviderJson(response, 262144);
           cached = parseOpenMeteoWeather(payload, new Date(now()));
           cachedAt = now();
           return cached;

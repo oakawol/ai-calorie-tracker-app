@@ -1,3 +1,4 @@
+import { readProviderJson } from './server-round5.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http2 from 'node:http2';
@@ -84,7 +85,7 @@ async function fcmAccessToken(config, fetchImpl) {
       assertion,
     }),
   });
-  const body = await response.json().catch(() => ({}));
+  const body = await readProviderJson(response, 262144).catch(() => ({}));
   if (!response.ok || !body.access_token) throw new Error('FCM authentication failed');
   fcmAccess = {
     token: body.access_token,
@@ -162,7 +163,7 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const body = await response.json().catch(() => ({}));
+  const body = await readProviderJson(response, 262144).catch(() => ({}));
   if (response.status === 401) fcmAccess = { token: '', expiresAt: 0, key: '' };
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
   const errorMessage = String(body?.error?.message || '');
@@ -290,7 +291,7 @@ async function sendExpo(messages, fetchImpl, deleteToken) {
           message.data?.roomId && message.data?.createdAt ? { ...message, _contentAvailable: true } : message
         ))),
       });
-      const payload = await response.json().catch(() => null);
+      const payload = await readProviderJson(response, 1048576).catch(() => null);
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
       tickets.forEach((ticket, index) => {
         if (ticket?.status === 'ok') accepted += 1;

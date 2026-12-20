@@ -389,8 +389,16 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     const exact = groupExactPct(group);
     return exact === null ? null : Math.round(exact);
   };
-  const groupPctLabel = (group: MicroTarget['group']): string =>
-    percentLabel(groupExactPct(group), false);
+  const groupPctLabel = (group: MicroTarget['group']): string => {
+    const exact = groupExactPct(group);
+    if (exact === null) return 'Unknown';
+    const known = knownGroupRows(group);
+    const total = groupRows(group).length;
+    if (known.length < total) {
+      return `${percentLabel(exact, false)} partial ${known.length} of ${total} known`;
+    }
+    return percentLabel(exact, known.some(row => row.coveragePct < 100));
+  };
   const byLowest = (a: MicroRow, b: MicroRow) =>
     (a.exactPct ?? Number.POSITIVE_INFINITY) - (b.exactPct ?? Number.POSITIVE_INFINITY)
     || b.coveragePct - a.coveragePct;

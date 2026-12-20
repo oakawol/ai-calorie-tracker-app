@@ -276,12 +276,17 @@ function parseSteps(text: string): ChatAction | null {
 function parseWeight(text: string): ChatAction | null {
   const hasWeightWord = /\b(weight|wazan|vajan)\b/.test(text) || text.includes('वजन');
   if (!hasWeightWord) return null;
-  const shortWeight = new RegExp(`^(?:mera\\s+)?(?:aaj ka\\s+)?(?:weight|wazan|vajan)\\s+${NUM}\\s*(?:kg|kilo|kilogram)?$`).test(text);
+  const shortWeight = new RegExp(`^(?:mera\\s+)?(?:aaj ka\\s+)?(?:weight|wazan|vajan)\\s+${NUM}\\s*(?:kg|kilo|kilograms?|lbs?|pounds?)?$`).test(text);
   if (!ACTION_VERB.test(text) && !shortWeight) return null;
   if (ADVICE.test(text)) return null;
+  if (/\b(tomorrow|next day)\b/.test(text)) {
+    return { kind: 'invalid_action', message: 'Weight cannot be logged for a future day. I did not log anything.' };
+  }
+  const pounds = text.match(new RegExp(`${NUM}\\s*(?:lbs?|pounds?)\\b`));
   const withUnit = text.match(new RegExp(`${NUM}\\s*(?:kg|kilo|kilograms?|किलो)\\b`));
   const afterWord = text.match(new RegExp(`(?:weight|wazan|vajan)\\s*(?:ko\\s*)?(?:hai\\s*)?${NUM}\\b`));
-  const weight = numberValue(withUnit?.[1] ?? afterWord?.[1]);
+  const raw = numberValue(pounds?.[1] ?? withUnit?.[1] ?? afterWord?.[1]);
+  const weight = raw === null ? null : pounds ? raw / 2.2046226218 : raw;
   if (weight === null) {
     return { kind: 'invalid_action', message: 'I could not understand that weight, so I did not log anything. Try: log my weight as 68.5 kg.' };
   }
@@ -435,6 +440,26 @@ export function waterTotalMlForDay(
 }
 
 export function scaleChatFood(food: Food, quantity: number, grams?: number): Food {
+  if (grams && !(food.servingGrams && food.servingGrams > 0)) {
+    const per100 = food.nutritionPer100g;
+    if (!per100 || !Object.values(per100).every(value => value === undefined || (Number.isFinite(value) && value >= 0))) {
+      throw new RangeError('The serving weight is unknown so gram nutrition cannot be worked out.');
+    }
+    const factor = grams / 100;
+    const scaled: Food = {
+      ...food,
+      serving: `${grams} g`,
+      servingGrams: grams,
+      macros: scaleMacros(per100, factor),
+      fiber: per100.fiber === undefined ? undefined : Math.round(per100.fiber * factor * 10) / 10,
+      sugar: per100.sugar === undefined ? undefined : Math.round(per100.sugar * factor * 10) / 10,
+      sodiumMg: per100.sodiumMg === undefined ? undefined : Math.round(per100.sodiumMg * factor),
+      saturatedFat: per100.saturatedFat === undefined ? undefined : Math.round(per100.saturatedFat * factor * 10) / 10,
+      micronutrients: undefined,
+      waterMl: undefined,
+    };
+    return scaled;
+  }
   const multiplier = grams && food.servingGrams && food.servingGrams > 0
     ? grams / food.servingGrams
     : quantity;

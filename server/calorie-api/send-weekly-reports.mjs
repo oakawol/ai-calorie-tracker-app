@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
+import { readProviderJson } from './server-round5.mjs';
 
 function loadEnvFile() {
 const envPath = process.env.ENV_PATH || path.join(process.cwd(), '.env');
@@ -59,7 +60,7 @@ export async function runWeeklyReports({ users, range, secret, from, apiKey, fet
           attachments: [weeklyReportAttachment(pdf)],
         }),
       });
-      const result = await res.json().catch(() => ({}));
+      const result = await readProviderJson(res, 262144).catch(() => ({}));
       if (!res.ok) {
         log.error('weekly report failed for one user', res.status, String(result.message || result.name || '').slice(0, 200));
         continue;

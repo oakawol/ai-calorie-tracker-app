@@ -34,7 +34,7 @@ import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
 import { stepsDistanceKm } from '../../shared/insights';
 import { firstNameFrom } from '../../shared/name';
-import { calculateMinBurnToday, fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { calculateMinBurnToday, fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
@@ -248,10 +248,7 @@ export default function TodayScreen() {
   const total = useMemo(() => sumMacros(entries), [entries]);
   const goal = n.goals;
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
-  const waterGoal = useMemo(() => {
-    if (goal.waterMl) return goal.waterMl;
-    try { return waterGoalMl(n.profile); } catch { return 2500; }
-  }, [goal.waterMl, n.profile]);
+  const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, goal), [goal, n.profile]);
   const fiberGoal = useMemo(() => {
     if (goal.fiber) return goal.fiber;
     try { return fiberGoalG(n.profile); } catch { return 30; }
@@ -306,6 +303,7 @@ export default function TodayScreen() {
     return () => clearTimeout(timer);
   }, [celebration]);
   const left = Math.round(goal.calories - total.calories);
+  const zoneLabel = n.profile.goal === 'gain' ? 'Muscle Gain Zone' : n.profile.goal === 'maintain' ? 'Maintenance Zone' : 'Fat Loss Zone';
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const hour = clock.hour;
   const firstName = firstNameFrom(n.profile.displayName);
@@ -440,7 +438,7 @@ export default function TodayScreen() {
           onPress={() => { void hapticStrongSelection(); setInsightsOpen(v => !v); }} style={s.row}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={s.label}>More insights</Text>
-            <Text style={s.sub}>Fat loss zone · Burn · Vitamins</Text>
+            <Text style={s.sub}>{zoneLabel} · Burn · Vitamins</Text>
           </View>
           {insightsOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
         </FeedbackPressable>
@@ -450,7 +448,7 @@ export default function TodayScreen() {
         <Card>
           <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={s.label}>Fat Loss Zone</Text>
+              <Text style={s.label}>{zoneLabel}</Text>
               <Text style={s.sub}>{Math.round(total.calories).toLocaleString()} eaten of {goal.calories.toLocaleString()} kcal target</Text>
             </View>
             <Text style={{ color: left >= 0 ? C.green : C.danger, fontSize: compact ? 24 : 28, lineHeight: 31, fontWeight: '800', includeFontPadding: true }}>{Math.abs(left).toLocaleString()}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> {left >= 0 ? 'left' : 'over'}</Text></Text>
@@ -462,7 +460,7 @@ export default function TodayScreen() {
           </View>
           <View style={s.row}>
             <Text style={[s.sub, { fontSize: 11 }]}>0</Text>
-            <Text style={[s.sub, { fontSize: 11, color: C.green, fontWeight: '800' }]}>Fat Loss Zone</Text>
+            <Text style={[s.sub, { fontSize: 11, color: C.green, fontWeight: '800' }]}>{zoneLabel}</Text>
             <Text style={[s.sub, { fontSize: 11 }]}>Target {goal.calories.toLocaleString()}</Text>
           </View>
         </Card>
@@ -493,20 +491,20 @@ export default function TodayScreen() {
           </FeedbackPressable>
           {burnOpen && (burn ? <View style={{ gap: 10 }}>
             {([
-              ['Base BMR', burn.baseBmr, 'Resting body energy'],
-              ['NEAT buffer', burn.neatBuffer, '5% of BMR for everyday movement'],
-              ['Steps', burn.steps, steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps'],
-              ['TEF', burn.tef, 'Digestion energy from food eaten'],
+              ['Base BMR', burn.baseBmr.toLocaleString() + ' kcal', 'Resting body energy'],
+              ['NEAT buffer', burn.neatBuffer.toLocaleString() + ' kcal', '5% of BMR for everyday movement'],
+              ['Steps', steps === null ? 'Unknown' : burn.steps.toLocaleString() + ' kcal', steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps'],
+              ['TEF', burn.tef.toLocaleString() + ' kcal', 'Digestion energy from food eaten'],
             ] as const).map(([label, value, note]) => <View key={label} style={s.row}>
               <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                 <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{label}</Text>
                 <Text style={[s.sub, { fontSize: 11 }]}>{note}</Text>
               </View>
-              <Text style={{ color: C.text, fontWeight: '800' }}>{value.toLocaleString()} kcal</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>{value}</Text>
             </View>)}
             <View style={[s.row, { borderTopWidth: 1, borderColor: C.line, paddingTop: 10 }]}>
               <Text style={{ color: C.text, fontWeight: '800' }}>Activity total</Text>
-              <Text style={{ color: C.blue, fontWeight: '800' }}>{burn.activity.toLocaleString()} kcal</Text>
+              <Text style={{ color: C.blue, fontWeight: '800' }}>{steps === null ? 'Unknown' : burn.activity.toLocaleString() + ' kcal'}</Text>
             </View>
           </View> : <Text style={s.sub}>Complete your profile to see your burn breakdown.</Text>)}
         </Card>

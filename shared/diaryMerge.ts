@@ -75,8 +75,41 @@ function stableStringify(value: unknown): string {
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
 }
 
+function fastValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const aArray = Array.isArray(a);
+  const bArray = Array.isArray(b);
+  if (aArray || bArray) {
+    if (!aArray || !bArray) return false;
+    const left = a as unknown[];
+    const right = b as unknown[];
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+      // A hole and an explicit undefined differ in the stable text form
+      if ((index in left) !== (index in right)) return false;
+      if (!fastValuesEqual(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let index = 0; index < leftKeys.length; index++) {
+    const key = leftKeys[index]!;
+    if (key !== rightKeys[index]) return false;
+    if (!fastValuesEqual(left[key], right[key])) return false;
+  }
+  return true;
+}
+
 export function diaryValuesEqual(a: unknown, b: unknown): boolean {
-  return a === b || stableStringify(a) === stableStringify(b);
+  // Plain diary data in the same field order compares without building
+  // any text. Anything the fast path cannot prove equal falls back to
+  // the stable text compare so the meaning never changes.
+  return fastValuesEqual(a, b) || stableStringify(a) === stableStringify(b);
 }
 
 function indexBy<T>(items: readonly T[] | undefined, keyOf: (item: T) => string): Map<string, T> {
@@ -105,14 +138,18 @@ function mergeCollection<T>(
   const remoteByKey = indexBy(remote, keyOf);
   const ancestorByKey = indexBy(ancestor, keyOf);
   const orderedKeys: string[] = [];
-  for (const item of remote ?? []) {
-    const key = item && typeof item === 'object' ? keyOf(item) : '';
-    if (key && remoteByKey.has(key) && !orderedKeys.includes(key)) orderedKeys.push(key);
-  }
-  for (const item of local ?? []) {
-    const key = item && typeof item === 'object' ? keyOf(item) : '';
-    if (key && localByKey.has(key) && !orderedKeys.includes(key)) orderedKeys.push(key);
-  }
+  const seenKeys = new Set<string>();
+  const addKeys = (items: readonly T[] | undefined, byKey: Map<string, T>): void => {
+    for (const item of items ?? []) {
+      const key = item && typeof item === 'object' ? keyOf(item) : '';
+      if (key && byKey.has(key) && !seenKeys.has(key)) {
+        seenKeys.add(key);
+        orderedKeys.push(key);
+      }
+    }
+  };
+  addKeys(remote, remoteByKey);
+  addKeys(local, localByKey);
 
   const merged: T[] = [];
   for (const key of orderedKeys) {
@@ -177,7 +214,10 @@ function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): Fo
 
 function mergeMilestone(local: Milestone, remote: Milestone): Milestone {
   const comments = [...remote.comments];
-  for (const comment of local.comments) if (!comments.includes(comment)) comments.push(comment);
+  const seen = new Set(comments);
+  for (const comment of local.comments) {
+    if (!seen.has(comment)) { seen.add(comment); comments.push(comment); }
+  }
   return { ...local, comments };
 }
 

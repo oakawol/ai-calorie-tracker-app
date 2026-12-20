@@ -8,6 +8,10 @@ let total = 0;
 let revision = 0;
 const listeners = new Set<(value: number) => void>();
 
+export function getSocialUnread(): number {
+  return total;
+}
+
 export function getSocialUnreadRevision(): number {
   return revision;
 }

@@ -6,12 +6,12 @@ import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, F
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
-import { sumMacros } from '../shared/nutrition';
+import { fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
-import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
+import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
@@ -154,6 +154,57 @@ function readData(raw: string | null): AccountData | null {
     }
   } catch { /* Start from the bundled data if storage is damaged. */ }
   return null;
+}
+
+function goalsLookCustom(current: AccountData): boolean {
+  if (current.goals.manualGoals) return true;
+  try {
+    const computed = calculateDailyTargets(current.profile);
+    return Math.abs(computed.calories - current.goals.calories) > 0.5
+      || Math.abs(computed.protein - current.goals.protein) > 0.5
+      || Math.abs(computed.carbs - current.goals.carbs) > 0.5
+      || Math.abs(computed.fat - current.goals.fat) > 0.5;
+  } catch { return true; }
+}
+function targetedGoals(current: AccountData, profile: Profile, patch: Partial<Profile>): Goals {
+  const goals: Goals = { ...current.goals, manualGoals: true };
+  if ('proteinGoalG' in patch) {
+    try {
+      const protein = Math.min(proteinGoalG(profile), Math.round(goals.calories * 0.4 / 4));
+      goals.carbs = Math.max(0, Math.round(goals.carbs + goals.protein - protein));
+      goals.protein = protein;
+    } catch { /* Keep the saved protein goal when the profile is incomplete. */ }
+  }
+  if ('fiberGoalG' in patch || 'age' in patch) {
+    try { goals.fiber = fiberGoalG(profile); } catch { /* Keep the saved fiber goal. */ }
+  }
+  if ('waterGoalMl' in patch) {
+    goals.waterMl = resolveWaterGoalMl(profile, goals);
+  } else if ('weight' in patch && !current.goals.manualGoals && !profile.waterGoalMl) {
+    try { goals.waterMl = waterGoalMl(profile); } catch { /* Keep the saved water goal. */ }
+  }
+  return goals;
+}
+const explicitGoalKeys = ['sex', 'calculationBasis', 'height', 'targetWeight', 'activity', 'goal', 'weeklyRateKg', 'trainingExperience'] as const;
+function goalsForProfilePatch(current: AccountData, profile: Profile, patch: Partial<Profile>): Goals {
+  const explicitChanged = explicitGoalKeys.some(key => key in patch && patch[key] !== current.profile[key]);
+  if (explicitChanged) return calculateDailyTargets(profile);
+  const relevantKeys = ['age', 'weight', 'bodyFatPct', 'proteinGoalG', 'fiberGoalG', 'waterGoalMl', 'dailyStepsGoal'] as const;
+  if (!relevantKeys.some(key => key in patch)) return current.goals;
+  return goalsLookCustom(current)
+    ? targetedGoals(current, profile, patch)
+    : calculateDailyTargets(profile);
+}
+function goalsForWeightChange(current: AccountData, profile: Profile): Goals {
+  return goalsLookCustom(current)
+    ? targetedGoals(current, profile, { weight: profile.weight })
+    : calculateDailyTargets(profile);
+}
+function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
+  return [...weights]
+    .filter(entry => entry.date <= today && Number.isFinite(entry.weight) && entry.weight > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .at(-1);
 }
 export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<AccountData>(emptyAccount);
@@ -898,7 +949,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const estimate = evaluate(current);
       checkin ??= estimate;
       if (!estimate.ready && checkin.status === 'insufficient_data') return current;
-      return { ...current, goals: checkin.status === 'adjusted' ? checkin.goals : current.goals, coachCheckins: [...current.coachCheckins, checkin] };
+      return { ...current, goals: checkin.status === 'adjusted' && !goalsLookCustom(current) ? checkin.goals : current.goals, coachCheckins: [...current.coachCheckins, checkin] };
     });
     if (result && checkin?.status !== 'insufficient_data' && result.next.coachCheckins.length > result.before.coachCheckins.length) void hapticGoalCelebration();
     if (!checkin) throw new Error('Your account changed. Please check in again.');
@@ -1012,9 +1063,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (weightsChanged) {
         await mutate(current => {
           const weights = mergeWeightsByHealthPriority(current.weights, imported, current.appSettings.healthSourcePriority, Platform.OS);
-          const latest = weights[weights.length - 1];
+          const latest = latestPastWeight(weights, localDate());
           const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile;
-          return { ...current, weights, profile, goals: latest ? calculateDailyTargets(profile) : current.goals };
+          return { ...current, weights, profile, goals: latest ? goalsForWeightChange(current, profile) : current.goals };
         });
       }
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
@@ -1079,7 +1130,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await rescheduleReminders(userRef.current?.id, settings).catch(() => undefined);
       }
     },
-    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const relevant = ['sex','calculationBasis','age','height','weight','targetWeight','activity','goal','weeklyRateKg','trainingExperience','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); return { ...current, profile, goals: goalsForProfilePatch(current, profile, patch) }; }); },
     async uploadMealPhoto(imageBase64) {
       if (authKind.current !== 'oracle') return null;
       const owner = userRef.current?.id;
@@ -1111,6 +1162,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-connect/${scope}/v1`, `@reshape/health-connect/${scope}/pending-meal-deletes/v1`,
+        `@reshape/health-weight-tombstones/${scope}/v1`,
         `oakawol.coachVoice.v1.${scope}`, `reshape.chatWallpaper.${owner}`,
       ]).catch(() => undefined);
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
@@ -1299,20 +1351,46 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     },
     async addWeight(weight, date = today) {
       parseLocalDate(date);
+      if (date > localDate()) throw new Error('Weight cannot be logged for a future day.');
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
-      const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = weights[weights.length - 1]; const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; return { ...current, weights, profile, goals: latest ? calculateDailyTargets(profile) : current.goals }; });
+      const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = latestPastWeight(weights, localDate()); const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; return { ...current, weights, profile, goals: latest ? goalsForWeightChange(current, profile) : current.goals }; });
       if (!result) throw new Error('Your weight could not be saved. Please try again.');
       { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
     },
     async deleteWeight(date = today) {
       parseLocalDate(date);
-      await mutate(current => ({ ...current, weights: current.weights.filter(w => w.date !== date) }));
+      const deleted = dataRef.current.weights.find(w => w.date === date);
+      await mutate(current => {
+        const weights = current.weights.filter(w => w.date !== date);
+        const latest = latestPastWeight(weights, localDate());
+        const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile;
+        return { ...current, weights, profile, goals: latest ? goalsForWeightChange(current, profile) : current.goals };
+      });
+      const owner = userRef.current?.id;
+      void healthWrite(() => removeWeightFromHealth(date, deleted?.weight, owner), owner);
     },
-    async updateGoals(goals, profile = dataRef.current.profile) {
-      if (!Object.values(goals).every(v => Number.isFinite(v) && v > 0)) throw new Error('Daily goals must be positive numbers.');
-      await mutate(current => ({ ...current, goals, profile }));
+    async updateGoals(goals, profile?: Profile) {
+      const numeric = [goals.calories, goals.protein, goals.carbs, goals.fat, goals.fiber, goals.waterMl]
+        .filter(value => value !== undefined);
+      if (!numeric.every(v => Number.isFinite(v) && (v as number) > 0)) throw new Error('Daily goals must be positive numbers.');
+      await mutate(current => {
+        if (!profile) return { ...current, goals: { ...goals, manualGoals: true } };
+        if (goalsLookCustom(current)) {
+          const patch: Partial<Profile> = {};
+          for (const key of Object.keys(profile) as (keyof Profile)[]) {
+            if (profile[key] !== current.profile[key]) {
+              (patch as Record<string, unknown>)[key] = profile[key];
+            }
+          }
+          const explicitChanged = explicitGoalKeys.some(key => key in patch);
+          if (!explicitChanged) {
+            return { ...current, profile, goals: goalsForProfilePatch(current, profile, patch) };
+          }
+        }
+        return { ...current, goals: { ...goals, manualGoals: undefined }, profile };
+      });
     },
     async resetDemo() { if (userRef.current) throw new Error('Sign out to reset the sample diary.'); await mutate(() => createDemo()); },
     async requestOtp(email) { await requestEmailOtp(email); },

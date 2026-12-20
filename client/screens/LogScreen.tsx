@@ -40,7 +40,7 @@ import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberGoalG, mealForNow, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { fiberGoalG, mealForNow, resolveWaterGoalMl, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -600,7 +600,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'updateFoodLog', 'uploadMealPhoto', 'user', 'waterLogs']);
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'updateAppSettings', 'updateFoodLog', 'uploadMealPhoto', 'user', 'waterLogs']);
   const pullRefresh = usePullRefresh();
   const aiProcessing = useAiProcessing();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -685,7 +685,7 @@ export default function LogScreen() {
   const [missingBarcode, setMissingBarcode] = useState('');
   const [labelScan, setLabelScan] = useState(false);
   const [packWeightChecked, setPackWeightChecked] = useState(true);
-  const [fastTarget, setFastTarget] = useState(14);
+  const fastTarget = n.appSettings.fastingTargetHours ?? 14;
   const [editingLog, setEditingLog] = useState<{ id: string; meal: MealType; date: string } | null>(null);
   const [fastTick, setFastTick] = useState(0);
   const dateStripRef = useRef<ScrollView>(null);
@@ -739,10 +739,7 @@ export default function LogScreen() {
   const catalogueReady = useFoodCatalogueReady();
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, n.selectedDate), [entries, n.selectedDate, n.waterLogs]);
-  const waterGoal = useMemo(() => {
-    if (n.baseGoals.waterMl) return n.baseGoals.waterMl;
-    try { return waterGoalMl(n.profile); } catch { return 2500; }
-  }, [n.baseGoals.waterMl, n.profile]);
+  const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, n.baseGoals), [n.baseGoals, n.profile]);
   const selectedGoals = n.goalsForDate(n.selectedDate);
   const fiberGoal = useMemo(() => {
     if (selectedGoals.fiber) return selectedGoals.fiber;
@@ -1512,13 +1509,13 @@ export default function LogScreen() {
     let hours: number | null = null;
     let note = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
     if (n.selectedDate === today) {
-      const result = fastingHoursToday(n.logs, today);
+      const result = fastingHoursToday(n.logs, today, Date.now(), n.appSettings.dayCutoffHour);
       hours = result.hours;
       if (result.lastMealName) {
         note = 'Since last logged meal: ' + result.lastMealName + '. Based on logged times. Backfilled meals do not move the clock.';
       }
     } else {
-      hours = fastingGapForDate(n.logs, n.selectedDate);
+      hours = fastingGapForDate(n.logs, n.selectedDate, n.appSettings.dayCutoffHour);
       if (hours !== null) {
         note = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
       }
@@ -1538,7 +1535,7 @@ export default function LogScreen() {
       </Text>
       <Progress value={hours === null ? 0 : hours / fastTarget} color={C.yellow} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => setFastTarget(target)} />)}
+        {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => void n.updateAppSettings({ fastingTargetHours: target })} />)}
       </View>
     </Card>;
   })();

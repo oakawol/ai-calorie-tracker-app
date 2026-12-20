@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { weeklyReportPdf } from './report.mjs';
 import {
   ROOM_MEDIA_FORMATS, classifyRoomMediaFile, cleanRoomMediaMimeType,
@@ -52,7 +53,7 @@ import { createIndoreWeatherCache } from './weather.mjs';
 import {
   cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt,
-  preserveHomeMealEstimate, preserveMixedPacketEstimate,
+  pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
 import {
   isobmffHasSensitiveMetadata, stripImageMetadataBuffer, tiffHasSensitiveMetadata,
@@ -63,6 +64,12 @@ import {
 } from './ws-fragments.mjs';
 import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
 import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from './server-guards.mjs';
+import {
+  DIARY_BODY_MAX_BYTES, KeyedSemaphore, PACKET_NEGATIVE_CACHE_TTL_MS,
+  bufferMayHaveSensitiveMetadata, cancelProviderBody, createRequestDeadline,
+  dedupeInFlight, mentionIds, metadataStripRejected, readProviderBytes,
+  readProviderJson, readProviderText,
+} from './server-round5.mjs';
 import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
@@ -202,6 +209,7 @@ CREATE TABLE IF NOT EXISTS otp (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expires_at ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS otp_guesses (email TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, window_start INTEGER NOT NULL, cooldown_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS diary (user_id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, sha256 TEXT NOT NULL, mime_type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, sha256));
@@ -414,6 +422,26 @@ function memoryRateLimit(key, limit, windowMs) {
 function rateLimitRefund(key) {
   db.prepare('UPDATE rate SET count = MAX(0, count - 1) WHERE key = ?').run(key);
 }
+function rateLimitAll(entries) {
+  const t = now();
+  for (const [key, limit, windowMs] of entries) {
+    const row = db.prepare('SELECT count, window_start FROM rate WHERE key = ?').get(key);
+    if (row && t - row.window_start <= windowMs && row.count >= limit) return false;
+  }
+  for (const [key, limit, windowMs] of entries) rateLimit(key, limit, windowMs);
+  return true;
+}
+function refundRateBuckets(keys) {
+  for (const key of keys) rateLimitRefund(key);
+}
+function userStillExists(userId) {
+  return Boolean(db.prepare('SELECT id FROM users WHERE id = ?').get(userId));
+}
+function sessionStillExists(user) {
+  if (!user?.tokenHash) return false;
+  const row = db.prepare('SELECT sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ? AND sessions.user_id = ?').get(user.tokenHash, user.id);
+  return Boolean(row && row.expires_at >= now());
+}
 async function sendEmail(to, code) {
   const subject = `${code} is your Oakawol Calorie Tracker code`;
   const text = `Your sign in code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`;
@@ -421,7 +449,7 @@ async function sendEmail(to, code) {
   if (RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      signal: AbortSignal.timeout(15000),
+      signal: scannerSignal(15000),
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
       body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text, html }),
     });
@@ -462,12 +490,43 @@ function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(payload);
 }
-function readBody(req, cap = 65536) {
+function readBody(req, cap = 65536, options = {}) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = error => { if (!settled) { settled = true; reject(error); } };
+    const encoding = String(req.headers?.['content-encoding'] || '').trim().toLowerCase();
+    const useGzip = options.allowGzip === true && encoding === 'gzip';
+    if (encoding && encoding !== 'identity' && !useGzip) {
+      fail(new Error('bad encoding'));
+      req.destroy();
+      return;
+    }
+    const source = useGzip ? req.pipe(zlib.createGunzip()) : req;
     let size = 0; const chunks = [];
-    req.on('data', chunk => { size += chunk.length; if (size > cap) { reject(new Error('too large')); req.destroy(); } else chunks.push(chunk); });
-    req.on('end', () => { try { const parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}); } catch { reject(new Error('bad json')); } });
-    req.on('error', reject);
+    let tooLarge = false;
+    source.on('data', chunk => {
+      size += chunk.length;
+      if (size > cap) {
+        tooLarge = true;
+        chunks.length = 0;
+        if (size > Math.max(cap * 4, cap + 1024 * 1024)) {
+          fail(new Error('too large'));
+          req.destroy();
+          source.destroy?.();
+        }
+      } else if (!tooLarge) chunks.push(chunk);
+    });
+    source.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (tooLarge) { reject(new Error('too large')); return; }
+      try {
+        const parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+        resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {});
+      } catch { reject(new Error('bad json')); }
+    });
+    source.on('error', error => fail(useGzip && error?.message !== 'too large' ? new Error('bad json') : error));
+    req.on('error', fail);
   });
 }
 const validEmail = email => typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -736,6 +795,46 @@ function voiceEstimateMismatch(transcript, estimate) {
 class ScannerError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
+const SCANNER_PHOTO_DEADLINE_MS = Number(process.env.SCANNER_PHOTO_DEADLINE_MS || 85000);
+const SCANNER_IDENTITY_DEADLINE_MS = Number(process.env.SCANNER_IDENTITY_DEADLINE_MS || 14000);
+const scannerSemaphore = new KeyedSemaphore({
+  globalMax: Number(process.env.SCANNER_GLOBAL_CONCURRENCY || 12),
+  perUserMax: Number(process.env.SCANNER_USER_CONCURRENCY || 3),
+});
+const scannerContextStorage = new AsyncLocalStorage();
+function scannerDeadline() {
+  return scannerContextStorage.getStore()?.deadline || null;
+}
+function scannerSignal(attemptTimeoutMs) {
+  const deadline = scannerDeadline();
+  return deadline ? deadline.attemptSignal(attemptTimeoutMs) : AbortSignal.timeout(attemptTimeoutMs);
+}
+function throwIfScannerDeadline() {
+  if (scannerDeadline()?.expired()) {
+    throw new ScannerError(504, 'Meal scanning timed out. Please try again.', 'scanner_timeout');
+  }
+}
+function runScannerWork(req, res, user, timeoutMs, work) {
+  const release = scannerSemaphore.tryAcquire(user.id);
+  if (!release) {
+    const error = new ScannerError(429, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_busy');
+    error.scannerBusy = true;
+    throw error;
+  }
+  const deadline = createRequestDeadline({
+    timeoutMs,
+    onDisconnect: disconnect => res.once('close', () => { if (!res.writableEnded) disconnect(); }),
+  });
+  const context = { deadline, searchMemo: new Map() };
+  return scannerContextStorage.run(context, async () => {
+    try {
+      return await work(context);
+    } finally {
+      deadline.dispose();
+      release();
+    }
+  });
+}
 const scannerLogToken = value => String(value || 'unknown').replace(/\s+/g, '_').slice(0, 120) || 'unknown';
 function scannerLogReason(error) {
   if (error?.scannerReason) return scannerLogToken(error.scannerReason);
@@ -772,7 +871,9 @@ function cleanIngredientEstimates(value) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) bad();
     const name = cleanText(item.name, 120);
     const quantity = cleanText(item.quantity, 80) || '1 serving';
-    const source = cleanText(item.source, 120) || 'AI estimate';
+    const rawSource = cleanText(item.source, 120) || 'AI estimate';
+    const source = /printed|back label|nutrition label|web search|google search|open food facts/i.test(rawSource)
+      ? 'AI estimate' : rawSource;
     let calories = cleanNumber(item.estimated_calories, 20000);
     const protein = cleanNumber(item.protein_g, 3000);
     const carbs = cleanNumber(item.carbs_g, 3000);
@@ -1060,19 +1161,14 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     if (field in optionalLimits && number > optionalLimits[field] + 0.2) return {};
     return { [field]: round(number) };
   };
-  const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200)
+  const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : 200)
     ? { [field]: value[field].trim() } : {};
-  const sourceBadges = Array.isArray(value.source_badges)
-    ? [...new Set(value.source_badges.filter(badge => ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'].includes(badge)))]
-    : [];
   return normalizeEstimateIngredients({
     ...(['packet', 'back_label', 'home_meal', 'mixed', 'unclear', 'not_food'].includes(value.food_type) ? { food_type: value.food_type } : {}),
     food_name: value.food_name.trim(), serving_description: value.serving_description.trim(),
     estimated_calories: Math.round(value.estimated_calories), protein_g: round1(value.protein_g),
     carbs_g: round1(value.carbs_g), fat_g: round1(value.fat_g), confidence: value.confidence,
     ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
-    ...optionalText('source_name'), ...optionalText('source_url'),
-    ...(['high', 'medium', 'low'].includes(value.source_confidence) ? { source_confidence: value.source_confidence } : {}),
     ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(value.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
     ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
@@ -1081,7 +1177,6 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1),
     ...(ingredients ? { ingredients } : {}),
-    ...(sourceBadges.length ? { source_badges: sourceBadges } : {}),
   }, options);
 }
 function decodeScannerMedia(base64, label, kind = 'image') {
@@ -1097,7 +1192,7 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   try {
     response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
@@ -1118,9 +1213,7 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   }
   let payload;
   try {
-    const text = await response.text();
-    if (text.length > 65536) throw new Error('too large');
-    payload = JSON.parse(text);
+    payload = await readProviderJson(response, 65536);
   } catch {
     throw new ScannerError(502, 'The scanner returned an unreadable estimate. Please try again.', 'scanner_bad_response');
   }
@@ -1139,10 +1232,11 @@ async function geminiGroundedPacketSearch(estimate, parts, kind) {
   const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'].filter(Boolean))];
   for (const model of models) {
    for (let attempt = 0; attempt < 2; attempt += 1) {
+    throwIfScannerDeadline();
     try {
       const response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
         method: 'POST',
-        signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+        signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [...parts, { text: packetSearchPrompt(estimate, kind) }] }],
@@ -1154,9 +1248,8 @@ async function geminiGroundedPacketSearch(estimate, parts, kind) {
         console.log(`packet search provider=google model=${model} status=${response.status}`);
         break;
       }
-      const text = await response.text();
-      if (text.length > 262144) continue;
-      const payload = JSON.parse(text);
+      let payload;
+      try { payload = await readProviderJson(response, 262144); } catch { continue; }
       const candidate = Array.isArray(payload?.candidates) ? payload.candidates[0] : null;
       const answer = (candidate?.content?.parts || [])
         .filter(part => part && part.thought !== true && typeof part.text === 'string')
@@ -1262,39 +1355,49 @@ function packetSearchCacheKey(estimate) {
     normalizePacketText(estimate.food_name),
     normalizePacketText(estimate.product_variant),
     estimate.price_inr === undefined ? '' : String(estimate.price_inr),
+    estimate.pack_weight_grams ? String(Math.round(estimate.pack_weight_grams * 10) / 10) : '',
     ...(Array.isArray(estimate.claims) ? estimate.claims.map(normalizePacketText).sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v3|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v4|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
+  const key = packetSearchCacheKey(estimate);
   try {
     const row = db.prepare('SELECT candidate_json, provider FROM packet_search_cache WHERE cache_key = ? AND expires_at > ?')
-      .get(packetSearchCacheKey(estimate), Date.now());
+      .get(key, Date.now());
     if (!row) return null;
-    const candidate = JSON.parse(row.candidate_json);
-    if (!packetIdentityMatches(estimate, candidate)) return null;
+    const parsed = JSON.parse(row.candidate_json);
+    if (parsed?.negative === true) return { candidate: null, negative: true, provider: row.provider };
+    const candidate = cleanPacketSearchCandidate(parsed, [], parsed?.source_kind || 'web_search');
+    if (!candidate || !packetIdentityMatches(estimate, candidate)) {
+      db.prepare('DELETE FROM packet_search_cache WHERE cache_key = ?').run(key);
+      return null;
+    }
     console.log(`packet search provider=cache source=${row.provider} confidence=${candidate.confidence}`);
-    return candidate;
+    return { candidate, negative: false, provider: 'cache' };
   } catch {
+    try { db.prepare('DELETE FROM packet_search_cache WHERE cache_key = ?').run(key); } catch { /* cache is optional */ }
     return null;
   }
 }
 
 function cachePacketCandidate(estimate, candidate, provider) {
-  if (!candidate) return;
   try {
-    const now = Date.now();
+    const stamp = Date.now();
+    const ttl = candidate ? 30 * 24 * 60 * 60 * 1000 : PACKET_NEGATIVE_CACHE_TTL_MS;
     db.prepare(`INSERT INTO packet_search_cache (cache_key, candidate_json, provider, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(cache_key) DO UPDATE SET candidate_json = excluded.candidate_json,
         provider = excluded.provider, created_at = excluded.created_at, expires_at = excluded.expires_at`)
-      .run(packetSearchCacheKey(estimate), JSON.stringify(candidate), provider, now, now + 30 * 24 * 60 * 60 * 1000);
+      .run(packetSearchCacheKey(estimate), JSON.stringify(candidate || { negative: true }), provider, stamp, stamp + ttl);
   } catch { /* cache is optional */ }
 }
 
+const packetSearchInFlight = new Map();
+
 async function extractPacketCandidate(estimate, kind, items, provider, sourceKind) {
-  if (!items.length) return null;
+  if (!items.length) return { candidate: null, providerError: false };
   const retailerItems = items.filter(item => !new URL(item.link).hostname.includes('openfoodfacts.org'));
   const itemGroups = [items];
   for (const group of itemGroups) {
@@ -1309,14 +1412,18 @@ async function extractPacketCandidate(estimate, kind, items, provider, sourceKin
         run: () => geminiJson([{ text: prompt }], PACKET_SEARCH_SCHEMA, model),
       })),
     ];
+    let answered = false;
+    let failed = false;
     for (const attempt of extractionAttempts) {
+      throwIfScannerDeadline();
       try {
         const parsed = await attempt.run();
+        answered = true;
         const evidenced = packetCandidateWithSourceEvidence(parsed, group, estimate);
         const clean = evidenced ? cleanPacketSearchCandidate(evidenced, sources, sourceKind) : null;
         if (clean && packetIdentityMatches(estimate, clean)) {
           console.log(`packet search provider=${provider} model=${attempt.model} confidence=${clean.confidence} source=${clean.source_name}`);
-          return clean;
+          return { candidate: clean, providerError: false };
         }
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           const reason = parsed.confidence === 'low' ? 'low_confidence'
@@ -1324,19 +1431,22 @@ async function extractPacketCandidate(estimate, kind, items, provider, sourceKin
               : !evidenced ? 'source_evidence_missing'
                 : !clean ? 'candidate_invalid' : 'identity_mismatch';
           logScannerAttempt(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, 'rejected', 'packet_candidate_rejected', reason);
-          return null;
+          continue;
         }
         logScannerAttempt(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, 'rejected', 'scanner_no_estimate', 'no_estimate');
       } catch (error) {
+        failed = true;
         logScannerAttemptFailure(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, error);
+        if (scannerDeadline()?.expired()) throw error;
       }
     }
+    return { candidate: null, providerError: failed && !answered };
   }
-  return null;
+  return { candidate: null, providerError: false };
 }
 
 async function exaPacketSearch(estimate, kind) {
-  if (!EXA_API_KEY || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return null;
+  if (!EXA_API_KEY || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return { candidate: null, providerError: false };
   const identity = [estimate.brand, estimate.food_name, estimate.product_variant, estimate.price_inr ? `Rs ${estimate.price_inr}` : ''].filter(Boolean).join(' ');
   try {
     const response = await fetch(EXA_SEARCH_API_BASE, {
@@ -1353,10 +1463,11 @@ async function exaPacketSearch(estimate, kind) {
       }),
     });
     if (!response.ok) {
+      cancelProviderBody(response);
       console.log(`packet search provider=exa status=${response.status}`);
-      return null;
+      return { candidate: null, providerError: true };
     }
-    const payload = await response.json();
+    const payload = await readProviderJson(response, 2 * 1024 * 1024);
     const items = (Array.isArray(payload?.results) ? payload.results : [])
       .filter(item => item?.url && item?.title)
       .map(item => ({
@@ -1367,66 +1478,82 @@ async function exaPacketSearch(estimate, kind) {
     const rankedItems = rankPacketSearchItems(items, estimate).slice(0, 5);
     console.log(`packet search provider=exa results=${items.length} ranked=${rankedItems.length}`);
     return extractPacketCandidate(estimate, kind, rankedItems, 'exa', 'web_search');
-  } catch {
+  } catch (error) {
+    if (scannerDeadline()?.expired()) throw error;
     console.log('packet search provider=exa status=unreachable');
-    return null;
+    return { candidate: null, providerError: true };
   }
 }
 
 async function googleProgrammablePacketSearch(estimate, kind) {
-  if (!GOOGLE_SEARCH_API_KEY || !GOOGLE_SEARCH_CX || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return null;
+  if (!GOOGLE_SEARCH_API_KEY || !GOOGLE_SEARCH_CX || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return { candidate: null, providerError: false };
   const identity = [estimate.brand, estimate.food_name, estimate.product_variant, estimate.price_inr ? `Rs ${estimate.price_inr}` : ''].filter(Boolean).join(' ');
   const queries = [
     `${identity} pack weight nutrition sodium site:blinkit.com OR site:zepto.com OR site:swiggy.com OR site:bigbasket.com OR site:amazon.in OR site:flipkart.com OR site:jiomart.com`,
     `${identity} nutrition per 100g sodium site:openfoodfacts.org`,
   ];
   const items = [];
+  let providerError = false;
   for (const q of queries) {
     if (items.length) break;
     try {
       const params = new URLSearchParams({ key: GOOGLE_SEARCH_API_KEY, cx: GOOGLE_SEARCH_CX, q, num: '10', gl: 'in', hl: 'en' });
-      const response = await fetch(`${GOOGLE_SEARCH_API_BASE}?${params}`, { signal: AbortSignal.timeout(10000), headers: { Accept: 'application/json' } });
+      const response = await fetch(`${GOOGLE_SEARCH_API_BASE}?${params}`, { signal: scannerSignal(10000), headers: { Accept: 'application/json' } });
       if (!response.ok) {
+        cancelProviderBody(response);
+        providerError = true;
         console.log(`packet search provider=google_programmable status=${response.status}`);
         continue;
       }
-      const payload = await response.json();
+      const payload = await readProviderJson(response, 1024 * 1024);
       for (const item of Array.isArray(payload?.items) ? payload.items : []) {
         if (item?.link && item?.title) items.push({ title: String(item.title).slice(0, 300), link: String(item.link).slice(0, 1000), snippet: String(item.snippet || '').slice(0, 1200) });
       }
-    } catch { /* Open Food Facts remains available */ }
+    } catch (error) {
+      if (scannerDeadline()?.expired()) throw error;
+      providerError = true;
+    }
   }
   console.log(`packet search provider=google_programmable results=${items.length}`);
-  return extractPacketCandidate(estimate, kind, items, 'google_programmable', 'google_search');
+  if (!items.length) return { candidate: null, providerError };
+  const extracted = await extractPacketCandidate(estimate, kind, items, 'google_programmable', 'google_search');
+  return { candidate: extracted.candidate, providerError: providerError || extracted.providerError };
 }
 
 async function openFoodFactsPacketSearch(estimate) {
   const query = [estimate.brand, estimate.food_name, estimate.product_variant].filter(Boolean).join(' ').trim();
-  if (!query) return null;
+  if (!query) return { candidate: null, providerError: false };
   const fields = 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries_tags';
   const urls = [
     `${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${new URLSearchParams({ q: query, page_size: '20', fields })}`,
     `${process.env.OPEN_FOOD_FACTS_SEARCH_BASE ? OPEN_FOOD_FACTS_SEARCH_BASE : 'https://world.openfoodfacts.org'}/cgi/search.pl?${new URLSearchParams({ search_terms: query, search_simple: '1', action: 'process', json: '1', page_size: '20', fields })}`,
   ];
+  let providerError = false;
+  let sawRows = false;
   for (const url of urls) {
+    throwIfScannerDeadline();
     try {
       const response = await fetch(url, {
-        signal: AbortSignal.timeout(10000),
+        signal: scannerSignal(10000),
         headers: { Accept: 'application/json', 'User-Agent': 'OakawolCalorieTracker/1.6.17 (https://oakawol.online)' },
       });
-      if (!response.ok) continue;
-      const payload = await response.json();
+      if (!response.ok) { cancelProviderBody(response); providerError = true; continue; }
+      const payload = await readProviderJson(response, 2 * 1024 * 1024);
       const rows = Array.isArray(payload?.hits) ? payload.hits : Array.isArray(payload?.products) ? payload.products : [];
+      if (rows.length) sawRows = true;
       const candidates = rows.map(openFoodFactsCandidate)
         .filter(candidate => candidate && packetIdentityMatches(estimate, candidate));
-      const weights = [...new Set(candidates.map(candidate => candidate.pack_weight_g))];
-      if (weights.length !== 1) continue;
-      const candidate = candidates.find(item => item.nutrition_per_100g.sodium_mg !== undefined) || candidates[0];
+      const picked = pickOpenFoodFactsCandidate(candidates);
+      if (picked.conflict) return { candidate: null, providerError: false };
+      if (!picked.candidate) continue;
       console.log('packet search provider=open_food_facts confidence=medium');
-      return candidate;
-    } catch { /* try the next Open Food Facts route */ }
+      return { candidate: picked.candidate, providerError: false };
+    } catch (error) {
+      if (scannerDeadline()?.expired()) throw error;
+      providerError = true;
+    }
   }
-  return null;
+  return { candidate: null, providerError: providerError && !sawRows };
 }
 
 function gateUnsearchedPacket(estimate, kind) {
@@ -1482,11 +1609,13 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // only fills the missing values.
   const printedLabel = estimate.needs_pack_weight !== true && (
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
-    || Boolean(estimate.source_badges?.includes('back_label'))
   );
   if (!mixed && printedLabel && estimate.pack_weight_grams && !missingOptional) {
     console.log('meal decision type=printed_label search=no reason=complete');
-    return estimate;
+    const badges = new Set(estimate.source_badges || []);
+    if (kind === 'packet') badges.add('front');
+    badges.add('back_label');
+    return { ...estimate, source_badges: [...badges] };
   }
   if (mixed && printedLabel && estimate.pack_weight_grams
     && estimate.fiber_g !== undefined && estimate.sugar_g !== undefined) {
@@ -1512,21 +1641,54 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     ? estimate.ingredients?.find(item => normalizePacketText(item.name).includes(normalizePacketText(estimate.brand)))?.name
     : undefined;
   const searchEstimate = componentName ? { ...estimate, food_name: componentName } : estimate;
-  let candidate = cachedPacketCandidate(searchEstimate);
-  let provider = 'cache';
-  if (!candidate && EXA_API_KEY) {
-    candidate = await exaPacketSearch(searchEstimate, kind);
-    provider = 'exa';
+  const cacheKey = packetSearchCacheKey(searchEstimate);
+  const context = scannerContextStorage.getStore();
+  const runSearch = async () => {
+    const cached = cachedPacketCandidate(searchEstimate);
+    if (cached?.candidate) return { candidate: cached.candidate, provider: 'cache' };
+    if (cached?.negative) return { candidate: null, provider: 'cache' };
+    let providerError = false;
+    let candidate = null;
+    let provider = 'none';
+    if (EXA_API_KEY) {
+      throwIfScannerDeadline();
+      const found = await exaPacketSearch(searchEstimate, kind);
+      candidate = found.candidate;
+      providerError = providerError || found.providerError;
+      provider = 'exa';
+    }
+    if (!candidate && GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX) {
+      throwIfScannerDeadline();
+      const found = await googleProgrammablePacketSearch(searchEstimate, kind);
+      candidate = found.candidate;
+      providerError = providerError || found.providerError;
+      provider = 'google_programmable';
+    }
+    if (!candidate) {
+      throwIfScannerDeadline();
+      const found = await openFoodFactsPacketSearch(searchEstimate);
+      candidate = found.candidate;
+      providerError = providerError || found.providerError;
+      provider = 'open_food_facts';
+    }
+    if (candidate) cachePacketCandidate(searchEstimate, candidate, provider);
+    else if (!providerError) cachePacketCandidate(searchEstimate, null, 'none');
+    return { candidate, provider };
+  };
+  let searchResult;
+  if (context?.searchMemo?.has(cacheKey)) {
+    searchResult = await context.searchMemo.get(cacheKey);
+  } else {
+    const deduped = dedupeInFlight(packetSearchInFlight, cacheKey, runSearch);
+    if (context?.searchMemo) context.searchMemo.set(cacheKey, deduped.promise);
+    try {
+      searchResult = await deduped.promise;
+    } catch (error) {
+      if (!deduped.shared || scannerDeadline()?.expired()) throw error;
+      searchResult = await runSearch();
+    }
   }
-  if (!candidate && GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX) {
-    candidate = await googleProgrammablePacketSearch(searchEstimate, kind);
-    provider = 'google_programmable';
-  }
-  if (!candidate) {
-    candidate = await openFoodFactsPacketSearch(searchEstimate);
-    provider = 'open_food_facts';
-  }
-  if (candidate && provider !== 'cache') cachePacketCandidate(searchEstimate, candidate, provider);
+  const candidate = searchResult.candidate;
   if (!candidate) return gateUnsearchedPacket(estimate, kind);
   if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > 0.11) return gateUnsearchedPacket(estimate, kind);
   return mergePacketSearchEstimate(estimate, candidate, kind) || gateUnsearchedPacket(estimate, kind);
@@ -1537,6 +1699,7 @@ async function geminiEstimate(parts, allowNull = false, schemaOverride = null, o
   const models = [...new Set((options.models || [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]).filter(Boolean))];
   let lastError;
   for (const model of models) {
+    throwIfScannerDeadline();
     options.onAttemptModel?.(model);
     try {
       const estimate = validateScannerEstimate(await geminiJson(parts, schema, model), allowNull, options);
@@ -1560,7 +1723,7 @@ async function geminiTranscribeRecorded(mimeType, audioBase64) {
   try {
     response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${GEMINI_TRANSCRIBE_MODEL}:generateContent`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: audioBase64 } }] }],
@@ -1586,9 +1749,7 @@ async function geminiTranscribeRecorded(mimeType, audioBase64) {
   }
   let payload;
   try {
-    const text = await response.text();
-    if (text.length > 262144) throw new Error('too large');
-    payload = JSON.parse(text);
+    payload = await readProviderJson(response, 262144);
   } catch {
     throw new ScannerError(502, 'Voice transcription returned an unreadable result. Please try again.', 'scanner_bad_response');
   }
@@ -1612,7 +1773,7 @@ async function cloudflareTextEstimate(prompt) {
   try {
     response = await fetch(`${CHAT_API_BASE}/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/ai/run/${SCANNER_CLOUDFLARE_MODEL}`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_CLOUDFLARE_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_CLOUDFLARE_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
       body: JSON.stringify({
         messages: [{ role: 'user', content: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` }],
@@ -1633,9 +1794,7 @@ async function cloudflareTextEstimate(prompt) {
   }
   let payload;
   try {
-    const text = await response.text();
-    if (text.length > 262144) throw new Error('too large');
-    payload = JSON.parse(text);
+    payload = await readProviderJson(response, 262144);
   } catch {
     throw new ScannerError(502, 'Meal parsing returned an unreadable estimate. Please try again.', 'scanner_bad_response');
   }
@@ -1695,6 +1854,7 @@ async function voiceTextEstimate(transcript, correction = false) {
   ];
   let lastError;
   for (const attempt of attempts) {
+    throwIfScannerDeadline();
     try {
       const estimate = await attempt.run();
       if (estimate === null) throw new ScannerError(422, 'No meal was understood. Try describing the foods and quantities again.', 'meal_not_understood');
@@ -1719,7 +1879,7 @@ async function cloudflareVisionEstimate(prompt, images, options = {}) {
   try {
     response = await fetch(`${CHAT_API_BASE}/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/ai/run/${SCANNER_CLOUDFLARE_MODEL}`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_CLOUDFLARE_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_CLOUDFLARE_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
       body: JSON.stringify({
         messages: [{ role: 'user', content: [
@@ -1746,9 +1906,7 @@ async function cloudflareVisionEstimate(prompt, images, options = {}) {
   }
   let payload;
   try {
-    const text = await response.text();
-    if (text.length > 262144) throw new Error('too large');
-    payload = JSON.parse(text);
+    payload = await readProviderJson(response, 262144);
   } catch {
     throw new ScannerError(502, 'The scanner returned an unreadable estimate. Please try again.', 'scanner_bad_response');
   }
@@ -1825,7 +1983,7 @@ async function cohereVisionJson(prompt, images, maxTokens = 1600) {
   try {
     response = await fetch(`${COHERE_API_BASE}/v2/chat`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${COHERE_API_KEY}` },
       body: JSON.stringify({
         model: COHERE_VISION_MODEL,
@@ -1849,7 +2007,7 @@ async function cohereVisionJson(prompt, images, maxTokens = 1600) {
     if (response.status === 429) throw new ScannerError(429, 'Command A Vision is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Command A Vision is temporarily unavailable.', 'scanner_upstream');
   }
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderJson(response, 262144).catch(() => null);
   const content = payload?.message?.content;
   const answer = Array.isArray(content)
     ? content.filter(part => part?.type === 'text').map(part => part.text || '').join('')
@@ -1869,7 +2027,7 @@ async function vercelVisionJson(prompt, images, maxTokens = 2400) {
   try {
     response = await fetch(`${AI_GATEWAY_API_BASE}/chat/completions`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_GATEWAY_API_KEY}` },
       body: JSON.stringify({
         model: AI_GATEWAY_MODEL,
@@ -1893,7 +2051,7 @@ async function vercelVisionJson(prompt, images, maxTokens = 2400) {
     if (response.status === 429) throw new ScannerError(429, 'Qwen3.7 Flash is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Qwen3.7 Flash is temporarily unavailable.', 'scanner_upstream');
   }
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderJson(response, 262144).catch(() => null);
   const answer = payload?.choices?.[0]?.message?.content;
   if (typeof answer !== 'string' || !answer.trim()) throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate');
   try { return JSON.parse(answer.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()); }
@@ -1911,7 +2069,7 @@ async function vercelTextJson(prompt) {
   try {
     response = await fetch(`${AI_GATEWAY_API_BASE}/chat/completions`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_GATEWAY_API_KEY}` },
       body: JSON.stringify({
         model: AI_GATEWAY_MODEL,
@@ -1929,7 +2087,7 @@ async function vercelTextJson(prompt) {
     if (response.status === 429) throw new ScannerError(429, 'Qwen3.7 Flash is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Qwen3.7 Flash is temporarily unavailable.', 'scanner_upstream');
   }
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderJson(response, 262144).catch(() => null);
   const parsed = parseModelJsonAnswer(payload?.choices?.[0]?.message?.content);
   console.log(`text parse provider=vercel model=${AI_GATEWAY_MODEL}`);
   return parsed;
@@ -1958,7 +2116,7 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium', maxToke
   try {
     response = await fetch(`${POLLINATIONS_API_BASE}/chat/completions`, {
       method: 'POST',
-      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      signal: scannerSignal(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${POLLINATIONS_API_KEY}` },
       body: JSON.stringify({
         model: POLLINATIONS_MODEL,
@@ -1979,7 +2137,7 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium', maxToke
     if (response.status === 429) throw new ScannerError(429, 'GPT-6 Luna is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'GPT-6 Luna is temporarily unavailable.', 'scanner_upstream');
   }
-  const payload = await response.json().catch(() => null);
+  const payload = await readProviderJson(response, 262144).catch(() => null);
   return parseModelJsonAnswer(payload?.choices?.[0]?.message?.content);
 }
 async function pollinationsVisionJson(prompt, images, reasoningEffort = 'medium', maxTokens = 2400) {
@@ -2096,6 +2254,7 @@ async function photoIdentity(images) {
     { provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) },
   ];
   for (const attempt of attempts) {
+    throwIfScannerDeadline();
     try {
       const identity = cleanScannerIdentity(await attempt.run());
       if (identity) {
@@ -2126,6 +2285,7 @@ async function packetIdentityRescue(images, kind) {
   let identity = null;
   let identityAttempt = null;
   for (const attempt of attempts) {
+    throwIfScannerDeadline();
     try {
       identity = cleanPacketIdentity(await attempt.run());
       if (identity) {
@@ -2196,6 +2356,7 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   let disputedEstimate = null;
   const notFoodError = () => new ScannerError(422, 'This photo does not show food. Please take a photo of your meal or food packet.', 'photo_not_food');
   for (let index = 0; index < attempts.length; index += 1) {
+    throwIfScannerDeadline();
     const attempt = attempts[index];
     const remaining = attempts.length - index - 1;
     try {
@@ -2245,15 +2406,20 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');
 }
 
+function scannerBucketKeys(user, ip) {
+  return [`scanner-ip:${ip}`, `scanner-user-hour:${user.id}`, `scanner-user-day:${user.id}`];
+}
 function scannerGate(req, res, user, ip, countScan = true) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
   if (!GEMINI_API_KEY && !COHERE_API_KEY && !AI_GATEWAY_API_KEY && !POLLINATIONS_API_KEY) {
     json(res, 503, { error: 'Server scanner is not configured yet. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
     return false;
   }
-  if (countScan && (!rateLimit(`scanner-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT, 3600000) ||
-      !rateLimit(`scanner-user-hour:${user.id}`, SCANNER_USER_HOURLY_LIMIT, 3600000) ||
-      !rateLimit(`scanner-user-day:${user.id}`, SCANNER_USER_DAILY_LIMIT, 86400000))) {
+  if (countScan && !rateLimitAll([
+    [`scanner-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT, 3600000],
+    [`scanner-user-hour:${user.id}`, SCANNER_USER_HOURLY_LIMIT, 3600000],
+    [`scanner-user-day:${user.id}`, SCANNER_USER_DAILY_LIMIT, 86400000],
+  ])) {
     json(res, 429, { error: 'Too many scans. Wait a while and try again, or use your own Gemini key in Settings.', code: 'scanner_rate_limited' });
     return false;
   }
@@ -2353,13 +2519,12 @@ async function generateFoodSprite(displayName, quantity) {
     if (Number(response.headers.get('content-length') || 0) > 8 * 1024 * 1024) {
       throw new ScannerError(502, 'Food image generation returned an invalid image.', 'food_sprite_bad_image');
     }
-    buffer = Buffer.from(await response.arrayBuffer());
+    try { buffer = await readProviderBytes(response, 8 * 1024 * 1024); }
+    catch { throw new ScannerError(502, 'Food image generation returned an invalid image.', 'food_sprite_bad_image'); }
   } else {
     let payload;
     try {
-      const text = await response.text();
-      if (text.length > 12 * 1024 * 1024) throw new Error('too large');
-      payload = JSON.parse(text);
+      payload = await readProviderJson(response, 12 * 1024 * 1024);
     } catch {
       throw new ScannerError(502, 'Food image generation returned an unreadable image.', 'food_sprite_bad_response');
     }
@@ -2464,6 +2629,7 @@ function cleanCoachMemorySource(value, fallback = 'manual') {
   return ['manual', 'explicit', 'preference'].includes(value) ? value : fallback;
 }
 function createCoachMemory(userId, value, source = 'manual') {
+  if (!userStillExists(userId)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
   const content = cleanCoachMemoryContent(value);
   const normalized = normalizeCoachMemory(content);
   const existing = db.prepare('SELECT id, user_id, content, normalized, source, created_at, updated_at FROM coach_memories WHERE user_id = ? AND normalized = ?')
@@ -2822,9 +2988,7 @@ async function cloudflareChatAttempt(user, sessionId, context, history, message,
   }
   let payload;
   try {
-    const text = await response.text();
-    if (text.length > 262144) throw new Error('too large');
-    payload = JSON.parse(text);
+    payload = await readProviderJson(response, 262144);
   } catch {
     throw new ScannerError(502, 'The AI reply could not be read. Tap Send again.', 'chat_bad_response');
   }
@@ -3289,7 +3453,7 @@ document.getElementById('upload').addEventListener('click', async () => {
   statusEl.textContent = 'Upload ho raha hai...';
   try {
     const response = await fetch(location.pathname + location.search, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await file.arrayBuffer() });
-    const data = await response.json().catch(() => ({}));
+    const data = await readProviderJson(response, 262144).catch(() => ({}));
     statusEl.textContent = response.ok ? 'Done. Firebase key server par lag gayi. Android alerts switch on ho rahe hain.' : (data.error || 'Upload fail ho gaya. Fresh secure link mango.');
   } catch { statusEl.textContent = 'Upload fail ho gaya. Internet check karke fir try karo.'; }
 });
@@ -3416,33 +3580,7 @@ function parseJsonColumn(value) {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 function roomMentions(text, members, senderId) {
-  const lower = String(text || '').toLowerCase();
-  const ids = [];
-  // A mention starts a word. An address like dost@example.com or a
-  // glued word like x@everyone must not ping anyone.
-  const mentionAt = (needle) => {
-    let index = lower.indexOf(needle);
-    while (index >= 0) {
-      const before = index > 0 ? lower[index - 1] : '';
-      const after = lower[index + needle.length];
-      if (!/[\p{L}\p{N}_.]/u.test(before) && (!after || !/[\p{L}\p{N}_]/u.test(after))) return true;
-      index = lower.indexOf(needle, index + 1);
-    }
-    return false;
-  };
-  if (mentionAt('@everyone')) {
-    for (const member of members) if (member.user_id !== senderId) ids.push(member.user_id);
-  }
-  const sorted = [...members].sort((a, b) => Math.max(b.display_name.length, String(b.nickname || '').length) - Math.max(a.display_name.length, String(a.nickname || '').length));
-  for (const member of sorted) {
-    if (member.user_id === senderId || ids.includes(member.user_id)) continue;
-    let matched = false;
-    for (const name of [member.nickname, member.display_name].filter(Boolean)) {
-      if (mentionAt(`@${String(name).toLowerCase()}`)) { matched = true; break; }
-    }
-    if (matched) ids.push(member.user_id);
-  }
-  return ids;
+  return mentionIds(text, members, senderId);
 }
 // ---- Chat link preview embeds -------------------------------------------
 // The message is saved and broadcast first with a loading card. This
@@ -4522,6 +4660,13 @@ function closeRoomSockets(userId, sessionHash = null) {
     }
   }
 }
+function broadcastRoomMessage(roomId, message, senderId) {
+  const reached = broadcastToRoom(roomId, { type: 'message', roomId, message }, senderId);
+  const ownMessage = { ...message, suppressNotification: true };
+  const frame = wsEncodeFrame({ type: 'message', roomId, message: ownMessage });
+  for (const socket of roomSockets.get(senderId) || []) wsSendRaw(socket, frame);
+  return reached;
+}
 function broadcastToRoom(roomId, payload, exceptUserId = null) {
   const members = roomMembers(roomId);
   // Silent send must also stop the local banner on a phone with no
@@ -4570,9 +4715,8 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
     && members.find(member => member.user_id === row.user_id)?.send_silently === 1;
   const reached = [];
   for (const member of members) {
-    if (member.user_id === exceptUserId) continue;
     const message = serializeRoomMessage(row, members, member.user_id);
-    if (senderSilent) message.suppressNotification = true;
+    if (senderSilent || member.user_id === exceptUserId) message.suppressNotification = true;
     let sent = false;
     for (const socket of roomSockets.get(member.user_id) || []) {
       sent = wsSend(socket, { type, roomId, message }) || sent;
@@ -4729,6 +4873,10 @@ function saveMusicState(roomId, state) {
   db.prepare('UPDATE room_music_state SET current_queue_id = ?, status = ?, position_ms = ?, updated_at = ?, host_user_id = ?, version = ?, duration_ms = ? WHERE room_id = ?')
     .run(state.currentQueueId || null, state.status, Math.round(state.positionMs || 0), state.updatedAt, state.hostUserId || null, version, Math.round(state.durationMs || 0), roomId);
   return version;
+}
+function bumpMusicVersion(roomId) {
+  musicStateRow(roomId);
+  db.prepare('UPDATE room_music_state SET version = version + 1 WHERE room_id = ?').run(roomId);
 }
 function musicStateShape(row) {
   return {
@@ -4895,6 +5043,9 @@ async function addMusicSong(room, member, input, songOverride = null) {
     : await fetchSaavnSongById(songId, fetch, SAAVN_API_BASE_URL);
   if (!meta.ok) {
     return { error: meta.reason === 'not_found' ? 'That song was not found on JioSaavn.' : 'JioSaavn is temporarily unavailable. Please try again.' };
+  }
+  if (!userStillExists(member.user_id) || !roomMember(room.id, member.user_id)) {
+    return { error: 'Sign in again.' };
   }
   if (musicQueueRows(room.id).length >= MUSIC_QUEUE_MAX) {
     return { error: 'The queue is full. Remove some songs first.' };
@@ -5173,19 +5324,22 @@ function imageProbeSafe(probe, mimeType) {
 // keeps the original bytes and logs why, with no user data in the log.
 async function stripChatOriginalImageFile(filePath, mimeType) {
   let stripped = false;
+  let sensitive = false;
   let reason = '';
   const finish = async () => {
-    if (!stripped) console.log(`chat image metadata strip skipped mime=${mimeType} reason=${reason || 'unknown'}`);
+    const reject = metadataStripRejected({ sensitive, stripped });
+    if (!stripped) console.log(`chat image metadata strip skipped mime=${mimeType} reason=${reason || 'unknown'} reject=${reject}`);
     let bytes = 0;
     try { bytes = fs.statSync(filePath).size; } catch {}
     const sha256 = await fileSha256(filePath).catch(() => null);
-    return { bytes, sha256, stripped, reason };
+    return { bytes, sha256, stripped, reason, sensitive, reject };
   };
   try {
     if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)) {
       const buffer = await fs.promises.readFile(filePath);
       const result = stripImageMetadataBuffer(buffer, mimeType);
       if (!result) {
+        sensitive = bufferMayHaveSensitiveMetadata(buffer);
         reason = 'unparsed';
         return finish();
       }
@@ -5207,6 +5361,7 @@ async function stripChatOriginalImageFile(filePath, mimeType) {
       const hasMetadata = mimeType === 'image/tiff'
         ? tiffHasSensitiveMetadata(buffer)
         : isobmffHasSensitiveMetadata(buffer);
+      sensitive = hasMetadata;
       if (hasMetadata === false) {
         stripped = true;
         return finish();
@@ -5246,9 +5401,15 @@ async function stripChatOriginalImageFile(filePath, mimeType) {
         try { fs.unlinkSync(outputPath); } catch {}
       }
     }
+    const buffer = await fs.promises.readFile(filePath).catch(() => Buffer.alloc(0));
+    sensitive = bufferMayHaveSensitiveMetadata(buffer);
     reason = 'unsupported_format';
     return finish();
   } catch {
+    if (!sensitive) {
+      const buffer = await fs.promises.readFile(filePath).catch(() => Buffer.alloc(0));
+      sensitive = bufferMayHaveSensitiveMetadata(buffer);
+    }
     reason = reason || 'strip_failed';
     return finish();
   }
@@ -5396,7 +5557,9 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
 }
 async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide, jpegQuality = 2) {
   const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' }[mimeType];
-  if (!extension || !Buffer.isBuffer(buffer) || buffer.length === 0) return { buffer, mimeType };
+  if (!extension || !Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return { buffer, mimeType, metadataReject: bufferMayHaveSensitiveMetadata(buffer) };
+  }
   const outputMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
   const outputExtension = outputMimeType === 'image/png' ? 'png' : 'jpg';
   const id = crypto.randomBytes(8).toString('hex');
@@ -5411,13 +5574,19 @@ async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide, jpegQuali
       '-vf', `${scale},format=${format}`, '-map_metadata', '-1',
       ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', String(jpegQuality)]), outputPath], 30000);
     const normalized = fs.readFileSync(outputPath);
-    if (normalized.length === 0) return { buffer, mimeType };
+    if (normalized.length === 0) return { buffer, mimeType, metadataReject: bufferMayHaveSensitiveMetadata(buffer) };
     // The converter writes its own comment segment into JPEG output.
     // Remove every metadata segment so stored photos stay clean.
     const cleaned = outputMimeType === 'image/jpeg' ? stripJpegMetadataBuffer(normalized) : null;
-    return { buffer: cleaned || normalized, mimeType: outputMimeType };
+    const output = cleaned || normalized;
+    return {
+      buffer: output,
+      mimeType: outputMimeType,
+      metadataReject: !cleaned && outputMimeType === 'image/jpeg'
+        ? bufferMayHaveSensitiveMetadata(output) : false,
+    };
   } catch {
-    return { buffer, mimeType };
+    return { buffer, mimeType, metadataReject: bufferMayHaveSensitiveMetadata(buffer) };
   } finally {
     try { fs.unlinkSync(sourcePath); } catch {}
     try { fs.unlinkSync(outputPath); } catch {}
@@ -5473,7 +5642,9 @@ async function normalizeProfilePhotoBuffer(buffer, mimeType, maxSide = 1024, jpe
     if (!normalized.length) return null;
     // The converter writes its own comment segment. Remove it too so the
     // stored photo carries no metadata segments at all.
-    return stripJpegMetadataBuffer(normalized) || normalized;
+    const cleaned = stripJpegMetadataBuffer(normalized);
+    if (!cleaned && bufferMayHaveSensitiveMetadata(normalized)) return null;
+    return cleaned || normalized;
   } catch {
     // A JPEG the converter cannot read can still be saved safely once its
     // metadata segments are removed. Other formats have no safe fallback.
@@ -7137,6 +7308,11 @@ function decodeRoomMedia(base64, maxBytes) {
 }
 
 const transcribeLiveSockets = new Map();
+const transcribePreAuthSockets = new Set();
+const transcribePreAuthByIp = new Map();
+const TRANSCRIBE_PREAUTH_GLOBAL_MAX = Number(process.env.TRANSCRIBE_PREAUTH_GLOBAL_MAX || 20);
+const TRANSCRIBE_PREAUTH_IP_MAX = Number(process.env.TRANSCRIBE_PREAUTH_IP_MAX || 3);
+const TRANSCRIBE_AUTH_GLOBAL_MAX = Number(process.env.TRANSCRIBE_AUTH_GLOBAL_MAX || 12);
 function closeTranscribeLiveSockets(userId, sessionHash = null) {
   const socket = transcribeLiveSockets.get(userId);
   if (socket && (!sessionHash || socket.oakawolSessionHash === sessionHash)) {
@@ -7150,6 +7326,23 @@ function handleTranscribeLiveSocket(req, socket) {
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
   socket.setNoDelay(true);
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
+  if (transcribePreAuthSockets.size >= TRANSCRIBE_PREAUTH_GLOBAL_MAX
+    || (transcribePreAuthByIp.get(ip) || 0) >= TRANSCRIBE_PREAUTH_IP_MAX) {
+    try { socket.write(wsEncodeFrame({ type: 'error', code: 'busy', message: 'Voice logging is busy right now. Please try again shortly.' })); } catch {}
+    setTimeout(() => { try { socket.end(); } catch {} }, 80).unref?.();
+    return;
+  }
+  transcribePreAuthSockets.add(socket);
+  transcribePreAuthByIp.set(ip, (transcribePreAuthByIp.get(ip) || 0) + 1);
+  let preAuthHeld = true;
+  const releasePreAuth = () => {
+    if (!preAuthHeld) return;
+    preAuthHeld = false;
+    transcribePreAuthSockets.delete(socket);
+    const left = (transcribePreAuthByIp.get(ip) || 1) - 1;
+    if (left <= 0) transcribePreAuthByIp.delete(ip);
+    else transcribePreAuthByIp.set(ip, left);
+  };
   let user = null;
   let upstream = null;
   let upstreamReady = false;
@@ -7168,6 +7361,7 @@ function handleTranscribeLiveSocket(req, socket) {
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
+    releasePreAuth();
     clearTimeout(authTimer); clearTimeout(maxTimer); clearTimeout(idleTimer); clearTimeout(setupTimer); clearTimeout(endTimer);
     if (user && transcribeLiveSockets.get(user.id) === socket) transcribeLiveSockets.delete(user.id);
     if (message || reason !== 'ended') send({ type: 'error', code: reason, message: message || 'Live transcription paused.' });
@@ -7248,7 +7442,7 @@ function handleTranscribeLiveSocket(req, socket) {
       socket.oakawolSessionHash = sha(event.token);
       const previousLiveSocket = transcribeLiveSockets.get(user.id);
       const replacingOwn = Boolean(previousLiveSocket && previousLiveSocket !== socket);
-      if (!replacingOwn && transcribeLiveSockets.size >= 3) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
+      if (!replacingOwn && transcribeLiveSockets.size >= TRANSCRIBE_AUTH_GLOBAL_MAX) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
       if (!rateLimit(`transcribe-live-user-hour:${user.id}`, 40, 3600000) ||
           !rateLimit(`transcribe-live-user-day:${user.id}`, 200, 86400000) ||
           !rateLimit(`transcribe-live-ip-hour:${ip}`, 80, 3600000)) {
@@ -7262,6 +7456,7 @@ function handleTranscribeLiveSocket(req, socket) {
         try { previousLiveSocket.destroy(); } catch { /* stale socket */ }
       }
       transcribeLiveSockets.set(user.id, socket);
+      releasePreAuth();
       clearTimeout(authTimer);
       send({ type: 'connecting' });
       startUpstream();
@@ -7511,6 +7706,11 @@ async function completeVideoUploadInternal(row) {
     messageRow.media_height = probe.height || null;
     messageRow.media_original_mime = detected.mimeType;
     messageRow.media_format = detected.label;
+    if (!userStillExists(row.user_id) || !roomMember(row.room_id, row.user_id)) {
+      const error = new Error('Sign in again.');
+      error.code = 'session_gone';
+      throw error;
+    }
     const sourcePath = roomOriginalMediaPath(messageRow);
     fs.renameSync(assembledPath, sourcePath);
     try {
@@ -7535,7 +7735,7 @@ async function completeVideoUploadInternal(row) {
       }
     }
     const message = serializeRoomMessage(messageRow, roomMembers(row.room_id));
-    broadcastToRoom(row.room_id, { type: 'message', roomId: row.room_id, message }, row.user_id);
+    broadcastRoomMessage(row.room_id, message, row.user_id);
     void sendRoomPush(room, message);
     void finishRoomVideo(messageRow, sourcePath, {
       filter: row.filter_id || 'original',
@@ -7556,9 +7756,7 @@ async function completeVideoUploadInternal(row) {
 let healthCache = null;
 function healthCacheKey() {
   const stamp = file => { try { const stat = fs.statSync(file); return `${stat.mtimeMs}:${stat.size}`; } catch { return 'none'; } };
-  return [DB_PATH, `${DB_PATH}-wal`,
-    path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', 'ios', 'manifest.json'),
-    path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', 'android', 'manifest.json')].map(stamp).join('|');
+  return [DB_PATH, `${DB_PATH}-wal`].map(stamp).join('|');
 }
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
@@ -7709,6 +7907,10 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();
       if (!validEmail(email)) return json(res, 400, { error: 'Enter a valid email address.' });
+      const guessRow = db.prepare('SELECT failures, window_start, cooldown_until FROM otp_guesses WHERE email = ?').get(email);
+      if (guessRow && guessRow.cooldown_until > now()) {
+        return json(res, 429, { error: 'Too many wrong codes. Wait a few minutes and try again.', code: 'otp_cooldown' });
+      }
       if (!rateLimit(`otp-ip:${ip}`, 10, 3600000) || !rateLimit(`otp-email:${email}`, 3, 900000)) {
         return json(res, 429, { error: 'Too many codes requested. Wait a few minutes and try again.' });
       }
@@ -7732,6 +7934,10 @@ const server = http.createServer(async (req, res) => {
       const code = String(body.code || '').trim();
       if (!validEmail(email) || !/^\d{6}$/.test(code)) return json(res, 400, { error: 'Enter the 6 digit code from your email.' });
       if (!rateLimit(`verify-ip:${ip}`, 30, 900000) || !rateLimit(`verify-email:${email}`, 20, 900000)) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
+      const guessState = db.prepare('SELECT failures, window_start, cooldown_until FROM otp_guesses WHERE email = ?').get(email);
+      if (guessState && guessState.cooldown_until > now()) {
+        return json(res, 429, { error: 'Too many wrong codes. Wait a few minutes and try again.', code: 'otp_cooldown' });
+      }
       const row = db.prepare('SELECT code_hash, expires_at, attempts FROM otp WHERE email = ?').get(email);
       if (!row || row.expires_at < now()) return json(res, 400, { error: 'That code expired. Request a new one.' });
       if (row.attempts >= 5) { db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, row.code_hash); return json(res, 429, { error: 'Too many wrong codes. Request a new one.' }); }
@@ -7739,9 +7945,24 @@ const server = http.createServer(async (req, res) => {
       const actual = Buffer.from(hmac(`${email}:${code}`));
       if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
         db.prepare('UPDATE otp SET attempts = attempts + 1 WHERE email = ? AND code_hash = ?').run(email, row.code_hash);
+        const stamp = now();
+        const freshWindow = !guessState || stamp - guessState.window_start > 3600000;
+        const failures = freshWindow ? 1 : guessState.failures + 1;
+        const cooldownUntil = failures >= 5 ? stamp + 900000 : 0;
+        db.prepare(`INSERT INTO otp_guesses (email, failures, window_start, cooldown_until, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(email) DO UPDATE SET failures = excluded.failures,
+            window_start = excluded.window_start, cooldown_until = excluded.cooldown_until,
+            updated_at = excluded.updated_at`)
+          .run(email, failures, freshWindow ? stamp : guessState.window_start, cooldownUntil, stamp);
+        if (cooldownUntil) {
+          db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, row.code_hash);
+          return json(res, 429, { error: 'Too many wrong codes. Wait a few minutes and try again.', code: 'otp_cooldown' });
+        }
         return json(res, 400, { error: 'That code is not correct.' });
       }
       db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, row.code_hash);
+      db.prepare('DELETE FROM otp_guesses WHERE email = ?').run(email);
       let user = db.prepare('SELECT id, email FROM users WHERE email = ?').get(email);
       if (!user) {
         user = { id: crypto.randomUUID(), email };
@@ -7830,6 +8051,7 @@ const server = http.createServer(async (req, res) => {
         if ((tokenType === 'expo' && !expoToken) || (tokenType === 'native' && !nativeToken)) {
           return json(res, 400, { error: 'That push token is not valid.' });
         }
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         db.prepare('INSERT INTO push_tokens (token, user_id, platform, token_type, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, token_type = excluded.token_type, updated_at = excluded.updated_at')
           .run(token, user.id, platform, tokenType, now());
         return json(res, 200, { ok: true });
@@ -8022,6 +8244,10 @@ const server = http.createServer(async (req, res) => {
         row.media_original_mime = mimeType;
         row.media_format = detectedImage.label;
         const strippedImage = await stripChatOriginalImageFile(tempPath, mimeType);
+        if (strippedImage.reject) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely. Please send a copy without location data.', code: 'image_metadata_unstripped' });
+        }
         received = strippedImage.bytes;
         row.media_original_bytes = received;
         row.media_sha256 = strippedImage.sha256;
@@ -8054,6 +8280,10 @@ const server = http.createServer(async (req, res) => {
           }
         }
         row.created_at = now();
+        if (!sessionStillExists(user)) {
+          deleteRoomMediaFiles(row);
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, media_name, client_message_id, mentions_json, album_id, album_index, album_count, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.media_name, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_sha256 || null);
@@ -8063,7 +8293,7 @@ const server = http.createServer(async (req, res) => {
         }
         markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
-        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        broadcastRoomMessage(roomId, message, user.id);
         if (!albumId || albumIndex === 0) void sendRoomPush(room, message);
         return json(res, 201, { message });
       }
@@ -8151,6 +8381,10 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
+        if (!sessionStillExists(user)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
         const finalPath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, finalPath);
         row.bytes = received;
@@ -8163,7 +8397,7 @@ const server = http.createServer(async (req, res) => {
         }
         markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
-        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
         return json(res, 201, { message });
       }
@@ -8401,6 +8635,10 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
+        if (!sessionStillExists(user)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
         const sourcePath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, sourcePath);
         try {
@@ -8413,7 +8651,7 @@ const server = http.createServer(async (req, res) => {
         }
         markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
-        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
         void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens, quality: url.searchParams.get('quality') === 'compact' ? 'compact' : 'best' });
         return json(res, 201, { message });
@@ -8500,6 +8738,10 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
+        if (!sessionStillExists(user)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
         const sourcePath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, sourcePath);
         try {
@@ -8511,7 +8753,7 @@ const server = http.createServer(async (req, res) => {
         }
         markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
-        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
         void finishRoomAudio(row, sourcePath);
         return json(res, 201, { message });
@@ -8624,6 +8866,7 @@ const server = http.createServer(async (req, res) => {
           if (invite.host_user_id === user.id) return json(res, 400, { error: 'The host does not need to accept their own request.' });
           db.prepare('INSERT INTO room_music_invite_responses (invite_id, user_id, display_name, status, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(invite_id, user_id) DO UPDATE SET display_name = excluded.display_name, status = excluded.status, updated_at = excluded.updated_at')
             .run(invite.id, user.id, memberName(member), status, now());
+          bumpMusicVersion(musicRoomId);
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'host' && req.method === 'POST') {
@@ -8674,6 +8917,7 @@ const server = http.createServer(async (req, res) => {
             db.prepare('INSERT INTO room_music_reactions (room_id, queue_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(room_id, queue_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
               .run(musicRoomId, state.currentQueueId, user.id, emoji, now());
           }
+          bumpMusicVersion(musicRoomId);
           return json(res, 200, { music: broadcastMusic(room) });
         }
         return json(res, 404, { error: 'Music route not found.' });
@@ -8698,6 +8942,7 @@ const server = http.createServer(async (req, res) => {
           const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
           const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600);
+          if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
           const finalPath = roomWallpaperPath(roomId, normalized.mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
           fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
@@ -8755,6 +9000,7 @@ const server = http.createServer(async (req, res) => {
           const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
           const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 512);
+          if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
           const finalPath = roomIconPath(roomId, normalized.mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
           fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
@@ -8940,6 +9186,7 @@ const server = http.createServer(async (req, res) => {
           media_status: 'ready', client_message_id: clientMessageId,
           game_json: JSON.stringify(game),
         };
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, client_message_id, game_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.client_message_id, row.game_json);
         markSenderRead(roomId, user.id, row.id, row.created_at);
@@ -9086,6 +9333,10 @@ const server = http.createServer(async (req, res) => {
           }
           if (kind === 'image') {
             const strippedImage = await stripChatOriginalImageFile(tempPath, mimeType);
+            if (strippedImage.reject) {
+              try { await fs.promises.unlink(tempPath); } catch {}
+              return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely. Please send a copy without location data.', code: 'image_metadata_unstripped' });
+            }
             row.bytes = strippedImage.bytes;
             row.media_original_bytes = strippedImage.bytes;
             row.media_sha256 = strippedImage.sha256;
@@ -9123,6 +9374,10 @@ const server = http.createServer(async (req, res) => {
             }
           }
         }
+        if (!sessionStillExists(user)) {
+          if (buffer) deleteRoomMediaFiles(row);
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note, media_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.link_preview_url_hash, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0, row.media_sha256 || null);
@@ -9132,7 +9387,7 @@ const server = http.createServer(async (req, res) => {
         }
         markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
-        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
         if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
         if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
@@ -9443,6 +9698,10 @@ const server = http.createServer(async (req, res) => {
           copy.media_r2_image_json = cloudImageObjects ? row.media_r2_image_json : null;
           copy.media_r2_attempts = 0;
           copy.media_r2_next_attempt = cloudVideo || cloudImageObjects ? 0 : now() + 60 * 1000;
+          if (!sessionStillExists(user)) {
+            deleteRoomMediaFiles(copy);
+            return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+          }
           try {
             db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine, media_r2_image_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
               .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.link_preview_url_hash || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null, copy.media_r2_image_json || null);
@@ -9452,7 +9711,7 @@ const server = http.createServer(async (req, res) => {
           }
           markSenderRead(targetRoomId, user.id, copy.id, copy.created_at);
           const message = serializeRoomMessage(copy, roomMembers(targetRoomId));
-          broadcastToRoom(targetRoomId, { type: 'message', roomId: targetRoomId, message }, user.id);
+          broadcastRoomMessage(targetRoomId, message, user.id);
           void sendRoomPush(targetRoom, message);
           if (message.linkPreview?.status === 'loading') queueLinkPreview(message.linkPreview.url);
           return json(res, 201, { message });
@@ -9803,6 +10062,7 @@ const server = http.createServer(async (req, res) => {
             const priorUserTurns = db.prepare(
               "SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'",
             ).get(user.id, conversation.id).count;
+            if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
             const userTurn = saveChatTurn(user.id, 'user', storedUserContent, clientMessageId || null, conversation.id);
             const assistantTurn = saveChatTurn(user.id, 'assistant', reply, clientMessageId ? `${clientMessageId}:reply` : null, conversation.id);
             const title = conversation.title === CHAT_DEFAULT_TITLE && !conversation.title_locked && priorUserTurns === 0
@@ -9855,33 +10115,55 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/scanner/identity') {
       if (!scannerGate(req, res, user, ip, false)) return;
-      if (!rateLimit(`scanner-identity-user-hour:${user.id}`, SCANNER_USER_HOURLY_LIMIT * 2, 3600000) ||
-          !rateLimit(`scanner-identity-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT * 2, 3600000)) {
+      const identityKeys = [
+        `scanner-identity-user-hour:${user.id}`,
+        `scanner-identity-user-day:${user.id}`,
+        `scanner-identity-ip:${ip}`,
+      ];
+      if (!rateLimitAll([
+        [identityKeys[0], SCANNER_USER_HOURLY_LIMIT * 2, 3600000],
+        [identityKeys[1], SCANNER_USER_DAILY_LIMIT * 2, 86400000],
+        [identityKeys[2], SCANNER_IP_HOURLY_LIMIT * 2, 3600000],
+      ])) {
         return json(res, 429, { error: 'Too many scans. Wait a while and try again.', code: 'scanner_rate_limited' });
       }
+      let providerStarted = false;
       try {
         const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON meal scan request.' });
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          refundRateBuckets(identityKeys);
+          return json(res, 400, { error: 'Send a JSON meal scan request.' });
+        }
         const media = decodeScannerMedia(body.imageBase64, 'meal photo');
-        const identity = await photoIdentity([{ mimeType: media.mimeType, imageBase64: media.base64 }]);
+        providerStarted = true;
+        const identity = await runScannerWork(req, res, user, SCANNER_IDENTITY_DEADLINE_MS,
+          () => photoIdentity([{ mimeType: media.mimeType, imageBase64: media.base64 }]));
         return json(res, 200, identity ?? { foodName: '', description: '', confidence: 'low' });
       } catch (error) {
+        if (!providerStarted || error?.scannerBusy) refundRateBuckets(identityKeys);
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo.', code: 'scanner_request_too_large' });
+        if (error?.message === 'bad json') return json(res, 400, { error: 'Send a JSON meal scan request.', code: 'scanner_bad_json' });
         throw error;
       }
     }
     if (req.method === 'POST' && (url.pathname === '/scanner/photo' || url.pathname === '/scanner/voice')) {
       if (!scannerGate(req, res, user, ip)) return;
+      const bucketKeys = scannerBucketKeys(user, ip);
+      let providerStarted = false;
+      const failEarly = (status, body) => {
+        refundRateBuckets(bucketKeys);
+        return json(res, status, body);
+      };
       try {
         const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON meal scan request.' });
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return failEarly(400, { error: 'Send a JSON meal scan request.' });
         if (url.pathname === '/scanner/photo') {
           const kind = body.kind === 'packet' ? 'packet' : body.kind === 'label' ? 'label' : 'photo';
           let images;
           if (body.images !== undefined) {
             if (!Array.isArray(body.images) || body.images.length < 1 || body.images.length > 2) {
-              return json(res, 400, { error: 'Send one meal photo or two packet photos.', code: 'scanner_bad_images' });
+              return failEarly(400, { error: 'Send one meal photo or two packet photos.', code: 'scanner_bad_images' });
             }
             images = body.images.map((image, index) => {
               if (!image || typeof image !== 'object' || Array.isArray(image)) {
@@ -9896,14 +10178,14 @@ const server = http.createServer(async (req, res) => {
             images = [{ mimeType: media.mimeType, imageBase64: media.base64 }];
           }
           if (kind === 'packet' && (images.length !== 2 || images[0].role !== 'front' || images[1].role !== 'back_label')) {
-            return json(res, 400, { error: 'Send one front photo and one back label photo.', code: 'scanner_packet_photos_required' });
+            return failEarly(400, { error: 'Send one front photo and one back label photo.', code: 'scanner_packet_photos_required' });
           }
           if (kind !== 'packet' && images.length !== 1) {
-            return json(res, 400, { error: 'Send one meal photo for this scan.', code: 'scanner_bad_images' });
+            return failEarly(400, { error: 'Send one meal photo for this scan.', code: 'scanner_bad_images' });
           }
           const totalImageChars = images.reduce((sum, image) => sum + image.imageBase64.length, 0);
           if (totalImageChars > SCANNER_BODY_MAX_BYTES - 16384) {
-            return json(res, 413, { error: 'The photos are too large together. Take smaller front and back label photos.', code: 'scanner_media_too_large' });
+            return failEarly(413, { error: 'The photos are too large together. Take smaller front and back label photos.', code: 'scanner_media_too_large' });
           }
           const hint = typeof body.hint === 'string' ? body.hint.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
           const barcode = typeof body.barcode === 'string' ? body.barcode.replace(/[^0-9]/g, '').slice(0, 14) : '';
@@ -9914,38 +10196,66 @@ const server = http.createServer(async (req, res) => {
             : kind === 'label'
               ? `${LABEL_PROMPT}${barcode ? `\nThe scanned barcode is ${barcode}. It is context only. Read the label in the image.` : ''}`
               : `${PHOTO_PROMPT}${hintContext}`;
-          const estimate = await photoEstimate(prompt, images, kind);
+          providerStarted = true;
+          const estimate = await runScannerWork(req, res, user, SCANNER_PHOTO_DEADLINE_MS,
+            () => photoEstimate(prompt, images, kind));
           return json(res, 200, estimate);
         }
         const hasText = typeof body.text === 'string';
         const hasAudio = typeof body.audioBase64 === 'string';
-        if (hasText === hasAudio) return json(res, 400, { error: 'Provide either a written meal description or a recording.' });
+        if (hasText === hasAudio) return failEarly(400, { error: 'Provide either a written meal description or a recording.' });
+        if (body.transcriptOnly === true && !hasAudio) return failEarly(400, { error: 'Record a meal first.' });
         let transcript;
+        let media = null;
         if (hasText) {
-          if (!body.text.trim() || body.text.length > 2000) return json(res, 400, { error: 'Describe your meal in up to 2,000 characters.' });
+          if (!body.text.trim() || body.text.length > 2000) return failEarly(400, { error: 'Describe your meal in up to 2,000 characters.' });
           transcript = cleanTranscript(body.text);
         } else {
-          const media = decodeScannerMedia(body.audioBase64, 'recording', 'audio');
-          transcript = await geminiTranscribeRecorded(media.mimeType, media.base64);
+          media = decodeScannerMedia(body.audioBase64, 'recording', 'audio');
         }
-        if (body.transcriptOnly === true) {
-          if (!hasAudio) return json(res, 400, { error: 'Record a meal first.' });
-          return json(res, 200, { transcript });
+        if (hasAudio) {
+          const transcriptKeys = [
+            `voice-transcript-user-hour:${user.id}`,
+            `voice-transcript-user-day:${user.id}`,
+            `voice-transcript-ip:${ip}`,
+          ];
+          if (!rateLimitAll([
+            [transcriptKeys[0], SCANNER_USER_HOURLY_LIMIT, 3600000],
+            [transcriptKeys[1], SCANNER_USER_DAILY_LIMIT, 86400000],
+            [transcriptKeys[2], SCANNER_IP_HOURLY_LIMIT, 3600000],
+          ])) {
+            return failEarly(429, { error: 'Too many voice logs. Wait a while and try again.', code: 'scanner_rate_limited' });
+          }
+          providerStarted = true;
+          transcript = await runScannerWork(req, res, user, SCANNER_PHOTO_DEADLINE_MS,
+            () => geminiTranscribeRecorded(media.mimeType, media.base64));
+          if (body.transcriptOnly === true) {
+            refundRateBuckets(bucketKeys);
+            return json(res, 200, { transcript });
+          }
         }
         if (body.correction !== true) {
           const reference = referenceVoiceMeal(transcript);
-          if (reference) return json(res, 200, reference);
+          if (reference) {
+            if (!hasAudio) refundRateBuckets(bucketKeys);
+            return json(res, 200, reference);
+          }
         }
+        providerStarted = true;
         try {
-          const estimate = await voiceTextEstimate(transcript, body.correction === true);
+          const estimate = await runScannerWork(req, res, user, SCANNER_PHOTO_DEADLINE_MS,
+            () => voiceTextEstimate(transcript, body.correction === true));
           return json(res, 200, estimate);
         } catch (error) {
+          if (error?.scannerBusy && !hasAudio) refundRateBuckets(bucketKeys);
           if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code, transcript });
           throw error;
         }
       } catch (error) {
+        if (!providerStarted || error?.scannerBusy) refundRateBuckets(bucketKeys);
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo or a recording under 3 minutes.', code: 'scanner_request_too_large' });
+        if (error?.message === 'bad json') return json(res, 400, { error: 'Send a JSON meal scan request.', code: 'scanner_bad_json' });
         throw error;
       }
     }
@@ -10042,7 +10352,19 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { data: row ? JSON.parse(row.json) : null, updatedAt: row?.updated_at ?? null });
       }
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
-      const body = await readBody(req, 2 * 1024 * 1024);
+      let body;
+      try {
+        body = await readBody(req, DIARY_BODY_MAX_BYTES, { allowGzip: true });
+      } catch (error) {
+        if (error?.message === 'too large') {
+          return json(res, 413, { error: 'Your diary is too large to sync in one save.', code: 'diary_too_large' });
+        }
+        if (error?.message === 'bad encoding') {
+          return json(res, 415, { error: 'That diary save encoding is not supported.', code: 'diary_bad_encoding' });
+        }
+        throw error;
+      }
+      if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
       const diaryCheck = validateDiaryData(body.data);
       if (!diaryCheck.ok) return json(res, 400, { error: 'Invalid diary data.', code: 'diary_invalid', field: diaryCheck.field });
       if (containsInlinePhoto(body.data)) return json(res, 400, { error: 'Upload meal photos separately before syncing the diary.', code: 'photo_upload_required' });
@@ -10097,6 +10419,10 @@ const server = http.createServer(async (req, res) => {
       try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
       await fs.promises.rename(tempPath, finalPath);
       await fs.promises.chmod(finalPath, 0o600);
+      if (!sessionStillExists(user)) {
+        try { fs.unlinkSync(finalPath); } catch {}
+        return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+      }
       db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
         .run(user.id, buffer.length, info.width, info.height, updatedAt);
       db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
@@ -10148,7 +10474,11 @@ const server = http.createServer(async (req, res) => {
       }
       // Meal and progress photos share this route. Strip metadata here too
       // so a converter comment segment can never reject a normal photo.
-      buffer = stripJpegMetadataBuffer(buffer) || buffer;
+      const strippedMealPhoto = stripJpegMetadataBuffer(buffer);
+      if (!strippedMealPhoto && bufferMayHaveSensitiveMetadata(buffer)) {
+        return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
+      }
+      buffer = strippedMealPhoto || buffer;
       if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
       const info = jpegInfo(buffer);
       if (!info) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
@@ -10169,6 +10499,10 @@ const server = http.createServer(async (req, res) => {
       try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
       await fs.promises.rename(tempPath, finalPath);
       await fs.promises.chmod(finalPath, 0o600);
+      if (!sessionStillExists(user)) {
+        try { fs.unlinkSync(finalPath); } catch {}
+        return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+      }
       try {
         db.prepare('INSERT INTO photos (id, user_id, sha256, mime_type, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(photo.id, user.id, digest, photo.mime_type, photo.bytes, photo.width, photo.height, photo.created_at);
@@ -10205,7 +10539,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/auth/logout') {
       if (user) {
         db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
-        db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), user.id);
+        const otherSessions = db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND expires_at >= ?').get(user.id, now()).count;
+        if (!otherSessions) {
+          db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), user.id);
+        }
         closeRoomSockets(user.id, user.tokenHash);
         closeCoachVoiceSockets(user.id, user.tokenHash);
         closeTranscribeLiveSockets(user.id, user.tokenHash);

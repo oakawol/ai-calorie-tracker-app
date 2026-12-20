@@ -39,6 +39,43 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
   return saveDrain;
 }
 
+// One failing entry backs off on its own. Later entries in other
+// rooms can pass it. Order inside one room stays strict so an album
+// and every later message in that room keep their place.
+export const QUEUE_PARK_AFTER_FAILURES = 8;
+export const QUEUE_PARK_MS = 30 * 60 * 1000;
+
+export function queueRetryDelayMs(failures: number): number {
+  if (failures >= QUEUE_PARK_AFTER_FAILURES) return QUEUE_PARK_MS;
+  const steps = [5000, 15000, 45000, 120000, 300000];
+  return steps[Math.min(Math.max(failures, 1) - 1, steps.length - 1)] as number;
+}
+
+export function nextQueuedEntry(
+  entries: QueuedRoomEntry[],
+  retryAtByClientId: ReadonlyMap<string, number>,
+  now: number,
+): QueuedRoomEntry | null {
+  const seenRooms = new Set<string>();
+  let best: QueuedRoomEntry | null = null;
+  for (const entry of entries) {
+    if (seenRooms.has(entry.roomId)) continue;
+    seenRooms.add(entry.roomId);
+    if ((retryAtByClientId.get(entry.clientId) ?? 0) > now) continue;
+    if (!best || entry.createdAt < best.createdAt) best = entry;
+  }
+  return best;
+}
+
+// Saved entries and entries sent before the load finished merge by
+// client id. The live copy wins and time order returns.
+export function mergeLoadedQueue(saved: QueuedRoomEntry[], live: QueuedRoomEntry[]): QueuedRoomEntry[] {
+  const byClientId = new Map<string, QueuedRoomEntry>();
+  for (const entry of saved) byClientId.set(entry.clientId, entry);
+  for (const entry of live) byClientId.set(entry.clientId, entry);
+  return [...byClientId.values()].sort((a, b) => a.createdAt - b.createdAt);
+}
+
 let clientIdCounter = 0;
 export function newClientMessageId(): string {
   // Counter guarantees in-process uniqueness: a duplicate client id is

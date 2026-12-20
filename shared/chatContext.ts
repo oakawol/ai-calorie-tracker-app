@@ -1,6 +1,6 @@
 import { localDate, shiftDate } from './dates';
 import { balanceScores } from './insights';
-import { fiberGoalG, sumMacros, waterGoalMl } from './nutrition';
+import { fiberGoalG, resolveWaterGoalMl, sumMacros } from './nutrition';
 import type { BodyLog, FoodLog, Goals, MealType, Profile, Routine, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
 import type { IndoreWeather } from './weather';
 
@@ -45,7 +45,8 @@ export interface ChatContextInput {
   streak: Streak;
   steps: number | null;
   sleepHours: number | null;
-  fiberG: number;
+  fiberG: number | null;
+  fiberCoveragePct?: number;
   dynamicCalories?: {
     enabled: boolean;
     baseCalories: number;
@@ -110,8 +111,7 @@ export function buildChatContext(input: ChatContextInput): string {
   const total = sumMacros(entries);
   let fiberGoal = goals.fiber ?? profile.fiberGoalG ?? 0;
   if (!fiberGoal) { try { fiberGoal = fiberGoalG(profile); } catch { fiberGoal = 30; } }
-  let waterGoal = goals.waterMl ?? profile.waterGoalMl ?? 0;
-  if (!waterGoal) { try { waterGoal = waterGoalMl(profile); } catch { waterGoal = 2500; } }
+  const waterGoal = resolveWaterGoalMl(profile, goals);
   const water = waterForDay(input, today);
   const stepsGoal = profile.dailyStepsGoal && profile.dailyStepsGoal > 0 ? profile.dailyStepsGoal : 8000;
   const sleepGoal = profile.sleepGoalHours ?? 8;
@@ -120,13 +120,13 @@ export function buildChatContext(input: ChatContextInput): string {
     goals,
     waterMl: water,
     waterTargetMl: waterGoal,
-    fiberG: input.fiberG,
+    fiberG: input.fiberG ?? 0,
     steps: input.steps,
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
   });
   const sortedWeights = [...input.weights]
-    .filter(weight => finite(weight.weight) && weight.weight > 0)
+    .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0)
     .sort((a, b) => a.date.localeCompare(b.date));
   const latestWeight = sortedWeights.at(-1);
 
@@ -265,7 +265,7 @@ export function buildChatContext(input: ChatContextInput): string {
       ? `Routines today: ${routineLines.join('; ')}${input.routines.length > routineLines.length ? `; plus ${input.routines.length - routineLines.length} more` : ''}.`
       : 'Routines: none saved yet.';
   const latestBody = [...(input.bodyLogs ?? [])]
-    .filter(log => log.bodyFatPct !== undefined || log.waistCm !== undefined)
+    .filter(log => log.date <= today && (log.bodyFatPct !== undefined || log.waistCm !== undefined))
     .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const bodyText = latestBody
     ? `Latest body log ${latestBody.date}:${finite(latestBody.bodyFatPct) ? ` body fat ${oneDecimal(latestBody.bodyFatPct)} percent` : ''}${finite(latestBody.waistCm) ? ` waist ${oneDecimal(latestBody.waistCm)} cm` : ''}.`
@@ -275,6 +275,14 @@ export function buildChatContext(input: ChatContextInput): string {
       : profile.activity <= 1.45 ? 'moderately active'
         : profile.activity <= 1.625 ? 'very active' : 'extra active';
 
+  const fiberCoverage = finite(input.fiberCoveragePct)
+    ? Math.max(0, Math.min(100, input.fiberCoveragePct))
+    : entries.length ? 100 : 0;
+  const fiberText = input.fiberG === null || !finite(input.fiberG)
+    ? entries.length ? 'unknown' : '0 g'
+    : fiberCoverage < 100
+      ? `at least ${round(input.fiberG)} g with fiber known for ${round(fiberCoverage)} percent of foods`
+      : `${round(input.fiberG)} g`;
   const dynamic = input.dynamicCalories;
   const dynamicText = dynamic
     ? dynamic.enabled
@@ -286,11 +294,11 @@ export function buildChatContext(input: ChatContextInput): string {
     `Profile: name ${name || 'not set'}${finite(profile.age) && profile.age > 0 ? `, age ${round(profile.age)}` : ''}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity ${activityText}${profile.trainingExperience ? `, training ${clean(profile.trainingExperience, 24)}` : ''}${finite(profile.bodyFatPct) ? `, body fat ${oneDecimal(profile.bodyFatPct)} percent` : ''}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
     ...(dynamicText ? [dynamicText] : []),
-    `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${round(input.fiberG)} g.`,
+    `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${fiberText}.`,
     mealLines.length ? `Today meals:\n${mealLines.join('\n')}` : 'Today meals: nothing logged yet.',
     `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
-    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
+    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100${entries.length && (input.fiberG === null || fiberCoverage < 100) ? ' using known fiber only' : ''}. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
     `Streak: ${input.streak.current} days current, ${input.streak.longest} days longest.`,
     routinesText,
     ...(bodyText ? [bodyText] : []),

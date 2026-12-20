@@ -70,6 +70,16 @@ export function waterGoalMl(profile: Profile): number {
   if (profile.waterGoalMl) return Math.round(profile.waterGoalMl);
   return Math.ceil(profile.weight * 50 / 250) * 250;
 }
+/** One water goal source for every screen. Custom profile goal wins. */
+export function resolveWaterGoalMl(profile: Profile, goals?: Goals | null): number {
+  if (profile.waterGoalMl && Number.isFinite(profile.waterGoalMl) && profile.waterGoalMl > 0) {
+    return Math.round(profile.waterGoalMl);
+  }
+  if (goals?.waterMl && Number.isFinite(goals.waterMl) && goals.waterMl > 0) {
+    return Math.round(goals.waterMl);
+  }
+  try { return waterGoalMl(profile); } catch { return 2500; }
+}
 /** Steps energy matches the reference profile checks at 68 kg. */
 export function stepsKcal(steps: number, weightKg: number): number {
   if (!Number.isFinite(steps) || steps < 0 || !Number.isFinite(weightKg) || weightKg <= 0) return 0;

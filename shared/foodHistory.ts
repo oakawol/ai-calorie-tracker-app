@@ -10,15 +10,25 @@ function validateFood(food: Food): void {
     throw new RangeError('Food history requires a name, serving and finite nonnegative nutrition.');
   }
 }
+function foodIdentity(food: Food): string {
+  return JSON.stringify([normalize(food.foodId ?? food.name), normalize(food.brand ?? ''), normalize(food.serving),
+    food.macros.calories, food.macros.protein, food.macros.carbs, food.macros.fat]);
+}
 /** Portion and macros are part of identity: two servings must not overwrite one serving. */
 export function foodHistoryKey(food: Food): string {
   validateFood(food);
   // A fixed-size key also fits PostgreSQL B-tree indexes with long Unicode names.
-  return 'history:' + sha256(JSON.stringify([normalize(food.foodId ?? food.name), normalize(food.brand ?? ''), normalize(food.serving),
-    food.macros.calories, food.macros.protein, food.macros.carbs, food.macros.fat]));
+  return 'history:' + sha256(foodIdentity(food));
 }
-function snapshot(food: Food): Food {
-  return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
+const HISTORY_ID = /^history:[0-9a-f]{64}$/;
+function entryKey(entry: FoodHistoryEntry): string {
+  // Snapshot entries carry their key as the id so no hash is needed
+  // Older entries fall back to a fresh key from their own fields
+  if (HISTORY_ID.test(entry.id)) { validateFood(entry); return entry.id; }
+  return foodHistoryKey(entry);
+}
+function snapshot(food: Food, key: string): Food {
+  return { id: key, foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
     source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, generatedImagePending: food.generatedImagePending, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
@@ -26,19 +36,29 @@ function timestamp(value: string): number {
   if (!Number.isFinite(time)) throw new RangeError('A valid food history timestamp is required.');
   return time;
 }
-function recentOrder(a: FoodHistoryEntry, b: FoodHistoryEntry): number {
-  return Date.parse(b.lastLoggedAt) - Date.parse(a.lastLoggedAt) || b.logCount - a.logCount || a.id.localeCompare(b.id);
+function sortRecent(entries: FoodHistoryEntry[]): FoodHistoryEntry[] {
+  // Parse each timestamp once instead of once per comparison
+  return entries.map(entry => ({ entry, time: Date.parse(entry.lastLoggedAt) }))
+    .sort((a, b) => b.time - a.time || b.entry.logCount - a.entry.logCount || a.entry.id.localeCompare(b.entry.id))
+    .map(item => item.entry);
 }
 
 /** Call once after a successful new log, never during hydration or a render. */
 export function recordFoodHistory(history: readonly FoodHistoryEntry[], food: Food, loggedAt: string): FoodHistoryEntry[] {
-  timestamp(loggedAt);
+  const loggedTime = timestamp(loggedAt);
   const key = foodHistoryKey(food);
-  const previous = history.find(entry => foodHistoryKey(entry) === key);
-  const newer = !previous || timestamp(loggedAt) >= timestamp(previous.lastLoggedAt);
-  const next: FoodHistoryEntry = { ...snapshot(newer ? food : previous!),
+  // One pass finds the old entry and keeps every other entry
+  let previous: FoodHistoryEntry | undefined;
+  const rest: FoodHistoryEntry[] = [];
+  for (const entry of history) {
+    if (entryKey(entry) === key) { if (!previous) previous = entry; }
+    else rest.push(entry);
+  }
+  const newer = !previous || loggedTime >= timestamp(previous.lastLoggedAt);
+  const next: FoodHistoryEntry = { ...snapshot(newer ? food : previous!, key),
     lastLoggedAt: newer ? loggedAt : previous!.lastLoggedAt, logCount: (previous?.logCount ?? 0) + 1 };
-  return [...history.filter(entry => foodHistoryKey(entry) !== key), next].sort(recentOrder);
+  rest.push(next);
+  return sortRecent(rest);
 }
 
 /**
@@ -47,24 +67,50 @@ export function recordFoodHistory(history: readonly FoodHistoryEntry[], food: Fo
  * New writes must use recordFoodHistory, not sum these overlapping snapshots.
  */
 export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly FoodHistoryEntry[] = []): FoodHistoryEntry[] {
-  const visible = new Map<string, FoodHistoryEntry>();
+  const visible = new Map<string, { entry: FoodHistoryEntry; time: number }>();
+  // Repeat logs of one food share one hash through this cache
+  const keyCache = new Map<string, string>();
+  const cachedKey = (food: Food): string => {
+    validateFood(food);
+    const identity = foodIdentity(food);
+    let key = keyCache.get(identity);
+    if (!key) { key = 'history:' + sha256(identity); keyCache.set(identity, key); }
+    return key;
+  };
   for (const log of logs) {
-    const key = foodHistoryKey(log); timestamp(log.createdAt);
+    const key = cachedKey(log);
+    const time = timestamp(log.createdAt);
     const previous = visible.get(key);
-    const newer = !previous || timestamp(log.createdAt) >= timestamp(previous.lastLoggedAt);
-    visible.set(key, { ...snapshot(newer ? log : previous!), lastLoggedAt: newer ? log.createdAt : previous!.lastLoggedAt, logCount: (previous?.logCount ?? 0) + 1 });
+    const newer = !previous || time >= previous.time;
+    visible.set(key, {
+      entry: newer
+        ? { ...snapshot(log, key), lastLoggedAt: log.createdAt, logCount: (previous?.entry.logCount ?? 0) + 1 }
+        : { ...previous!.entry, logCount: previous!.entry.logCount + 1 },
+      time: newer ? time : previous!.time,
+    });
   }
   for (const entry of existing) {
-    const key = foodHistoryKey(entry); timestamp(entry.lastLoggedAt);
+    const key = entryKey(entry);
+    const time = timestamp(entry.lastLoggedAt);
     if (!Number.isInteger(entry.logCount) || entry.logCount < 1) throw new RangeError('Food history counts must be positive integers.');
     const previous = visible.get(key);
-    const newer = !previous || timestamp(entry.lastLoggedAt) >= timestamp(previous.lastLoggedAt);
-    visible.set(key, { ...snapshot(newer ? entry : previous!), lastLoggedAt: newer ? entry.lastLoggedAt : previous!.lastLoggedAt, logCount: Math.max(entry.logCount, previous?.logCount ?? 0) });
+    const newer = !previous || time >= previous.time;
+    const logCount = Math.max(entry.logCount, previous?.entry.logCount ?? 0);
+    visible.set(key, {
+      entry: newer
+        ? { ...snapshot(entry, key), lastLoggedAt: entry.lastLoggedAt, logCount }
+        : { ...previous!.entry, logCount },
+      time: newer ? time : previous!.time,
+    });
   }
-  return [...visible.values()].sort(recentOrder);
+  return sortRecent([...visible.values()].map(item => item.entry));
 }
 export function frequentFoods(history: readonly FoodHistoryEntry[], limit = 20): FoodHistoryEntry[] {
-  return [...history].sort((a, b) => b.logCount - a.logCount || recentOrder(a, b)).slice(0, Math.max(0, limit));
+  return history.map(entry => ({ entry, time: Date.parse(entry.lastLoggedAt) }))
+    .sort((a, b) => b.entry.logCount - a.entry.logCount || b.time - a.time
+      || b.entry.logCount - a.entry.logCount || a.entry.id.localeCompare(b.entry.id))
+    .slice(0, Math.max(0, limit))
+    .map(item => item.entry);
 }
 
 /** A routine is logged as one named snapshot with the sum of its saved portions. */

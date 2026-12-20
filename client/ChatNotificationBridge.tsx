@@ -6,7 +6,8 @@ import { useNutritionPick } from '../src/store';
 import { connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setPendingChatRoom } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setPendingChatRoom } from '../src/services/chatNotifications';
+import { subscribeSocialUnread } from '../shared/socialUnread';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 
@@ -80,11 +81,26 @@ export default function ChatNotificationBridge() {
     };
   }, []);
 
+  // The OS app badge follows the Social unread total on every
+  // change. One small native call per total change only.
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    let alive = true;
+    let lastSent = -1;
+    const unsubscribe = subscribeSocialUnread(total => {
+      if (!alive || total === lastSent) return;
+      lastSent = total;
+      void import('expo-notifications')
+        .then(module => module.setBadgeCountAsync(total))
+        .catch(() => undefined);
+    });
+    return () => { alive = false; unsubscribe(); };
+  }, []);
+
   useEffect(() => {
     if (!signedIn) return;
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void refreshNtfyCompanionStatus().catch(() => undefined);
-    void clearChatBadge();
     let roomLookup: Promise<{ rooms: Awaited<ReturnType<typeof listRooms>>['rooms']; me: string }> | null = null;
     let roomLookupAt = 0;
     const lookupRooms = () => {
@@ -102,6 +118,7 @@ export default function ChatNotificationBridge() {
     // before the music state. Remember those invite ids so the
     // local banner stays quiet on a phone with no push token.
     const suppressedMusicInvites = new Set<string>();
+    const seenSocketMessages = new Set<string>();
     const socket = connectRoomSocket(event => {
       const suppress = event as { type?: string; inviteId?: string };
       if (suppress.type === 'suppress_music_invite' && suppress.inviteId) {
@@ -119,6 +136,14 @@ export default function ChatNotificationBridge() {
         return;
       }
       if (event.type !== 'message') return;
+      const seenKey = `${event.roomId}:${event.message.id}`;
+      if (seenSocketMessages.has(seenKey)) return;
+      seenSocketMessages.add(seenKey);
+      while (seenSocketMessages.size > 600) {
+        const oldest = seenSocketMessages.values().next().value;
+        if (oldest === undefined) break;
+        seenSocketMessages.delete(oldest);
+      }
       queueRoomDelivered(event.roomId, event.message.createdAt);
       // Never banner my own message or a silent send. The server
       // marks silent live messages so this phone stays quiet too.
@@ -133,7 +158,15 @@ export default function ChatNotificationBridge() {
         // No room lookup means mute state is unknown. Staying quiet
         // is safer than banner-ing a muted room.
         .catch(() => undefined);
-    }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
+    }, live => {
+      if (!live) return;
+      void syncRoomDeliveryReceipts().catch(() => undefined);
+      const foreground = appForeground();
+      socketRef.current?.sendPresenceState(
+        foreground,
+        foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null,
+      );
+    });
     socketRef.current = socket;
     const sendPresenceState = () => {
       const foreground = appForeground();

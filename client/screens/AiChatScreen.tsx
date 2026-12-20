@@ -42,7 +42,7 @@ import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { localDate } from '../../shared/dates';
-import { fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
 import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
 import { combineFoods } from '../../shared/foodHistory';
@@ -106,14 +106,14 @@ interface PendingSend { clientMessageId: string; content: string }
 interface AttachedPhoto { uri: string; base64: string; mimeType: string }
 type ActionCardState =
   | { kind: 'water'; status: 'done' | 'busy' | 'undone'; amountMl: number; totalMl: number; waterLogId: string; date: string }
-  | { kind: 'food'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; food: Food; meal: MealType; foodLogId?: string }
-  | { kind: 'savedMeal'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; savedMeal: SavedFood; food: Food; meal: MealType; foodLogId?: string }
-  | { kind: 'deleteFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog }
-  | { kind: 'editFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; nextFood: Food }
+  | { kind: 'food'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; food: Food; meal: MealType; date: string; foodLogId?: string }
+  | { kind: 'savedMeal'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; savedMeal: SavedFood; food: Food; meal: MealType; date: string; foodLogId?: string }
+  | { kind: 'deleteFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; date: string }
+  | { kind: 'editFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; nextFood: Food; date: string }
   | { kind: 'deleteWater'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; waterLogId: string; amountMl: number; date: string }
   | { kind: 'deleteWeight'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; weightKg: number; date: string }
   | { kind: 'memory'; status: 'done' | 'busy' | 'undone' | 'error'; memory: CoachMemory }
-  | { kind: 'forgetMemory'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; memory: CoachMemory }
+  | { kind: 'forgetMemory'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; memory: CoachMemory; date: string }
   | { kind: 'weight'; status: 'done' | 'busy' | 'undone'; weightKg: number; previousWeightKg?: number; date: string }
   | { kind: 'steps'; status: 'done' | 'busy' | 'undone'; stepsGoal: number; previousStepsGoal?: number };
 const MEAL_LABELS: Record<MealType, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
@@ -446,6 +446,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
+  const diaryRef = useRef(n);
+  diaryRef.current = n;
+  const memoriesRef = useRef(memories);
+  memoriesRef.current = memories;
   const previousOwnerRef = useRef(owner);
   const recordingRef = useRef(false);
   const focusedRef = useRef(true);
@@ -662,7 +666,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     weights: n.weights, sleepLogs: n.sleepLogs, streak: n.streak, steps, sleepHours,
     savedFoods: n.savedFoods, routines: n.routines, bodyLogs: n.bodyLogs,
     memories: memories.map(memory => memory.text), weather,
-    fiberG: microSummary(n.logs.filter(log => log.date === today)).fiberG,
+    fiberG: (() => {
+      const todayLogs = n.logs.filter(log => log.date === today);
+      const summary = microSummary(todayLogs);
+      const row = summary.rows.find(item => item.key === 'fiber_g');
+      return todayLogs.length && row && !row.known ? null : summary.fiberG;
+    })(),
+    fiberCoveragePct: microSummary(n.logs.filter(log => log.date === today)).rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
   }), [contextNow, memories, weather, n.bodyLogs, n.goals, n.baseGoals.calories, n.dynamicCaloriesEnabled, n.dynamicExtraCalories, n.dynamicBaselineSteps, n.dynamicSteps, n.logs, n.profile, n.routines, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
 
   const coachSummary = useMemo(() => {
@@ -670,9 +680,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const todayMacros = sumMacros(todayLogs);
     let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;
     if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
-    let waterGoal = n.goals.waterMl ?? n.profile.waterGoalMl ?? 0;
-    if (!waterGoal) { try { waterGoal = waterGoalMl(n.profile); } catch { waterGoal = 2500; } }
-    const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
+    const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
+    const latestWeight = [...n.weights].filter(log => log.date <= today).sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
     return buildAiCoachDaySummary({
       calories: todayMacros.calories,
       calorieGoal: n.goals.calories,
@@ -845,10 +854,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       return;
     }
     if (action.kind === 'add_water') {
-      const beforeTotal = waterTotalMlForDay(n.waterLogs, n.logs, today);
       try {
         const entry = await n.addWater(action.amountMl, today);
-        const totalMl = beforeTotal + action.amountMl;
+        const fresh = diaryRef.current;
+        const counted = fresh.waterLogs.some(log => log.id === entry.id);
+        const totalMl = waterTotalMlForDay(fresh.waterLogs, fresh.logs, today) + (counted ? 0 : action.amountMl);
         const reply = assistantMessage(`Done. Added ${waterText(action.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`);
         setActionCards(current => ({
           ...current,
@@ -867,11 +877,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key);
           return;
         }
+        if (action.grams && !(found.servingGrams && found.servingGrams > 0) && !found.nutritionPer100g) {
+          appendLocalMessages([assistantMessage(`I found ${found.name} but its serving weight is unknown so I cannot work out ${action.grams} g honestly. Nothing was added. Tell me the serving count instead or add it from the Log screen with label numbers.`)], key);
+          return;
+        }
         const food = scaleChatFood(found, action.quantity, action.grams);
-        const reply = assistantMessage(`Add this one? Check the exact nutrition below. It will go into your diary under ${MEAL_LABELS[action.meal]} only after you tap Confirm.`);
+        const reply = assistantMessage(`Add this one? Check the nutrition below. It will go into your diary under ${MEAL_LABELS[action.meal]} only after you tap Confirm.`);
         setActionCards(current => ({
           ...current,
-          [reply.id]: { kind: 'food', status: 'pending', food, meal: action.meal },
+          [reply.id]: { kind: 'food', status: 'pending', food, meal: action.meal, date: today },
         }));
         appendLocalMessages([reply], key);
       } catch {
@@ -910,8 +924,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       const savedMeal = matches[0]!;
       const food = combineFoods(savedMeal.name, savedMeal.foods);
       const meal = action.meal ?? savedMeal.meal;
-      const reply = assistantMessage(`Add your saved meal ${savedMeal.name} to ${MEAL_LABELS[meal]}? Check the exact nutrition below, then tap Confirm.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'savedMeal', status: 'pending', savedMeal, food, meal } }));
+      const reply = assistantMessage(`Add your saved meal ${savedMeal.name} to ${MEAL_LABELS[meal]}? Check the nutrition below, then tap Confirm.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'savedMeal', status: 'pending', savedMeal, food, meal, date: today } }));
       appendLocalMessages([reply], key);
       return;
     }
@@ -928,7 +942,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
       const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
       const reply = assistantMessage(`Delete ${log.name} from ${MEAL_LABELS[log.meal]}? It has ${Math.round(log.macros.calories)} kcal. Tap Confirm delete only if this is the right entry.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteFood', status: 'pending', log } }));
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteFood', status: 'pending', log, date: log.date } }));
       appendLocalMessages([reply], key);
       return;
     }
@@ -952,7 +966,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
       const nextFood = scaleChatFood(log, multiplier);
       const reply = assistantMessage(`Change ${log.name} from ${Math.round(log.macros.calories)} kcal to ${Math.round(nextFood.macros.calories)} kcal? Tap Confirm change only if this looks right.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'editFood', status: 'pending', log, nextFood } }));
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'editFood', status: 'pending', log, nextFood, date: log.date } }));
       appendLocalMessages([reply], key);
       return;
     }
@@ -1005,7 +1019,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         return;
       }
       const reply = assistantMessage(`Forget this memory? ${matches[0]!.text} Tap Confirm delete only if this is the right memory.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'forgetMemory', status: 'pending', memory: matches[0]! } }));
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'forgetMemory', status: 'pending', memory: matches[0]!, date: today } }));
       appendLocalMessages([reply], key);
       return;
     }
@@ -1057,9 +1071,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     actionBusyRef.current.add(messageId);
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } }));
     try {
-      const log = await n.addFood(card.food, card.meal, today, { waitForSave: true });
-      const alreadyCounted = n.logs.some(item => item.id === log.id);
-      const todayTotal = sumMacros(n.logs.filter(item => item.date === today));
+      if (card.date !== diaryRef.current.todayDate) throw new Error('stale card');
+      const log = await n.addFood(card.food, card.meal, card.date, { waitForSave: true });
+      const fresh = diaryRef.current;
+      const alreadyCounted = fresh.logs.some(item => item.id === log.id);
+      const todayTotal = sumMacros(fresh.logs.filter(item => item.date === card.date));
       const calories = Math.round(todayTotal.calories + (alreadyCounted ? 0 : log.macros.calories));
       const protein = trimNumber(todayTotal.protein + (alreadyCounted ? 0 : log.macros.protein));
       if (ownerRef.current !== ownerAtStart) return;
@@ -1099,31 +1115,42 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     try {
       let replyText = '';
       let nextCard = card;
+      const fresh = diaryRef.current;
       if (card.kind === 'savedMeal') {
-        const log = await n.addSavedFood(card.savedMeal.id, today, { meal: card.meal, waitForSave: true });
+        if (card.date !== fresh.todayDate || !fresh.savedFoods.some(item => item.id === card.savedMeal.id)) throw new Error('stale card');
+        const log = await n.addSavedFood(card.savedMeal.id, card.date, { meal: card.meal, waitForSave: true });
+        const after = diaryRef.current;
+        const counted = after.logs.some(item => item.id === log.id);
+        const total = sumMacros(after.logs.filter(item => item.date === card.date));
+        const calories = Math.round(total.calories + (counted ? 0 : log.macros.calories));
         nextCard = { ...card, status: 'done', foodLogId: log.id };
-        replyText = `Done. Added your saved meal ${card.savedMeal.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein.`;
+        replyText = `Done. Added your saved meal ${card.savedMeal.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein. Your total for today is now ${calories.toLocaleString()} kcal.`;
       } else if (card.kind === 'deleteFood') {
-        if (!n.logs.some(log => log.id === card.log.id)) throw new Error('already gone');
+        const current = fresh.logs.find(log => log.id === card.log.id);
+        if (!current || current.date !== card.date || current.macros.calories !== card.log.macros.calories) throw new Error('stale card');
         await n.deleteFood(card.log.id);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted ${card.log.name} from ${MEAL_LABELS[card.log.meal]}.`;
       } else if (card.kind === 'editFood') {
+        const current = fresh.logs.find(log => log.id === card.log.id);
+        if (!current || current.date !== card.date || current.macros.calories !== card.log.macros.calories || current.serving !== card.log.serving) throw new Error('stale card');
         await n.updateFoodLog(card.log.id, card.nextFood);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Changed ${card.log.name} to ${Math.round(card.nextFood.macros.calories)} kcal and ${trimNumber(card.nextFood.macros.protein)} g of protein.`;
       } else if (card.kind === 'deleteWater') {
-        if (!n.waterLogs.some(log => log.id === card.waterLogId)) throw new Error('already gone');
+        if (!fresh.waterLogs.some(log => log.id === card.waterLogId)) throw new Error('already gone');
         await n.deleteWater(card.waterLogId);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'forgetMemory') {
+        if (!memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already gone');
         await oracleDeleteCoachMemory(card.memory.id);
         if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Forgot this memory: ${card.memory.text}`;
       } else if (card.kind === 'deleteWeight') {
-        if (!n.weights.some(log => log.date === card.date)) throw new Error('already gone');
+        const current = fresh.weights.find(log => log.date === card.date);
+        if (!current || current.weight !== card.weightKg) throw new Error('stale card');
         await n.deleteWeight(card.date);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted today's weight entry of ${weightText(card.weightKg)}.`;
@@ -1176,45 +1203,58 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } as ActionCardState }));
     try {
       let replyText = '';
+      const fresh = diaryRef.current;
       if (card.kind === 'water') {
-        const totalMl = Math.max(0, waterTotalMlForDay(n.waterLogs, n.logs, card.date) - card.amountMl);
+        if (!fresh.waterLogs.some(log => log.id === card.waterLogId)) throw new Error('already gone');
         await n.deleteWater(card.waterLogId);
+        const after = diaryRef.current;
+        const stillCounted = after.waterLogs.some(log => log.id === card.waterLogId);
+        const totalMl = Math.max(0, waterTotalMlForDay(after.waterLogs, after.logs, card.date) - (stillCounted ? card.amountMl : 0));
         replyText = `Undone. Removed ${waterText(card.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`;
       } else if (card.kind === 'food') {
-        if (!card.foodLogId) throw new Error('missing food log');
+        if (!card.foodLogId || !fresh.logs.some(log => log.id === card.foodLogId)) throw new Error('missing food log');
         await n.deleteFood(card.foodLogId);
         replyText = `Undone. Removed ${card.food.name} from your diary.`;
       } else if (card.kind === 'savedMeal') {
-        if (!card.foodLogId) throw new Error('missing saved meal log');
+        if (!card.foodLogId || !fresh.logs.some(log => log.id === card.foodLogId)) throw new Error('missing saved meal log');
         await n.deleteFood(card.foodLogId);
         replyText = `Undone. Removed your saved meal ${card.savedMeal.name} from your diary.`;
       } else if (card.kind === 'deleteFood') {
+        if (fresh.logs.some(log => log.id === card.log.id)) throw new Error('already restored');
         await n.addFood(card.log, card.log.meal, card.log.date, { waitForSave: true });
         replyText = `Undone. Restored ${card.log.name} to ${MEAL_LABELS[card.log.meal]}.`;
       } else if (card.kind === 'editFood') {
+        const current = fresh.logs.find(log => log.id === card.log.id);
+        if (!current || current.macros.calories !== card.nextFood.macros.calories) throw new Error('stale card');
         await n.updateFoodLog(card.log.id, card.log);
         replyText = `Undone. Restored ${card.log.name} to ${Math.round(card.log.macros.calories)} kcal.`;
       } else if (card.kind === 'deleteWater') {
         await n.addWater(card.amountMl, card.date);
         replyText = `Undone. Restored ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'deleteWeight') {
+        if (fresh.weights.some(log => log.date === card.date)) throw new Error('already restored');
         await n.addWeight(card.weightKg, card.date);
         replyText = `Undone. Restored today's weight to ${weightText(card.weightKg)}.`;
       } else if (card.kind === 'forgetMemory') {
+        if (memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already restored');
         const restored = await oracleCreateCoachMemory(card.memory.text);
         if (ownerRef.current === ownerAtStart) setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
         replyText = 'Undone. That memory was restored.';
       } else if (card.kind === 'memory') {
+        if (!memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already gone');
         await oracleDeleteCoachMemory(card.memory.id);
         if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         replyText = 'Undone. That memory was deleted.';
       } else if (card.kind === 'weight') {
+        const current = fresh.weights.find(log => log.date === card.date);
+        if (!current || current.weight !== card.weightKg) throw new Error('stale card');
         if (card.previousWeightKg !== undefined) await n.addWeight(card.previousWeightKg, card.date);
         else await n.deleteWeight(card.date);
         replyText = card.previousWeightKg !== undefined
           ? `Undone. Restored today's weight to ${weightText(card.previousWeightKg)}.`
           : 'Undone. Removed the weight log for today.';
       } else {
+        if (fresh.profile.dailyStepsGoal !== card.stepsGoal) throw new Error('stale card');
         await n.updateProfile({ dailyStepsGoal: card.previousStepsGoal });
         replyText = card.previousStepsGoal !== undefined
           ? `Undone. Restored your daily steps goal to ${card.previousStepsGoal.toLocaleString()} steps.`

@@ -5,7 +5,7 @@ export type TrainingExperience = 'beginner' | 'intermediate' | 'advanced';
 export type GenderOption = 'male' | 'female' | 'transgender' | 'attackHelicopter';
 export type CalculationBasis = 'male' | 'female' | 'average';
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
-export interface Goals extends Macros { fiber?: number; waterMl?: number }
+export interface Goals extends Macros { fiber?: number; waterMl?: number; manualGoals?: boolean }
 export type ScanSourceBadge = 'front' | 'back_label' | 'google_search' | 'web_search' | 'open_food_facts' | 'unknown';
 export type UnknownNutrient = 'fiber' | 'sugar';
 export interface IngredientEstimate {
@@ -106,7 +106,7 @@ export interface BiomarkerLog { id: string; date: string; name: string; value: s
 export interface ProgressPhoto { id: string; date: string; photoId?: string; image?: string }
 export interface AppSettingsState {
   language: string; unitSystem: 'metric' | 'imperial'; navigationStyle: 'floating' | 'classic';
-  soundEffects: boolean; soundVolume: number; dayCutoffHour: number; dynamicCalories: boolean; fastingTracker: boolean;
+  soundEffects: boolean; soundVolume: number; dayCutoffHour: number; dynamicCalories: boolean; fastingTracker: boolean; fastingTargetHours?: number;
   glassSizeMl: number; waterUnit: 'ml' | 'floz'; homeNutrients: string[]; wakingTime: string; sleepingTime: string;
   reminderFrequency: number; automaticReminders: boolean; healthSourcePriority: string[];
 }

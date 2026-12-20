@@ -4,17 +4,33 @@ export function normalizeFoodName(value: string): string {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-/** Bounded edit distance keeps a few hundred local names inexpensive to search. */
+/**
+ * Bounded edit distance keeps a few hundred local names inexpensive to
+ * search. Two scratch rows are reused so the fuzzy checks allocate
+ * nothing per word. Distance never calls itself, so sharing is safe.
+ */
+let distanceRow = new Int16Array(64);
+let distanceNext = new Int16Array(64);
 function distance(a: string, b: string): number {
   if (Math.abs(a.length - b.length) > 2) return 3;
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  if (b.length + 1 > distanceRow.length) {
+    distanceRow = new Int16Array(b.length + 1);
+    distanceNext = new Int16Array(b.length + 1);
+  }
+  let row = distanceRow;
+  let next = distanceNext;
+  for (let j = 0; j <= b.length; j++) row[j] = j;
   for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1]! + 1, row[j]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-    let rowMin = Infinity;
-    for (const value of next) if (value < rowMin) rowMin = value;
+    next[0] = i;
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(next[j - 1]! + 1, row[j]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (next[j]! < rowMin) rowMin = next[j]!;
+    }
     if (rowMin > 2) return 3;
+    const swap = row;
     row = next;
+    next = swap;
   }
   return row[b.length]!;
 }
@@ -77,16 +93,23 @@ function nameWords(name: string): string[] {
   return words;
 }
 /**
- * One search, one context: query terms, their synonym variants and the
- * exact term score of every distinct word already seen. Candidate foods
- * share most of their words (curry, masala, paneer), so scoring a word
- * once per search instead of once per food name is the same maximum with
- * far less repeated fuzzy matching.
+ * One search, one context: query terms and their synonym variants.
+ * Candidate foods share most of their words so
+ * scoring a word once instead of once per food name is the same maximum
+ * with far less repeated fuzzy matching. A word score depends only on
+ * the term and the word so scores for longer terms also survive across
+ * searches: while typing the finished terms keep their scores and a
+ * repeated query scores nothing twice. Short terms score cheaply and
+ * change on every keystroke so they stay in the per search cache and
+ * never fill the shared one. The shared cache is bounded and clears
+ * whole when full which only costs recomputation.
  */
 interface FoodQueryContext {
   terms: string[];
   variants: Map<string, { variant: string; synonym: boolean; stemmedVariant: string }[]>;
-  wordScores: Map<string, Map<string, number>>;
+  localScores: Map<string, Map<string, number>>;
+  spaceQuery: string;
+  spaceQuerySpace: string;
 }
 function foodQueryContext(effective: string): FoodQueryContext {
   const terms = effective.split(' ').filter(term => !/^\d+(?:\.\d+)?$/.test(term));
@@ -98,18 +121,28 @@ function foodQueryContext(effective: string): FoodQueryContext {
       })));
     }
   }
-  return { terms, variants, wordScores: new Map() };
+  return { terms, variants, localScores: new Map(), spaceQuery: ` ${effective}`, spaceQuerySpace: ` ${effective} ` };
 }
+const WORD_SCORE_CACHE = new Map<string, Map<string, number>>();
+const WORD_SCORE_CACHE_MAX = 20000;
+let wordScoreCacheSize = 0;
 function wordTermScore(term: string, word: string, context: FoodQueryContext): number {
-  let scores = context.wordScores.get(term);
-  if (!scores) { scores = new Map(); context.wordScores.set(term, scores); }
+  const shared = term.length >= 4;
+  const cache = shared ? WORD_SCORE_CACHE : context.localScores;
+  let scores = cache.get(term);
+  if (!scores) { scores = new Map(); cache.set(term, scores); }
   let best = scores.get(word);
   if (best !== undefined) return best;
   best = 0;
   const stemmedWord = stemCached(word);
   for (const { variant, synonym, stemmedVariant } of context.variants.get(term) ?? []) {
-    if (word === variant || stemmedWord === stemmedVariant) best = Math.max(best, synonym ? 14 : 20);
-    // A two-letter word like "ki" must not prefix-match a typo like "kiwii".
+    if (variant.length === 1) {
+      // One letter can only match exactly or as the first letter of a word
+      if (word === variant) best = Math.max(best, synonym ? 14 : 20);
+      else if (word.startsWith(variant)) best = Math.max(best, synonym ? 10 : 16);
+    }
+    else if (word === variant || stemmedWord === stemmedVariant) best = Math.max(best, synonym ? 14 : 20);
+    // A short word like "ki" must not match a typo like "kiwii" by prefix.
     else if (word.startsWith(variant) || (word.length >= 3 && variant.startsWith(word)) || stemmedWord.startsWith(stemmedVariant)) best = Math.max(best, synonym ? 10 : 16);
     else if (variant.length >= 3) {
       const edits = distance(stemmedVariant, stemmedWord);
@@ -117,7 +150,14 @@ function wordTermScore(term: string, word: string, context: FoodQueryContext): n
     }
     if (best === 20) break;
   }
+  if (shared && wordScoreCacheSize >= WORD_SCORE_CACHE_MAX) {
+    WORD_SCORE_CACHE.clear();
+    wordScoreCacheSize = 0;
+    scores = new Map();
+    WORD_SCORE_CACHE.set(term, scores);
+  }
   scores.set(word, best);
+  if (shared) wordScoreCacheSize++;
   return best;
 }
 function termMatches(term: string, words: string[], context: FoodQueryContext): number {
@@ -134,8 +174,10 @@ function relevance(name: string, query: string, context: FoodQueryContext): numb
   // Mango the fruit beats mangosteen for "mango": a whole first word scores
   // more than the query merely being a prefix of a longer word.
   if (name.startsWith(query)) return name.length === query.length || name[query.length] === ' ' ? 100 : 88;
-  // Whole-word phrase (custard apple for apple) beats a substring (pineapple).
-  if (` ${name} `.includes(` ${query} `)) return 92;
+  // A whole word phrase beats a substring inside a longer word.
+  // A phrase at the start already returned above so only a middle or
+  // ending phrase can still match here.
+  if (name.includes(context.spaceQuerySpace) || name.endsWith(context.spaceQuery)) return 92;
   if (name.includes(query)) return 85;
   const terms = context.terms, words = nameWords(name);
   if (!terms.length) return 0;
@@ -269,8 +311,21 @@ function foodWordPostings(foods: readonly IndianFood[]): FoodWordPosting[] {
   return postings;
 }
 
-/** Marks every food that could score above zero for this query. */
+/**
+ * Marks every food that could score above zero for this query.
+ *
+ * Marks depend only on the query text and the foods array so repeat
+ * queries and backspacing through typed prefixes reuse them. The cache
+ * holds a bounded number of queries per foods array and clears whole
+ * when full. Callers only read the marks and never write them.
+ */
+const CANDIDATE_MARKS_CACHE = new WeakMap<readonly IndianFood[], Map<string, Uint8Array>>();
+const CANDIDATE_MARKS_CACHE_MAX = 64;
 function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8Array {
+  let byQuery = CANDIDATE_MARKS_CACHE.get(foods);
+  if (!byQuery) { byQuery = new Map(); CANDIDATE_MARKS_CACHE.set(foods, byQuery); }
+  const cached = byQuery.get(effective);
+  if (cached) return cached;
   const marks = new Uint8Array(foods.length);
   const terms = [...new Set(effective.split(' '))];
   // Every variant termMatches would try, deduplicated across terms.
@@ -283,15 +338,24 @@ function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8A
       }
     }
   }
+  const variantList = [...variants];
+  const firstTerm = terms[0]!;
+  const phrase = effective.includes(' ');
   for (const posting of foodWordPostings(foods)) {
     const { word, stemmed } = posting;
-    let candidate = false;
-    // Query text inside a name: some word contains a query term.
-    for (const term of terms) {
-      if (word.includes(term)) { candidate = true; break; }
-    }
+    // Query text inside a name means the first term sits inside one word.
+    // In a phrase the space after it ends that word, so the word must end
+    // with the first term. Later terms add nothing here because a name
+    // holding the whole query already passes this check and a name that
+    // only matches a later term is caught by the variant checks below.
+    let candidate = phrase ? word.endsWith(firstTerm) : word.includes(firstTerm);
     if (!candidate) {
-      for (const [variant, { stemmed: stemmedVariant, maxEdits }] of variants) {
+      for (const [variant, { stemmed: stemmedVariant, maxEdits }] of variantList) {
+        if (variant.length === 1) {
+          // One letter can only match as the first letter of a word
+          if (word.startsWith(variant)) { candidate = true; break; }
+          continue;
+        }
         if (
           word.startsWith(variant)
           || (word.length >= 3 && variant.startsWith(word))
@@ -305,6 +369,8 @@ function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8A
     }
     if (candidate) for (const index of posting.foods) marks[index] = 1;
   }
+  if (byQuery.size >= CANDIDATE_MARKS_CACHE_MAX) byQuery.clear();
+  byQuery.set(effective, marks);
   return marks;
 }
 
@@ -319,32 +385,44 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
   // no candidate subset. Any real query only scores the index candidates.
   const marks = effective && foods.length >= FOOD_INDEX_MIN_FOODS ? candidateMarks(effective, foods) : null;
   const context = foodQueryContext(effective);
-  return foods.flatMap((food, index) => {
-    if (marks && !marks[index]) return [];
+  const singleTerm = !effective.includes(' ');
+  const scored: { food: IndianFood; score: number }[] = [];
+  for (let index = 0; index < foods.length; index++) {
+    if (marks && !marks[index]) continue;
+    const food = foods[index]!;
     const names = foodNames(food);
-    const primary = effective ? relevance(names[0]!, effective, context) : 0;
-    let match = effective ? Math.max(
-      primary ? primary + 6 : 0,
-      ...names.slice(1, -1).map(name => relevance(name, effective, context)),
+    let match = 1;
+    if (effective) {
+      const primary = relevance(names[0]!, effective, context);
+      match = primary ? primary + 6 : 0;
+      for (let nameIndex = 1; nameIndex < names.length - 1; nameIndex++) {
+        match = Math.max(match, relevance(names[nameIndex]!, effective, context));
+      }
       // Category text may surface a dish but never outrank a real name match.
-      Math.min(relevance(names[names.length - 1]!, effective, context), 74),
-    ) : 1;
+      match = Math.max(match, Math.min(relevance(names[names.length - 1]!, effective, context), 74));
+    }
     if (effective && match > 0) {
       const plainFruit = isPlainFruit(food, names);
       if (genericFruit) {
-        // Plain fruit first, common fruit before obscure; chaat and salads trail.
+        // Plain fruit first and common fruit before obscure fruit.
         const commonIndex = COMMON_FRUIT_INDEX.get(food.name) ?? -1;
         match = plainFruit ? (commonIndex >= 0 ? 120 - commonIndex * 0.1 : 110) : match - 30;
       } else {
         if (plainFruit && (names.includes(effective) || names.includes(normalized))) match += 10;
         // A single fruit word means the plain fruit before chaat/lassi/juice,
         // including prepared aliases such as apple gourd curry for tinda.
-        if (!effective.includes(' ') && [...preparedWords(food, names)].some(word => word !== effective)) match -= 22;
+        if (singleTerm) {
+          for (const word of preparedWords(food, names)) {
+            if (word !== effective) { match -= 22; break; }
+          }
+        }
       }
     }
+    if (match <= 0) continue;
     const personal = history.get(food.id) ?? history.get(names[0]!);
     const age = personal ? Math.max(0, (now - personal.latest) / 86400000) : Infinity;
     const boost = personal ? Math.min(8, Math.log2(personal.count + 1) * 2) + 7 * Math.exp(-age / 14) : 0;
-    return [{ food, score: match > 0 ? match + boost : 0 }];
-  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name)).slice(0, Math.max(0, Math.min(50, Math.trunc(limit)))).map(item => indianFoodToFood(item.food));
+    scored.push({ food, score: match + boost });
+  }
+  return scored.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name)).slice(0, Math.max(0, Math.min(50, Math.trunc(limit)))).map(item => indianFoodToFood(item.food));
 }

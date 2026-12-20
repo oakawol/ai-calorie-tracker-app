@@ -48,7 +48,7 @@ describe('system unread clear', () => {
 
 describe('pending read flush on leave and switch', () => {
   it('keeps the pending mark and flushes it on leave, exit and room switch', () => {
-    expect(screen).toContain('pendingReadRef.current = { roomId, at, prevReadAt };');
+    expect(screen).toContain('pendingReadRef.current = { roomId, at: mark.at, seq: mark.seq, prevReadAt, prevReadSeq };');
     expect(screen).toContain('const flushPendingRead = useCallback(() => {');
     // leaveChat, openRoom and the exit transition all flush.
     expect(screen.match(/flushPendingRead\(\);/g)?.length).toBeGreaterThanOrEqual(4);
@@ -74,7 +74,7 @@ describe('message_update room list', () => {
     expect(deleted[0]?.lastMessage?.deleted).toBe(true);
     const other = applyMessageUpdateToRooms(rooms, msg('m0', 5, { text: 'older edit' }));
     expect(other).toBe(rooms);
-    expect(screen).toContain('applyRooms(applyMessageUpdateToRooms(roomsRef.current, event.message));');
+    expect(screen).toContain('applyMessageUpdateToRooms(roomsRef.current, event.message, { me: meRef.current, message: previous ?? null, ...removed })');
   });
 });
 
@@ -129,8 +129,8 @@ describe('stale fetch merge freshness', () => {
   });
 
   it('screen fetches merge with a fetch-start snapshot', () => {
-    expect(screen).toContain('mergeFetchedMessages(current, merged.messages, atFetchStart)');
-    expect(screen.match(/mergeFetchedMessages\(current, result\.messages, atFetchStart\)/g)).toHaveLength(2);
+    expect(screen).toContain('mergeFetchedMessages(current, merged.messages, atFetchStart, { freshComplete: !result.hasMore })');
+    expect(screen.match(/mergeFetchedMessages\(current, result\.messages, atFetchStart, \{ freshComplete: !result\.hasMore \}\)/g)).toHaveLength(2);
   });
 });
 

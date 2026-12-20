@@ -4,7 +4,7 @@ import { FeedbackPressable } from './Motion';
 import Droplets from 'lucide-react-native/icons/droplets';
 import Plus from 'lucide-react-native/icons/plus';
 import Undo2 from 'lucide-react-native/icons/undo-2';
-import { waterGoalMl } from '../shared/nutrition';
+import { resolveWaterGoalMl } from '../shared/nutrition';
 import { useIsFocused } from 'expo-router';
 import { useNutritionPick } from '../src/store';
 import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
@@ -37,8 +37,7 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
   const [error, setError] = useState('');
   const entries = n.logs.filter(l => l.date === day);
   const total = waterTotalMl(n.waterLogs, entries, day);
-  let goal = n.goals.waterMl ?? 0;
-  if (!goal) { try { goal = waterGoalMl(n.profile); } catch { goal = 2500; } }
+  const goal = resolveWaterGoalMl(n.profile, n.goals);
   const glass = n.appSettings.glassSizeMl > 0 ? Math.round(n.appSettings.glassSizeMl) : 250;
   const waterUnit = n.appSettings.waterUnit;
   const logs = n.waterLogs.filter(l => l.date === day);

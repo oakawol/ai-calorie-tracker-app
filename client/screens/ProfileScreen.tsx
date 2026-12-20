@@ -25,7 +25,7 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, resolveWaterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { bulkPlan, snapPace } from '../../shared/pace';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
@@ -65,7 +65,7 @@ export default function ProfileScreen() {
     proteinGoal: String(n.goals.protein),
     fiberGoal: String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30),
     stepsGoal: String(n.profile.dailyStepsGoal ?? 8000),
-    waterGoal: String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))),
+    waterGoal: String(waterUnit === 'floz' ? Number(waterValueMl(resolveWaterGoalMl(n.profile, n.baseGoals), waterUnit).toFixed(1)) : Number((resolveWaterGoalMl(n.profile, n.baseGoals) / 1000).toFixed(2))),
     weightGoal: String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))),
   };
   const [fatLossRate, setFatLossRate] = useState(journeySource.fatLossRate);

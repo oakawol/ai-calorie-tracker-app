@@ -119,7 +119,9 @@ export interface ChatRoom {
   mentionUnread?: number;
   firstUnreadId?: string | null;
   firstUnreadAt?: number | null;
+  firstUnreadSeq?: number | null;
   lastReadAt?: number;
+  lastReadSeq?: number;
   lastMessage: RoomMessage | null;
   wallpaper: RoomWallpaper | null;
   icon: RoomIcon | null;
@@ -206,7 +208,7 @@ export type RoomSocketEvent =
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
-  | { type: 'read'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
+  | { type: 'read'; roomId: string; userId: string; at: number; seq?: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
   | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
@@ -348,7 +350,9 @@ export interface RoomUnreadInfo {
   unread?: number;
   firstUnreadId?: string | null;
   firstUnreadAt?: number | null;
+  firstUnreadSeq?: number | null;
   lastReadAt?: number;
+  lastReadSeq?: number;
 }
 
 export async function roomMessages(roomId: string, before?: number | string, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] } & RoomUnreadInfo> {
@@ -364,7 +368,9 @@ export async function roomMessages(roomId: string, before?: number | string, sea
     unread: typeof body.unread === 'number' ? body.unread : undefined,
     firstUnreadId: (body.firstUnreadId as string | null) ?? null,
     firstUnreadAt: (body.firstUnreadAt as number | null) ?? null,
+    firstUnreadSeq: typeof body.firstUnreadSeq === 'number' ? body.firstUnreadSeq : null,
     lastReadAt: typeof body.lastReadAt === 'number' ? body.lastReadAt : undefined,
+    lastReadSeq: typeof body.lastReadSeq === 'number' ? body.lastReadSeq : undefined,
   };
 }
 
@@ -603,8 +609,11 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
 }
 
 // With at, only messages up to the newest viewed one count as read.
-export async function markRoomRead(roomId: string, at?: number): Promise<void> {
-  await post(`/rooms/${roomId}/read`, at && at > 0 ? { at: Math.floor(at) } : {});
+export async function markRoomRead(roomId: string, at?: number, seq?: number): Promise<void> {
+  const body: { at?: number; seq?: number } = {};
+  if (at && at > 0) body.at = Math.floor(at);
+  if (typeof seq === 'number' && seq > 0) body.seq = Math.floor(seq);
+  await post(`/rooms/${roomId}/read`, body);
 }
 
 export async function markRoomDelivered(roomId: string, at: number): Promise<void> {
@@ -1607,7 +1616,7 @@ let ready = false;
 let live = false;
 let readyUserId: string | null = null;
 let lastPongAt = Date.now();
-let connecting = false;
+let connectingGeneration: number | null = null;
 let generation = 0;
 // Token the current socket, or the latest attempt, authenticated
 // with. Undefined means no attempt yet in this shared session.
@@ -1626,6 +1635,7 @@ let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | 
 // the old account socket before the restart.
 let presenceHeld = false;
 let presenceVerifyId = 0;
+let presenceFreshDuringHold = false;
 
 function emitRoomSocketEvent(event: RoomSocketEvent): void {
   for (const subscriber of [...roomSocketSubscribers]) {
@@ -1718,8 +1728,7 @@ const scheduleAuthRetry = (): void => {
   }, ROOM_SOCKET_AUTH_RETRY_MS);
 };
 
-// Drops the current connection and retry state. Presence and
-// pending receipts survive so a token restart replays them.
+// Drops the current connection and retry state.
 function stopSharedSocket(): void {
   generation += 1;
   presenceHeld = false;
@@ -1740,6 +1749,16 @@ function stopSharedSocket(): void {
 
 function restartSharedSocket(token: string | null): void {
   stopSharedSocket();
+  // A token change can mean a new account. Old room receipts and
+  // old room presence must never ride the new account socket.
+  // The bridge resends presence as soon as the socket is live.
+  pendingDelivered.clear();
+  deliveredBatch.clear();
+  if (deliveredBatchTimer) { clearTimeout(deliveredBatchTimer); deliveredBatchTimer = null; }
+  // Presence sent while the token check was held belongs to the
+  // new session and replays. Older presence clears.
+  if (!presenceFreshDuringHold) latestPresenceState = null;
+  presenceFreshDuringHold = false;
   socketToken = token;
   kickConnect();
 }
@@ -1750,6 +1769,7 @@ function resetSharedSocket(): void {
   stopSharedSocket();
   socketToken = undefined;
   latestPresenceState = null;
+  presenceFreshDuringHold = false;
   pendingDelivered.clear();
   live = false;
 }
@@ -1757,19 +1777,23 @@ function resetSharedSocket(): void {
 // The token can change under a live socket when the account switches
 // while a subscriber stays mounted. Restart on the fresh token
 // instead of keeping the old account connection alive.
-async function verifyRoomSocketToken(): Promise<void> {
-  if (socketToken === undefined) return;
-  let token: string | null;
-  try { token = await oracleSessionToken(); } catch { return; }
-  if (!roomSocketSubscribers.size) return;
-  if (token === socketToken) return;
-  restartSharedSocket(token);
+let tokenVerifyPromise: Promise<void> | null = null;
+function verifyRoomSocketToken(): Promise<void> {
+  if (socketToken === undefined) return Promise.resolve();
+  tokenVerifyPromise ??= (async () => {
+    let token: string | null;
+    try { token = await oracleSessionToken(); } catch { return; }
+    if (!roomSocketSubscribers.size) return;
+    if (token === socketToken) return;
+    restartSharedSocket(token);
+  })().finally(() => { tokenVerifyPromise = null; });
+  return tokenVerifyPromise;
 }
 
 async function connectSharedSocket(gen: number): Promise<void> {
   let token: string | null;
   try { token = await oracleSessionToken(); } catch { token = null; }
-  connecting = false;
+  if (connectingGeneration === gen) connectingGeneration = null;
   if (gen !== generation || !roomSocketSubscribers.size) {
     // Superseded by a restart, or everyone left, while the token
     // was being read. Kick again for whoever is subscribed now.
@@ -1865,11 +1889,15 @@ async function connectSharedSocket(gen: number): Promise<void> {
 }
 
 function kickConnect(): void {
-  if (!roomSocketSubscribers.size || socket || connecting || retry || authFailed) return;
-  connecting = true;
+  if (!roomSocketSubscribers.size || socket || retry || authFailed) return;
+  // Only an attempt from this generation blocks a new attempt.
+  // A stale attempt from before a token restart must not orphan
+  // the socket by holding the connecting flag forever.
+  if (connectingGeneration === generation) return;
   const gen = generation;
+  connectingGeneration = gen;
   void connectSharedSocket(gen).catch(() => {
-    connecting = false;
+    if (connectingGeneration === gen) connectingGeneration = null;
     if (gen === generation && roomSocketSubscribers.size && !socket) {
       emitRoomSocketLive(false);
       scheduleRetry();
@@ -1900,6 +1928,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     void verifyRoomSocketToken().finally(() => {
       if (presenceVerifyId !== verifyId) return;
       presenceHeld = false;
+      presenceFreshDuringHold = false;
       flushPresenceState();
     });
   } else if (authFailed || retry) {
@@ -1919,6 +1948,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   return {
     sendPresenceState(foreground, activeRoomId) {
       if (closed) return;
+      if (presenceHeld) presenceFreshDuringHold = true;
       latestPresenceState = { foreground, activeRoomId };
       flushPresenceState();
     },

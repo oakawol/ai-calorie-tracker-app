@@ -407,7 +407,7 @@ test('streaming and base64 chat photos are stripped with updated bytes and sha',
   assert.equal(pngMessage.originalBytes, png.length);
 });
 
-test('tiff and avif metadata go through ffmpeg, unprovable heic is left alone', async t => {
+test('tiff and avif metadata go through ffmpeg, unprovable heic fails closed', async t => {
   const { base, log } = await startServer(t);
   const { room, h2 } = await makeRoom(base);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardening-ffmpeg-'));
@@ -450,8 +450,8 @@ test('tiff and avif metadata go through ffmpeg, unprovable heic is left alone', 
   assert.ok(!avifOriginal.includes(Buffer.from('GPSSECRET')));
   assert.equal(avifMessage.bytes, avifOriginal.length);
 
-  // A HEIC the local ffmpeg cannot remux keeps its original bytes and
-  // the skip is reported in the server log.
+  // A HEIC the local ffmpeg cannot remux is rejected so sensitive
+  // metadata never reaches storage.
   const heic = Buffer.concat([
     Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic', 'ascii'),
     Buffer.from('Exif\0\0GPSSECRET', 'binary'), crypto.randomBytes(2048),
@@ -461,13 +461,8 @@ test('tiff and avif metadata go through ffmpeg, unprovable heic is left alone', 
     headers: { 'Content-Type': 'image/heic', Authorization: `Bearer ${TOKEN}` },
     body: heic,
   });
-  assert.equal(heicUpload.status, 201);
-  const heicMessage = (await heicUpload.json()).message;
-  const heicOriginal = Buffer.from(await (await fetch(
-    `${base}/rooms/${room.id}/messages/${heicMessage.id}/original`, { headers: h2 },
-  )).arrayBuffer());
-  assert.ok(heicOriginal.equals(heic));
-  assert.match(log(), /chat image metadata strip skipped mime=image\/heic/);
+  assert.equal(heicUpload.status, 422);
+  assert.equal((await heicUpload.json()).code, 'image_metadata_unstripped');
 });
 
 function wsFrame(fin, opcode, payload) {

@@ -265,8 +265,19 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     if (!await requestHealthConnectBackgroundAccess()) {
       throw new Error('Allow background read in Health Connect, then try again.');
     }
-    await writeConfig({ enabled: true, goal, accountId });
+    const previous = await readConfig();
     await registerAndroidTask();
+    try {
+      await writeConfig({ enabled: true, goal, accountId });
+    } catch (error) {
+      if (!previous.enabled) {
+        try {
+          const BackgroundTask = await import('expo-background-task');
+          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+        } catch { /* registration rollback is best effort */ }
+      }
+      throw error;
+    }
     void runBackgroundStepCheck().catch(() => undefined);
     return 'Background Steps is on.';
   }
@@ -280,7 +291,6 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
       || typeof module.subscribeToChanges !== 'function') {
       throw new Error('This build cannot wake for Apple Health steps. A new IPA is needed.');
     }
-    await writeConfig({ enabled: true, goal, accountId });
     iosSubscription?.remove();
     iosSubscription = null;
     // Persist observer types natively so the launch hook re-registers
@@ -292,10 +302,19 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
       .catch(() => false);
     if (!delivered) {
       await module.clearBackgroundTypes().catch(() => false);
-      await writeConfig({ enabled: false });
       throw new Error('Apple Health background delivery could not turn on. A new IPA is needed.');
     }
     subscribeIos(module);
+    const subscription = iosSubscription as { remove: () => void } | null;
+    try {
+      await writeConfig({ enabled: true, goal, accountId });
+    } catch (error) {
+      subscription?.remove();
+      iosSubscription = null;
+      await module.clearBackgroundTypes().catch(() => false);
+      await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
+      throw error;
+    }
     return true;
   });
   if (!result) {
@@ -400,7 +419,7 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
   return {
     platform: Platform.OS,
     supported: Platform.OS === 'ios' || Platform.OS === 'android',
-    enabled: ownConfig && config.enabled,
+    enabled: ownConfig && config.enabled && registered,
     registered,
     notificationPermission,
     healthConnected: health?.enabled ?? false,

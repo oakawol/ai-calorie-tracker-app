@@ -7,6 +7,7 @@ export interface UnreadMessageLike {
   id: string;
   userId: string;
   createdAt: number;
+  seq?: number;
   deleted?: boolean;
   kind?: string;
   mentions?: string[];
@@ -16,13 +17,27 @@ export interface UnreadMessageLike {
 export interface UnreadAnchor {
   firstUnreadId: string;
   firstUnreadAt: number;
+  firstUnreadSeq?: number;
   count: number;
 }
 
 export const UNREAD_ACCENT = '#FF2E63';
 
-export function isUnreadMessage(message: UnreadMessageLike, me: string, lastReadAt: number): boolean {
-  return message.userId !== me && !message.deleted && message.createdAt > lastReadAt;
+export function isUnreadMessage(message: UnreadMessageLike, me: string, lastReadAt: number, lastReadSeq?: number): boolean {
+  if (message.userId === me || message.deleted) return false;
+  if (typeof message.seq === 'number' && typeof lastReadSeq === 'number') return message.seq > lastReadSeq;
+  return message.createdAt > lastReadAt;
+}
+
+// Sequence decides first. Two rows can share one millisecond while
+// only the later sequence is unread. Time is the fallback for old
+// rows with no sequence.
+export function isAtOrAfterUnreadAnchor(message: UnreadMessageLike, anchor: UnreadAnchor): boolean {
+  if (message.id === anchor.firstUnreadId) return true;
+  if (typeof message.seq === 'number' && typeof anchor.firstUnreadSeq === 'number') {
+    return message.seq >= anchor.firstUnreadSeq;
+  }
+  return message.createdAt >= anchor.firstUnreadAt;
 }
 
 // Server values win when present because the first page may not include
@@ -31,9 +46,9 @@ export function deriveUnreadAnchor(
   messages: UnreadMessageLike[],
   me: string,
   lastReadAt: number,
-  server?: { firstUnreadId?: string | null; firstUnreadAt?: number | null; count?: number | null },
+  server?: { firstUnreadId?: string | null; firstUnreadAt?: number | null; firstUnreadSeq?: number | null; count?: number | null; lastReadSeq?: number | null },
 ): UnreadAnchor | null {
-  const local = messages.filter(message => isUnreadMessage(message, me, lastReadAt));
+  const local = messages.filter(message => isUnreadMessage(message, me, lastReadAt, server?.lastReadSeq ?? undefined));
   const serverCount = typeof server?.count === 'number' ? server.count : null;
   const count = Math.max(serverCount ?? 0, local.length);
   if (count <= 0) return null;
@@ -42,18 +57,22 @@ export function deriveUnreadAnchor(
     return {
       firstUnreadId: server.firstUnreadId,
       firstUnreadAt: server.firstUnreadAt ?? known?.createdAt ?? local[0]?.createdAt ?? 0,
+      firstUnreadSeq: server.firstUnreadSeq ?? known?.seq,
       count,
     };
   }
   if (!local.length) return null;
-  const first = local.reduce((oldest, message) => (message.createdAt < oldest.createdAt ? message : oldest), local[0] as UnreadMessageLike);
-  return { firstUnreadId: first.id, firstUnreadAt: first.createdAt, count };
+  const first = [...local].sort((a, b) => {
+    if (typeof a.seq === 'number' && typeof b.seq === 'number') return a.seq - b.seq;
+    return a.createdAt - b.createdAt;
+  })[0] as UnreadMessageLike;
+  return { firstUnreadId: first.id, firstUnreadAt: first.createdAt, firstUnreadSeq: first.seq, count };
 }
 
 export function unreadMessageIds(messages: UnreadMessageLike[], me: string, anchor: UnreadAnchor | null): string[] {
   if (!anchor) return [];
   return messages
-    .filter(message => message.userId !== me && !message.deleted && message.createdAt >= anchor.firstUnreadAt)
+    .filter(message => message.userId !== me && !message.deleted && isAtOrAfterUnreadAnchor(message, anchor))
     .map(message => message.id);
 }
 
@@ -75,31 +94,60 @@ export function countNotViewed(unreadIds: string[], viewedIds: ReadonlySet<strin
 // stops at any unviewed hole below it. Messages sharing one
 // timestamp advance together or not at all, because a read time equal
 // to that timestamp would clear every message stamped with it.
+export interface ViewedReadMark {
+  at: number;
+  seq?: number;
+}
+
+// Sequence lets one viewed row in a shared millisecond advance
+// without clearing its unseen neighbour. Rows with no sequence
+// still move as one time group for the old time only read mark.
+export function viewedReadMark(
+  messages: UnreadMessageLike[],
+  viewedIds: ReadonlySet<string>,
+  previous: number,
+  me?: string,
+  previousSeq?: number,
+): ViewedReadMark {
+  const ordered = [...messages].sort((a, b) => {
+    if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) return a.seq - b.seq;
+    return a.createdAt - b.createdAt;
+  });
+  let at = previous;
+  let seq = previousSeq;
+  let index = 0;
+  while (index < ordered.length) {
+    const first = ordered[index] as UnreadMessageLike;
+    let end = index + 1;
+    if (typeof first.seq !== 'number') {
+      while (end < ordered.length && (ordered[end] as UnreadMessageLike).createdAt === first.createdAt) end += 1;
+    }
+    const group = ordered.slice(index, end);
+    const countable = group.filter(message => message.userId !== me && !message.deleted);
+    const beyond = countable.some(message => (
+      typeof message.seq === 'number' && typeof seq === 'number'
+        ? message.seq > seq
+        : typeof message.seq === 'number' ? message.createdAt >= at : message.createdAt > at
+    ));
+    if (countable.length && beyond) {
+      if (!countable.every(message => viewedIds.has(message.id))) break;
+      for (const message of countable) {
+        at = Math.max(at, message.createdAt);
+        if (typeof message.seq === 'number') seq = Math.max(seq ?? 0, message.seq);
+      }
+    }
+    index = end;
+  }
+  return { at, seq };
+}
+
 export function viewedReadAt(
   messages: UnreadMessageLike[],
   viewedIds: ReadonlySet<string>,
   previous: number,
   me?: string,
 ): number {
-  const ordered = [...messages].sort((a, b) => a.createdAt - b.createdAt);
-  let at = previous;
-  let index = 0;
-  while (index < ordered.length) {
-    const stamp = (ordered[index] as UnreadMessageLike).createdAt;
-    let end = index;
-    while (end < ordered.length && (ordered[end] as UnreadMessageLike).createdAt === stamp) end += 1;
-    if (stamp > at) {
-      const group = ordered.slice(index, end).filter(message => (
-        message.userId !== me && !message.deleted
-      ));
-      if (group.length) {
-        if (!group.every(message => viewedIds.has(message.id))) break;
-        at = stamp;
-      }
-    }
-    index = end;
-  }
-  return at;
+  return viewedReadMark(messages, viewedIds, previous, me).at;
 }
 
 export function remainingUnread(totalKnown: number, viewedUnread: number): number {

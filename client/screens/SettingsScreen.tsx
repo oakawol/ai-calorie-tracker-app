@@ -165,6 +165,7 @@ export default function SettingsScreen() {
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
+  const ageSyncRef = useRef('');
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
@@ -186,6 +187,19 @@ export default function SettingsScreen() {
     }).catch(() => undefined);
     return () => { active = false; };
   }, [n.user?.id]);
+
+  useEffect(() => {
+    const cleanDob = dob.trim();
+    if (!cleanDob) return;
+    const dobAge = ageFromDateOfBirth(cleanDob);
+    if (dobAge === null || dobAge < 18 || dobAge > 100 || dobAge === n.profile.age) return;
+    const syncKey = `${n.user?.id ?? 'guest'}:${cleanDob}:${dobAge}`;
+    if (ageSyncRef.current === syncKey) return;
+    ageSyncRef.current = syncKey;
+    void n.updateProfile({ age: dobAge }).catch(() => { ageSyncRef.current = ''; });
+  // Age follows the saved date of birth on load and after a birthday.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dob, n.profile.age, n.user?.id]);
 
   useEffect(() => {
     if (formAccountRef.current === n.user?.id) return;
@@ -599,7 +613,7 @@ export default function SettingsScreen() {
           {openSection === 'Body Fat Precision' && (
             <>
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
-              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={50} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
+              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={60} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
               <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`, 'success')).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
               <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
@@ -690,8 +704,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Maintenance TDEE = BMR x activity factor. Weight loss calories subtract a factor times your recommended fat loss rate. Muscle gain surplus is about weekly gain kg x 1000. Lean Bulk is 0.25 to 0.35 kg a week and about +250 to +350 kcal. Steady Bulk is 0.40 to 0.50 kg and about +400 to +500 kcal. Fast Bulk is 0.55 to 0.75 kg and about +550 to +750 kcal with more fat gain likely. Hold the target for 2 to 3 weeks and adjust by 50 to 100 kcal only with enough weigh-ins and food logging.</Text>
               <Text style={s.sub}>Activity factors: little or no activity 1.2 · lightly active 1.375 · moderately active 1.45 · very active 1.625 · dynamic movement 1.8.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Protein</Text>
-              <Text style={s.sub}>Standard protein = weight x goal factor. When BMI is above 27.5, lean body mass is used instead. Men lean mass = 0.407 x weight + 0.267 x height - 19.2. Women lean mass = 0.252 x weight + 0.473 x height - 48.3.</Text>
-              <Text style={s.sub}>Goal factors: lose weight 1.2 to 1.6 g per kg · gain muscle 1.6 to 2.2 g per kg with a 2.0 g per kg starting target · lifestyle 0.9 to 1.4 g per kg.</Text>
+              <Text style={s.sub}>Standard protein = weight x goal factor. When BMI is above 27.5, lean body mass is used instead. Men lean mass = 0.407 x weight + 0.267 x height - 19.2. Women lean mass = 0.252 x weight + 0.473 x height - 48.3. A custom protein goal replaces the standard value. For muscle gain a custom value is kept inside 1.6 to 2.2 g per kg of the same basis. The final protein goal is also capped at 40 percent of daily calories.</Text>
+              <Text style={s.sub}>Goal factors: lose weight 1.6 g per kg · gain muscle 2.0 g per kg · maintain weight 1.4 g per kg. The result is rounded to the nearest 5 g before the calorie cap.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fat</Text>
               <Text style={s.sub}>Fat goal = weight x 0.7 g per kg with a minimum of 30 g a day. Above BMI 27.5 the same 0.7 factor uses lean body mass.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fiber</Text>

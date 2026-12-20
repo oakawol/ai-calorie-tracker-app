@@ -14,6 +14,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsState = {
   dayCutoffHour: 0,
   dynamicCalories: true,
   fastingTracker: false,
+  fastingTargetHours: 14,
   glassSizeMl: 250,
   waterUnit: 'ml',
   homeNutrients: [],

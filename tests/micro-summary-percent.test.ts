@@ -99,7 +99,7 @@ describe('micronutrient percentages', () => {
 
     const tiny = microSummary([log({ micronutrients: { vitamin_a_mcg: 4 } })], []);
     expect(tiny.vitaminsPct).toBe(0);
-    expect(tiny.vitaminsPctLabel).toBe('<1%');
+    expect(tiny.vitaminsPctLabel).toBe('<1% partial 1 of 11 known');
     expect(tiny.mineralsPctLabel).toBe('Unknown');
   });
 

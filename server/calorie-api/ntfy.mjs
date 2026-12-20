@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { cancelProviderBody } from './server-round5.mjs';
 
 const TOPIC_PATTERN = /^oakawol-[A-Za-z0-9_-]{43}$/;
 const USERNAME_PATTERN = /^oakawol_[a-f0-9]{32}$/;
@@ -129,7 +130,7 @@ async function ntfyRequest(config, path, options = {}) {
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
-  await response.arrayBuffer().catch(() => undefined);
+  cancelProviderBody(response);
   return response;
 }
 
@@ -144,7 +145,7 @@ export async function verifyNtfyReadAccess(config, credentials, options = {}) {
         Authorization: `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`,
       },
     });
-    await response.arrayBuffer().catch(() => undefined);
+    cancelProviderBody(response);
     return response.ok;
   } catch {
     return false;

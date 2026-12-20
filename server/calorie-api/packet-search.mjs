@@ -403,9 +403,8 @@ function packetComponentIndex(estimate, candidate) {
 }
 
 function printedPacketComponent(estimate, ingredient) {
-  const source = ingredient.source || '';
-  return Boolean(estimate.source_badges?.includes('back_label')) ||
-    (/\b(printed|back label|nutrition label)\b/i.test(source) && !/unknown/i.test(source));
+  void ingredient;
+  return Boolean(estimate.source_badges?.includes('back_label'));
 }
 
 /**
@@ -725,4 +724,29 @@ export function openFoodFactsCandidate(product) {
     source_url: product.url || `https://world.openfoodfacts.org/product/${product.code}`,
     confidence: 'medium',
   });
+}
+
+export function pickOpenFoodFactsCandidate(candidates) {
+  const list = (candidates || []).filter(Boolean);
+  if (!list.length) return { candidate: null, conflict: false };
+  const weights = [...new Set(list.map(item => item.pack_weight_g))];
+  if (weights.length !== 1) return { candidate: null, conflict: false };
+  const limits = [
+    ['calories_kcal', 10, 0.1], ['protein_g', 0.5, 0.2],
+    ['carbs_g', 0.5, 0.2], ['fat_g', 0.5, 0.2],
+    ['fiber_g', 0.5, 0.3], ['sugar_g', 0.5, 0.3],
+    ['sodium_mg', 20, 0.2], ['saturated_fat_g', 0.5, 0.3],
+  ];
+  for (const [key, floor, ratio] of limits) {
+    const values = list.map(item => item.nutrition_per_100g?.[key])
+      .filter(value => typeof value === 'number' && Number.isFinite(value));
+    if (values.length < 2) continue;
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    if (high - low > Math.max(floor, high * ratio)) {
+      return { candidate: null, conflict: true };
+    }
+  }
+  const candidate = list.find(item => item.nutrition_per_100g.sodium_mg !== undefined) || list[0];
+  return { candidate, conflict: false };
 }

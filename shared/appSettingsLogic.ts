@@ -98,6 +98,9 @@ export function normalizeAppSettings(
     dayCutoffHour: normalizeDayCutoffHour(num('dayCutoffHour', defaults.dayCutoffHour, 0, 6)),
     dynamicCalories: bool('dynamicCalories', defaults.dynamicCalories),
     fastingTracker: bool('fastingTracker', defaults.fastingTracker),
+    fastingTargetHours: [12, 14, 16].includes(value.fastingTargetHours as number)
+      ? value.fastingTargetHours as number
+      : defaults.fastingTargetHours ?? 14,
     glassSizeMl: [100, 150, 200, 250, 300].includes(value.glassSizeMl as number)
       ? value.glassSizeMl as number
       : defaults.glassSizeMl,

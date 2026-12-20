@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
-import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
+import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { healthExportKey, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
@@ -111,7 +111,7 @@ export async function readHealthSummary(date: string, accountId?: string): Promi
   return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: intervals.length ? Math.round(sleepMs / 60000) : null };
 }
 /** Latest external sample per local day; own exports are excluded to prevent loops. */
-export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
+async function readHealthWeightsRaw(days = 90, accountId?: string): Promise<WeightLog[]> {
   if (Platform.OS === 'android') return readHealthConnectWeights(days, accountId);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Apple Health weights.');
   const module = await connected(accountId); if (!module) return [];
@@ -126,6 +126,37 @@ export async function readHealthWeights(days = 90, accountId?: string): Promise<
     dates.set(date, { id: `health-${sha256(sample.uuid).slice(0, 32)}`, date, weight: Math.round(sample.quantity * 1000) / 1000, note: `Imported from Apple Health (${sample.uuid})` });
   }
   return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+const weightTombstoneKey = (accountId?: string) => `@reshape/health-weight-tombstones/${scope(accountId)}/v1`;
+interface WeightTombstone { date: string; weight?: number }
+async function readWeightTombstones(accountId?: string): Promise<WeightTombstone[]> {
+  try {
+    const raw = await AsyncStorage.getItem(weightTombstoneKey(accountId));
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(value)) return [];
+    return value.filter((item): item is WeightTombstone => Boolean(item)
+      && typeof (item as WeightTombstone).date === 'string'
+      && ((item as WeightTombstone).weight === undefined || Number.isFinite((item as WeightTombstone).weight)));
+  } catch { return []; }
+}
+async function addWeightTombstone(date: string, weight: number | undefined, accountId?: string): Promise<void> {
+  const current = await readWeightTombstones(accountId);
+  const next = [...current.filter(item => item.date !== date), { date, weight }].slice(-400);
+  await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(next));
+}
+async function clearWeightTombstone(date: string, accountId?: string): Promise<void> {
+  const current = await readWeightTombstones(accountId);
+  if (!current.some(item => item.date === date)) return;
+  await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(current.filter(item => item.date !== date)));
+}
+export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
+  const [imported, tombstones] = await Promise.all([
+    readHealthWeightsRaw(days, accountId),
+    readWeightTombstones(accountId),
+  ]);
+  if (!tombstones.length) return imported;
+  return imported.filter(entry => !tombstones.some(item => item.date === entry.date
+    && (item.weight === undefined || Math.abs(item.weight - entry.weight) < 0.001)));
 }
 /**
  * Native steps detail. iOS buckets come from HKStatisticsCollectionQuery
@@ -277,6 +308,11 @@ async function deleteMealSamples(module: HealthKit, id: string, accountId?: stri
     await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(type, id, accountId) } });
   }
 }
+async function deleteWeightSamples(module: HealthKit, date: string, accountId?: string): Promise<void> {
+  const type = READ_TYPES[2];
+  ensureSharing(module, [type]);
+  await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId('weight', date, accountId) } });
+}
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
   const remaining = (await readPendingDeletes(accountId)).filter(item => item !== id);
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(remaining));
@@ -329,8 +365,10 @@ async function writeWithFingerprint(
   accountId: string | undefined,
   options: HealthExportOptions | undefined,
   write: () => Promise<void>,
+  before?: () => Promise<void>,
 ): Promise<void> {
   return exportOrdered(async () => {
+    if (before) await before();
     // Never mark a record exported while health sync is off. Enabling
     // it later must still export the full history.
     const opted = await AsyncStorage.getItem(healthOptInKey(accountId)).catch(() => null) === 'true';
@@ -368,9 +406,11 @@ function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
     const values = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
     for (let index = 0; index < NUTRITION_TYPES.length; index++) {
       const type = NUTRITION_TYPES[index]!; const value = values[index]!;
-      // Zero samples are unnecessary; the diary remains the complete source record.
-      if (value === 0) continue;
-      const result = await module.saveQuantitySample(type, type === NUTRITION_TYPES[0] ? 'kcal' : 'g', value, timestamp, timestamp, { HKSyncIdentifier: syncId(type, log.id, accountId), HKSyncVersion: 1, HKWasUserEntered: true });
+      if (value === 0) {
+        await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(type, log.id, accountId) } });
+        continue;
+      }
+      const result = await module.saveQuantitySample(type, type === NUTRITION_TYPES[0] ? 'kcal' : 'g', value, timestamp, timestamp, { HKSyncIdentifier: syncId(type, log.id, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
       if (!result) throw new Error('Apple Health could not save this meal. Your diary is saved; try syncing again.');
     }
   });
@@ -395,10 +435,23 @@ export function flushHealthDeletes(accountId?: string): Promise<void> {
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
     for (const id of await readPendingDeletes(accountId)) {
-      await deleteMealSamples(module, id, accountId);
+      if (id.startsWith('weight:')) await deleteWeightSamples(module, id.slice(7), accountId);
+      else await deleteMealSamples(module, id, accountId);
       // Clear each completed meal separately so a later failure retains unfinished work.
       await clearPendingDelete(id, accountId);
     }
+  });
+}
+function removeWeightNow(date: string, accountId?: string): Promise<void> {
+  if (Platform.OS === 'android') return removeWeightFromHealthConnect(date, accountId);
+  return ordered(async () => {
+    const pendingId = `weight:${date}`;
+    const pending = await readPendingDeletes(accountId);
+    if (!pending.includes(pendingId)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
+    if (!await optedIn(accountId)) return;
+    const module = await connected(accountId); if (!module) return;
+    await deleteWeightSamples(module, date, accountId);
+    await clearPendingDelete(pendingId, accountId);
   });
 }
 /** Imported Health samples never get exported back into HealthKit. */
@@ -426,5 +479,16 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
   });
 }
 export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
-  return writeWithFingerprint('weight', log.date, weightExportFingerprint(log), accountId, options, () => writeWeightNow(log, accountId));
+  return writeWithFingerprint(
+    'weight', log.date, weightExportFingerprint(log), accountId, options,
+    () => writeWeightNow(log, accountId),
+    () => clearWeightTombstone(log.date, accountId),
+  );
+}
+export function removeWeightFromHealth(date: string, weight: number | undefined, accountId?: string): Promise<void> {
+  return exportOrdered(async () => {
+    await addWeightTombstone(date, weight, accountId);
+    await forgetExported('weight', date, accountId);
+    await removeWeightNow(date, accountId);
+  });
 }

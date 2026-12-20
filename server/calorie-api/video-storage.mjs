@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { cancelProviderBody, readProviderText } from './server-round5.mjs';
 
 // Private Cloudflare R2 storage for chat videos and chat images. Database
 // rows and chat logic stay on the private server. This module uses
@@ -311,7 +312,7 @@ export class R2VideoStorage {
           signal: AbortSignal.timeout(timeoutMs || this.timeoutMs),
         });
         if (response.ok || response.status === 404) return response;
-        const text = await response.text().catch(() => '');
+        const text = await readProviderText(response, 262144).catch(() => '');
         const code = xmlValue(text, 'Code');
         lastError = new R2StorageError(`R2 ${method} failed with HTTP ${response.status}.`, response.status, code);
         if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 1) throw lastError;
@@ -343,7 +344,7 @@ export class R2VideoStorage {
       body: () => fs.createReadStream(filePath),
       timeoutMs: Math.max(this.timeoutMs, 180000),
     });
-    await response.arrayBuffer().catch(() => null);
+    cancelProviderBody(response);
     return { key, bytes: size, etag: response.headers.get('etag')?.replace(/^"|"$/g, '') || '' };
   }
 
@@ -398,7 +399,7 @@ export class R2VideoStorage {
   async delete(key) {
     if (!validR2ObjectKey(key)) throw new R2StorageError('R2 object key is not valid.');
     const response = await this.request({ method: 'DELETE', key, timeoutMs: 30000 });
-    await response.arrayBuffer().catch(() => null);
+    cancelProviderBody(response);
     return true;
   }
 
@@ -411,7 +412,7 @@ export class R2VideoStorage {
     if (continuationToken) query['continuation-token'] = continuationToken;
     const response = await this.request({ method: 'GET', query, timeoutMs: 30000 });
     if (!response.ok) throw new R2StorageError(`R2 list failed with HTTP ${response.status}.`, response.status);
-    return parseR2ListXml(await response.text());
+    return parseR2ListXml(await readProviderText(response, 4 * 1024 * 1024));
   }
 
   presignGet(key, expiresSeconds) {

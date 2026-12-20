@@ -9,6 +9,9 @@ export interface CacheRoomLike {
   wallpaper: unknown;
   icon: unknown;
   pinnedMessageIds?: string[];
+  lastReadAt?: number;
+  lastReadSeq?: number;
+  firstUnreadSeq?: number | null;
 }
 
 export interface CacheMessageLike {
@@ -16,6 +19,7 @@ export interface CacheMessageLike {
   roomId: string;
   userId: string;
   createdAt: number;
+  seq?: number;
   clientMessageId?: string;
   queued?: boolean;
   localUri?: string;
@@ -47,8 +51,28 @@ export function cacheableMessages<T extends CacheMessageLike>(messages: T[]): T[
       delete copy.queued;
       return copy;
     })
-    .sort((a, b) => a.createdAt - b.createdAt)
+    .sort(compareMessageOrder)
     .slice(-ROOM_CACHE_MAX_MESSAGES);
+}
+
+// Server sequence decides order when both rows carry one.
+// Time alone cannot order two rows from the same millisecond.
+export function compareMessageOrder(a: CacheMessageLike, b: CacheMessageLike): number {
+  if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) return a.seq - b.seq;
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  if (typeof a.seq === 'number' && typeof b.seq === 'number') return a.seq - b.seq;
+  return 0;
+}
+
+// A fresh first page holds the newest visible rows.
+// Any older cached row at or after its oldest row is inside the
+// window. A row inside the window but missing from the page was
+// hidden or deleted for me. It must not return from cache.
+// Rows older than the window stay because the page never reached them.
+export function insideFreshWindow(message: CacheMessageLike, fresh: CacheMessageLike[], freshComplete = false): boolean {
+  if (freshComplete || !fresh.length) return true;
+  const oldest = fresh.reduce((low, item) => (compareMessageOrder(item, low) < 0 ? item : low), fresh[0] as CacheMessageLike);
+  return compareMessageOrder(message, oldest) >= 0;
 }
 
 export interface MergeResult<T> {
@@ -87,6 +111,7 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
   current: T[],
   fetched: T[],
   atFetchStart: T[] = [],
+  options?: { freshComplete?: boolean },
 ): T[] {
   const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
   const currentById = new Map(current.map(message => [message.id, message]));
@@ -114,9 +139,14 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
     else merged.push(fresherMessage(local, message));
   }
   for (const message of current) {
-    if (!usedCurrentIds.has(message.id)) merged.push(message);
+    if (usedCurrentIds.has(message.id)) continue;
+    // A snapshot row inside the fresh window but missing from the
+    // page is gone for me. Socket arrivals were not in the snapshot
+    // and queued rows are local. Both stay.
+    if (!message.queued && snapshotById.has(message.id) && insideFreshWindow(message, fetched, options?.freshComplete)) continue;
+    merged.push(message);
   }
-  return merged.sort((a, b) => a.createdAt - b.createdAt);
+  return merged.sort(compareMessageOrder);
 }
 
 // Fresh page wins for matching ids, unless the cached copy is
@@ -127,64 +157,102 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   cached: T[],
   fresh: T[],
   queued: T[] = [],
+  options?: { freshComplete?: boolean },
 ): MergeResult<T> {
   const cachedIds = new Set(cached.map(message => message.id));
   const freshClientIds = new Set(fresh.map(message => message.clientMessageId).filter(Boolean));
   const freshIds = fresh.filter(message => !cachedIds.has(message.id)).map(message => message.id);
   const cachedById = new Map(cached.map(message => [message.id, message]));
   const freshById = new Map(fresh.map(message => [message.id, message]));
-  const keptCached = cached.filter(message => !freshById.has(message.id));
+  const keptCached = cached.filter(message => !freshById.has(message.id) && !insideFreshWindow(message, fresh, options?.freshComplete));
   const mergedFresh = fresh.map(message => {
     const local = cachedById.get(message.id);
     return local ? fresherMessage(local, message) : message;
   });
   const keptQueued = queued.filter(message => !freshClientIds.has(message.clientMessageId));
   const messages = [...keptCached, ...mergedFresh, ...keptQueued]
-    .sort((a, b) => a.createdAt - b.createdAt);
+    .sort(compareMessageOrder);
   return { messages, freshIds };
 }
 
 // A socket message updates the room list locally.
 // No full room list fetch is needed for one new message.
+// A duplicate or out of order message at or below the newest known
+// sequence changes nothing. It must not raise unread or move the
+// room down the list with an older preview.
 export function applyMessageToRooms<R extends CacheRoomLike, M extends CacheMessageLike>(
   rooms: R[],
   message: M,
   me: string,
   activeRoomId: string | null,
 ): R[] {
-  let found = false;
-  const next = rooms.map(room => {
-    if (room.id !== message.roomId) return room;
-    found = true;
-    const isActive = activeRoomId === room.id;
+  const room = rooms.find(item => item.id === message.roomId);
+  if (!room) return rooms;
+  const last = room.lastMessage;
+  if (last) {
+    if (last.id === message.id) return rooms;
+    if (typeof message.seq === 'number' && typeof last.seq === 'number' && message.seq <= last.seq) return rooms;
+    if (typeof message.seq !== 'number' && message.createdAt < last.createdAt) return rooms;
+  }
+  const next = rooms.map(item => {
+    if (item.id !== message.roomId) return item;
+    const isActive = activeRoomId === item.id;
     const fromOther = message.userId !== me;
-    const alreadyCounted = room.lastMessage?.id === message.id;
-    // A mention of me raises the mention badge with the unread badge,
-    // and seeing the room (active here means seen at the bottom)
-    // clears both together. The mention badge used to never move
-    // locally, so it lagged until the next full room refresh.
     const mentionsMe = fromOther && !message.deleted && (message.mentions?.includes(me) ?? false);
-    const counted = fromOther && !isActive && !alreadyCounted;
+    const counted = fromOther && !isActive;
     return {
-      ...room,
+      ...item,
       lastMessage: message as unknown as R['lastMessage'],
-      unread: isActive ? 0 : room.unread + (counted ? 1 : 0),
-      mentionUnread: isActive ? 0 : (room.mentionUnread ?? 0) + (counted && mentionsMe ? 1 : 0),
+      unread: isActive ? 0 : item.unread + (counted ? 1 : 0),
+      mentionUnread: isActive ? 0 : (item.mentionUnread ?? 0) + (counted && mentionsMe ? 1 : 0),
     };
   });
-  if (!found) return rooms;
-  return next.sort((a, b) => (b.lastMessage?.createdAt ?? 0) - (a.lastMessage?.createdAt ?? 0));
+  return next.sort((a, b) => {
+    if (!a.lastMessage && !b.lastMessage) return 0;
+    if (!a.lastMessage) return 1;
+    if (!b.lastMessage) return -1;
+    return compareMessageOrder(b.lastMessage, a.lastMessage);
+  });
+}
+
+export interface RemovedUnreadInfo {
+  me?: string;
+  message?: CacheMessageLike | null;
+  wasUnread?: boolean;
+  mentioned?: boolean;
+}
+
+function removedCounts(room: CacheRoomLike, messageId: string, info?: RemovedUnreadInfo): { unread: number; mentionUnread: number } {
+  const candidate = info?.message
+    ?? (room.lastMessage?.id === messageId ? room.lastMessage : null);
+  let wasUnread = info?.wasUnread;
+  if (wasUnread === undefined && candidate && info?.me) {
+    const afterRead = typeof candidate.seq === 'number' && typeof room.lastReadSeq === 'number'
+      ? candidate.seq > room.lastReadSeq
+      : typeof room.lastReadAt === 'number'
+        ? candidate.createdAt > room.lastReadAt
+        : room.unread > 0;
+    wasUnread = candidate.userId !== info.me && !candidate.deleted && afterRead;
+  }
+  const mentioned = info?.mentioned
+    ?? Boolean(wasUnread && candidate && info?.me && candidate.mentions?.includes(info.me));
+  return {
+    unread: Math.max(0, room.unread - (wasUnread ? 1 : 0)),
+    mentionUnread: Math.max(0, (room.mentionUnread ?? 0) - (mentioned ? 1 : 0)),
+  };
 }
 
 export function applyHiddenToRooms<R extends CacheRoomLike>(
   rooms: R[],
   roomId: string,
   messageId: string,
+  info?: RemovedUnreadInfo,
 ): R[] {
   return rooms.map(room => {
     if (room.id !== roomId) return room;
     return {
       ...room,
+      ...removedCounts(room, messageId, info),
       lastMessage: room.lastMessage?.id === messageId ? null : room.lastMessage,
       pinnedMessageIds: (room.pinnedMessageIds ?? []).filter(id => id !== messageId),
     };
@@ -204,19 +272,29 @@ export function clearUnreadInRooms<R extends CacheRoomLike>(rooms: R[], roomId: 
   return rooms.map(room => (room.id === roomId ? { ...room, unread: 0, mentionUnread: 0 } : room));
 }
 
-// A message_update (edit, delete, reaction, game move, media finish)
-// refreshes the room list preview when it is the room's last
-// message. Without this the Social list kept showing the old text,
-// or a deleted message as if it were still there, until a refresh.
+// A message update refreshes the room list preview when it is the
+// last message. A delete of an unread message also drops the unread
+// and mention counts at once. The caller refreshes the room list
+// when the preview row was removed so the older preview returns.
 export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends CacheMessageLike>(
   rooms: R[],
   message: M,
+  info?: RemovedUnreadInfo,
 ): R[] {
   let changed = false;
   const next = rooms.map(room => {
-    if (room.id !== message.roomId || room.lastMessage?.id !== message.id) return room;
+    if (room.id !== message.roomId) return room;
+    const isLast = room.lastMessage?.id === message.id;
+    if (!isLast && !message.deleted) return room;
     changed = true;
-    return { ...room, lastMessage: message as unknown as R['lastMessage'] };
+    const counts = message.deleted
+      ? removedCounts(room, message.id, { ...info, message: info?.message ?? (isLast ? room.lastMessage : message) })
+      : { unread: room.unread, mentionUnread: room.mentionUnread ?? 0 };
+    return {
+      ...room,
+      ...counts,
+      lastMessage: isLast ? message as unknown as R['lastMessage'] : room.lastMessage,
+    };
   });
   return changed ? next : rooms;
 }

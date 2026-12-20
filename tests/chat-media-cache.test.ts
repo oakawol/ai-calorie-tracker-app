@@ -131,7 +131,7 @@ describe('chat media phone cache', () => {
     expect(store).toContain('clearChatMediaCache(owner)');
     expect(store).toContain('setActiveChatMediaCacheAccount(null)');
     expect(screen).toContain('clearChatMediaCache(previous)');
-    expect(screen).toContain('clearChatMediaRoomCache(room.id, accountRef.current)');
+    expect(screen).toContain('clearChatMediaRoomCache(roomId, accountRef.current)');
     expect(screen).toContain('removeCachedRoomMedia(event.roomId, event.message)');
     expect(screen).toContain('removeCachedRoomMediaById(event.roomId, event.messageId)');
   });

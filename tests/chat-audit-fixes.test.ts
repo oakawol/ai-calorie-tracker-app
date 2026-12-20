@@ -126,7 +126,7 @@ describe('unread contiguous viewedReadAt', () => {
   });
 
   it('viewable handler passes me and socket mark respects the hole', () => {
-    expect(roomChat).toContain('viewedReadAt(messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current)');
-    expect(roomChat).toContain('const seenAtBottom = atBottomRef.current && AppState.currentState === \'active\' && hole === 0;');
+    expect(roomChat).toContain('viewedReadMark(');
+    expect(roomChat).toContain("!showRoomSearchRef.current && hole === 0");
   });
 });

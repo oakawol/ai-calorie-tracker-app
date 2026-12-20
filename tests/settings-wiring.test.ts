@@ -159,7 +159,7 @@ describe('settings wiring logic', () => {
     expect(store).toContain('readHealthSummary(localDate(), owner)');
     expect(store).toContain('goalsForDate');
     expect(read('client/screens/LogScreen.tsx')).toContain('n.goalsForDate(n.selectedDate)');
-    expect(read('client/screens/WeeklyReportScreen.tsx')).toContain('n.baseGoals.calories');
+    expect(read('client/screens/WeeklyReportScreen.tsx')).toContain('n.goalsForDate(date).calories');
     expect(read('client/ReminderPrompt.tsx')).toContain('reminderPlan(n.appSettings.wakingTime');
     expect(read('client/ReminderPrompt.tsx')).not.toContain('REMINDER_SCHEDULE');
     expect(settings).toContain('isValidClockTime(wakingTime)');
