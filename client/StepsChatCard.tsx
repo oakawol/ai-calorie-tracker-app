@@ -79,7 +79,7 @@ function ConfettiPiece({ index, burst, reducedMotion }: {
   );
 }
 
-export default function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }: {
+function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }: {
   snapshot: StepsSnapshot;
   messageId: string;
   senderName: string;
@@ -99,6 +99,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
   const shimmer = useSharedValue(reducedMotion ? 1 : -1);
   const burst = useSharedValue(reducedMotion ? 1 : 0);
   const [displaySteps, setDisplaySteps] = useState(reducedMotion ? snapshot.steps : 0);
+  const lastDisplaySteps = useSharedValue(reducedMotion ? snapshot.steps : 0);
   const countStep = Math.max(1, Math.ceil(snapshot.steps / 90));
   const stepsText = displaySteps.toLocaleString();
   const stepsFontSize = stepsText.length >= 7 ? 19 : stepsText.length >= 6 ? 22 : 26;
@@ -110,9 +111,9 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
       const next = raw >= snapshot.steps
         ? snapshot.steps
         : Math.min(snapshot.steps, Math.round(raw / countStep) * countStep);
-      runOnJS(setDisplaySteps)(next);
+      if (next !== lastDisplaySteps.value) { lastDisplaySteps.value = next; runOnJS(setDisplaySteps)(next); }
     },
-    [countStep, ratio, snapshot.steps],
+    [countStep, lastDisplaySteps, ratio, snapshot.steps],
   );
 
   useEffect(() => {
@@ -162,7 +163,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
       { translateY: (1 - entrance.value) * 16 },
       { scale: 0.94 + entrance.value * 0.06 },
     ],
-    shadowOpacity: glow.value * 0.42,
+    shadowOpacity: Platform.OS === 'android' ? 0 : glow.value * 0.42,
   }));
   const ringProps = useAnimatedProps(() => ({
     strokeDashoffset: RING_CIRCUMFERENCE * (1 - progress.value),
@@ -205,10 +206,10 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
         elevation: Platform.OS === 'android' ? 0 : 5,
       }, cardStyle]}
     >
-      <ExpoLinearGradient pointerEvents="none" colors={['#1A120B', '#2B1A0E']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
+      {Platform.OS !== 'android' && <ExpoLinearGradient pointerEvents="none" colors={['#1A120B', '#2B1A0E']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />}
       <View pointerEvents="none" style={{ position: 'absolute', width: 150, height: 150, borderRadius: 75, right: -58, top: -72, backgroundColor: AMBER, opacity: 0.14 }} />
       <Reanimated.View pointerEvents="none" style={[{ position: 'absolute', top: -46, bottom: -46, left: cardWidth * 0.42, width: 54, backgroundColor: '#FFFFFF', zIndex: 4 }, shimmerStyle]} />
-      {goalDone && Array.from({ length: 30 }, (_, index) => (
+      {goalDone && Array.from({ length: Platform.OS === 'android' ? 12 : 30 }, (_, index) => (
         <ConfettiPiece key={index} index={index} burst={burst} reducedMotion={reducedMotion} />
       ))}
 
@@ -298,3 +299,5 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
     </Reanimated.View>
   );
 }
+
+export default React.memo(StepsChatCard);

@@ -342,7 +342,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     setAuthKind('oracle');
     userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
     try {
-      const cached = readData(await AsyncStorage.getItem(accountKey(oracleUser.id)));
+      const cachedRaw = await AsyncStorage.getItem(accountKey(oracleUser.id));
+      const cached = readData(cachedRaw);
       if (cached) {
         apply(cached);
         diaryLoadedRef.current = true;
@@ -355,7 +356,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (turn !== revision.current) return;
       const remote = remoteResult.data;
       diaryUpdatedAtRef.current = remoteResult.updatedAt;
-      const parsed = remote ? readData(JSON.stringify(remote)) : null;
+      const remoteRaw = remote ? JSON.stringify(remote) : null;
+      const parsed = remoteRaw ? readData(remoteRaw) : null;
       if (remote && !parsed) {
         // Never show the previous account while this diary is blocked, and
         // never let a later edit overwrite the unreadable cloud diary.
@@ -377,12 +379,16 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
         if (!claimedBy || claimedBy === oracleUser.id) guest = readData(await AsyncStorage.getItem(GUEST_KEY));
       }
+      const unchanged = Boolean(cached && parsed && !dirty && JSON.stringify(cached) === JSON.stringify(parsed));
       const source = dirty && cached ? cached : parsed ?? cached ?? guest;
       if (source && guest && source === guest) {
         await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
         await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
       }
-      if (source) {
+      if (unchanged) {
+        diaryLoadedRef.current = true;
+        void activateReminderAccount(oracleUser.id, cached!.appSettings).catch(() => {});
+      } else if (source) {
         const migrated = await migrateInlinePhotos(source);
         if (turn !== revision.current) return;
         if (cached && dataRef.current !== cached && dataRef.current !== source) {

@@ -521,7 +521,7 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
         right: 0,
         bottom: 0,
         zIndex: 20,
-        elevation: 20,
+        elevation: Platform.OS === 'android' ? 0 : 20,
         minHeight: compact ? 60 : 68,
         justifyContent: 'flex-end',
         paddingHorizontal: 14,
