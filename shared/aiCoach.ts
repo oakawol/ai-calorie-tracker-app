@@ -5,6 +5,7 @@ export interface AiCoachDayInput {
   proteinGoal: number;
   fiber: number;
   fiberGoal: number;
+  fiberCoveragePct?: number | null;
   waterMl: number;
   waterGoalMl: number;
   steps: number | null;
@@ -19,6 +20,8 @@ export interface AiCoachDaySummary extends AiCoachDayInput {
   calorieProgress: number;
   proteinLeft: number;
   fiberLeft: number;
+  fiberCoveragePct: number;
+  fiberLabel: string;
   waterLeftMl: number;
   stepsLeft: number | null;
   weightToGoalKg: number;
@@ -56,6 +59,14 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
   const caloriesLeft = calorieGoal - calories;
   const proteinLeft = Math.max(0, proteinGoal - protein);
   const fiberLeft = Math.max(0, fiberGoal - fiber);
+  const fiberCoveragePct = input.fiberCoveragePct === null || input.fiberCoveragePct === undefined
+    ? 100
+    : Math.max(0, Math.min(100, finite(input.fiberCoveragePct)));
+  const fiberLabel = fiberCoveragePct <= 0
+    ? `Unknown / ${fiberGoal} g`
+    : fiberCoveragePct < 100
+      ? `at least ${fiber} / ${fiberGoal} g`
+      : `${fiber} / ${fiberGoal} g`;
   const waterLeftMl = Math.max(0, waterGoalMl - waterMl);
   const stepsLeft = steps === null ? null : Math.max(0, stepsGoal - steps);
 
@@ -75,9 +86,15 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
     focusLabel = 'Water is low today';
     insight = `You still need ${(waterLeftMl / 1000).toFixed(1)} L of water. Sip steadily through the rest of today.`;
     planSubtitle = 'Water first, then your next meal';
+  } else if (fiberCoveragePct <= 0) {
+    focusLabel = 'Fiber is unknown today';
+    insight = 'Fiber is unknown for the foods logged today. Add dal, sabzi, salad or fruit to the next meal.';
+    planSubtitle = 'Add fiber to the next meal';
   } else if (fiberLeft >= 10) {
-    focusLabel = 'Fiber is low today';
-    insight = `You still need ${fiberLeft} g of fiber. Add dal, sabzi, salad or fruit to the next meal.`;
+    focusLabel = fiberCoveragePct < 100 ? 'Known fiber is low today' : 'Fiber is low today';
+    insight = fiberCoveragePct < 100
+      ? `Known fiber is at least ${fiber} g and some foods have unknown fiber. Add dal, sabzi, salad or fruit to the next meal.`
+      : `You still need ${fiberLeft} g of fiber. Add dal, sabzi, salad or fruit to the next meal.`;
     planSubtitle = 'Add fiber to the next meal';
   } else if (stepsLeft !== null && stepsLeft >= 2500) {
     focusLabel = 'Steps are low today';
@@ -106,6 +123,8 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
     calorieProgress: Math.min(1, Math.max(0, calories / calorieGoal)),
     proteinLeft,
     fiberLeft,
+    fiberCoveragePct,
+    fiberLabel,
     waterLeftMl,
     stepsLeft,
     weightToGoalKg: oneDecimal(Math.abs(weightKg - goalWeightKg)),

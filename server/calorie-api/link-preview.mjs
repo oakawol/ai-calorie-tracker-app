@@ -84,7 +84,7 @@ export function isPrivateIpAddress(address) {
       lower.startsWith('2001:db8:') || lower.startsWith('2001:10:') ||
       /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith('ff')) return true;
     const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIpAddress(mapped[1]);
+    if (mapped) return true;
     const expandIpv6 = value => {
       let work = value;
       const tailV4 = work.match(/:(\d+\.\d+\.\d+\.\d+)$/);
@@ -112,10 +112,14 @@ export function isPrivateIpAddress(address) {
     const isLoopback = groups.slice(0, 7).every(g => g === 0) && groups[7] === 1;
     if (isAllZero || isLoopback) return true;
     const isIpv4Mapped = groups.slice(0, 5).every(g => g === 0) && groups[5] === 0xffff;
-    if (isIpv4Mapped) {
-      const ipv4 = `${(groups[6] >> 8) & 255}.${groups[6] & 255}.${(groups[7] >> 8) & 255}.${groups[7] & 255}`;
-      return isPrivateIpAddress(ipv4);
-    }
+    if (isIpv4Mapped) return true;
+    // Only global unicast space may pass. Special ranges inside it stay blocked.
+    if ((groups[0] & 0xe000) !== 0x2000) return true;
+    if (groups[0] === 0x2001 && (groups[1] === 0x0db8 || groups[1] === 0x0000
+      || (groups[1] & 0xfff0) === 0x0010 || (groups[1] & 0xfff0) === 0x0020
+      || groups[1] === 0x0002)) return true;
+    if (groups[0] === 0x3fff && (groups[1] & 0xf000) === 0) return true;
+    if (groups[0] === 0x5f00) return true;
     return false;
   }
   return true;
@@ -138,7 +142,7 @@ export function linkUrlMayBePublic(value) {
 
 // Returns null for anything that must never be fetched: credentials in
 // the URL, nonstandard ports, local names, private addresses.
-export async function resolvePublicLinkTarget(value, lookup = dns.lookup) {
+export async function resolvePublicLinkTarget(value, lookup = dns.lookup, deadlineAt = 0) {
   let parsed;
   try { parsed = new URL(value); } catch { return null; }
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
@@ -151,7 +155,17 @@ export async function resolvePublicLinkTarget(value, lookup = dns.lookup) {
     return isPrivateIpAddress(host) ? null : { parsed, address: host, family: net.isIP(host) };
   }
   let records;
-  try { records = await lookup(host, { all: true, verbatim: true }); } catch { return null; }
+  try {
+    const pending = lookup(host, { all: true, verbatim: true });
+    records = deadlineAt
+      ? await Promise.race([pending, new Promise((resolve, reject) => {
+        const wait = Math.max(0, deadlineAt - Date.now());
+        const timer = setTimeout(() => reject(new Error('preview deadline')), wait);
+        timer.unref?.();
+        pending.then(() => clearTimeout(timer), () => clearTimeout(timer));
+      })])
+      : await pending;
+  } catch { return null; }
   if (!records?.length || records.some(record => isPrivateIpAddress(record.address))) return null;
   return { parsed, address: records[0].address, family: records[0].family };
 }
@@ -316,6 +330,9 @@ function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = fa
       stream.on('error', () => (total > 0 ? finish() : fail(new Error('preview stream failed'))));
       response.on('error', () => (total > 0 ? finish() : fail(new Error('preview response failed'))));
     });
+    const deadlineTimer = setTimeout(() => req.destroy(new Error('preview deadline')), Math.max(1, timeoutMs));
+    deadlineTimer.unref?.();
+    req.on('close', () => clearTimeout(deadlineTimer));
     req.on('timeout', () => req.destroy(new Error('preview timeout')));
     req.on('error', fail);
     req.end();
@@ -333,17 +350,29 @@ export async function fetchPublicLinkResource(value, options = {}) {
     stopAtHeadEnd = false,
     lookup,
     request = requestPinned,
+    deadlineAt = 0,
   } = options;
   let target = value;
-  const deadline = Date.now() + timeoutMs * (LINK_PREVIEW_MAX_REDIRECTS + 1);
+  const deadline = deadlineAt || Date.now() + timeoutMs;
   for (let hop = 0; hop <= LINK_PREVIEW_MAX_REDIRECTS; hop += 1) {
-    const resolved = await resolvePublicLinkTarget(target, lookup);
+    if (Date.now() >= deadline) {
+      const error = new Error('link fetch deadline');
+      error.temporary = true;
+      throw error;
+    }
+    const resolved = await resolvePublicLinkTarget(target, lookup, deadline);
+    if (!resolved && Date.now() >= deadline) {
+      const error = new Error('link fetch deadline');
+      error.temporary = true;
+      throw error;
+    }
     if (!resolved) {
       const error = new Error('link target is not public');
       error.permanent = true;
       throw error;
     }
-    const remaining = Math.max(500, Math.min(timeoutMs, deadline - Date.now()));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { const error = new Error('link fetch deadline'); error.temporary = true; throw error; }
     let response;
     try {
       response = await request(resolved, { maxBytes, accept, timeoutMs: remaining, stopAtHeadEnd });
@@ -395,7 +424,7 @@ export function detectLinkPreviewImage(buffer) {
 // address check. SVG is rejected on purpose because it can carry
 // script. Returns null instead of throwing so a broken image never
 // breaks the text card.
-export async function fetchLinkPreviewImage(value, { favicon = false, lookup, request } = {}) {
+export async function fetchLinkPreviewImage(value, { favicon = false, lookup, request, deadlineAt = 0 } = {}) {
   if (!value) return null;
   try {
     const response = await fetchPublicLinkResource(value, {
@@ -403,6 +432,7 @@ export async function fetchLinkPreviewImage(value, { favicon = false, lookup, re
       accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/x-icon,*/*;q=0.5',
       lookup,
       request,
+      deadlineAt,
     });
     if (response.status < 200 || response.status >= 300 || response.truncated) return null;
     const detected = detectLinkPreviewImage(response.body);
@@ -429,7 +459,7 @@ function youtubeVideoId(parsed) {
 // oEmbed answer for a clean title, channel and thumbnail. Everything
 // else reads page metadata. Returns null when nothing usable came
 // back. Throws with temporary=true for retryable failures.
-export async function fetchLinkPreviewData(value, { lookup, request } = {}) {
+export async function fetchLinkPreviewData(value, { lookup, request, deadlineAt = Date.now() + LINK_PREVIEW_TIMEOUT_MS } = {}) {
   const normalized = normalizeLinkUrl(value);
   if (!normalized) return null;
   const parsed = new URL(normalized);
@@ -442,6 +472,7 @@ export async function fetchLinkPreviewData(value, { lookup, request } = {}) {
         accept: 'application/json',
         lookup,
         request,
+        deadlineAt,
       });
       if (response.status >= 200 && response.status < 300) {
         const data = JSON.parse(response.body.toString('utf8'));
@@ -469,6 +500,7 @@ export async function fetchLinkPreviewData(value, { lookup, request } = {}) {
     stopAtHeadEnd: true,
     lookup,
     request,
+    deadlineAt,
   });
   if (response.status >= 500) {
     const error = new Error('link site answered with a server error');

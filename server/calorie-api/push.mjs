@@ -60,9 +60,20 @@ function signJwt(header, payload, privateKey, algorithm) {
 }
 
 let fcmAccess = { token: '', expiresAt: 0, key: '' };
-async function fcmAccessToken(config, fetchImpl) {
+let fcmAccessPromise = null;
+let fcmAccessPromiseKey = '';
+async function fcmAccessToken(config, fetchImpl, force = false) {
   const cacheKey = `${config.clientEmail}:${config.projectId}`;
-  if (fcmAccess.token && fcmAccess.key === cacheKey && fcmAccess.expiresAt > Date.now() + 60000) return fcmAccess.token;
+  if (!force && fcmAccess.token && fcmAccess.key === cacheKey && fcmAccess.expiresAt > Date.now() + 60000) return fcmAccess.token;
+  if (fcmAccessPromise && fcmAccessPromiseKey === cacheKey) return fcmAccessPromise;
+  const work = fetchFcmAccessToken(config, fetchImpl, cacheKey);
+  fcmAccessPromise = work;
+  fcmAccessPromiseKey = cacheKey;
+  try { return await work; } finally {
+    if (fcmAccessPromise === work) { fcmAccessPromise = null; fcmAccessPromiseKey = ''; }
+  }
+}
+async function fetchFcmAccessToken(config, fetchImpl, cacheKey) {
   const now = Math.floor(Date.now() / 1000);
   const assertion = signJwt(
     { alg: 'RS256', typ: 'JWT' },
@@ -155,8 +166,8 @@ export function fcmPayload(message) {
   };
 }
 
-async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)) {
-  const accessToken = await fcmAccessToken(config, fetchImpl);
+async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message), retried = false) {
+  const accessToken = await fcmAccessToken(config, fetchImpl, retried);
   const response = await fetchImpl(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {
     method: 'POST',
     signal: AbortSignal.timeout(10000),
@@ -164,7 +175,10 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
     body: JSON.stringify(payload),
   });
   const body = await readProviderJson(response, 262144).catch(() => ({}));
-  if (response.status === 401) fcmAccess = { token: '', expiresAt: 0, key: '' };
+  if (response.status === 401) {
+    fcmAccess = { token: '', expiresAt: 0, key: '' };
+    if (!retried) return sendFcm(message, config, fetchImpl, payload, true);
+  }
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
   const errorMessage = String(body?.error?.message || '');
   const invalidToken = response.status !== 401 && (
@@ -277,7 +291,7 @@ function sendApns(message, config, payload = apnsPayload(message)) {
   });
 }
 
-async function sendExpo(messages, fetchImpl, deleteToken) {
+async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
   if (!messages.length) return 0;
   let accepted = 0;
   for (let start = 0; start < messages.length; start += 100) {
@@ -297,9 +311,41 @@ async function sendExpo(messages, fetchImpl, deleteToken) {
         if (ticket?.status === 'ok') accepted += 1;
         if (ticket?.details?.error === 'DeviceNotRegistered') deleteToken(chunk[index].to);
       });
+      if (onTickets) {
+        const rows = tickets.map((ticket, index) => ticket?.status === 'ok' && ticket.id
+          ? { ticketId: String(ticket.id), token: chunk[index].to } : null).filter(Boolean);
+        if (rows.length) { try { onTickets(rows); } catch {} }
+      }
     } catch { /* best effort */ }
   }
   return accepted;
+}
+
+export async function checkExpoReceipts(rows, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const deleteToken = options.deleteToken || (() => undefined);
+  const done = [];
+  const clean = (rows || []).filter(row => row?.ticketId && row?.token).slice(0, 1000);
+  for (let start = 0; start < clean.length; start += 100) {
+    const chunk = clean.slice(start, start + 100);
+    try {
+      const response = await fetchImpl('https://exp.host/--/api/v2/push/getReceipts', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ids: chunk.map(row => row.ticketId) }),
+      });
+      const payload = await readProviderJson(response, 1048576).catch(() => null);
+      const receipts = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+      for (const row of chunk) {
+        const receipt = receipts[row.ticketId];
+        if (!receipt) continue;
+        if (receipt.details?.error === 'DeviceNotRegistered') deleteToken(row.token);
+        done.push(row.ticketId);
+      }
+    } catch {}
+  }
+  return done;
 }
 
 export async function sendPushMessages(messages, options = {}) {
@@ -311,28 +357,32 @@ export async function sendPushMessages(messages, options = {}) {
   const directJobs = [];
   const failures = {};
   const noteFailure = code => { failures[code] = (failures[code] || 0) + 1; };
-  const queueDirect = (message, kind, job) => {
-    directJobs.push(job.catch(error => ({
+  const queueDirect = (message, kind, run) => {
+    directJobs.push({ message, kind, run });
+  };
+  const runDirect = async ({ message, kind, run }) => {
+    const result = await Promise.resolve().then(run).catch(error => ({
       ok: false,
       invalidToken: false,
       errorCode: /authentication/i.test(String(error?.message || '')) ? 'FCM_AUTH_FAILED' : 'FCM_NETWORK_FAILED',
-    })).then(result => ({ message, kind, result })));
+    }));
+    return { message, kind, result };
   };
   for (const message of messages) {
     if (message.tokenType === 'native' && message.platform === 'android' && config.fcm) {
       // Visible alert plus silent delivered wake. Muted rooms get the
       // silent wake only, so double grey still arrives with no banner.
-      if (!message.ackOnly) queueDirect(message, 'visible', sendFcm(message, config.fcm, fetchImpl));
+      if (!message.ackOnly) queueDirect(message, 'visible', () => sendFcm(message, config.fcm, fetchImpl));
       if (message.data?.roomId && message.data?.createdAt) {
-        queueDirect(message, 'delivered', sendFcm(message, config.fcm, fetchImpl, fcmDeliveredPayload(message)));
+        queueDirect(message, 'delivered', () => sendFcm(message, config.fcm, fetchImpl, fcmDeliveredPayload(message)));
       } else if (message.ackOnly) {
         noteFailure('FCM_ACK_DATA_MISSING');
       }
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
       if (!message.ackOnly) {
-        queueDirect(message, 'visible', sendApns(message, config.apns));
+        queueDirect(message, 'visible', () => sendApns(message, config.apns));
       } else if (message.data?.roomId && message.data?.createdAt) {
-        queueDirect(message, 'delivered', sendApns(message, config.apns, apnsDeliveredPayload(message)));
+        queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message)));
       }
     } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {
       expoMessages.push(message);
@@ -340,7 +390,16 @@ export async function sendPushMessages(messages, options = {}) {
       noteFailure(message.platform === 'android' ? 'FCM_NOT_CONFIGURED' : 'APNS_NOT_CONFIGURED');
     }
   }
-  const directResults = await Promise.all(directJobs);
+  const directResults = [];
+  let directCursor = 0;
+  const directWorkers = Array.from({ length: Math.min(20, directJobs.length) }, async () => {
+    while (directCursor < directJobs.length) {
+      const job = directJobs[directCursor];
+      directCursor += 1;
+      directResults.push(await runDirect(job));
+    }
+  });
+  await Promise.all(directWorkers);
   const acceptedMessages = new Set();
   let ackAttempted = 0;
   let ackAccepted = 0;
@@ -361,7 +420,7 @@ export async function sendPushMessages(messages, options = {}) {
     }
   }
   accepted += acceptedMessages.size;
-  accepted += await sendExpo(expoMessages, fetchImpl, deleteToken);
+  accepted += await sendExpo(expoMessages, fetchImpl, deleteToken, options.onExpoTickets);
   if (messages.length && (accepted < messages.length || Object.keys(failures).length || options.logAll)) {
     // Counts and provider error codes only. Never tokens or message text.
     const summary = Object.entries(failures).map(([code, count]) => `${code}:${count}`).join(' ');

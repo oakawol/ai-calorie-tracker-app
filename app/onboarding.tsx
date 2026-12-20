@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -142,6 +142,22 @@ export default function OnboardingScreen() {
   const initialized = useRef<string | null>(null);
   const draftLoadedFor = useRef<string | null>(null);
   const draftKey = onboardingDraftKey(owner);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDraft = useRef<{ key: string; json: string } | null>(null);
+  const draftStep = useRef<number | null>(null);
+  const flushDraft = useCallback(() => {
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = null;
+    const pending = pendingDraft.current;
+    pendingDraft.current = null;
+    if (pending) void AsyncStorage.setItem(pending.key, pending.json).catch(() => undefined);
+  }, []);
+  const cancelDraft = useCallback(() => {
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = null;
+    pendingDraft.current = null;
+  }, []);
+  useEffect(() => () => flushDraft(), [flushDraft]);
   const lastScrollActivityAt = useRef(Date.now());
 
   useEffect(() => {
@@ -225,13 +241,26 @@ export default function OnboardingScreen() {
   }, [n.profile, n.ready, owner]);
 
   useEffect(() => {
-    if (!n.ready || n.profile.onboardingCompleted || draftLoadedFor.current !== owner) return;
-    void AsyncStorage.setItem(draftKey, JSON.stringify({
-      step, goal, targetKg, targetUnit, rate, paceAcknowledged, name, age,
-      heightCm, heightUnit, weightKg, weightUnit, sex, calculationBasis,
-      activity, dailySteps,
-    })).catch(() => undefined);
-  }, [activity, age, calculationBasis, dailySteps, draftKey, goal, heightCm, heightUnit, n.profile.onboardingCompleted, n.ready, name, owner, paceAcknowledged, rate, sex, step, targetKg, targetUnit, weightKg, weightUnit]);
+    if (pendingDraft.current && pendingDraft.current.key !== draftKey) flushDraft();
+    if (!n.ready || draftLoadedFor.current !== owner) return;
+    if (n.profile.onboardingCompleted) { cancelDraft(); return; }
+    pendingDraft.current = {
+      key: draftKey,
+      json: JSON.stringify({
+        step, goal, targetKg, targetUnit, rate, paceAcknowledged, name, age,
+        heightCm, heightUnit, weightKg, weightUnit, sex, calculationBasis,
+        activity, dailySteps,
+      }),
+    };
+    if (draftStep.current !== null && draftStep.current !== step) {
+      draftStep.current = step;
+      flushDraft();
+      return;
+    }
+    draftStep.current = step;
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(flushDraft, 400);
+  }, [activity, age, calculationBasis, cancelDraft, dailySteps, draftKey, flushDraft, goal, heightCm, heightUnit, n.profile.onboardingCompleted, n.ready, name, owner, paceAcknowledged, rate, sex, step, targetKg, targetUnit, weightKg, weightUnit]);
 
   useEffect(() => {
     if (step !== 3) return;
@@ -324,6 +353,7 @@ export default function OnboardingScreen() {
     try {
       await n.completeOnboarding(profile);
       await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
+      cancelDraft();
       await AsyncStorage.removeItem(draftKey).catch(() => undefined);
       void hapticGoalCelebration();
       router.replace('/');

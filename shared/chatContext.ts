@@ -70,6 +70,22 @@ const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 const clean = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
 const finite = (value: number | undefined | null): value is number => typeof value === 'number' && Number.isFinite(value);
 
+function fitWholeLines(lines: readonly string[], budget: number): { lines: string[]; dropped: number } {
+  const kept: string[] = [];
+  let used = 0;
+  let dropped = 0;
+  for (const line of lines) {
+    const cost = line.length + (kept.length ? 1 : 0);
+    if (used + cost > budget) {
+      dropped += 1;
+      continue;
+    }
+    kept.push(line);
+    used += cost;
+  }
+  return { lines: kept, dropped };
+}
+
 function waterForDay(input: ChatContextInput, date: string): number {
   const logged = input.waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
   const fromFood = input.logs
@@ -121,6 +137,7 @@ export function buildChatContext(input: ChatContextInput): string {
     waterMl: water,
     waterTargetMl: waterGoal,
     fiberG: input.fiberG ?? 0,
+    fiberGoalG: fiberGoal,
     steps: input.steps,
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
@@ -165,40 +182,33 @@ export function buildChatContext(input: ChatContextInput): string {
 
   // Saved meals with their usual meal, total macros and component foods.
   const savedFoods = input.savedFoods ?? [];
-  const savedLines: string[] = [];
-  let savedChars = 0;
+  const allSavedLines: string[] = [];
   for (const saved of savedFoods) {
     const savedTotal = sumMacros(saved.foods);
     const foods = saved.foods
       .slice(0, 8)
       .map(food => `${clean(food.name, 40)} (${clean(food.serving, 28)}, ${round(food.macros.calories)} kcal, protein ${round(food.macros.protein)} g)`);
     const extra = saved.foods.length > foods.length ? `; plus ${saved.foods.length - foods.length} more foods` : '';
-    const line = `${clean(saved.name, 48) || 'Saved meal'} (usual meal ${saved.meal}): ${macroText(savedTotal)}. Foods: ${foods.join('; ') || 'no foods saved'}${extra}.`;
-    if (savedChars + line.length > 1500 && savedLines.length) break;
-    savedLines.push(line);
-    savedChars += line.length;
+    allSavedLines.push(`${clean(saved.name, 48) || 'Saved meal'} (usual meal ${saved.meal}): ${macroText(savedTotal)}. Foods: ${foods.join('; ') || 'no foods saved'}${extra}.`);
   }
+  const savedFit = fitWholeLines(allSavedLines, 950);
+  const savedLines = savedFit.lines;
   const savedText = input.savedFoods === undefined
     ? 'Saved meals: not provided.'
     : savedFoods.length
-      ? `Saved meals (${savedFoods.length}): ${savedLines.join(' ')}${savedLines.length < savedFoods.length ? ` Plus ${savedFoods.length - savedLines.length} more saved meals not shown.` : ''}`
+      ? `Saved meals (${savedFoods.length}): ${savedLines.join(' ')}${savedLines.length < savedFoods.length ? ` Plus ${savedFit.dropped} more saved meals not shown.` : ''}`
       : 'Saved meals: none saved yet.';
 
   // Saved coach memories, newest last as stored, within a fixed budget.
   const memoryTexts = (input.memories ?? [])
-    .map(memory => clean(typeof memory === 'string' ? memory : memory.text ?? memory.content ?? memory.memory ?? '', 220))
+    .map(memory => clean(typeof memory === 'string' ? memory : memory.text ?? memory.content ?? memory.memory ?? '', 1000))
     .filter(Boolean);
-  const memoryLines: string[] = [];
-  let memoryChars = 0;
-  for (const text of memoryTexts) {
-    if (memoryChars + text.length > 1000 && memoryLines.length) break;
-    memoryLines.push(text);
-    memoryChars += text.length;
-  }
+  const memoryFit = fitWholeLines(memoryTexts, 750);
+  const memoryLines = memoryFit.lines;
   const memoriesText = input.memories === undefined
     ? 'Coach memories: not provided.'
     : memoryTexts.length
-      ? `Coach memories (${memoryTexts.length}): ${memoryLines.join(' | ')}${memoryLines.length < memoryTexts.length ? ` Plus ${memoryTexts.length - memoryLines.length} more memories not shown.` : ''}`
+      ? `Coach memories (${memoryTexts.length}): ${memoryLines.join(' | ')}${memoryLines.length < memoryTexts.length ? ` Plus ${memoryFit.dropped} more memories not shown.` : ''}`
       : 'Coach memories: none saved yet.';
 
   // Previous 14 days, one honest line per day, missing days included.
@@ -257,12 +267,14 @@ export function buildChatContext(input: ChatContextInput): string {
     ? `Weather: ${weatherParts.join(', ')}.`
     : 'Weather: not available.';
 
-  const routineLines = (input.routines ?? []).slice(0, 12).map(routine =>
+  const allRoutineLines = (input.routines ?? []).map(routine =>
     `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.includes(today) ? 'done today' : 'not done today'}`);
+  const routineFit = fitWholeLines(allRoutineLines, 350);
+  const routineLines = routineFit.lines;
   const routinesText = input.routines === undefined
     ? 'Routines: not provided.'
-    : routineLines.length
-      ? `Routines today: ${routineLines.join('; ')}${input.routines.length > routineLines.length ? `; plus ${input.routines.length - routineLines.length} more` : ''}.`
+    : allRoutineLines.length
+      ? `Routines today: ${routineLines.join('; ')}${routineFit.dropped ? `; plus ${routineFit.dropped} more routines not shown` : ''}.`
       : 'Routines: none saved yet.';
   const latestBody = [...(input.bodyLogs ?? [])]
     .filter(log => log.date <= today && (log.bodyFatPct !== undefined || log.waistCm !== undefined))
@@ -289,13 +301,19 @@ export function buildChatContext(input: ChatContextInput): string {
       ? `Dynamic Calories: base target ${round(dynamic.baseCalories)} kcal, real calendar steps ${dynamic.steps === null ? 'not available' : dynamic.steps}, baseline ${dynamic.baselineSteps} steps, added ${round(dynamic.extraCalories)} kcal, effective target ${round(goals.calories)} kcal. Step calories are already included in the effective target. Do not add step calories again.`
       : `Dynamic Calories: off. Base and effective target are both ${round(goals.calories)} kcal. Do not add step calories.`
     : null;
+  const mealFit = fitWholeLines(mealLines, 1300);
+  const mealsText = mealLines.length
+    ? `Today meals:\n${mealFit.lines.join('\n')}${mealFit.dropped ? `\nPlus ${mealFit.dropped} meal lines not shown.` : ''}`
+    : 'Today meals: nothing logged yet.';
+  const recentFit = fitWholeLines(recent, 1000);
+  const recentText = `Recent 14 days:\n${recentFit.lines.join('\n')}${recentFit.dropped ? `\nPlus ${recentFit.dropped} recent day lines not shown.` : ''}`;
   const lines = [
     `Date: ${today} (${weekday}). Local time: ${localTime}, ${isDay ? 'daytime' : 'night'}.`,
     `Profile: name ${name || 'not set'}${finite(profile.age) && profile.age > 0 ? `, age ${round(profile.age)}` : ''}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity ${activityText}${profile.trainingExperience ? `, training ${clean(profile.trainingExperience, 24)}` : ''}${finite(profile.bodyFatPct) ? `, body fat ${oneDecimal(profile.bodyFatPct)} percent` : ''}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
     ...(dynamicText ? [dynamicText] : []),
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${fiberText}.`,
-    mealLines.length ? `Today meals:\n${mealLines.join('\n')}` : 'Today meals: nothing logged yet.',
+    mealsText,
     `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
     `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100${entries.length && (input.fiberG === null || fiberCoverage < 100) ? ' using known fiber only' : ''}. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
@@ -303,10 +321,24 @@ export function buildChatContext(input: ChatContextInput): string {
     routinesText,
     ...(bodyText ? [bodyText] : []),
     weightTrend,
-    `Recent 14 days:\n${recent.join('\n')}`,
+    recentText,
     weatherText,
     savedText,
     memoriesText,
   ];
-  return lines.join('\n').slice(0, CHAT_CONTEXT_MAX_CHARS);
+  const keptLines: string[] = [];
+  let droppedLines = 0;
+  for (const block of lines) {
+    for (const line of block.split('\n')) {
+      const reserve = 48;
+      const nextLength = keptLines.join('\n').length + (keptLines.length ? 1 : 0) + line.length;
+      if (nextLength + reserve > CHAT_CONTEXT_MAX_CHARS && keptLines.length > 8) {
+        droppedLines += 1;
+        continue;
+      }
+      keptLines.push(line);
+    }
+  }
+  if (droppedLines) keptLines.push(`Context lines not shown: ${droppedLines}.`);
+  return keptLines.join('\n');
 }

@@ -115,6 +115,104 @@ import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, app
 import { countNotViewed, deriveUnreadAnchor, isAtOrAfterUnreadAnchor, remainingMentionUnread, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, viewedReadMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 
+
+function useDebouncedSearchText(value: string, onChange: (next: string) => void, resetKey: string) {
+  const [text, setText] = useState(value);
+  const emitted = useRef(value);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const lastResetKey = useRef(resetKey);
+  useEffect(() => {
+    if (lastResetKey.current === resetKey) return;
+    lastResetKey.current = resetKey;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    emitted.current = '';
+    setText('');
+    onChangeRef.current('');
+  }, [resetKey]);
+  useEffect(() => {
+    if (value === emitted.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    emitted.current = value;
+    setText(value);
+  }, [value]);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  const change = useCallback((next: string) => {
+    setText(next);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (!next) {
+      emitted.current = '';
+      onChangeRef.current('');
+      return;
+    }
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      emitted.current = next;
+      onChangeRef.current(next);
+    }, 200);
+  }, []);
+  return { text, change };
+}
+
+const RoomListSearch = React.memo(function RoomListSearch({ value, onChange, resetKey, colors, glassCardBg, glassBorder, isOled }: {
+  value: string;
+  onChange: (next: string) => void;
+  resetKey: string;
+  colors: ReturnType<typeof useAppTheme>['colors'];
+  glassCardBg: string;
+  glassBorder: string;
+  isOled: boolean;
+}) {
+  const { text, change } = useDebouncedSearchText(value, onChange, resetKey);
+  const [focused, setFocused] = useState(false);
+  return <View style={[styles.searchBox, { backgroundColor: glassCardBg, borderColor: focused ? '#A855F7' : glassBorder, borderWidth: 1, overflow: 'hidden' }]}>
+    <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+    <Search size={16} color={focused ? '#C084FC' : colors.muted} />
+    <TextInput
+      accessibilityLabel="Search rooms"
+      value={text}
+      onChangeText={change}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      placeholder="Search rooms or people"
+      placeholderTextColor={colors.muted}
+      style={{ flex: 1, color: colors.text, fontSize: 15 }}
+    />
+    {text.length > 0 && (
+      <FeedbackPressable accessibilityLabel="Clear search" onPress={() => change('')}>
+        <X size={15} color={colors.muted} />
+      </FeedbackPressable>
+    )}
+  </View>;
+});
+
+const RoomMessageSearch = React.memo(function RoomMessageSearch({ value, onChange, resetKey, countLabel, positionStyle, backgroundColor, borderColor, textColor, mutedColor }: {
+  value: string;
+  onChange: (next: string) => void;
+  resetKey: string;
+  countLabel: string;
+  positionStyle: { top: number; left: number; right: number };
+  backgroundColor: string;
+  borderColor: string;
+  textColor: string;
+  mutedColor: string;
+}) {
+  const { text, change } = useDebouncedSearchText(value, onChange, resetKey);
+  return <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', ...positionStyle, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor, borderColor }]}>
+    <Search size={17} color={mutedColor} />
+    <TextInput accessibilityLabel="Search messages in room" autoFocus value={text} onChangeText={change}
+      placeholder="Search in chat" placeholderTextColor={mutedColor}
+      style={{ flex: 1, flexBasis: 0, minWidth: 0, color: textColor, fontSize: 16, lineHeight: 21, includeFontPadding: true }} />
+    <Text style={{ color: mutedColor, fontSize: 12, fontWeight: '700' }}>{countLabel}</Text>
+  </View>;
+});
+
 function isEmojiOnly(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 24) return false;
@@ -1918,7 +2016,6 @@ export default function RoomChatScreen() {
   showAiChatRef.current = showAiChat;
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const [roomFilter, setRoomFilter] = useState<'all' | 'unread' | 'groups'>('all');
-  const [searchFocused, setSearchFocused] = useState(false);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
     setAiInitialPrompt(prompt);
@@ -5681,25 +5778,7 @@ export default function RoomChatScreen() {
             </LinearGradient>
           </FeedbackPressable>
         </View>
-        <View style={[styles.searchBox, { backgroundColor: glassCardBg, borderColor: searchFocused ? '#A855F7' : glassBorder, borderWidth: 1, overflow: 'hidden' }]}>
-          <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
-          <Search size={16} color={searchFocused ? '#C084FC' : colors.muted} />
-          <TextInput
-            accessibilityLabel="Search rooms"
-            value={search}
-            onChangeText={setSearch}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            placeholder="Search rooms or people"
-            placeholderTextColor={colors.muted}
-            style={{ flex: 1, color: colors.text, fontSize: 15 }}
-          />
-          {search.length > 0 && (
-            <FeedbackPressable accessibilityLabel="Clear search" onPress={() => setSearch('')}>
-              <X size={15} color={colors.muted} />
-            </FeedbackPressable>
-          )}
-        </View>
+        <RoomListSearch value={search} onChange={setSearch} resetKey={accountId} colors={colors} glassCardBg={glassCardBg} glassBorder={glassBorder} isOled={isOled} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 12 }}>
           {([
             { id: 'all', label: 'All' },
@@ -6086,13 +6165,7 @@ export default function RoomChatScreen() {
         />
       ) : null}
       {showRoomSearch ? (
-        <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor: floatingGlass.pill, borderColor: dm.accent }]}>
-          <Search size={17} color={floatingGlass.muted} />
-          <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
-            placeholder="Search in chat" placeholderTextColor={floatingGlass.muted}
-            style={{ flex: 1, flexBasis: 0, minWidth: 0, color: floatingGlass.text, fontSize: 16, lineHeight: 21, includeFontPadding: true }} />
-          <Text style={{ color: floatingGlass.muted, fontSize: 12, fontWeight: '700' }}>{roomSearch.trim() ? `${visibleMessages.length} of ${messages.length}` : '0 of 0'}</Text>
-        </View>
+        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${messages.length}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
       ) : null}
       {pinnedIds.length > 0 && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;

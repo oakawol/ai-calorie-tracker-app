@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import Cloud from 'lucide-react-native/icons/cloud';
 import CloudFog from 'lucide-react-native/icons/cloud-fog';
@@ -13,8 +12,8 @@ import X from 'lucide-react-native/icons/x';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isIndoreWeather, type IndoreWeather as WeatherData, type WeatherIconKind } from '../shared/weather';
-import { CALORIE_API_URL } from '../src/lib/oracleAuth';
+import type { IndoreWeather as WeatherData, WeatherIconKind } from '../shared/weather';
+import { getIndoreWeather, loadCachedIndoreWeather, peekIndoreWeather } from '../src/services/weather';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import GuardedBlurView from './GuardedBlurView';
 import { glassTokens } from './ui';
@@ -23,7 +22,6 @@ import AnimatedWeatherIcon from './AnimatedWeatherIcon';
 import { C } from './ui';
 import { FeedbackPressable } from './Motion';
 
-const CACHE_KEY = 'oakawol.indoreWeather.v1';
 const REFRESH_MS = 10 * 60 * 1000;
 
 function WeatherIcon({ kind, size = 18 }: { kind: WeatherIconKind; size?: number }) {
@@ -67,8 +65,8 @@ export default React.memo(function IndoreWeather() {
   useAppTheme();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [weather, setWeather] = useState<WeatherData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [weather, setWeather] = useState<WeatherData | null>(() => peekIndoreWeather());
+  const [loading, setLoading] = useState(() => !peekIndoreWeather());
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(false);
@@ -84,23 +82,14 @@ export default React.memo(function IndoreWeather() {
 
   const refresh = useCallback(async (force = false) => {
     if (force) setRefreshing(true);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
     try {
-      const response = await fetch(CALORIE_API_URL + '/weather/indore' + (force ? '?refresh=1' : ''), {
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      const body = await response.json().catch(() => null) as unknown;
-      if (!response.ok || !isIndoreWeather(body)) throw new Error('Weather unavailable.');
+      const body = await getIndoreWeather(force);
       if (!mounted.current) return;
       setWeather(body);
       setOffline(Boolean(body.stale));
-      void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(body)).catch(() => undefined);
     } catch {
       if (mounted.current) setOffline(true);
     } finally {
-      clearTimeout(timer);
       if (mounted.current) {
         setLoading(false);
         setRefreshing(false);
@@ -111,15 +100,10 @@ export default React.memo(function IndoreWeather() {
   useFocusEffect(useCallback(() => {
     let active = true;
     setFocused(true);
-    void AsyncStorage.getItem(CACHE_KEY).then(raw => {
-      if (!active || !raw) return;
-      try {
-        const cached = JSON.parse(raw) as unknown;
-        if (isIndoreWeather(cached)) {
-          setWeather(current => current ?? cached);
-          setLoading(false);
-        }
-      } catch { /* ignore broken cache */ }
+    void loadCachedIndoreWeather().then(cached => {
+      if (!active || !cached) return;
+      setWeather(current => current ?? cached);
+      setLoading(false);
     }).catch(() => undefined);
     void refresh(false);
     const timer = setInterval(() => { void refresh(false); }, REFRESH_MS);

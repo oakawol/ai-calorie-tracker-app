@@ -34,7 +34,7 @@ import X from 'lucide-react-native/icons/x';
 import Zap from 'lucide-react-native/icons/zap';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
-import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
+import { parseChatAction, scaleChatFood, scaleChatFoodEdit, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
@@ -270,7 +270,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
               <View style={{ flex: 1, minWidth: 0, gap: 7 }}>
                 {[
                   { label: 'Protein', value: `${coachSummary.protein} / ${coachSummary.proteinGoal} g`, color: '#EC4899', progress: coachSummary.protein / coachSummary.proteinGoal },
-                  { label: 'Fiber', value: `${coachSummary.fiber} / ${coachSummary.fiberGoal} g`, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
+                  { label: 'Fiber', value: coachSummary.fiberLabel, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
                   { label: 'Water', value: formatWaterPairMl(coachSummary.waterMl, coachSummary.waterGoalMl, n.appSettings.waterUnit), color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
                   { label: 'Steps', value: coachSummary.steps === null ? `Not connected / ${coachSummary.stepsGoal.toLocaleString()}` : `${coachSummary.steps.toLocaleString()} / ${coachSummary.stepsGoal.toLocaleString()}`, color: '#2DD4BF', progress: coachSummary.steps === null ? 0 : coachSummary.steps / coachSummary.stepsGoal },
                   { label: 'Weight', value: formatWeightKg(coachSummary.weightKg, n.appSettings.unitSystem), color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
@@ -380,16 +380,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [aiThemeId, setAiThemeId] = useState<string | null>(null);
   const activeAiTheme = useMemo(() => findChatTheme(aiThemeId), [aiThemeId]);
   useEffect(() => {
-    void AsyncStorage.getItem('oakawol.aiChatTheme').then(saved => {
-      if (saved && findChatTheme(saved)) setAiThemeId(saved);
+    let alive = true;
+    setAiThemeId(null);
+    void AsyncStorage.getItem(`oakawol.aiChatTheme.${owner ?? 'guest'}`).then(saved => {
+      if (alive && saved && findChatTheme(saved)) setAiThemeId(saved);
     }).catch(() => undefined);
-  }, []);
+    return () => { alive = false; };
+  }, [owner]);
   const selectAiTheme = useCallback((id: string | null) => {
     setAiThemeId(id);
-    if (id) void AsyncStorage.setItem('oakawol.aiChatTheme', id).catch(() => undefined);
-    else void AsyncStorage.removeItem('oakawol.aiChatTheme').catch(() => undefined);
+    const key = `oakawol.aiChatTheme.${owner ?? 'guest'}`;
+    if (id) void AsyncStorage.setItem(key, id).catch(() => undefined);
+    else void AsyncStorage.removeItem(key).catch(() => undefined);
     void hapticTabSelect();
-  }, []);
+  }, [owner]);
   const [smartAvailable, setSmartAvailable] = useState<boolean | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState('');
@@ -410,6 +414,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const keyboardDurationRef = useRef(240);
   const composerPadding = useRef(new Animated.Value(18)).current;
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceContext, setVoiceContext] = useState('');
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
   const [memories, setMemories] = useState<CoachMemory[]>([]);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -442,6 +447,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const localMessagesRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const actionBusyRef = useRef<Set<string>>(new Set());
   const lastAssistantMessageIdRef = useRef<string | null>(null);
+  const voiceBaseConversationRef = useRef<string | null>(null);
+  const voiceHandledActionAtRef = useRef(0);
   const drawerAnim = useRef(new Animated.Value(0)).current;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const ownerRef = useRef(owner);
@@ -455,7 +462,6 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const focusedRef = useRef(true);
   const dictationBusyRef = useRef(false);
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [contextNow, setContextNow] = useState(() => Date.now());
   const [screenFocused, setScreenFocused] = useState(true);
   const [coachScrolling, setCoachScrolling] = useState(false);
   const coachScrollResumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -469,12 +475,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     aiProcessing.setAiCoachChatOpen(true);
     setChatImmersive(true);
     setChatFullBleed(true);
-    setContextNow(Date.now());
-    const minuteTimer = setInterval(() => setContextNow(Date.now()), 60000);
     return () => {
       focusedRef.current = false;
       setScreenFocused(false);
-      clearInterval(minuteTimer);
       aiProcessing.setAiCoachChatOpen(false);
       setChatImmersive(false);
       setChatFullBleed(false);
@@ -508,11 +511,37 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setError('');
     setVoiceNote('');
     setVoiceOpen(false);
+    setVoiceContext('');
     setVoiceActionMessageId(null);
+    voiceBaseConversationRef.current = null;
+    voiceHandledActionAtRef.current = 0;
+    lastAssistantMessageIdRef.current = null;
     setHasMoreHistory(false);
+    setLoading(false);
+    setLoadingMore(false);
+    loadingMoreRef.current = false;
+    setSteps(null);
+    setHealthSleepHours(null);
+    setMemoryDraft('');
+    setEditingMemory(null);
+    setMemoryBusy(false);
     setDrawer(false);
+    setDrawerSearch('');
     setMemoryOpen(false);
     setMenuFor(null);
+    setRenameText('');
+    setMode('fast');
+    setSmartAvailable(null);
+    setAiThemeId(null);
+    setWeather(null);
+    if (recordingRef.current) {
+      recordingRef.current = false;
+      setRecording(false);
+      if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
+      dictationTimerRef.current = null;
+      void recorder.stop().catch(() => undefined);
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    }
     sendingRef.current = false;
     setBusy(false);
     composerRef.current?.clear();
@@ -663,8 +692,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const todayLogs = n.logs.filter(log => log.date === today);
     return { todayLogs, summary: microSummary(todayLogs) };
   }, [n.logs, today]);
-  const context = useMemo(() => buildChatContext({
-    today, now: contextNow, profile: n.profile, goals: n.goals,
+  const buildCurrentContext = () => buildChatContext({
+    today, now: Date.now(), profile: n.profile, goals: n.goals,
     dynamicCalories: { enabled: n.dynamicCaloriesEnabled, baseCalories: n.baseGoals.calories, extraCalories: n.dynamicExtraCalories, baselineSteps: n.dynamicBaselineSteps, steps: n.dynamicSteps },
     logs: n.logs, waterLogs: n.waterLogs,
     weights: n.weights, sleepLogs: n.sleepLogs, streak: n.streak, steps, sleepHours,
@@ -675,7 +704,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       return todayMicro.todayLogs.length && row && !row.known ? null : todayMicro.summary.fiberG;
     })(),
     fiberCoveragePct: todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
-  }), [contextNow, memories, weather, n.bodyLogs, n.goals, n.baseGoals.calories, n.dynamicCaloriesEnabled, n.dynamicExtraCalories, n.dynamicBaselineSteps, n.dynamicSteps, n.logs, n.profile, n.routines, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today, todayMicro]);
+  });
 
   const coachSummary = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
@@ -691,6 +720,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       proteinGoal: n.goals.protein,
       fiber: todayMicro.summary.fiberG,
       fiberGoal,
+      fiberCoveragePct: todayMicro.todayLogs.length
+        ? todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0
+        : 100,
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today),
       waterGoalMl: waterGoal,
       steps,
@@ -726,12 +758,14 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     ]);
   }, []);
   const handlePasteEmpty = useCallback(() => setVoiceNote('Your clipboard is empty'), []);
-  const handleVoicePress = useCallback(() => {
+  const handleVoicePress = () => {
     if (recordingRef.current) { setVoiceNote('Stop dictation first, then start voice chat 🎤'); return; }
-    setContextNow(Date.now());
+    voiceBaseConversationRef.current = activeIdRef.current;
+    voiceHandledActionAtRef.current = 0;
+    setVoiceContext(buildCurrentContext());
     setVoiceOpen(true);
     void hapticStrongSelection();
-  }, []);
+  };
 
   async function newChat() {
     if (sendingRef.current || busy) return;
@@ -758,10 +792,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
   }
 
-  function appendLocalMessages(incoming: ChatMessage[], key: string) {
+  function isVisibleConversation(key: string): boolean {
+    return activeIdRef.current === key || (key === 'local-new' && activeIdRef.current === null);
+  }
+
+  function appendLocalMessages(incoming: ChatMessage[], key: string, ownerAtStart?: string) {
+    if (ownerAtStart !== undefined && ownerRef.current !== ownerAtStart) return;
     localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], incoming));
+    if (!isVisibleConversation(key)) return;
     setMessages(current => mergeChatMessages(current, incoming));
     scrollToEnd();
+  }
+
+  function appendActionReply(reply: ChatMessage, card: ActionCardState, key: string, ownerAtStart?: string) {
+    if (ownerAtStart !== undefined && ownerRef.current !== ownerAtStart) return;
+    if (isVisibleConversation(key)) {
+      setActionCards(current => ({ ...current, [reply.id]: card }));
+    }
+    appendLocalMessages([reply], key, ownerAtStart);
   }
 
   function assistantMessage(content: string): ChatMessage {
@@ -786,8 +834,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (local.length) localMessagesRef.current.set(conversation.id, mergeChatMessages(localMessagesRef.current.get(conversation.id) ?? [], local));
       localMessagesRef.current.delete(startKey);
       setConversations(current => current.some(item => item.id === conversation.id) ? current : [conversation, ...current]);
-      activeIdRef.current = conversation.id;
-      setActiveId(conversation.id);
+      if (activeIdRef.current === null || activeIdRef.current === startKey) {
+        activeIdRef.current = conversation.id;
+        setActiveId(conversation.id);
+      }
       return conversation.id;
     } catch {
       return startKey;
@@ -824,51 +874,63 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   async function saveMemoryDraft() {
     const text = memoryDraft.trim();
     if (!text || memoryBusy) return;
+    if (text.length > 1000) {
+      setError('Keep the memory under 1,000 characters. Nothing was saved.');
+      return;
+    }
+    const ownerAtStart = ownerRef.current;
     setMemoryBusy(true);
     try {
       if (editingMemory) {
         const updated = await oracleUpdateCoachMemory(editingMemory.id, text);
+        if (ownerRef.current !== ownerAtStart) return;
         setMemories(current => current.map(memory => memory.id === updated.id ? updated : memory));
       } else {
         const created = await oracleCreateCoachMemory(text);
+        if (ownerRef.current !== ownerAtStart) return;
         setMemories(current => [created, ...current.filter(memory => memory.id !== created.id)]);
       }
       setMemoryDraft('');
       setEditingMemory(null);
       void hapticStrongSelection();
     } catch (e) {
+      if (ownerRef.current !== ownerAtStart) return;
       setError(e instanceof Error ? e.message : 'That memory could not be saved.');
-    } finally { setMemoryBusy(false); }
+    } finally {
+      if (ownerRef.current === ownerAtStart) setMemoryBusy(false);
+    }
   }
   async function deleteMemory(memory: CoachMemory) {
+    const ownerAtStart = ownerRef.current;
     try {
       await oracleDeleteCoachMemory(memory.id);
+      if (ownerRef.current !== ownerAtStart) return;
       setMemories(current => current.filter(item => item.id !== memory.id));
       void hapticDelete();
     } catch (e) {
+      if (ownerRef.current !== ownerAtStart) return;
       setError(e instanceof Error ? e.message : 'That memory could not be deleted.');
     }
   }
 
-  async function handleChatAction(action: ChatAction, key: string) {
+  async function handleChatAction(action: ChatAction, key: string, ownerAtStart: string | undefined = ownerRef.current) {
+    if (ownerRef.current !== ownerAtStart) return;
     if (action.kind === 'invalid_action') {
-      appendLocalMessages([assistantMessage(action.message)], key);
+      appendLocalMessages([assistantMessage(action.message)], key, ownerAtStart);
       return;
     }
     if (action.kind === 'add_water') {
       try {
+        if (ownerRef.current !== ownerAtStart) return;
         const entry = await n.addWater(action.amountMl, today);
+        if (ownerRef.current !== ownerAtStart) return;
         const fresh = diaryRef.current;
         const counted = fresh.waterLogs.some(log => log.id === entry.id);
         const totalMl = waterTotalMlForDay(fresh.waterLogs, fresh.logs, today) + (counted ? 0 : action.amountMl);
         const reply = assistantMessage(`Done. Added ${waterText(action.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`);
-        setActionCards(current => ({
-          ...current,
-          [reply.id]: { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, date: today },
-        }));
-        appendLocalMessages([reply], key);
+        appendActionReply(reply, { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, date: today }, key, ownerAtStart);
       } catch {
-        appendLocalMessages([assistantMessage('Water could not be added, so nothing was saved. Please try again in a little while, for example: add 250 ml water.')], key);
+        appendLocalMessages([assistantMessage('Water could not be added, so nothing was saved. Please try again in a little while, for example: add 250 ml water.')], key, ownerAtStart);
       }
       return;
     }
@@ -876,37 +938,31 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       try {
         const found = searchIndianFoods(action.query, getBundledIndianFoods(), n.logs, 5)[0];
         if (!found) {
-          appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key);
+          appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key, ownerAtStart);
           return;
         }
         if (action.grams && !(found.servingGrams && found.servingGrams > 0) && !found.nutritionPer100g) {
-          appendLocalMessages([assistantMessage(`I found ${found.name} but its serving weight is unknown so I cannot work out ${action.grams} g honestly. Nothing was added. Tell me the serving count instead or add it from the Log screen with label numbers.`)], key);
+          appendLocalMessages([assistantMessage(`I found ${found.name} but its serving weight is unknown so I cannot work out ${action.grams} g honestly. Nothing was added. Tell me the serving count instead or add it from the Log screen with label numbers.`)], key, ownerAtStart);
           return;
         }
         const food = scaleChatFood(found, action.quantity, action.grams);
         const reply = assistantMessage(`Add this one? Check the nutrition below. It will go into your diary under ${MEAL_LABELS[action.meal]} only after you tap Confirm.`);
-        setActionCards(current => ({
-          ...current,
-          [reply.id]: { kind: 'food', status: 'pending', food, meal: action.meal, date: today },
-        }));
-        appendLocalMessages([reply], key);
+        appendActionReply(reply, { kind: 'food', status: 'pending', food, meal: action.meal, date: today }, key, ownerAtStart);
       } catch {
-        appendLocalMessages([assistantMessage('Food search did not work, so nothing was added. Please try again in a little while.')], key);
+        appendLocalMessages([assistantMessage('Food search did not work, so nothing was added. Please try again in a little while.')], key, ownerAtStart);
       }
       return;
     }
     if (action.kind === 'log_weight') {
       const previousWeightKg = n.weights.find(log => log.date === today)?.weight;
       try {
+        if (ownerRef.current !== ownerAtStart) return;
         await n.addWeight(action.weightKg, today);
+        if (ownerRef.current !== ownerAtStart) return;
         const reply = assistantMessage(`Done. Logged today's weight as ${weightText(action.weightKg)}.`);
-        setActionCards(current => ({
-          ...current,
-          [reply.id]: { kind: 'weight', status: 'done', weightKg: action.weightKg, previousWeightKg, date: today },
-        }));
-        appendLocalMessages([reply], key);
+        appendActionReply(reply, { kind: 'weight', status: 'done', weightKg: action.weightKg, previousWeightKg, date: today }, key, ownerAtStart);
       } catch {
-        appendLocalMessages([assistantMessage('Weight could not be logged, so nothing was changed. Please try again in a little while.')], key);
+        appendLocalMessages([assistantMessage('Weight could not be logged, so nothing was changed. Please try again in a little while.')], key, ownerAtStart);
       }
       return;
     }
@@ -916,93 +972,87 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (!matches.length) {
         appendLocalMessages([assistantMessage(n.savedFoods.length
           ? `I could not find that saved meal, so nothing was added. Your saved meals are ${n.savedFoods.map(item => item.name).join(', ')}.`
-          : 'You do not have any saved meals yet, so nothing was added.')], key);
+          : 'You do not have any saved meals yet, so nothing was added.')], key, ownerAtStart);
         return;
       }
       if (matches.length > 1) {
-        appendLocalMessages([assistantMessage(`I found more than one saved meal: ${matches.map(item => item.name).join(', ')}. Tell me the exact name and I will add it.`)], key);
+        appendLocalMessages([assistantMessage(`I found more than one saved meal: ${matches.map(item => item.name).join(', ')}. Tell me the exact name and I will add it.`)], key, ownerAtStart);
         return;
       }
       const savedMeal = matches[0]!;
       const food = combineFoods(savedMeal.name, savedMeal.foods);
       const meal = action.meal ?? savedMeal.meal;
       const reply = assistantMessage(`Add your saved meal ${savedMeal.name} to ${MEAL_LABELS[meal]}? Check the nutrition below, then tap Confirm.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'savedMeal', status: 'pending', savedMeal, food, meal, date: today } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'savedMeal', status: 'pending', savedMeal, food, meal, date: today }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'delete_food') {
       const matches = matchingFoodLogs(action.query, action.meal);
       const names = [...new Set(matches.map(log => log.name))];
       if (!matches.length) {
-        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was deleted.`)], key);
+        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was deleted.`)], key, ownerAtStart);
         return;
       }
       if (names.length > 1) {
-        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key);
+        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key, ownerAtStart);
         return;
       }
       const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
       const reply = assistantMessage(`Delete ${log.name} from ${MEAL_LABELS[log.meal]}? It has ${Math.round(log.macros.calories)} kcal. Tap Confirm delete only if this is the right entry.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteFood', status: 'pending', log, date: log.date } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'deleteFood', status: 'pending', log, date: log.date }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'edit_food') {
       const matches = matchingFoodLogs(action.query, action.meal);
       const names = [...new Set(matches.map(log => log.name))];
       if (!matches.length) {
-        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was changed.`)], key);
+        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was changed.`)], key, ownerAtStart);
         return;
       }
       if (names.length > 1) {
-        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key);
+        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key, ownerAtStart);
         return;
       }
       const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
-      const servingQuantity = Number(log.serving.match(/^\s*(\d+(?:\.\d+)?)/)?.[1] || 1);
-      const multiplier = action.multiplier ?? (action.quantity && servingQuantity > 0 ? action.quantity / servingQuantity : null);
-      if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 20) {
-        appendLocalMessages([assistantMessage('I could not understand the new quantity, so nothing was changed. Try: make roti double, or change roti to 4.')], key);
+      const nextFood = scaleChatFoodEdit(log, action);
+      if (!nextFood) {
+        appendLocalMessages([assistantMessage('I do not know the stored quantity for that entry, so nothing was changed. Try a gram amount like change paneer to 200 g, or say double or half.')], key, ownerAtStart);
         return;
       }
-      const nextFood = scaleChatFood(log, multiplier);
       const reply = assistantMessage(`Change ${log.name} from ${Math.round(log.macros.calories)} kcal to ${Math.round(nextFood.macros.calories)} kcal? Tap Confirm change only if this looks right.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'editFood', status: 'pending', log, nextFood, date: log.date } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'editFood', status: 'pending', log, nextFood, date: log.date }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'delete_latest_water') {
       const entry = [...n.waterLogs].filter(log => log.date === today).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       if (!entry) {
-        appendLocalMessages([assistantMessage('There is no water entry today, so nothing was deleted.')], key);
+        appendLocalMessages([assistantMessage('There is no water entry today, so nothing was deleted.')], key, ownerAtStart);
         return;
       }
       const reply = assistantMessage(`Delete your latest water entry of ${waterText(entry.amountMl)}? Tap Confirm delete only if this is right.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, amountMl: entry.amountMl, date: entry.date } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, amountMl: entry.amountMl, date: entry.date }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'delete_weight') {
       const entry = n.weights.find(log => log.date === today);
       if (!entry) {
-        appendLocalMessages([assistantMessage('There is no weight entry today, so nothing was deleted.')], key);
+        appendLocalMessages([assistantMessage('There is no weight entry today, so nothing was deleted.')], key, ownerAtStart);
         return;
       }
       const reply = assistantMessage(`Delete today's weight entry of ${weightText(entry.weight)}? Tap Confirm delete only if this is right.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWeight', status: 'pending', weightKg: entry.weight, date: entry.date } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'deleteWeight', status: 'pending', weightKg: entry.weight, date: entry.date }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'remember_memory') {
       try {
+        if (ownerRef.current !== ownerAtStart) return;
         const memory = await oracleCreateCoachMemory(action.text);
+        if (ownerRef.current !== ownerAtStart) return;
         setMemories(current => [memory, ...current.filter(item => item.id !== memory.id)]);
         const reply = assistantMessage(`Saved to Coach memory: ${memory.text}`);
-        setActionCards(current => ({ ...current, [reply.id]: { kind: 'memory', status: 'done', memory } }));
-        appendLocalMessages([reply], key);
+        appendActionReply(reply, { kind: 'memory', status: 'done', memory }, key, ownerAtStart);
       } catch {
-        appendLocalMessages([assistantMessage('That memory could not be saved, so I will not claim to remember it. Please try again.')], key);
+        appendLocalMessages([assistantMessage('That memory could not be saved, so I will not claim to remember it. Please try again.')], key, ownerAtStart);
       }
       return;
     }
@@ -1013,33 +1063,31 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         return text === clean || text.includes(clean) || clean.includes(text);
       });
       if (!matches.length) {
-        appendLocalMessages([assistantMessage('I could not find that memory, so nothing was deleted.')], key);
+        appendLocalMessages([assistantMessage('I could not find that memory, so nothing was deleted.')], key, ownerAtStart);
         return;
       }
       if (matches.length > 1) {
-        appendLocalMessages([assistantMessage(`I found more than one matching memory: ${matches.map(memory => memory.text).join(' | ')}. Open Coach memory and delete the exact one.`)], key);
+        appendLocalMessages([assistantMessage(`I found more than one matching memory: ${matches.map(memory => memory.text).join(' | ')}. Open Coach memory and delete the exact one.`)], key, ownerAtStart);
         return;
       }
       const reply = assistantMessage(`Forget this memory? ${matches[0]!.text} Tap Confirm delete only if this is the right memory.`);
-      setActionCards(current => ({ ...current, [reply.id]: { kind: 'forgetMemory', status: 'pending', memory: matches[0]!, date: today } }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'forgetMemory', status: 'pending', memory: matches[0]!, date: today }, key, ownerAtStart);
       return;
     }
     const previousStepsGoal = n.profile.dailyStepsGoal;
     try {
+      if (ownerRef.current !== ownerAtStart) return;
       await n.updateProfile({ dailyStepsGoal: action.stepsGoal });
+      if (ownerRef.current !== ownerAtStart) return;
       const reply = assistantMessage(`Done. Set your daily steps goal to ${action.stepsGoal.toLocaleString()} steps.`);
-      setActionCards(current => ({
-        ...current,
-        [reply.id]: { kind: 'steps', status: 'done', stepsGoal: action.stepsGoal, previousStepsGoal },
-      }));
-      appendLocalMessages([reply], key);
+      appendActionReply(reply, { kind: 'steps', status: 'done', stepsGoal: action.stepsGoal, previousStepsGoal }, key, ownerAtStart);
     } catch {
-      appendLocalMessages([assistantMessage('Your steps goal could not be set, so nothing was changed. Please try again in a little while.')], key);
+      appendLocalMessages([assistantMessage('Your steps goal could not be set, so nothing was changed. Please try again in a little while.')], key, ownerAtStart);
     }
   }
 
-  async function sendLocalAction(message: string, action: ChatAction) {
+  async function sendLocalAction(message: string, action: ChatAction, fromSplit = false) {
+    const ownerAtStart = ownerRef.current;
     sendingRef.current = true;
     void hapticButtonPress();
     setBusy(true);
@@ -1051,17 +1099,23 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       id: `local-${clientMessageId}`, clientMessageId,
       role: 'user', content: message, createdAt: Date.now(),
     };
-    const startKey = activeId ?? 'local-new';
-    appendLocalMessages([optimistic], startKey);
+    const startKey = activeIdRef.current ?? 'local-new';
+    if (!fromSplit) appendLocalMessages([optimistic], startKey, ownerAtStart);
     try {
       const key = await ensureActionConversationKey(startKey);
-      await handleChatAction(action, key);
+      if (ownerRef.current !== ownerAtStart) return;
+      await handleChatAction(action, key, ownerAtStart);
+      if (ownerRef.current === ownerAtStart && (action.kind === 'remember_memory' || action.kind === 'forget_memory')) {
+        void refreshMemories().catch(() => undefined);
+      }
     } catch {
-      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed. Please try again in a little while.')], activeId ?? startKey);
+      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed. Please try again in a little while.')], startKey, ownerAtStart);
     } finally {
-      sendingRef.current = false;
-      setBusy(false);
-      scrollToEnd();
+      if (ownerRef.current === ownerAtStart) {
+        sendingRef.current = false;
+        setBusy(false);
+        scrollToEnd();
+      }
     }
   }
 
@@ -1285,7 +1339,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
   }
 
-  async function send(text: string, retry?: PendingSend) {
+  async function send(text: string, retry?: PendingSend, fromSplit = false) {
     const message = (retry?.content ?? text).trim().slice(0, 1000);
     if ((!message && !photo) || sendingRef.current || !signedIn) return;
     if (!retry) {
@@ -1295,7 +1349,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       const action = parseChatAction(message, { glassSizeMl: n.appSettings.glassSizeMl });
       if (action) {
         setPhoto(null);
-        await sendLocalAction(message, action);
+        const ownerAtAction = ownerRef.current;
+        await sendLocalAction(message, action, fromSplit);
+        if ((action.kind === 'remember_memory' || action.kind === 'forget_memory')
+          && action.followUp && ownerRef.current === ownerAtAction) {
+          await send(action.followUp, undefined, true);
+        }
         return;
       }
     }
@@ -1319,11 +1378,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       id: `local-${pending.clientMessageId}`, clientMessageId: pending.clientMessageId,
       role: 'user', content: pending.content, createdAt: Date.now(),
     };
-    if (!retry) setMessages(current => mergeChatMessages(current, [optimistic]));
-    scrollToEnd();
-    const conversationId = activeId;
+    const conversationId = activeIdRef.current;
     const ownerAtSend = ownerRef.current;
-    const chatContext = context;
+    if (!retry && !fromSplit) appendLocalMessages([optimistic], conversationId ?? 'local-new', ownerAtSend);
+    scrollToEnd();
+    const chatContext = buildCurrentContext();
     const chatMode = mode;
     const attachedPhoto = photo;
     const finishSend = () => {
@@ -1372,6 +1431,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           // one now on screen. It is kept locally and in server history.
           finishSend();
           void refreshConversations().catch(() => undefined);
+          void refreshMemories().catch(() => undefined);
           return;
         }
         if (result.conversationId) {
@@ -1394,6 +1454,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         setFailedSend(null);
         finishSend();
         void refreshConversations().catch(() => undefined);
+        void refreshMemories().catch(() => undefined);
       },
       onError: sendError => {
         if (ownerRef.current !== ownerAtSend) return;
@@ -1402,6 +1463,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           setFailedSend(pending);
         }
         finishSend();
+        void refreshMemories().catch(() => undefined);
       },
       onCancel: () => {
         if (ownerRef.current !== ownerAtSend) return;
@@ -1417,6 +1479,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   sendRef.current = send;
 
   async function attachPhoto(fromCamera: boolean) {
+    const ownerAtStart = ownerRef.current;
     try {
       const permission = fromCamera
         ? await ImagePicker.requestCameraPermissionsAsync()
@@ -1429,8 +1492,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (!asset?.uri) return;
       if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) { setError('Please keep the photo under 4 MB.'); return; }
       const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif);
+      if (ownerRef.current !== ownerAtStart) return;
       setPhoto({ uri: `data:image/jpeg;base64,${base64}`, base64, mimeType: 'image/jpeg' });
     } catch {
+      if (ownerRef.current !== ownerAtStart) return;
       setError('That photo could not be attached 🐣 Please try again.');
     }
   }
@@ -1523,31 +1588,60 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   dictationRef.current = toggleDictation;
 
 
-  function handleVoiceTranscript(text: string) {
+  function handleVoiceTranscript(text: string): boolean {
     const action = parseChatAction(text, { glassSizeMl: n.appSettings.glassSizeMl });
-    if (!action) return;
+    if (!action) return false;
+    const ownerAtStart = ownerRef.current;
+    const startKey = voiceBaseConversationRef.current ?? activeIdRef.current ?? 'local-new';
+    voiceHandledActionAtRef.current = Date.now();
     void (async () => {
-      const key = await ensureActionConversationKey(activeId ?? 'local-new');
-      await handleChatAction(action, key);
+      const key = await ensureActionConversationKey(startKey);
+      if (ownerRef.current !== ownerAtStart) return;
+      await handleChatAction(action, key, ownerAtStart);
+      if (ownerRef.current !== ownerAtStart) return;
+      if ((action.kind === 'remember_memory' || action.kind === 'forget_memory') && action.followUp) {
+        const followUpAction = parseChatAction(action.followUp, { glassSizeMl: n.appSettings.glassSizeMl });
+        if (followUpAction) await handleChatAction(followUpAction, key, ownerAtStart);
+      }
+      if (ownerRef.current !== ownerAtStart) return;
       setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+      void refreshMemories().catch(() => undefined);
     })().catch(() => {
-      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed.')], activeId ?? 'local-new');
-      setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed.')], startKey, ownerAtStart);
+      if (ownerRef.current === ownerAtStart) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+    });
+    return true;
+  }
+
+  function filterVoiceMessages(messages: ChatMessage[]): ChatMessage[] {
+    const handledAt = voiceHandledActionAtRef.current;
+    if (!handledAt) return messages;
+    return messages.filter(message => {
+      if (message.role !== 'assistant') return true;
+      if (message.createdAt < handledAt - 5000 || message.createdAt > handledAt + 120000) return true;
+      return !/\b(cannot|can not|can't|unable|not added|not logged|not deleted|not changed|i added|i logged|i deleted|i changed|i set|added it|logged it)\b/i.test(message.content);
     });
   }
 
   function applyVoiceResult(result: CoachVoiceResult) {
     if (result.accountId && result.accountId !== ownerRef.current) return;
-    const targetId = result.conversationId ?? activeId;
-    const stillHere = !targetId || activeIdRef.current === targetId || activeIdRef.current === null || voiceOpen;
+    const ownerAtStart = ownerRef.current;
+    const targetId = result.conversationId ?? activeIdRef.current;
+    const stillHere = !targetId
+      || activeIdRef.current === targetId
+      || activeIdRef.current === null
+      || activeIdRef.current === voiceBaseConversationRef.current;
     if (result.conversationId && stillHere) {
       activeIdRef.current = result.conversationId;
       setActiveId(result.conversationId);
     }
-    if (result.messages.length) {
+    const incoming = filterVoiceMessages(result.messages);
+    if (incoming.length) {
       const key = targetId ?? 'local-new';
-      localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], result.messages));
-      if (stillHere) setMessages(current => mergeChatMessages(current, result.messages));
+      localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], incoming));
+      if (stillHere && isVisibleConversation(key)) {
+        setMessages(current => mergeChatMessages(current, incoming));
+      }
     }
     if (result.conversation) {
       setConversations(current => [
@@ -1558,14 +1652,19 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (targetId && !targetId.startsWith('local-')) {
       void oracleChatConversationMessages(targetId, { limit: 20 })
         .then(data => {
-          if (data.messages.length && activeIdRef.current === targetId) {
-            setMessages(current => mergeChatMessages(current, data.messages));
+          if (ownerRef.current !== ownerAtStart) return;
+          const fetched = filterVoiceMessages(data.messages);
+          if (!fetched.length) return;
+          localMessagesRef.current.set(targetId, mergeChatMessages(localMessagesRef.current.get(targetId) ?? [], fetched));
+          if (activeIdRef.current === targetId) {
+            setMessages(current => mergeChatMessages(current, fetched));
           }
         })
         .catch(() => undefined);
     }
     void refreshConversations().catch(() => undefined);
-    scrollToEnd();
+    void refreshMemories().catch(() => undefined);
+    if (stillHere) scrollToEnd();
   }
 
   const firstName = firstNameFrom(n.profile.displayName);
@@ -1940,6 +2039,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             </View>
           )}
           <CoachComposer
+            key={owner ?? 'guest'}
             ref={composerRef}
             themeMode={themeMode}
             busy={busy}
@@ -1956,9 +2056,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       )}
 
       <AiCoachVoiceModal
+        key={owner ?? 'guest'}
         visible={voiceOpen}
         accountId={n.user?.id}
-        context={context}
+        context={voiceContext}
         conversationId={activeId}
         onConversation={applyVoiceResult}
         onUserTranscript={handleVoiceTranscript}
@@ -1980,10 +2081,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               </View>
               <FeedbackPressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
-            <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={value => setMemoryDraft(value.slice(0, 300))} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
-              style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15, minHeight: 54 }} />
-            <FeedbackPressable accessibilityLabel={editingMemory ? 'Save memory' : 'Add memory'} disabled={memoryBusy || !memoryDraft.trim()} onPress={() => void saveMemoryDraft()}
-              style={{ backgroundColor: '#EC4899', borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: memoryBusy || !memoryDraft.trim() ? 0.5 : 1 }}>
+            <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={setMemoryDraft} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
+              style={{ color: C.text, backgroundColor: C.cardInner, borderColor: memoryDraft.trim().length > 1000 ? C.danger : C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15, minHeight: 54 }} />
+            <Text style={{ color: memoryDraft.trim().length > 1000 ? C.danger : C.muted, fontSize: 11, textAlign: 'right' }}>
+              {memoryDraft.trim().length} / 1000{memoryDraft.trim().length > 1000 ? ' Keep it under 1,000 characters. Nothing was cut.' : ''}
+            </Text>
+            <FeedbackPressable accessibilityLabel={editingMemory ? 'Save memory' : 'Add memory'} disabled={memoryBusy || !memoryDraft.trim() || memoryDraft.trim().length > 1000} onPress={() => void saveMemoryDraft()}
+              style={{ backgroundColor: '#EC4899', borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: memoryBusy || !memoryDraft.trim() || memoryDraft.trim().length > 1000 ? 0.5 : 1 }}>
               <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>{editingMemory ? 'Save memory' : 'Add memory'}</Text>
             </FeedbackPressable>
             {editingMemory ? <FeedbackPressable accessibilityLabel="Cancel memory edit" onPress={() => { setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></FeedbackPressable> : null}
@@ -2131,11 +2235,18 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15 }} />
             <FeedbackPressable accessibilityLabel="Save chat name" onPress={() => void (async () => {
               if (!menuFor || !renameText.trim()) return;
+              const ownerAtStart = ownerRef.current;
+              const target = menuFor;
               try {
-                const updated = await oracleRenameChatConversation(menuFor.id, renameText.trim());
+                const updated = await oracleRenameChatConversation(target.id, renameText.trim());
+                if (ownerRef.current !== ownerAtStart) return;
                 setConversations(current => current.map(item => item.id === updated.id ? updated : item));
                 setMenuFor(null);
-              } catch (e) { setError(e instanceof Error ? e.message : 'The name could not be changed.'); }
+                setRenameText('');
+              } catch (e) {
+                if (ownerRef.current !== ownerAtStart) return;
+                setError(e instanceof Error ? e.message : 'The name could not be changed.');
+              }
             })()} style={{ backgroundColor: C.coral, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.onAccent, fontWeight: '800' }}>Save name</Text>
             </FeedbackPressable>
@@ -2144,12 +2255,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               Alert.alert('Delete this chat?', 'This chat and its messages will be removed.', [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
+                  const ownerAtStart = ownerRef.current;
+                  const target = menuFor;
                   try {
-                    await oracleDeleteChatConversation(menuFor.id);
-                    localMessagesRef.current.delete(menuFor.id);
+                    await oracleDeleteChatConversation(target.id);
+                    if (ownerRef.current !== ownerAtStart) return;
+                    localMessagesRef.current.delete(target.id);
                     void hapticDelete();
-                    setConversations(current => current.filter(item => item.id !== menuFor.id));
-                    if (activeId === menuFor.id) {
+                    setConversations(current => current.filter(item => item.id !== target.id));
+                    if (activeIdRef.current === target.id) {
                       activeIdRef.current = null;
                       setActiveId(null);
                       setMessages([]);
@@ -2158,7 +2272,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                       setFailedSend(null);
                     }
                     setMenuFor(null);
-                  } catch (e) { setError(e instanceof Error ? e.message : 'The chat could not be deleted.'); }
+                    setRenameText('');
+                  } catch (e) {
+                    if (ownerRef.current !== ownerAtStart) return;
+                    setError(e instanceof Error ? e.message : 'The chat could not be deleted.');
+                  }
                 })() },
               ]);
             }} style={{ backgroundColor: C.cardInner, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>

@@ -352,7 +352,7 @@ export function buildGeminiLiveSetup({ model = GEMINI_LIVE_MODEL, systemInstruct
           ...(languageCode ? { languageCode } : {}),
         },
       },
-      systemInstruction: { parts: [{ text: String(systemInstruction || '').slice(0, 12000) }] },
+      systemInstruction: { parts: [{ text: String(systemInstruction || '').slice(0, 18000) }] },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       realtimeInputConfig: {

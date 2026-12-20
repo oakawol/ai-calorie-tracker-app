@@ -23,10 +23,10 @@ const entry = (patch: Partial<FoodLog>): FoodLog => ({
 
 describe('round 5 main screens', () => {
   it('converts coach pounds to kilograms and rejects future weight', () => {
-    expect(parseChatAction('log my weight as 150 lb')).toEqual({ kind: 'log_weight', weightKg: 68 });
-    expect(parseChatAction('log my weight as 150 lbs')).toEqual({ kind: 'log_weight', weightKg: 68 });
-    expect(parseChatAction('log my weight as 150 pounds')).toEqual({ kind: 'log_weight', weightKg: 68 });
-    expect(parseChatAction('weight 150 lb')).toEqual({ kind: 'log_weight', weightKg: 68 });
+    expect(parseChatAction('log my weight as 150 lb')).toEqual({ kind: 'log_weight', weightKg: 68.039 });
+    expect(parseChatAction('log my weight as 150 lbs')).toEqual({ kind: 'log_weight', weightKg: 68.039 });
+    expect(parseChatAction('log my weight as 150 pounds')).toEqual({ kind: 'log_weight', weightKg: 68.039 });
+    expect(parseChatAction('weight 150 lb')).toEqual({ kind: 'log_weight', weightKg: 68.039 });
     expect(parseChatAction('log my weight tomorrow as 68 kg')).toMatchObject({ kind: 'invalid_action' });
   });
 

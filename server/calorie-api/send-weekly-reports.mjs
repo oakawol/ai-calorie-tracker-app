@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
+import { unsubscribeToken, weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
 import { readProviderJson } from './server-round5.mjs';
 
 function loadEnvFile() {
@@ -27,16 +27,22 @@ if (fs.existsSync(envPath)) {
 // One user failing must never stop the run for everyone else. A bad
 // diary, a PDF error, a provider failure or a database write error
 // for one user is logged and the next user still gets their report.
-export async function runWeeklyReports({ users, range, secret, from, apiKey, fetchImpl = fetch, markSent, log = console }) {
+export async function runWeeklyReports({ users, range, secret, from, apiKey, fetchImpl = fetch, markSent, recheck = null, log = console }) {
   let sent = 0;
-  for (const user of users) {
+  for (let user of users) {
     try {
       if (!user?.id || typeof user.email !== 'string' || !user.email.includes('@')) continue;
       if (user.last_sent_week === range.key) continue;
+      if (recheck) {
+        const fresh = await recheck(user);
+        if (!fresh || fresh.last_sent_week === range.key
+          || typeof fresh.email !== 'string' || !fresh.email.includes('@')) continue;
+        user = { ...user, ...fresh };
+      }
       const diary = JSON.parse(user.json);
       if (!diary || typeof diary !== 'object' || Array.isArray(diary)) continue;
       const { report, pdf } = weeklyReportPdf(diary, range);
-      const token = crypto.createHmac('sha256', secret).update(`unsubscribe:${user.id}`).digest('hex');
+      const token = unsubscribeToken(secret, user.id, user.unsubscribe_version || 0);
       const unsubscribe = `https://oakawol.online/calorie-api/reports/unsubscribe?u=${encodeURIComponent(user.id)}&t=${token}`;
       const html = `<div style="font-family:Arial,sans-serif;padding:24px;color:#2b2118">
     <h2>Your Oakawol weekly report</h2>
@@ -47,7 +53,12 @@ export async function runWeeklyReports({ users, range, secret, from, apiKey, fet
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         signal: AbortSignal.timeout(15000),
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'oakawol-calorie-tracker/1.0',
+          'Idempotency-Key': `weekly-report-${user.id}-${range.key}`,
+        },
         body: JSON.stringify({
           from, to: [user.email], subject: 'Your Oakawol weekly report',
           text: `Your weekly report for ${range.start} to ${range.end} is attached. Turn off these emails: ${unsubscribe}`,
@@ -91,8 +102,10 @@ db.exec('CREATE TABLE IF NOT EXISTS report_prefs (user_id TEXT PRIMARY KEY, week
 // Resend dashboard. Older databases do not have the column yet.
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
+if (!prefColumns.includes('unsubscribe_version')) db.exec('ALTER TABLE report_prefs ADD COLUMN unsubscribe_version INTEGER NOT NULL DEFAULT 0');
 const range = weekRange();
-const users = db.prepare(`SELECT users.id, users.email, diary.json, report_prefs.last_sent_week
+const users = db.prepare(`SELECT users.id, users.email, diary.json, report_prefs.last_sent_week,
+  COALESCE(report_prefs.unsubscribe_version, 0) AS unsubscribe_version
   FROM users JOIN diary ON diary.user_id = users.id
   LEFT JOIN report_prefs ON report_prefs.user_id = users.id
   WHERE COALESCE(report_prefs.weekly_enabled, 1) = 1`).all();
@@ -102,6 +115,11 @@ const sent = await runWeeklyReports({
   secret: SECRET,
   from: FROM,
   apiKey: RESEND_API_KEY,
+  recheck: user => db.prepare(`SELECT users.id, users.email, diary.json, report_prefs.last_sent_week,
+      COALESCE(report_prefs.unsubscribe_version, 0) AS unsubscribe_version
+    FROM users JOIN diary ON diary.user_id = users.id
+    LEFT JOIN report_prefs ON report_prefs.user_id = users.id
+    WHERE users.id = ? AND COALESCE(report_prefs.weekly_enabled, 1) = 1`).get(user.id) || null,
   markSent: (userId, weekKey, messageId) => {
     db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, last_sent_week, last_message_id, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_sent_week = excluded.last_sent_week, last_message_id = excluded.last_message_id, updated_at = excluded.updated_at')
       .run(userId, weekKey, messageId, Date.now());

@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
+import { sha256 } from '../../shared/sha256';
 
 export const CALORIE_API_URL = (process.env.EXPO_PUBLIC_CALORIE_API_URL || 'https://oakawol.online/calorie-api').replace(/\/+$/, '');
 const TOKEN_KEY = 'reshape.oracle.session.v1';
@@ -10,16 +11,20 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
     : SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 let webToken: string | null = null;
+let tokenWriteQueue: Promise<unknown> = Promise.resolve();
 
 export interface OracleUser { id: string; email: string }
 
-async function getToken(): Promise<string | null> {
+async function readToken(): Promise<string | null> {
   if (Platform.OS === 'web') {
     try { return window.localStorage.getItem(TOKEN_KEY); } catch { return webToken; }
   }
   try { return await SecureStore.getItemAsync(TOKEN_KEY, OPTIONS); } catch { return null; }
 }
-async function setToken(token: string | null): Promise<void> {
+async function getToken(): Promise<string | null> {
+  return readToken();
+}
+async function writeToken(token: string | null): Promise<void> {
   if (Platform.OS === 'web') {
     webToken = token;
     try { if (token) window.localStorage.setItem(TOKEN_KEY, token); else window.localStorage.removeItem(TOKEN_KEY); } catch { /* memory only */ }
@@ -28,12 +33,26 @@ async function setToken(token: string | null): Promise<void> {
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token, OPTIONS);
   else await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS);
 }
-async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }): Promise<Record<string, unknown>> {
+async function setToken(token: string | null): Promise<void> {
+  const pending = tokenWriteQueue.catch(() => undefined).then(() => writeToken(token));
+  tokenWriteQueue = pending;
+  await pending;
+}
+async function clearTokenIfSame(usedToken: string | null): Promise<void> {
+  if (!usedToken) return;
+  const pending = tokenWriteQueue.catch(() => undefined).then(async () => {
+    if (await readToken() === usedToken) await writeToken(null);
+  });
+  tokenWriteQueue = pending;
+  await pending.catch(() => undefined);
+}
+async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }, knownToken?: string): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
+  let usedToken: string | null = null;
   if (auth) {
-    const token = await getToken();
-    if (!token) throw new Error('Sign in again.');
-    headers.Authorization = `Bearer ${token}`;
+    usedToken = knownToken ?? await getToken();
+    if (!usedToken) throw new Error('Sign in again.');
+    headers.Authorization = `Bearer ${usedToken}`;
   }
   let response: Response;
   const controller = new AbortController();
@@ -50,7 +69,7 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
-    if (auth && response.status === 401) await setToken(null).catch(() => undefined);
+    if (auth && response.status === 401) await clearTokenIfSame(usedToken);
     const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number };
     error.status = response.status;
     throw error;
@@ -75,17 +94,18 @@ export async function verifyEmailOtp(email: string, code: string): Promise<Oracl
   return user;
 }
 export async function oracleCurrentUser(): Promise<OracleUser | null> {
-  if (!await getToken()) return null;
+  const usedToken = await getToken();
+  if (!usedToken) return null;
   try {
-    const body = await call('/me', {}, true, 30000, AUTH_MESSAGES);
+    const body = await call('/me', {}, true, 30000, AUTH_MESSAGES, usedToken);
     const user = body.user as OracleUser | undefined;
     if (typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) {
-      await setToken(null);
+      await clearTokenIfSame(usedToken);
       return null;
     }
     return user;
   } catch (error) {
-    if ((error as { status?: number })?.status === 401) { await setToken(null); return null; }
+    if ((error as { status?: number })?.status === 401) { await clearTokenIfSame(usedToken); return null; }
     throw error;
   }
 }
@@ -99,8 +119,9 @@ export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | nu
   return typeof body.updatedAt === 'number' ? body.updatedAt : null;
 }
 export async function oracleLogout(): Promise<void> {
-  try { await call('/auth/logout', { method: 'POST', body: '{}' }, true); } catch { /* clear locally anyway */ }
-  await setToken(null);
+  const usedToken = await getToken();
+  try { await call('/auth/logout', { method: 'POST', body: '{}' }, true, 30000, undefined, usedToken ?? undefined); } catch { /* clear locally anyway */ }
+  await clearTokenIfSame(usedToken);
 }
 
 export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
@@ -151,7 +172,7 @@ export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This meal photo is not available.'); }
+  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This meal photo is not available.'); }
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
 }
@@ -163,8 +184,9 @@ export async function oracleDeletePhoto(photoId: string): Promise<void> {
   await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true);
 }
 export async function oracleDeleteAccount(): Promise<void> {
-  await call('/account', { method: 'DELETE' }, true);
-  await setToken(null);
+  const usedToken = await getToken();
+  await call('/account', { method: 'DELETE' }, true, 30000, undefined, usedToken ?? undefined);
+  await clearTokenIfSame(usedToken);
 }
 
 export async function oracleWeeklyReportPreference(): Promise<boolean> {
@@ -188,7 +210,7 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This food image is not available.'); }
+  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This food image is not available.'); }
   const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
   const bytes = new Uint8Array(await response.arrayBuffer());
   return `data:${mime};base64,${bytesToBase64(bytes)}`;
@@ -223,7 +245,7 @@ export async function oracleScannerRequest(
   let payload: Record<string, unknown> = {};
   try { payload = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
-    if (response.status === 401) await setToken(null).catch(() => undefined);
+    if (response.status === 401) await clearTokenIfSame(token);
     const error = new Error(typeof payload.error === 'string' && payload.error
       ? payload.error
       : 'The server scanner could not finish. Please try again.') as Error & { status?: number };
@@ -270,12 +292,23 @@ export async function oracleChatHistory(): Promise<ChatMessage[]> {
 export async function oracleClearChatHistory(): Promise<void> {
   await call('/chat/history', { method: 'DELETE' }, true);
 }
+let conversationsInFlight: { key: string; job: Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> } | null = null;
 export async function oracleChatConversations(): Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> {
-  const body = await call('/chat/conversations', {}, true);
-  return {
-    conversations: Array.isArray(body.conversations) ? body.conversations as ChatConversation[] : [],
-    smartAvailable: body.smartAvailable === true,
-  };
+  const token = await getToken();
+  if (!token) throw new Error('Sign in again.');
+  const key = sha256(token).slice(0, 24);
+  if (conversationsInFlight?.key === key) return conversationsInFlight.job;
+  const job = (async () => {
+    const body = await call('/chat/conversations', {}, true, 30000, undefined, token);
+    return {
+      conversations: Array.isArray(body.conversations) ? body.conversations as ChatConversation[] : [],
+      smartAvailable: body.smartAvailable === true,
+    };
+  })();
+  conversationsInFlight = { key, job };
+  const clear = () => { if (conversationsInFlight?.job === job) conversationsInFlight = null; };
+  void job.then(clear, clear);
+  return job;
 }
 export async function oracleCreateChatConversation(): Promise<ChatConversation> {
   const body = await call('/chat/conversations', { method: 'POST', body: '{}' }, true);
@@ -455,7 +488,7 @@ export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt:
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This profile photo is not available.'); }
+  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This profile photo is not available.'); }
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
 }

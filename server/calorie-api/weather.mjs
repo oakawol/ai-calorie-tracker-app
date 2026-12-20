@@ -86,11 +86,18 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
   let cached = null;
   let cachedAt = 0;
   let pending = null;
+  let failures = 0;
+  let retryAt = 0;
+  let lastError = null;
   return {
     async get({ force = false } = {}) {
       const age = now() - cachedAt;
       if (cached && age < WEATHER_CACHE_MS && (!force || age < WEATHER_FORCE_MIN_MS)) return cached;
       if (pending) return pending;
+      if (now() < retryAt) {
+        if (cached) return { ...cached, stale: true };
+        throw lastError || new Error('Weather source is resting.');
+      }
       pending = (async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
@@ -100,8 +107,14 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
           const payload = await readProviderJson(response, 262144);
           cached = parseOpenMeteoWeather(payload, new Date(now()));
           cachedAt = now();
+          failures = 0;
+          retryAt = 0;
+          lastError = null;
           return cached;
         } catch (error) {
+          failures += 1;
+          lastError = error;
+          retryAt = now() + Math.min(15 * 60 * 1000, 30000 * 2 ** Math.min(5, failures - 1));
           if (cached) return { ...cached, stale: true };
           throw error;
         } finally {
@@ -112,7 +125,7 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
       return pending;
     },
     status() {
-      return { configured: true, city: 'Indore', source: 'Open Meteo', cached: Boolean(cached), updatedAt: cached?.updatedAt ?? null };
+      return { configured: true, city: 'Indore', source: 'Open Meteo', cached: Boolean(cached), updatedAt: cached?.updatedAt ?? null, failures, retryAt: retryAt || null };
     },
   };
 }

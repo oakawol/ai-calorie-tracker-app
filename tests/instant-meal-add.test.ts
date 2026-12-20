@@ -75,7 +75,7 @@ describe('instant meal add', () => {
     const mutateEnd = store.indexOf('function cleanupOrphanPhotos', mutateStart);
     const mutate = store.slice(mutateStart, mutateEnd);
     expect(mutate.indexOf('apply(next)')).toBeGreaterThan(-1);
-    expect(mutate.indexOf('apply(next)')).toBeLessThan(mutate.indexOf('await persist(next'));
+    expect(mutate.indexOf('apply(next)')).toBeLessThan(mutate.indexOf('await persist(dataToPersist'));
     expect(addFood).toContain('mutate applies the next diary synchronously');
     expect(addFood).toContain('hapticStrongSelection');
     expect(addFood).toContain('isDuplicateMealAdd');
@@ -88,7 +88,7 @@ describe('instant meal add', () => {
     const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
     expect(screen).toContain('MealAddStatusPill');
     expect(screen).toContain("'+ Add'");
-    expect(screen).toContain("title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(meal)}");
+    expect(screen).toContain("title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)}");
     expect(screen).toContain('n.mealAddStatus?.logId === entry.id');
     expect(screen).toContain('Could not save');
     expect(screen).toContain('Food removed. Totals restored.');

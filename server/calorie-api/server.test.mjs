@@ -378,7 +378,7 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
     waterLogs: [],
     weights: [],
   };
-  const { pdf } = weeklyReportPdf(diary, weekRange(new Date('2026-12-14T02:35:00Z')));
+  const { pdf } = weeklyReportPdf(diary, weekRange(new Date('2026-12-21T02:35:00Z')));
   assert.equal(pdf.subarray(0, 8).toString('latin1'), '%PDF-1.4');
   // Binary comment line right after the header.
   assert.ok(pdf[9] === 0x25 && pdf[10] > 0x7f, 'binary marker present');
@@ -416,7 +416,7 @@ test('weekly report uses entered dinner shake fiber exactly', async () => {
       { date: '2026-12-16', name: 'Lunch', meal: 'lunch', serving: '1 serving', fiber: 4, macros: { calories: 1116, protein: 35, carbs: 127, fat: 51 } },
       { date: '2026-12-16', name: 'Shake', meal: 'dinner', serving: '1 × 1 glass (1 serving)', fiber: 30, sugar: 5, sodiumMg: 250, saturatedFat: 1, macros: { calories: 447, protein: 30, carbs: 60, fat: 10 } },
     ],
-  }, weekRange(new Date('2026-12-16T09:30:00Z')));
+  }, weekRange(new Date('2026-12-21T09:30:00Z')));
   assert.equal(report.totals.calories, 1563);
   assert.equal(report.totals.fiber, 34);
   assert.equal(report.micros.sugar_g, 5);
@@ -1772,6 +1772,9 @@ test('chat delivered ticks follow online recipients and reconnect without markin
   })).json();
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(recipient.events.some(event => event.type === 'message' && event.message.id === groupMessage.message.id));
+  assert.equal(sender.events.some(event => event.type === 'delivered' && event.userId === 'user-2'), false);
+  recipient.ws.send(JSON.stringify({ type: 'delivered', roomId: created.room.id, at: groupMessage.message.createdAt, seq: groupMessage.message.seq }));
+  await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(sender.events.some(event => event.type === 'delivered' && event.userId === 'user-2'));
   assert.equal(groupMessage.message.delivered, false);
   assert.equal(groupMessage.message.read, false);
@@ -1790,7 +1793,7 @@ test('chat delivered ticks follow online recipients and reconnect without markin
   const directMessage = await (await fetch(`${base}/rooms/${direct.room.id}/messages`, {
     method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Direct tick check' }),
   })).json();
-  assert.equal(directMessage.message.delivered, true);
+  assert.equal(directMessage.message.delivered, false);
   assert.equal(directMessage.message.read, false);
   await fetch(`${base}/rooms/${direct.room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
   const directHistory = await (await fetch(`${base}/rooms/${direct.room.id}/messages`, { headers: h1 })).json();
@@ -3549,7 +3552,7 @@ test('weekly report recalculates Jhatva ingredients and coverage', async () => {
   const report = buildWeeklyReport({
     profile: {}, goals: {}, waterLogs: [], weights: [],
     logs: [{ date: '2026-12-16', name: 'JHATVA SHAKE', meal: 'dinner', serving: '1 × 2 banana, 60 gm oats, 300 ml full cream amul milk, 4 kaju, 4 badam, 2 tablespoon chia seeds (1 serving)', macros: { calories: 640, protein: 22, carbs: 80, fat: 26 } }],
-  }, weekRange(new Date('2026-12-16T09:30:00Z')));
+  }, weekRange(new Date('2026-12-21T09:30:00Z')));
   assert.equal(report.totals.fiber, 20.3);
   assert.equal(Math.round(report.micros.calcium_mg * 10) / 10, 576.8);
   assert.equal(Math.round(report.micros.potassium_mg * 10) / 10, 1555.7);

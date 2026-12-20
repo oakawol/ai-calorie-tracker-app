@@ -26,7 +26,7 @@ describe('food confirm fiber and sugar fields', () => {
   it('saves edited fiber and sugar into diary totals without stale values', () => {
     expect(screen).toContain('const fiber = baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10;');
     expect(screen).toContain('if (fiber !== undefined) micronutrients.fiber_g = fiber;');
-    expect(screen).toContain('if (baseExtras.fiber === undefined) delete per100.fiber;');
+    expect(screen).toContain('recalculatedPer100g(scaled, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)');
     const entry: FoodLog = {
       id: 'shake', name: 'Jhatva Shake', serving: '1.5 × 1 glass (1.5 serving)', source: 'manual',
       macros: { calories: 779, protein: 42, carbs: 67, fat: 39 }, fiber: 45, sugar: 27,
@@ -38,7 +38,7 @@ describe('food confirm fiber and sugar fields', () => {
   });
 
   it('carries fiber and sugar from AI voice text and correction estimates', () => {
-    expect(screen).toContain('openPreview(foodFromEstimate(estimate, {}))');
+    expect(screen).toContain('openPreview(foodFromEstimate(estimate, {}), undefined, false, target)');
     expect(readFileSync('shared/scannerFood.ts', 'utf8')).toContain('keepOptional && estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g }');
     expect(readFileSync('shared/scannerFood.ts', 'utf8')).toContain('keepOptional && estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g }');
     expect(screen).toContain('ingredients: next.ingredients');

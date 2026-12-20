@@ -25,7 +25,7 @@ import { CHAT_CHROME_ANIMATION, chatChromeDurationMs } from '../../shared/navbar
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNavbarWidth } from '../../shared/tabletLayout';
 import { navigationBarLayout } from '../../shared/appSettingsLogic';
 import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
-import { getAppIconState } from '../../src/services/appIcon';
+import { getAppIconState, subscribeAppIconState } from '../../src/services/appIcon';
 import { getSocialUnreadRevision, setSocialUnread, subscribeSocialUnread } from '../../shared/socialUnread';
 import { getUnreadTotal } from '../../src/lib/roomChat';
 const TABS = [
@@ -159,9 +159,10 @@ export default function TabLayout() {
       getAppIconState().then(state => { if (alive) setHeaderIconSlug(state.current); }).catch(() => undefined);
     };
     refreshIcon();
+    const unsubscribe = subscribeAppIconState(refreshIcon);
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshIcon(); });
-    return () => { alive = false; sub.remove(); };
-  }, [pathname]);
+    return () => { alive = false; unsubscribe(); sub.remove(); };
+  }, []);
   const [fullBleed, setFullBleed] = useState(false);
   useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);

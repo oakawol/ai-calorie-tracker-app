@@ -220,6 +220,46 @@ function isPackagedFood(food: Food | null): boolean {
   return Boolean(food?.barcode || food?.category === 'Packaged food');
 }
 
+function canonicalMissingNutrients(keys: readonly string[] | undefined): Set<string> {
+  return new Set((keys ?? []).map(key => key === 'sodiumMg' || key === 'sodium_mg' ? 'sodium'
+    : key === 'saturatedFat' || key === 'saturated_fat' || key === 'saturated_fat_g' ? 'saturated fat'
+      : key === 'fiber_g' ? 'fiber' : key === 'sugar_g' ? 'sugar' : key));
+}
+
+function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar: number | undefined): string[] | undefined {
+  const missing = canonicalMissingNutrients(food.missingNutrients);
+  const packaged = isPackagedFood(food);
+  if (fiber === undefined && (packaged || food.fiber !== undefined || missing.has('fiber'))) missing.add('fiber');
+  if (fiber !== undefined) missing.delete('fiber');
+  if (sugar === undefined && (packaged || food.sugar !== undefined || missing.has('sugar'))) missing.add('sugar');
+  if (sugar !== undefined) missing.delete('sugar');
+  if (food.sodiumMg === undefined && (packaged || missing.has('sodium'))) missing.add('sodium');
+  if (food.sodiumMg !== undefined) missing.delete('sodium');
+  if (food.saturatedFat === undefined && (packaged || missing.has('saturated fat'))) missing.add('saturated fat');
+  if (food.saturatedFat !== undefined) missing.delete('saturated fat');
+  return missing.size ? [...missing] : undefined;
+}
+
+function recalculatedPer100g(
+  macros: Macros,
+  extras: { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number },
+  grams: number | null | undefined,
+): Food['nutritionPer100g'] {
+  if (!grams || !Number.isFinite(grams) || grams <= 0) return undefined;
+  const factor = 100 / grams;
+  const round1 = (value: number) => Math.round(value * factor * 10) / 10;
+  return {
+    calories: Math.round(macros.calories * factor),
+    protein: round1(macros.protein),
+    carbs: round1(macros.carbs),
+    fat: round1(macros.fat),
+    ...(extras.fiber !== undefined ? { fiber: round1(extras.fiber) } : {}),
+    ...(extras.sugar !== undefined ? { sugar: round1(extras.sugar) } : {}),
+    ...(extras.sodiumMg !== undefined ? { sodiumMg: Math.round(extras.sodiumMg * factor) } : {}),
+    ...(extras.saturatedFat !== undefined ? { saturatedFat: round1(extras.saturatedFat) } : {}),
+  };
+}
+
 function StampChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => { void hapticTabSelect(); onPress(); }}
     style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? C.coral : C.cardInner, borderColor: selected ? C.coral : C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
@@ -674,6 +714,7 @@ export default function LogScreen() {
     } else {
       setModeTransitioning(false);
     }
+    if (nextMode !== mode) setAiHint('');
     if (nextMode === 'Photo') openFoodCamera(false);
   }, [closeFoodCamera, mode, openFoodCamera]);
   const [pendingPhoto, setPendingPhoto] = useState<PacketPhotoState | null>(null);
@@ -687,6 +728,11 @@ export default function LogScreen() {
   const [packWeightChecked, setPackWeightChecked] = useState(true);
   const fastTarget = n.appSettings.fastingTargetHours ?? 14;
   const [editingLog, setEditingLog] = useState<{ id: string; meal: MealType; date: string } | null>(null);
+  const [scanTarget, setScanTarget] = useState<{ foodId: string; date: string; meal: MealType } | null>(null);
+  const accountOwnerKey = n.user?.id ?? 'guest';
+  const accountOwnerRef = useRef(accountOwnerKey);
+  accountOwnerRef.current = accountOwnerKey;
+  const previousOwnerRef = useRef(accountOwnerKey);
   const [fastTick, setFastTick] = useState(0);
   const dateStripRef = useRef<ScrollView>(null);
 
@@ -695,6 +741,32 @@ export default function LogScreen() {
     void loadIndianFoods().then(foods => { if (active) setIndianFoods(foods); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    aiProcessing.dropAiJobsExceptOwner(accountOwnerKey);
+    if (previousOwnerRef.current === accountOwnerKey) return;
+    previousOwnerRef.current = accountOwnerKey;
+    closeFoodCamera();
+    setMode(null);
+    setFood(null);
+    setEditingLog(null);
+    setScanTarget(null);
+    setPendingPhoto(null);
+    pendingPhotoOwnerRef.current = null;
+    setPacketPhotos({});
+    packetPhotosOwnerRef.current = null;
+    setPacketPhotoTarget(null);
+    setAiHint('');
+    setMissingBarcode('');
+    setBarcode('');
+    setLabelScan(false);
+    setCorrection('');
+    setEditTranscript('');
+    setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
+    setMessage('');
+    latch.current = false;
+    addingRef.current = false;
+    setBusy(false);
+  }, [accountOwnerKey, aiProcessing, closeFoodCamera]);
   useEffect(() => {
     if (params.mode) {
       const mapped: AddMode = params.mode === 'AI Photo' ? 'Photo' : params.mode === 'Describe' ? 'Voice' : params.mode === 'Quick Add' ? 'QuickAdd' : (params.mode as AddMode);
@@ -769,7 +841,12 @@ export default function LogScreen() {
       sugar: extras.sugar === undefined ? '' : String(Math.round(extras.sugar * Math.max(0.01, mult) * 10) / 10),
     });
   };
-  const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false) => {
+  const captureScanTarget = () => ({ date: n.selectedDate, meal });
+  const currentScanTarget = (item: Food | null) => scanTarget && item && scanTarget.foodId === item.id
+    ? { date: scanTarget.date, meal: scanTarget.meal }
+    : captureScanTarget();
+  const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false, target?: { date: string; meal: MealType } | null) => {
+    setScanTarget(target ? { foodId: item.id, date: target.date, meal: target.meal } : null);
     if (editLog) {
       setEditingLog({ id: editLog.id, meal: editLog.meal, date: editLog.date });
       setMeal(editLog.meal);
@@ -841,15 +918,18 @@ export default function LogScreen() {
   };
   const queueGeneratedFoodImage = React.useCallback((item: Food, addPromise: Promise<FoodLog>) => {
     if (item.source !== 'ai_scan' || item.image || item.photoId || item.generatedSpriteKey || item.barcode) return;
+    const jobOwner = accountOwnerRef.current;
     void addPromise.then(async log => {
+      if (accountOwnerRef.current !== jobOwner) return;
       try {
         const ingredientQuantity = item.ingredients?.length
           ? item.ingredients.map(ingredient => ingredient.quantity + ' ' + ingredient.name).join(' and ')
           : '';
         const key = await oracleGenerateFoodSprite(item.name, ingredientQuantity || item.quantity || item.serving);
+        if (accountOwnerRef.current !== jobOwner) return;
         await n.attachGeneratedFoodImage(log.id, key);
       } catch {
-        await n.attachGeneratedFoodImage(log.id, null).catch(() => undefined);
+        if (accountOwnerRef.current === jobOwner) await n.attachGeneratedFoodImage(log.id, null).catch(() => undefined);
       }
     }).catch(() => undefined);
   }, [n]);
@@ -874,36 +954,37 @@ export default function LogScreen() {
       && baseExtras.fiber === food.fiber
       && baseExtras.sugar === food.sugar;
     if (unchanged && food.sourceName === 'Open Food Facts') return null;
-    const grams = food.servingGrams;
-    const per100 = grams && grams > 0 ? 100 / grams : null;
-    const per100Extras = { ...(food.nutritionPer100g ?? {}) };
-    if (baseExtras.fiber === undefined) delete per100Extras.fiber;
-    if (baseExtras.sugar === undefined) delete per100Extras.sugar;
+    const nutritionChanged = baseMacros.calories !== food.macros.calories
+      || baseMacros.protein !== food.macros.protein
+      || baseMacros.carbs !== food.macros.carbs
+      || baseMacros.fat !== food.macros.fat
+      || baseExtras.fiber !== food.fiber
+      || baseExtras.sugar !== food.sugar;
+    const per100 = food.servingGrams
+      ? recalculatedPer100g(baseMacros, {
+        fiber: baseExtras.fiber,
+        sugar: baseExtras.sugar,
+        sodiumMg: food.sodiumMg,
+        saturatedFat: food.saturatedFat,
+      }, food.servingGrams)
+      : nutritionChanged ? undefined : food.nutritionPer100g;
     return {
       ...food,
       name: editName.trim(),
       macros: baseMacros,
       fiber: baseExtras.fiber,
       sugar: baseExtras.sugar,
+      missingNutrients: missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar),
       source: 'barcode',
-      ...(per100 ? { nutritionPer100g: {
-        ...per100Extras,
-        calories: Math.round(baseMacros.calories * per100),
-        protein: Math.round(baseMacros.protein * per100 * 10) / 10,
-        carbs: Math.round(baseMacros.carbs * per100 * 10) / 10,
-        fat: Math.round(baseMacros.fat * per100 * 10) / 10,
-        ...(baseExtras.fiber !== undefined ? { fiber: Math.round(baseExtras.fiber * per100 * 10) / 10 } : {}),
-        ...(baseExtras.sugar !== undefined ? { sugar: Math.round(baseExtras.sugar * per100 * 10) / 10 } : {}),
-        ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * per100) } : {}),
-        ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * per100 * 10) / 10 } : {}),
-      } } : {}),
+      nutritionPer100g: per100,
     };
   };
   const saveBarcodeCorrection = async () => {
     const corrected = correctedBarcodeFood();
     if (!corrected) return;
-    await cacheBarcodeFood(corrected, true, n.user?.id);
-    setMissingBarcode('');
+    const ownerAtTap = n.user?.id;
+    await cacheBarcodeFood(corrected, true, ownerAtTap);
+    if (accountOwnerRef.current === (ownerAtTap ?? 'guest')) setMissingBarcode('');
   };
   // A cleared or invalid macro box must not silently save the old value.
   // Fiber and sugar may stay blank, which means unknown.
@@ -912,35 +993,62 @@ export default function LogScreen() {
       macroInputs[key].trim() !== '' && Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0) &&
     (['fiber', 'sugar'] as const).every(key =>
       macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
+  const extraCapsError = (): string | null => {
+    const finalGrams = baseQuantity.grams ? Math.round(baseQuantity.grams * multiplier * 10) / 10 : null;
+    for (const key of ['fiber', 'sugar'] as const) {
+      if (!macroInputs[key].trim()) continue;
+      const value = Number(macroInputs[key]);
+      const label = key === 'fiber' ? 'Fiber' : 'Sugar';
+      if (!Number.isFinite(value) || value < 0) return label + ' must be a valid number or stay blank if unknown.';
+      if (value > 3000) return label + ' must be up to 3000 g. Lower ' + key + ' or leave it blank if unknown.';
+      if (finalGrams && value > finalGrams + 0.05) {
+        return label + ' cannot be more than the food weight (' + finalGrams + ' g). Lower ' + key + ' or increase quantity.';
+      }
+    }
+    const sugarValue = macroInputs.sugar.trim() ? Number(macroInputs.sugar) : undefined;
+    if (sugarValue !== undefined && scaled && sugarValue > scaled.carbs + 0.5) {
+      return 'Sugar cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower sugar or raise carbs.';
+    }
+    return null;
+  };
   const finalFood = (): Food | null => {
     if (!food || !scaled || !editName.trim()) return null;
     const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + (qty === 1 ? ' piece' : ' pieces') : qty + ' ' + baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's');
     const corrected = correctedBarcodeFood();
     const fiber = baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10;
     const sugar = baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10;
+    const missingBeforeEdit = canonicalMissingNutrients(food.missingNutrients);
     const micronutrients = Object.fromEntries(Object.entries(food.micronutrients ?? {})
-      .filter(([key, value]) => key !== 'fiber_g' && key !== 'sugar_g' && Number.isFinite(value) && value >= 0)
+      .filter(([key, value]) => key !== 'fiber_g' && key !== 'sugar_g'
+        && !(key === 'sodium_mg' && food.sodiumMg === undefined && missingBeforeEdit.has('sodium'))
+        && !(key === 'saturated_fat_g' && food.saturatedFat === undefined && missingBeforeEdit.has('saturated fat'))
+        && Number.isFinite(value) && value >= 0)
       .map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000]));
     if (fiber !== undefined) micronutrients.fiber_g = fiber;
     if (sugar !== undefined) micronutrients.sugar_g = sugar;
     const baseGrams = baseQuantity.grams;
-    const per100 = corrected?.nutritionPer100g ?? (food.nutritionPer100g ? {
-      ...food.nutritionPer100g,
-      ...(baseExtras.fiber !== undefined && baseGrams ? { fiber: Math.round(baseExtras.fiber * 100 / baseGrams * 10) / 10 } : {}),
-      ...(baseExtras.sugar !== undefined && baseGrams ? { sugar: Math.round(baseExtras.sugar * 100 / baseGrams * 10) / 10 } : {}),
-    } : undefined);
-    if (per100) {
-      if (baseExtras.fiber === undefined) delete per100.fiber;
-      if (baseExtras.sugar === undefined) delete per100.sugar;
-    }
-    const missingNutrients = (food.missingNutrients ?? []).filter(key =>
-      !(key === 'fiber' && fiber !== undefined) && !(key === 'sugar' && sugar !== undefined));
+    const finalGrams = baseGrams ? Math.round(baseGrams * multiplier * 10) / 10 : undefined;
+    const sodiumMg = food.sodiumMg !== undefined ? Math.round(food.sodiumMg * multiplier) : undefined;
+    const saturatedFat = food.saturatedFat !== undefined ? Math.round(food.saturatedFat * multiplier * 10) / 10 : undefined;
+    const nutritionChanged = baseMacros.calories !== food.macros.calories
+      || baseMacros.protein !== food.macros.protein
+      || baseMacros.carbs !== food.macros.carbs
+      || baseMacros.fat !== food.macros.fat
+      || baseExtras.fiber !== food.fiber
+      || baseExtras.sugar !== food.sugar
+      || effectiveCookingStyle !== 'normal';
+    const per100 = finalGrams
+      ? recalculatedPer100g(scaled, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)
+      : corrected
+        ? corrected.nutritionPer100g
+        : nutritionChanged ? undefined : food.nutritionPer100g;
+    const missingNutrients = missingNutrientsAfterEdit(food, fiber, sugar);
     const nutritionWarnings = packWeightChecked
       ? food.nutritionWarnings?.filter(warning => !/pack weight/i.test(warning))
       : food.nutritionWarnings;
     return {
       ...food,
-      ...(per100 ? { nutritionPer100g: per100 } : {}),
+      nutritionPer100g: per100,
       ...(packWeightChecked ? { needsPackWeight: undefined, nutritionWarnings } : {}),
       name: editName.trim(),
       serving: multiplier === 1
@@ -951,15 +1059,15 @@ export default function LogScreen() {
       ingredients: scaleIngredientEstimates(food.ingredients, multiplier),
       fiber,
       sugar,
-      ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
-      ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
+      sodiumMg,
+      saturatedFat,
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
-      ...(missingNutrients.length ? { missingNutrients } : { missingNutrients: undefined }),
+      missingNutrients,
       ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setEditingLog(null); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
+  const closePreview = () => { setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
 
   const lookup = (code: string, barcodeType?: string) => {
     if (latch.current) return;
@@ -973,7 +1081,10 @@ export default function LogScreen() {
     latch.current = true;
     setMissingBarcode('');
     setMessage('');
+    const jobOwner = accountOwnerKey;
+    const target = captureScanTarget();
     aiProcessing.startAiJob({
+      ownerKey: jobOwner,
       key: aiJobKey('barcode', lookupCode),
       title: 'Checking the barcode',
       detail: lookupCode,
@@ -986,17 +1097,19 @@ export default function LogScreen() {
       resultRoute: '/log',
       task: signal => getFoodByBarcode(lookupCode, signal, { accountId: n.user?.id }),
       onResult: item => {
-        openPreview(item);
+        if (accountOwnerRef.current !== jobOwner) return;
+        openPreview(item, undefined, false, target);
         setMessage('Barcode product found. Check label numbers before saving.', 'success');
       },
       onError: error => {
+        if (accountOwnerRef.current !== jobOwner) return;
         if (error instanceof BarcodeNotFoundError) {
           setMissingBarcode(error.code);
           setBarcode(error.code);
         }
         setMessage(error.message);
       },
-      onCancel: () => setMessage('Barcode check cancelled.', 'info'),
+      onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('Barcode check cancelled.', 'info'); },
     });
   };
 
@@ -1031,7 +1144,7 @@ export default function LogScreen() {
       needsPackWeight: next.needsPackWeight,
       nutritionWarnings: next.nutritionWarnings,
       ingredients: next.ingredients,
-      missingNutrients: next.missingNutrients,
+      missingNutrients: missingNutrientsAfterEdit({ ...snapshot, ...next, category: snapshot.category }, next.fiber, next.sugar),
       nutritionPer100g: next.nutritionPer100g,
       servingGrams: next.servingGrams,
       brand: next.brand ?? snapshot.brand,
@@ -1097,10 +1210,14 @@ export default function LogScreen() {
     if (!front || !back) return;
     void hapticStrongSelection();
     const hint = aiHint;
+    setAiHint('');
     const previousFood = food;
+    const jobOwner = accountOwnerKey;
+    const target = currentScanTarget(previousFood);
     setFood(null);
     setMessage('');
     aiProcessing.startAiJob({
+      ownerKey: jobOwner,
       key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`),
       title: 'Reading front & back + Google',
       detail: 'Matching label numbers with product nutrition.',
@@ -1120,20 +1237,23 @@ export default function LogScreen() {
         signal,
       )),
       onResult: estimate => {
+        if (accountOwnerRef.current !== jobOwner) return;
         const item = foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri });
         setPendingPhoto(front); pendingPhotoOwnerRef.current = item.id;
         setPacketPhotos({ front, back }); packetPhotosOwnerRef.current = item.id;
-        openPreview(item, undefined, true);
+        openPreview(item, undefined, true, target);
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
           : '', 'info');
       },
       onError: error => {
-        if (previousFood) setFood(previousFood);
+        if (accountOwnerRef.current !== jobOwner) return;
+        if (previousFood) { setFood(previousFood); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
         setMessage(error.message);
       },
       onCancel: () => {
-        if (previousFood) setFood(previousFood);
+        if (accountOwnerRef.current !== jobOwner) return;
+        if (previousFood) { setFood(previousFood); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
         setMessage('Two photo packet check cancelled.', 'info');
       },
     });
@@ -1143,8 +1263,12 @@ export default function LogScreen() {
     const barcodeCode = missingBarcode;
     const readingLabel = Boolean(barcodeCode || labelScan);
     const hint = aiHint;
+    setAiHint('');
+    const jobOwner = accountOwnerKey;
+    const target = captureScanTarget();
     setMessage('');
     aiProcessing.startAiJob({
+      ownerKey: jobOwner,
       key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
       title: readingLabel ? 'Reading the packet label' : 'Understanding your meal',
       detail: barcodeCode ? `Barcode ${barcodeCode}` : readingLabel ? 'Reading the printed nutrition table.' : 'Estimating the portion and macros from your photo.',
@@ -1168,6 +1292,7 @@ export default function LogScreen() {
         ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
         : scanMealPhoto(base64, 'image/jpeg', hint, signal)),
       onResult: estimate => {
+        if (accountOwnerRef.current !== jobOwner) return;
         const item = foodFromEstimate(estimate, {
           barcodeCode: barcodeCode || undefined,
           readingLabel,
@@ -1179,7 +1304,7 @@ export default function LogScreen() {
         } else {
           setPacketPhotos({}); packetPhotosOwnerRef.current = null;
         }
-        openPreview(item);
+        openPreview(item, undefined, false, target);
         setLabelScan(false);
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
@@ -1191,8 +1316,8 @@ export default function LogScreen() {
               ? (item.scanFoodType === 'mixed' ? 'Exact packet part matched from ' : 'Exact pack matched from ') + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
               : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.', 'info');
       },
-      onError: error => setMessage(error.message),
-      onCancel: () => setMessage('AI photo check cancelled.', 'info'),
+      onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
+      onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('AI photo check cancelled.', 'info'); },
     });
   };
 
@@ -1262,6 +1387,7 @@ export default function LogScreen() {
 
     {modeTransitioning && <View style={{ minHeight: 240 }} />}
     {!modeTransitioning && mode === 'Search' && <FoodSearchPanel
+      key={accountOwnerKey}
       indianFoods={indianFoods}
       logs={n.logs}
       recentFoods={n.recentFoods}
@@ -1272,7 +1398,9 @@ export default function LogScreen() {
       onManual={() => setMode('QuickAdd')}
       onPackagedSearch={(searchText, onFound) => {
         setMessage('');
+        const jobOwner = accountOwnerKey;
         aiProcessing.startAiJob({
+          ownerKey: jobOwner,
           key: aiJobKey('packaged-search', searchText),
           title: 'Finding packaged food',
           detail: searchText,
@@ -1280,14 +1408,17 @@ export default function LogScreen() {
           readyLabel: 'Packaged food results are ready',
           resultRoute: '/log',
           task: signal => searchFoods(searchText, signal, n.user?.id),
-          onResult: found => { onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
-          onError: error => setMessage(error.message),
-          onCancel: () => setMessage('Packaged food search cancelled.', 'info'),
+          onResult: found => { if (accountOwnerRef.current !== jobOwner) return; onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
+          onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
+          onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('Packaged food search cancelled.', 'info'); },
         });
       }}
       onAiLog={mealText => {
         setMessage('');
+        const jobOwner = accountOwnerKey;
+        const target = captureScanTarget();
         aiProcessing.startAiJob({
+          ownerKey: jobOwner,
           key: aiJobKey('food-text', mealText),
           title: 'Understanding your meal',
           detail: mealText,
@@ -1300,9 +1431,9 @@ export default function LogScreen() {
           readyLabel: 'Meal macros are ready',
           resultRoute: '/log',
           task: signal => estimateVoiceMeal({ text: mealText }, signal),
-          onResult: estimate => openPreview(foodFromEstimate(estimate, {})),
-          onError: error => setMessage(error.message),
-          onCancel: () => setMessage('AI meal check cancelled.', 'info'),
+          onResult: estimate => { if (accountOwnerRef.current === jobOwner) openPreview(foodFromEstimate(estimate, {}), undefined, false, target); },
+          onError: error => { if (accountOwnerRef.current === jobOwner) setMessage(error.message); },
+          onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('AI meal check cancelled.', 'info'); },
         });
       }}
       emptyContent={<Deferred cacheKey="log-search-library" minHeight={640}>
@@ -1393,16 +1524,22 @@ export default function LogScreen() {
           setMessage('Optional nutrients must be valid numbers or left blank if unknown.'); return;
         }
         const gramLimit = servingGrams ?? 3000;
-        if ((optionalValues.fiber !== undefined && optionalValues.fiber > gramLimit) ||
-          (optionalValues.sugar !== undefined && optionalValues.sugar > gramLimit) ||
-          (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > gramLimit)) {
-          setMessage(servingGrams ? 'Fiber and sugar and saturated fat cannot be more than the serving grams.' : 'Fiber and sugar and saturated fat must each be up to 3000 g.'); return;
+        const overGramLimit = ([
+          ['Fiber', optionalValues.fiber],
+          ['Sugar', optionalValues.sugar],
+          ['Saturated fat', optionalValues.saturatedFat],
+        ] as const).find(([, value]) => value !== undefined && value > gramLimit);
+        if (overGramLimit) {
+          setMessage(servingGrams
+            ? overGramLimit[0] + ' cannot be more than the serving weight (' + servingGrams + ' g). Lower it or raise serving grams.'
+            : overGramLimit[0] + ' must be up to 3000 g. Lower it or leave it blank if unknown.');
+          return;
         }
         if (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > Number(quick.fat) + 0.1) {
           setMessage('Saturated fat cannot be more than total fat.'); return;
         }
         if (optionalValues.sugar !== undefined && optionalValues.sugar > Number(quick.carbs) + 0.5) {
-          setMessage('Sugar cannot be more than total carbs.'); return;
+          setMessage('Sugar cannot be more than total carbs (' + quick.carbs + ' g). Lower sugar or raise carbs.'); return;
         }
         const sodiumLimit = servingGrams ? servingGrams * 1000 : 100000;
         if (optionalValues.sodium !== undefined && optionalValues.sodium > sodiumLimit) {
@@ -1428,6 +1565,15 @@ export default function LogScreen() {
           ...(manualSugar !== undefined ? { sugar: manualSugar } : {}),
           ...(optionalValues.sodium !== undefined ? { sodiumMg: optionalValues.sodium } : {}),
           ...(optionalValues.saturatedFat !== undefined ? { saturatedFat: optionalValues.saturatedFat } : {}),
+          ...(() => {
+            const missing = [
+              ...(manualFiber === undefined ? ['fiber'] : []),
+              ...(manualSugar === undefined ? ['sugar'] : []),
+              ...(optionalValues.sodium === undefined ? ['sodium'] : []),
+              ...(optionalValues.saturatedFat === undefined ? ['saturated fat'] : []),
+            ];
+            return missing.length ? { missingNutrients: missing } : {};
+          })(),
           ...(per100 ? { nutritionPer100g: {
             calories: Math.round(macros.calories * per100),
             protein: Math.round(macros.protein * per100 * 10) / 10,
@@ -1710,6 +1856,23 @@ export default function LogScreen() {
       ? { min: Math.min(1, baseQuantity.pieces ?? 1), max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
       : { min: 0.25, max: Math.max(4, baseQuantity.plates * 2), step: 0.25 };
   const approxGrams = approxQuantityGrams(multiplier, baseQuantity);
+  const lockedScanTarget = food && scanTarget?.foodId === food.id ? scanTarget : null;
+  const confirmMeal = lockedScanTarget?.meal ?? meal;
+  const confirmDate = lockedScanTarget?.date ?? n.selectedDate;
+  const displayPer100 = food && scaled
+    ? baseQuantity.grams
+      ? recalculatedPer100g(scaled, {
+        fiber: baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10,
+        sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
+        sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
+        saturatedFat: food.saturatedFat === undefined ? undefined : Math.round(food.saturatedFat * multiplier * 10) / 10,
+      }, Math.round(baseQuantity.grams * multiplier * 10) / 10)
+      : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
+          && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
+          && baseExtras.fiber === food.fiber && baseExtras.sugar === food.sugar
+        ? food.nutritionPer100g
+        : undefined
+    : undefined;
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
@@ -1893,9 +2056,12 @@ export default function LogScreen() {
                 if (!food) return;
                 const snapshot = food;
                 const transcriptText = editTranscript.trim();
+                const jobOwner = accountOwnerKey;
+                const target = lockedScanTarget ? { date: lockedScanTarget.date, meal: lockedScanTarget.meal } : null;
                 setFood(null);
                 setMessage('');
                 aiProcessing.startAiJob({
+                  ownerKey: jobOwner,
                   key: aiJobKey('voice-transcript', transcriptText),
                   title: 'Checking the transcript',
                   detail: transcriptText,
@@ -1904,21 +2070,22 @@ export default function LogScreen() {
                   resultRoute: '/log',
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
+                    if (accountOwnerRef.current !== jobOwner) return;
                     const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                    openPreview(corrected, undefined, true);
+                    openPreview(corrected, undefined, true, target);
                     setMessage('Checked from your transcript. Confirm the numbers before saving.', 'success');
                   },
-                  onError: error => { setFood(snapshot); setMessage(error.message); },
-                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancelled.', 'info'); },
+                  onError: error => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
+                  onCancel: () => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('Transcript check cancelled.', 'info'); },
                 });
               }} />
             </View>}
-            {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
-              {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
+            {!!food && (displayPer100 || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
+              {!!displayPer100 && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {displayPer100.calories} kcal · Protein {displayPer100.protein} g · Carbs {displayPer100.carbs} g · Fat {displayPer100.fat} g{displayPer100.fiber !== undefined ? ' · Fiber ' + displayPer100.fiber + ' g' : ''}{displayPer100.sugar !== undefined ? ' · Sugar ' + displayPer100.sugar + ' g' : ''}{displayPer100.sodiumMg !== undefined ? ' · Sodium ' + displayPer100.sodiumMg + ' mg' : ''}{displayPer100.saturatedFat !== undefined ? ' · Saturated fat ' + displayPer100.saturatedFat + ' g' : ''}</Text>}
               {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This quantity:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.scanSourceConfidence ? ' · ' + food.scanSourceConfidence + ' confidence' : ''}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
-              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
+              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {[...canonicalMissingNutrients(food.missingNutrients)].join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
             </View>}
             {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
@@ -1944,7 +2111,7 @@ export default function LogScreen() {
               </View>
               <View style={s.row}>
                 <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
-                  onPress={() => changeQty(Math.max(sliderRange.min, Math.round((qty - sliderRange.step) * 100) / 100))}
+                  onPress={() => changeQty(Math.min(qty, Math.max(Math.min(sliderRange.min, qty), Math.round((qty - sliderRange.step) * 100) / 100)))}
                   style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Minus color={C.text} size={18} />
                 </FeedbackPressable>
@@ -1959,7 +2126,7 @@ export default function LogScreen() {
                   </Text>
                 </View>
                 <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity"
-                  onPress={() => changeQty(Math.min(sliderRange.max, Math.round((qty + sliderRange.step) * 100) / 100))}
+                  onPress={() => changeQty(Math.max(qty, Math.min(Math.max(sliderRange.max, qty), Math.round((qty + sliderRange.step) * 100) / 100)))}
                   style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Plus color={C.text} size={18} />
                 </FeedbackPressable>
@@ -1997,9 +2164,12 @@ export default function LogScreen() {
                   const packetFront = packetPhotosOwnerRef.current === snapshot.id ? packetPhotos.front : undefined;
                   const packetBack = packetPhotosOwnerRef.current === snapshot.id ? packetPhotos.back : undefined;
                   const currentName = editName;
+                  const jobOwner = accountOwnerKey;
+                  const target = lockedScanTarget ? { date: lockedScanTarget.date, meal: lockedScanTarget.meal } : null;
                   setFood(null);
                   setMessage('');
                   aiProcessing.startAiJob({
+                    ownerKey: jobOwner,
                     key: aiJobKey('food-correction', `${snapshot.id}:${correctionText}`),
                     title: 'AI is making the correction',
                     detail: correctionText,
@@ -2017,34 +2187,40 @@ export default function LogScreen() {
                         ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)
                         : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
                     onResult: estimate => {
+                      if (accountOwnerRef.current !== jobOwner) return;
                       if (packetFront && packetBack) {
                         const item = foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri });
                         setPendingPhoto(packetFront); pendingPhotoOwnerRef.current = item.id;
                         setPacketPhotos({ front: packetFront, back: packetBack }); packetPhotosOwnerRef.current = item.id;
-                        openPreview(item, undefined, true);
+                        openPreview(item, undefined, true, target);
                       } else {
                         const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                        openPreview(corrected, undefined, true);
+                        openPreview(corrected, undefined, true, target);
                       }
                       setCorrection('');
                       setMessage('AI corrected it. Check the numbers before saving.', 'success');
                     },
-                    onError: error => { setFood(snapshot); setMessage(error.message); },
-                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancelled.', 'info'); },
+                    onError: error => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
+                    onCancel: () => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('AI correction cancelled.', 'info'); },
                   });
                 }} />
               </View>
             </View>
             {editingLog
               ? <Text style={s.sub}>Editing {mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}. Meal and date stay the same.</Text>
-              : mealSelector}
+              : lockedScanTarget
+                ? <Text style={s.sub}>Adding to {mealLabel(lockedScanTarget.meal)} · {lockedScanTarget.date === today ? 'Today (' + lockedScanTarget.date + ')' : lockedScanTarget.date}. Meal and date are locked from the scan.</Text>
+                : mealSelector}
             {!!message && <FeedbackBanner kind={messageKind} message={message} />}
-            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
               if (addingRef.current) return;
               if (!macroInputsValid()) {
                 setMessage('Fill calories, protein, carbs and fat with valid numbers. Fiber and sugar can stay blank if unknown.');
                 return;
               }
+              const capsError = extraCapsError();
+              if (capsError) { setMessage(capsError); return; }
+              const ownerAtTap = accountOwnerKey;
               const item = finalFood();
               if (!item) return;
               if (!item.name.trim() || item.name.length > 300 || !item.serving.trim() || item.serving.length > 500 || !Object.values(item.macros).every(value => Number.isFinite(value) && value >= 0) || item.macros.calories > 20000 || Math.max(item.macros.protein, item.macros.carbs, item.macros.fat) > 3000) {
@@ -2059,18 +2235,18 @@ export default function LogScreen() {
                 closePreview();
                 setMessage('');
                 void n.updateFoodLog(editingId, item)
-                  .then(() => setMessage('Changes saved.', 'success'))
-                  .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'))
+                  .then(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved.', 'success'); })
+                  .catch(error => { if (accountOwnerRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'); })
                   .finally(() => { addingRef.current = false; });
                 if (correctedBarcodeEdit) {
                   void cacheBarcodeFood(correctedBarcodeEdit, true, n.user?.id)
-                    .then(() => setMissingBarcode(''))
-                    .catch(() => setMessage('Changes saved. Barcode memory could not save yet.', 'info'));
+                    .then(() => { if (accountOwnerRef.current === ownerAtTap) setMissingBarcode(''); })
+                    .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved. Barcode memory could not save yet.', 'info'); });
                 }
                 return;
               }
-              const mealAtTap = meal;
-              const dateAtTap = n.selectedDate;
+              const mealAtTap = confirmMeal;
+              const dateAtTap = confirmDate;
               const favoriteAtTap = favorite;
               const correctedBarcode = correctedBarcodeFood();
               const foodToAdd = pendingPhoto && pendingPhotoOwnerRef.current === item.id && item.source === 'ai_scan' && !item.photoId
@@ -2083,16 +2259,16 @@ export default function LogScreen() {
               const addPromise = n.addFood(foodToAdd, mealAtTap, dateAtTap);
               queueGeneratedFoodImage(foodToAdd, addPromise);
               void addPromise
-                .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
+                .catch(error => { if (accountOwnerRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'); })
                 .finally(() => { addingRef.current = false; });
               if (correctedBarcode) {
                 void cacheBarcodeFood(correctedBarcode, true, n.user?.id)
-                  .then(() => setMissingBarcode(''))
-                  .catch(() => setMessage('Food added. Barcode memory could not save yet.', 'info'));
+                  .then(() => { if (accountOwnerRef.current === ownerAtTap) setMissingBarcode(''); })
+                  .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Food added. Barcode memory could not save yet.', 'info'); });
               }
               if (favoriteAtTap && !findSavedFoodRoutine(n.savedFoods, foodToAdd)) {
                 void n.saveRoutine(foodToAdd.name, [foodToAdd], mealAtTap)
-                  .catch(() => setMessage('Food added. Favourite save did not finish.', 'info'));
+                  .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Food added. Favourite save did not finish.', 'info'); });
               }
             }} />
             <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
@@ -2100,10 +2276,18 @@ export default function LogScreen() {
                 setMessage('Fill calories, protein, carbs and fat with valid numbers. Fiber and sugar can stay blank if unknown.');
                 return;
               }
+              const capsError = extraCapsError();
+              if (capsError) { setMessage(capsError); return; }
+              const ownerAtTap = accountOwnerKey;
+              const mealAtTap = confirmMeal;
               const item = finalFood();
               if (!item) return;
               await saveBarcodeCorrection();
-              await n.saveRoutine(item.name, [await resolvePhoto(item)], meal);
+              if (accountOwnerRef.current !== ownerAtTap) return;
+              const resolved = await resolvePhoto(item);
+              if (accountOwnerRef.current !== ownerAtTap) return;
+              await n.saveRoutine(item.name, [resolved], mealAtTap);
+              if (accountOwnerRef.current !== ownerAtTap) return;
               closePreview();
               setMessage('Food bookmarked in Saved.', 'success');
             })} />

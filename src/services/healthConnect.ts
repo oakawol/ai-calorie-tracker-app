@@ -33,6 +33,7 @@ const pendingDeleteKey = (accountId?: string) => `@reshape/health-connect/${scop
 const clientId = (kind: string, id: string, accountId?: string) => `reshape:${scope(accountId)}:${kind}:${sha256(id)}`;
 let nativeModule: Promise<HealthConnect | null> | undefined;
 let writeQueue: Promise<unknown> = Promise.resolve();
+let backgroundStatusInFlight: Promise<HealthConnectBackgroundStatus> | null = null;
 function ordered<T>(action: () => Promise<T>): Promise<T> {
   const next = writeQueue.catch(() => undefined).then(action); writeQueue = next; return next;
 }
@@ -45,27 +46,78 @@ async function load(): Promise<HealthConnect | null> {
   }).catch(() => null);
   return nativeModule;
 }
+const OPT_IN_CACHE_MS = 60 * 1000;
+const optInCache = new Map<string, { value: boolean; at: number }>();
+const optInInFlight = new Map<string, Promise<boolean>>();
+const statusInFlight = new Map<string, Promise<HealthConnectStatus>>();
+const summaryInFlight = new Map<string, Promise<HealthConnectSummary>>();
+type GrantedPermissions = Awaited<ReturnType<HealthConnect['getGrantedPermissions']>>;
+let grantedCache: { value: GrantedPermissions; at: number } | null = null;
+let grantedInFlight: Promise<GrantedPermissions> | null = null;
+function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
+  const existing = map.get(key);
+  if (existing) return existing;
+  const job = work();
+  map.set(key, job);
+  const clear = () => { if (map.get(key) === job) map.delete(key); };
+  void job.then(clear, clear);
+  return job;
+}
+function invalidateHealthConnectCaches(accountId?: string): void {
+  optInCache.delete(scope(accountId));
+  optInInFlight.delete(scope(accountId));
+  grantedCache = null;
+  grantedInFlight = null;
+  statusInFlight.clear();
+  summaryInFlight.clear();
+  backgroundStatusInFlight = null;
+}
 async function optedIn(accountId?: string): Promise<boolean> {
-  return await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+  const key = scope(accountId);
+  const cached = optInCache.get(key);
+  if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
+  return dedupeHealth(optInInFlight, key, async () => {
+    const value = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+    optInCache.set(key, { value, at: Date.now() });
+    return value;
+  });
+}
+async function grantedPermissions(module: HealthConnect, force = false): Promise<GrantedPermissions> {
+  if (!force && grantedCache && Date.now() - grantedCache.at < OPT_IN_CACHE_MS) return grantedCache.value;
+  if (!force && grantedInFlight) return grantedInFlight;
+  const job = module.getGrantedPermissions().then(value => {
+    grantedCache = { value, at: Date.now() };
+    return value;
+  });
+  grantedInFlight = job;
+  const clear = () => { if (grantedInFlight === job) grantedInFlight = null; };
+  void job.then(clear, clear);
+  return job;
 }
 function hasPermission(granted: readonly { accessType: string; recordType: string }[], accessType: string, recordType: string): boolean {
   return granted.some(item => item.accessType === accessType && item.recordType === recordType);
 }
-export async function getHealthConnectStatus(accountId?: string): Promise<HealthConnectStatus> {
+export function getHealthConnectStatus(accountId?: string): Promise<HealthConnectStatus> {
+  return dedupeHealth(statusInFlight, scope(accountId), () => getHealthConnectStatusOnce(accountId));
+}
+async function getHealthConnectStatusOnce(accountId?: string): Promise<HealthConnectStatus> {
   const module = await load();
   if (!module) return { available: false, enabled: false, requiresDevelopmentBuild: Platform.OS === 'android', message: 'Health Connect is not available on this Android phone yet. Install or update Health Connect, then try again. Google Fit data can arrive through Health Connect.' };
-  const granted = await module.getGrantedPermissions().catch(() => []);
+  const granted = await grantedPermissions(module).catch(() => []);
   const enabled = await optedIn(accountId) && hasPermission(granted, 'read', 'Steps');
   return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
     ? 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and recovery sync automatically when the app opens or returns to the foreground.'
     : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
 export async function requestHealthConnectAccess(accountId?: string): Promise<HealthConnectStatus> {
+  invalidateHealthConnectCaches(accountId);
   const module = await load();
   if (!module) throw new Error((await getHealthConnectStatus(accountId)).message);
   const granted = await module.requestPermission([...READ_PERMISSIONS, ...WRITE_PERMISSIONS]);
   if (!hasPermission(granted, 'read', 'Steps')) throw new Error('Health Connect steps permission was not allowed. You can allow it in Health Connect and try again.');
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
+  invalidateHealthConnectCaches(accountId);
+  optInCache.set(scope(accountId), { value: true, at: Date.now() });
   await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
   return getHealthConnectStatus(accountId);
 }
@@ -76,12 +128,21 @@ export interface HealthConnectBackgroundStatus {
 }
 
 /** Background-read feature and permission status. Never prompts. */
-export async function getHealthConnectBackgroundStatus(): Promise<HealthConnectBackgroundStatus> {
+export function getHealthConnectBackgroundStatus(): Promise<HealthConnectBackgroundStatus> {
+  if (!backgroundStatusInFlight) {
+    const job = getHealthConnectBackgroundStatusOnce();
+    backgroundStatusInFlight = job;
+    const clear = () => { if (backgroundStatusInFlight === job) backgroundStatusInFlight = null; };
+    void job.then(clear, clear);
+  }
+  return backgroundStatusInFlight;
+}
+async function getHealthConnectBackgroundStatusOnce(): Promise<HealthConnectBackgroundStatus> {
   const module = await load();
   if (!module) return { featureAvailable: null, granted: false };
   const [feature, granted] = await Promise.all([
     module.getFeatureStatus(module.HealthConnectFeature.READ_HEALTH_DATA_IN_BACKGROUND).catch(() => null),
-    module.getGrantedPermissions().catch(() => []),
+    grantedPermissions(module).catch(() => []),
   ]);
   return {
     featureAvailable: feature === null ? null : feature === module.FeatureStatus.AVAILABLE,
@@ -96,15 +157,20 @@ export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
   if (status.granted) return true;
   if (status.featureAvailable === false) return false;
   const result = await module.requestPermission([{ accessType: 'read', recordType: 'BackgroundAccessPermission' }]).catch(() => []);
+  invalidateHealthConnectCaches();
   return hasPermission(result, 'read', 'BackgroundAccessPermission');
 }
 export async function setHealthConnectEnabled(enabled: boolean, accountId?: string): Promise<HealthConnectStatus> {
   if (enabled) return requestHealthConnectAccess(accountId);
+  invalidateHealthConnectCaches(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');
+  invalidateHealthConnectCaches(accountId);
+  optInCache.set(scope(accountId), { value: false, at: Date.now() });
   await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
   return getHealthConnectStatus(accountId);
 }
 export async function openHealthConnectSettings(): Promise<void> {
+  invalidateHealthConnectCaches();
   const module = await load();
   if (!module) throw new Error('Health Connect is not available on this Android phone yet.');
   module.openHealthConnectSettings();
@@ -113,7 +179,7 @@ async function connected(accountId?: string): Promise<HealthConnect | null> {
   if (!await optedIn(accountId)) return null;
   const module = await load();
   if (!module) throw new Error('Health Connect is not available on this Android phone yet.');
-  const granted = await module.getGrantedPermissions();
+  const granted = await grantedPermissions(module);
   return hasPermission(granted, 'read', 'Steps') ? module : null;
 }
 function range(date: string): { start: Date; end: Date } {
@@ -123,7 +189,10 @@ function range(date: string): { start: Date; end: Date } {
 }
 const between = (start: Date, end: Date) => ({ operator: 'between' as const, startTime: start.toISOString(), endTime: end.toISOString() });
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
-export async function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
+export function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
+  return dedupeHealth(summaryInFlight, `${scope(accountId)}:${date}`, () => readHealthConnectSummaryOnce(date, accountId));
+}
+async function readHealthConnectSummaryOnce(date: string, accountId?: string): Promise<HealthConnectSummary> {
   const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   const { start, end } = range(date);
@@ -235,7 +304,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   if (!module) return null;
   const window = stepsRangeWindow(range);
   const skeleton = bucketSkeleton(window);
-  const granted = await module.getGrantedPermissions().catch(() => []);
+  const granted = await grantedPermissions(module).catch(() => []);
   const canDistance = hasPermission(granted, 'read', 'Distance');
   const canExercise = hasPermission(granted, 'read', 'ExerciseSession');
   const canEnergy = hasPermission(granted, 'read', 'ActiveCaloriesBurned');
@@ -359,7 +428,8 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
 }
 
 async function ensureWrite(module: HealthConnect, recordType: 'Nutrition' | 'Weight'): Promise<void> {
-  const granted = await module.getGrantedPermissions();
+  let granted = await grantedPermissions(module);
+  if (!hasPermission(granted, 'write', recordType)) granted = await grantedPermissions(module, true);
   if (!hasPermission(granted, 'write', recordType)) throw new Error(`Allow Oakawol Calorie Tracker to write ${recordType === 'Nutrition' ? 'nutrition' : 'weight'} in Health Connect to finish syncing.`);
 }
 async function readPendingDeletes(accountId?: string): Promise<string[]> {

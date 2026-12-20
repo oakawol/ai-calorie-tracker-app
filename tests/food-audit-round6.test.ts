@@ -252,7 +252,7 @@ describe('food audit round 6', () => {
   it('bounds manual serving grams and optional nutrients with clear errors', () => {
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('Serving grams must be between 1 and 5000');
-    expect(log).toContain('Fiber and sugar and saturated fat cannot be more than the serving grams');
+    expect(log).toContain('cannot be more than the serving weight');
     expect(log).toContain('Saturated fat cannot be more than total fat');
     expect(log).toContain('Sugar cannot be more than total carbs');
     expect(log).toContain('Sodium cannot be more than the serving weight');

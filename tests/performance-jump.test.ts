@@ -37,7 +37,7 @@ describe('performance jump guards', () => {
   it('polls the light unread total instead of full rooms', () => {
     expect(layout).toContain('getUnreadTotal()');
     expect(layout).not.toContain('listRooms()');
-    expect(roomChat).toContain("call('/rooms/unread-total')");
+    expect(roomChat).toContain("call('/rooms/unread-total', {}, 0, token)");
   });
 
   it('stops hidden and per row orbit loops', () => {

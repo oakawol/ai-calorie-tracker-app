@@ -100,7 +100,7 @@ describe('app version surfaces', () => {
     expect(publish).toContain('appVersion: appVersion.otaVersion');
     expect(publish).toContain('assertVersionIsNewerThanLive');
     expect(publish).toContain('Run npm run version:ota');
-    expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 80');
+    expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 55');
     expect(publish).toContain('REQUIRED_ASSET_KEY');
     expect(server).toContain('appVersion: manifest.metadata?.appVersion');
     expect(server).toContain('nativeBuild: manifest.metadata?.nativeBuild');

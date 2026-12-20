@@ -17,7 +17,7 @@ const food = (patch: Partial<Food>): Food => ({
 describe('nutrition log audit fixes', () => {
   it('tapping a logged food edits it in place instead of adding a duplicate', () => {
     expect(logScreen).toContain('onPress={() => openPreview(entry, entry)}');
-    expect(logScreen).toContain("editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(meal)");
+    expect(logScreen).toContain("editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)");
     expect(logScreen).toContain('void n.updateFoodLog(editingId, item)');
     expect(logScreen).toContain("'updateFoodLog'");
     expect(logScreen).toContain('Meal and date stay the same.');

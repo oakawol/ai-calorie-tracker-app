@@ -364,9 +364,10 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       const stored = entry.micronutrients?.[target.key];
       if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
     }
+    const missingKeys = new Set<NutrientKey>();
     for (const missing of entry.missingNutrients ?? []) {
-      const key = ({ fiber: 'fiber_g', sugar: 'sugar_g', sodiumMg: 'sodium_mg', saturatedFat: 'saturated_fat_g' } as Record<string, NutrientKey>)[missing];
-      if (key && !valid(entry.micronutrients?.[key])) { delete values[key]; delete coverage[key]; }
+      const key = ({ fiber: 'fiber_g', fiber_g: 'fiber_g', sugar: 'sugar_g', sugar_g: 'sugar_g', sodium: 'sodium_mg', sodiumMg: 'sodium_mg', sodium_mg: 'sodium_mg', 'saturated fat': 'saturated_fat_g', saturatedFat: 'saturated_fat_g', saturated_fat: 'saturated_fat_g', saturated_fat_g: 'saturated_fat_g' } as Record<string, NutrientKey>)[missing];
+      if (key && !valid(entry.micronutrients?.[key])) { missingKeys.add(key); delete values[key]; delete coverage[key]; }
     }
     if (entry.ingredients?.some(item => item.fiber_g === undefined) && !valid(entry.fiber)) {
       delete values.fiber_g;
@@ -383,7 +384,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       ['saturated_fat_g', valid(entry.saturatedFat) ? entry.saturatedFat : per100Value(entry, 'saturatedFat')],
     ];
     for (const [key, value] of direct) {
-      if (!valid(value)) continue;
+      if (!valid(value) || missingKeys.has(key)) continue;
       values[key] = value;
       coverage[key] = 1;
     }

@@ -64,7 +64,7 @@ interface Props {
   conversationId: string | null;
   onClose: (result: CoachVoiceResult) => void;
   onConversation: (result: CoachVoiceResult) => void;
-  onUserTranscript?: (text: string) => void;
+  onUserTranscript?: (text: string) => boolean | void;
   actionOverlay?: React.ReactNode;
 }
 
@@ -154,6 +154,8 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const playbackEndRef = useRef(0);
   const echoTailUntilRef = useRef(0);
   const suppressAssistantAudioUntilRef = useRef(0);
+  const suppressAssistantTurnRef = useRef(false);
+  const suppressAssistantUntilRef = useRef(0);
   const pendingUserCaptionRef = useRef('');
   const pendingUserFinalRef = useRef(false);
   const pendingUserTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -191,6 +193,35 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
 
   useEffect(() => { stateRef.current = state; }, [state]);
 
+  useEffect(() => {
+    setAskText('');
+    setAskOpen(false);
+    setPlusOpen(false);
+    setSettingsOpen(false);
+    setVoiceName('Aoede');
+    voiceRef.current = 'Aoede';
+    setLanguage('auto');
+    languageRef.current = 'auto';
+    setError('');
+    setMuted(false);
+    mutedRef.current = false;
+    setEndingSoon(false);
+    transcriptRef.current = [];
+    captionRef.current = '';
+    assistantCaptionRef.current = '';
+    userCaptionRef.current = '';
+    suppressAssistantTurnRef.current = false;
+    suppressAssistantUntilRef.current = 0;
+  }, [accountId]);
+
+  useEffect(() => {
+    if (visible) return;
+    setAskText('');
+    setAskOpen(false);
+    setPlusOpen(false);
+    setSettingsOpen(false);
+  }, [visible]);
+
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
@@ -222,6 +253,21 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     }
   }, [sendSocket]);
 
+  const markHandledAction = useCallback(() => {
+    suppressAssistantTurnRef.current = true;
+    suppressAssistantUntilRef.current = Date.now() + 20000;
+    suppressAssistantAudioUntilRef.current = Date.now() + 20000;
+    assistantCaptionRef.current = '';
+    if (!assistantTurnClosedRef.current) {
+      const entries = transcriptRef.current;
+      if (entries[entries.length - 1]?.startsWith('Coach: ')) entries.pop();
+    }
+    try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
+    playbackEndRef.current = 0;
+    speakingUntilRef.current = 0;
+    echoTailUntilRef.current = 0;
+  }, []);
+
   const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string) => {
     const clean = normalizeCaptionSpacing(text);
     if (!clean) return;
@@ -230,7 +276,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
       lastActionTranscriptRef.current = clean;
       lastActionAtRef.current = Date.now();
-      transcriptCallbackRef.current?.(clean);
+      if (transcriptCallbackRef.current?.(clean)) markHandledAction();
     }
     const label = role === 'user' ? 'You' : 'Coach';
     const entries = transcriptRef.current;
@@ -240,7 +286,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     } else if (!entries.includes(`${label}: ${clean}`)) {
       entries.push(`${label}: ${clean}`);
     }
-  }, []);
+  }, [markHandledAction]);
 
   const releasePendingUserCaption = useCallback(() => {
     if (pendingUserTimerRef.current) clearTimeout(pendingUserTimerRef.current);
@@ -264,6 +310,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     const next = audioModeChainRef.current.then(() => audio.setAudioModeAsync(mode));
     audioModeChainRef.current = next.catch(() => undefined);
     return next;
+  }, []);
+
+  const stopMicNow = useCallback(() => {
+    mutedRef.current = true;
+    micBufferRef.current = [];
+    micBytesRef.current = 0;
+    try { nativeRef.current?.toggleRecording(false); } catch { /* gone */ }
+    try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
   }, []);
 
   const stopNative = useCallback(() => {
@@ -404,6 +458,11 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       }
       if (type === 'audio' && typeof payload.data === 'string') {
         const bytes = base64ToBytes(payload.data);
+        if (suppressAssistantTurnRef.current && Date.now() >= suppressAssistantUntilRef.current) {
+          suppressAssistantTurnRef.current = false;
+          suppressAssistantAudioUntilRef.current = 0;
+        }
+        if (suppressAssistantTurnRef.current) return;
         if (Date.now() < suppressAssistantAudioUntilRef.current) return;
         const playback = nextAssistantPlaybackWindow(
           Date.now(), playbackEndRef.current, Math.ceil(bytes.length / 32), 700,
@@ -448,6 +507,11 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           captionRef.current = candidate;
           if (payload.final === true) rememberTranscript('user', candidate);
         } else {
+          if (suppressAssistantTurnRef.current && Date.now() < suppressAssistantUntilRef.current) {
+            assistantTurnClosedRef.current = payload.final === true;
+            return;
+          }
+          suppressAssistantTurnRef.current = false;
           const freshTurn = assistantTurnClosedRef.current;
           const base = freshTurn ? '' : assistantCaptionRef.current;
           const next = appendCaption(base, payload.text, payload.typed === true);
@@ -475,6 +539,8 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         return;
       }
       if (type === 'interrupted') {
+        suppressAssistantTurnRef.current = false;
+        suppressAssistantUntilRef.current = 0;
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
         playbackEndRef.current = 0;
@@ -490,6 +556,22 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         return;
       }
       if (type === 'turn_complete') {
+        if (suppressAssistantTurnRef.current) {
+          suppressAssistantTurnRef.current = false;
+          suppressAssistantUntilRef.current = 0;
+          suppressAssistantAudioUntilRef.current = 0;
+          assistantCaptionRef.current = '';
+          assistantTurnClosedRef.current = true;
+          assistantCompleteRef.current = true;
+          playbackEndRef.current = 0;
+          speakingUntilRef.current = 0;
+          echoTailUntilRef.current = 0;
+          micBufferRef.current = [];
+          micBytesRef.current = 0;
+          releasePendingUserCaption();
+          setState('listening');
+          return;
+        }
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
         suppressAssistantAudioUntilRef.current = 0;
@@ -565,6 +647,9 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     fatalRef.current = false;
     lastActionTranscriptRef.current = '';
     lastActionAtRef.current = 0;
+    suppressAssistantTurnRef.current = false;
+    suppressAssistantUntilRef.current = 0;
+    suppressAssistantAudioUntilRef.current = 0;
     captionRef.current = '';
     captionRoleRef.current = 'assistant';
     assistantCaptionRef.current = '';
@@ -769,10 +854,15 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const close = useCallback(() => {
     if (manualCloseRef.current && closeTimerRef.current) return;
     manualCloseRef.current = true;
+    stopMicNow();
+    setAskText('');
+    setAskOpen(false);
+    setPlusOpen(false);
+    setSettingsOpen(false);
     void hapticStrongSelection();
     const sent = sendSocket({ type: 'end' });
     closeTimerRef.current = setTimeout(finishClose, sent ? 900 : 0);
-  }, [finishClose, sendSocket]);
+  }, [finishClose, sendSocket, stopMicNow]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -796,6 +886,12 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const sendAsk = () => {
     const text = askText.trim();
     if (!text) return;
+    const clean = normalizeCaptionSpacing(text);
+    if (clean && (clean !== lastActionTranscriptRef.current || Date.now() - lastActionAtRef.current > 4000)) {
+      lastActionTranscriptRef.current = clean;
+      lastActionAtRef.current = Date.now();
+      if (transcriptCallbackRef.current?.(clean)) markHandledAction();
+    }
     if (!readyRef.current || !sendSocket({ type: 'text', text })) {
       setError('Voice chat is not connected yet. Your words are still here, tap Send again in a moment.');
       setState('error');

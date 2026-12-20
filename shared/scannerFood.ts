@@ -48,15 +48,20 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
               : undefined;
   const per100 = servingGrams ? 100 / servingGrams : undefined;
   const round1 = (value: number) => Math.round(value * 10) / 10;
+  const carriedOptional = isMixed || isHomeMeal || !needsPackWeight;
   const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket || isMixed
     ? [...new Set([
-        ...(estimate.unknown_nutrients ?? []),
-        ...(estimate.fiber_g === undefined ? ['fiber'] : []),
-        ...(estimate.sugar_g === undefined ? ['sugar'] : []),
-        ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
-        ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
+        ...(estimate.unknown_nutrients ?? []).filter(key => key === 'fiber'
+          ? !(carriedOptional && estimate.fiber_g !== undefined)
+          : !(carriedOptional && estimate.sugar_g !== undefined)),
+        ...(!(carriedOptional && estimate.fiber_g !== undefined) ? ['fiber'] : []),
+        ...(!(carriedOptional && estimate.sugar_g !== undefined) ? ['sugar'] : []),
+        ...(!(carriedOptional && estimate.sodium_mg !== undefined) ? ['sodium'] : []),
+        ...(!(carriedOptional && estimate.saturated_fat_g !== undefined) ? ['saturated fat'] : []),
       ])]
-    : [...(estimate.unknown_nutrients ?? [])];
+    : [...new Set((estimate.unknown_nutrients ?? []).filter(key => key === 'fiber'
+        ? estimate.fiber_g === undefined
+        : estimate.sugar_g === undefined))];
   const badges = new Set<ScanSourceBadge>(estimate.source_badges ?? []);
   if (options.packet) {
     badges.add('front');
@@ -76,7 +81,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
       : wholePackBasis && estimate.pack_weight_grams && servingGrams === estimate.pack_weight_grams
         ? packQuantity
         : estimate.quantity ?? packQuantity;
-  const keepOptional = isMixed || isHomeMeal || !needsPackWeight;
+  const keepOptional = carriedOptional;
   return {
     id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
     name: estimate.food_name,

@@ -39,6 +39,7 @@ export interface AiJobOptions<T> {
   showAfterMs?: number;
   resultRoute?: string;
   stayOnScreen?: boolean;
+  ownerKey?: string;
   macroPreview?: (result: T) => AiJobMacroPreview;
   task: (signal: AbortSignal, reportIdentity: (identity: AiJobIdentity) => void) => Promise<T>;
   onResult: (result: T) => void | Promise<void>;
@@ -50,9 +51,11 @@ interface AiProcessingContextValue {
   startAiJob: <T>(options: AiJobOptions<T>) => boolean;
   isAiJobActive: (key: string) => boolean;
   setAiCoachChatOpen: (open: boolean) => void;
+  dropAiJobsExceptOwner: (ownerKey: string) => void;
 }
 
 interface InternalJob extends AiJobSnapshot {
+  ownerKey?: string;
   controller: AbortController;
   result?: unknown;
   onResult: (result: never) => void | Promise<void>;
@@ -70,6 +73,7 @@ const AiProcessingContext = createContext<AiProcessingContextValue>({
   startAiJob: () => false,
   isAiJobActive: () => false,
   setAiCoachChatOpen: () => undefined,
+  dropAiJobsExceptOwner: () => undefined,
 });
 
 export function useAiProcessing(): AiProcessingContextValue {
@@ -445,6 +449,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   const [aiCoachChatOpenCount, setAiCoachChatOpenCount] = useState(0);
   const aiCoachChatOpenRef = useRef(false);
   aiCoachChatOpenRef.current = aiCoachChatOpenCount > 0;
+  const aiJobOwnerRef = useRef<string | null>(null);
 
   const setAiCoachChatOpen = useCallback((open: boolean) => {
     setAiCoachChatOpenCount(current => Math.max(0, current + (open ? 1 : -1)));
@@ -475,7 +480,25 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     sync();
   }, [sync]);
 
+  const dropAiJobsExceptOwner = useCallback((ownerKey: string) => {
+    aiJobOwnerRef.current = ownerKey;
+    let changed = false;
+    jobsRef.current.forEach(job => {
+      if (job.ownerKey === undefined || job.ownerKey === ownerKey) return;
+      changed = true;
+      if (job.showTimer) clearTimeout(job.showTimer);
+      job.cancelled = true;
+      job.controller.abort();
+      jobsRef.current.delete(job.id);
+    });
+    if (changed) sync();
+  }, [sync]);
+
   const deliverResult = useCallback((job: InternalJob, fromPill = false) => {
+    if (job.ownerKey !== undefined && aiJobOwnerRef.current !== null && job.ownerKey !== aiJobOwnerRef.current) {
+      removeJob(job.id);
+      return;
+    }
     if (job.cancelled || job.consumed) return;
     job.consumed = true;
     const result = job.result;
@@ -516,12 +539,18 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   }, [deliverResult, sync]);
 
   const startAiJob = useCallback(<T,>(options: AiJobOptions<T>): boolean => {
+    if (options.ownerKey !== undefined && aiJobOwnerRef.current !== null && options.ownerKey !== aiJobOwnerRef.current) return false;
     const duplicateSnapshot = findDuplicateAiJob([...jobsRef.current.values()], options.key);
-    if (duplicateSnapshot && duplicateSnapshot.status !== 'error') {
+    const duplicateJob = duplicateSnapshot ? jobsRef.current.get(duplicateSnapshot.id) : undefined;
+    if (duplicateSnapshot && duplicateJob?.ownerKey !== undefined && options.ownerKey !== undefined && duplicateJob.ownerKey !== options.ownerKey) {
+      if (duplicateJob.showTimer) clearTimeout(duplicateJob.showTimer);
+      duplicateJob.cancelled = true;
+      duplicateJob.controller.abort();
+      removeJob(duplicateJob.id);
+    } else if (duplicateSnapshot && duplicateSnapshot.status !== 'error') {
       openJob(duplicateSnapshot.id);
       return false;
-    }
-    if (duplicateSnapshot) removeJob(duplicateSnapshot.id);
+    } else if (duplicateSnapshot) removeJob(duplicateSnapshot.id);
 
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     const job: InternalJob = {
@@ -543,6 +572,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       errorReported: false,
       resultRoute: options.resultRoute,
       stayOnScreen: options.stayOnScreen,
+      ownerKey: options.ownerKey,
       macroPreviewFor: options.macroPreview as InternalJob['macroPreviewFor'],
     };
 
@@ -634,8 +664,8 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const value = useMemo(
-    () => ({ startAiJob, isAiJobActive, setAiCoachChatOpen }),
-    [isAiJobActive, setAiCoachChatOpen, startAiJob],
+    () => ({ startAiJob, isAiJobActive, setAiCoachChatOpen, dropAiJobsExceptOwner }),
+    [dropAiJobsExceptOwner, isAiJobActive, setAiCoachChatOpen, startAiJob],
   );
   const aiCoachChatOpen = aiCoachChatOpenCount > 0;
   const foreground = foregroundAiJob(jobs, aiCoachChatOpen);

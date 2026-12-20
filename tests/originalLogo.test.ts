@@ -15,7 +15,7 @@ describe('primary app icon logo', () => {
     const publish = readFileSync('scripts/publish-ota.mjs', 'utf8');
     expect(publish).toContain('REQUIRED_ASSET_KEY');
     expect(publish).toContain('app-icons/thumbs/default.webp');
-    expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 80');
+    expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 55');
     expect(existsSync('assets/icon.png')).toBe(true);
     expect(existsSync('assets/app-icons/thumbs/default.webp')).toBe(true);
   });

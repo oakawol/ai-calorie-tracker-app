@@ -13,6 +13,7 @@ import {
   removeCachedChatMedia,
 } from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
+import { sha256 } from '../../shared/sha256';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
 import type { ChatLinkPreview } from '../../shared/linkPreview';
@@ -218,8 +219,8 @@ export type RoomSocketEvent =
   | { type: 'pong' }
   | { type: 'auth_error' };
 
-async function call(path: string, init: RequestInit = {}, timeoutMs = 0): Promise<Record<string, unknown>> {
-  const token = await oracleSessionToken();
+async function call(path: string, init: RequestInit = {}, timeoutMs = 0, knownToken?: string | null): Promise<Record<string, unknown>> {
+  const token = knownToken === undefined ? await oracleSessionToken() : knownToken;
   if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
   let response: Response;
   const controller = timeoutMs > 0 ? new AbortController() : null;
@@ -250,16 +251,40 @@ async function call(path: string, init: RequestInit = {}, timeoutMs = 0): Promis
 
 const post = (path: string, body: unknown, timeoutMs = 0) => call(path, { method: 'POST', body: JSON.stringify(body) }, timeoutMs);
 
+// Shared work lives only while it runs.
+// Nothing is kept after it settles.
+const inFlightGets = new Map<string, Promise<unknown>>();
+function dedupeGet<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const existing = inFlightGets.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const job = work();
+  inFlightGets.set(key, job);
+  const clear = () => { if (inFlightGets.get(key) === job) inFlightGets.delete(key); };
+  void job.then(clear, clear);
+  return job;
+}
+async function accountKey(): Promise<{ token: string; key: string }> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
+  return { token, key: sha256(token).slice(0, 24) };
+}
+
 export async function listRooms(): Promise<{ rooms: ChatRoom[]; me: string }> {
-  const body = await call('/rooms');
-  return { rooms: (body.rooms as ChatRoom[]) ?? [], me: (body.me as { userId?: string })?.userId ?? '' };
+  const { token, key } = await accountKey();
+  return dedupeGet(`rooms:${key}`, async () => {
+    const body = await call('/rooms', {}, 0, token);
+    return { rooms: (body.rooms as ChatRoom[]) ?? [], me: (body.me as { userId?: string })?.userId ?? '' };
+  });
 }
 
 /** Light badge count. Falls back to the full room list on an older server. */
 export async function getUnreadTotal(): Promise<number> {
   try {
-    const body = await call('/rooms/unread-total');
-    return typeof body.unread === 'number' ? body.unread : 0;
+    const { token, key } = await accountKey();
+    return await dedupeGet(`unread:${key}`, async () => {
+      const body = await call('/rooms/unread-total', {}, 0, token);
+      return typeof body.unread === 'number' ? body.unread : 0;
+    });
   } catch (error) {
     if ((error as { status?: number })?.status !== 404) throw error;
     const { rooms } = await listRooms();
@@ -341,8 +366,25 @@ export async function leaveRoom(roomId: string): Promise<void> {
   await post(`/rooms/${roomId}/leave`, {});
 }
 
+let lastRoomProfileKey = '';
+let roomProfileInFlight: { key: string; job: Promise<void> } | null = null;
 export async function updateRoomProfile(displayName: string, avatarId?: string): Promise<void> {
-  await call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) });
+  const { token, key: account } = await accountKey();
+  const key = `${account}:${JSON.stringify([displayName, avatarId ?? null])}`;
+  if (key === lastRoomProfileKey && !roomProfileInFlight) return;
+  if (roomProfileInFlight?.key === key) return roomProfileInFlight.job;
+  if (roomProfileInFlight) {
+    await roomProfileInFlight.job.catch(() => undefined);
+    return updateRoomProfile(displayName, avatarId);
+  }
+  const job = call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) }, 0, token)
+    .then(() => { lastRoomProfileKey = key; });
+  roomProfileInFlight = { key, job };
+  try {
+    await job;
+  } finally {
+    if (roomProfileInFlight?.job === job) roomProfileInFlight = null;
+  }
 }
 
 // First page stays small so a DM opens fast.
@@ -361,7 +403,9 @@ export async function roomMessages(roomId: string, before?: number | string, sea
   const query = search?.trim()
     ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}`
     : before ? `?before=${before}&limit=${pageSize}` : `?limit=${pageSize}`;
-  const body = await call(`/rooms/${roomId}/messages${query}`);
+  const { token, key } = await accountKey();
+  return dedupeGet(`messages:${key}:${roomId}${query}`, async () => {
+  const body = await call(`/rooms/${roomId}/messages${query}`, {}, 0, token);
   return {
     messages: (body.messages as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,
@@ -373,6 +417,7 @@ export async function roomMessages(roomId: string, before?: number | string, sea
     lastReadAt: typeof body.lastReadAt === 'number' ? body.lastReadAt : undefined,
     lastReadSeq: typeof body.lastReadSeq === 'number' ? body.lastReadSeq : undefined,
   };
+  });
 }
 
 export async function sendRoomMessage(

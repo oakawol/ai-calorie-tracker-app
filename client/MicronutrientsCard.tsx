@@ -17,8 +17,19 @@ export type { MicroRow, MicroSummary, MicroTarget };
  * never waits for the lazy food data. Screens rerender through
  * useFoodCatalogueReady once loading finishes.
  */
+const summaryCache = new WeakMap<readonly FoodLog[], WeakMap<object, MicroSummary>>();
 export function microSummary(entries: readonly FoodLog[]): MicroSummary {
-  return summarizeMicros(entries, getLoadedBundledFoods());
+  const catalogue = getLoadedBundledFoods();
+  let byCatalogue = summaryCache.get(entries);
+  if (!byCatalogue) {
+    byCatalogue = new WeakMap();
+    summaryCache.set(entries, byCatalogue);
+  }
+  const cached = byCatalogue.get(catalogue);
+  if (cached) return cached;
+  const summary = summarizeMicros(entries, catalogue);
+  byCatalogue.set(catalogue, summary);
+  return summary;
 }
 
 export function useFoodCatalogueReady(): boolean {

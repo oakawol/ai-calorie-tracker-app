@@ -30,19 +30,40 @@ const pendingRoomsSave = new Map<string, {
   resolvers: (() => void)[];
 }>();
 
+const lastHashByKey = new Map<string, string>();
+function payloadHash(value: unknown): string {
+  const content = value && typeof value === 'object' && !Array.isArray(value) && 'savedAt' in value
+    ? { ...(value as Record<string, unknown>), savedAt: 0 }
+    : value;
+  const json = JSON.stringify(content) ?? '';
+  let first = 0x811c9dc5;
+  let second = 5381;
+  for (let index = 0; index < json.length; index += 1) {
+    const code = json.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second, 33) ^ code;
+  }
+  return `${json.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
+}
+
 async function readJson<T>(key: string): Promise<T | null> {
   try {
     const raw = await AsyncStorage.getItem(key);
     if (!raw) return null;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as T;
+    lastHashByKey.set(key, payloadHash(parsed));
+    return parsed;
   } catch {
     return null;
   }
 }
 
 async function writeJson(key: string, value: unknown): Promise<void> {
+  const hash = payloadHash(value);
+  if (lastHashByKey.get(key) === hash) return;
   try {
     await AsyncStorage.setItem(key, JSON.stringify(value));
+    lastHashByKey.set(key, hash);
   } catch {
     // Cache is best effort. The server copy stays the source of truth.
   }
@@ -75,6 +96,7 @@ async function writeCachedRooms(userId: string, rooms: ChatRoom[], me: string): 
   const known = await knownRoomIds(userId);
   const stale = known.filter(roomId => !keep.has(roomId));
   if (stale.length) {
+    for (const roomId of stale) lastHashByKey.delete(roomKey(userId, roomId));
     await AsyncStorage.multiRemove(stale.map(roomId => roomKey(userId, roomId))).catch(() => undefined);
     await writeKnownRoomIds(userId, known.filter(roomId => keep.has(roomId)));
   }
@@ -129,6 +151,7 @@ export async function saveCachedRoomMessages(
 
 export async function removeCachedRoom(userId: string, roomId: string): Promise<void> {
   if (!userId || !roomId) return;
+  lastHashByKey.delete(roomKey(userId, roomId));
   await AsyncStorage.removeItem(roomKey(userId, roomId)).catch(() => undefined);
   const known = await knownRoomIds(userId);
   await writeKnownRoomIds(userId, known.filter(id => id !== roomId));
@@ -144,6 +167,9 @@ export async function clearRoomCache(userId: string): Promise<void> {
   }
   const known = await knownRoomIds(userId);
   knownIndexByUser.delete(userId);
+  for (const key of [roomsKey(userId), indexKey(userId), ...known.map(roomId => roomKey(userId, roomId))]) {
+    lastHashByKey.delete(key);
+  }
   await AsyncStorage.multiRemove([
     roomsKey(userId),
     indexKey(userId),

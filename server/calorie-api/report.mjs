@@ -35,10 +35,24 @@ export const MICRO_TARGETS = [
 ];
 
 export function weekRange(end = new Date()) {
-  const day = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
-  const start = new Date(day.getTime() - 6 * 86400000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short',
+  }).formatToParts(end);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const today = Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day));
+  const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(values.weekday);
+  const thisMonday = today - Math.max(0, weekday) * 86400000;
+  const start = new Date(thisMonday - 7 * 86400000);
+  const finish = new Date(thisMonday - 86400000);
   const fmt = d => d.toISOString().slice(0, 10);
-  return { start: fmt(start), end: fmt(day), key: fmt(start) };
+  return { start: fmt(start), end: fmt(finish), key: fmt(start) };
+}
+export function unsubscribeToken(secret, userId, version = 0, expiresAt = Date.now() + 90 * 86400000) {
+  const expiry = Math.floor(expiresAt);
+  const body = `v2.${expiry}.${Math.max(0, Math.floor(Number(version) || 0))}`;
+  const signature = crypto.createHmac('sha256', secret)
+    .update(`unsubscribe:${userId}:${body}`).digest('hex');
+  return `${body}.${signature}`;
 }
 
 const num = v => (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v)) ? Number(v) : 0;

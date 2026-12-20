@@ -133,6 +133,8 @@ const dirtyKey = (id: string) => `@reshape/account/${id}/dirty/v1`;
 // unioned with the cloud copy, which resurrects deletions.
 const ancestorKey = (id: string) => `@reshape/account/${id}/syncAncestor/v1`;
 const ancestorMetaKey = (id: string) => `@reshape/account/${id}/syncAncestorMeta/v1`;
+const corruptBackupKey = (key: string) => `${key}/corruptBackup/v1`;
+const CORRUPT_DIARY_MESSAGE = 'Your saved diary on this device could not be read. It was not overwritten. The original copy was left untouched. Update the app and try again.';
 export const onboardingDraftKey = (owner: string) => `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
 const GUEST_DRAFT_KEY = onboardingDraftKey('guest');
 function isSessionExpiredError(error: unknown): boolean {
@@ -252,6 +254,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const mealAddStatusRef = useRef<MealAddStatus | null>(null);
   const recentMealAddsRef = useRef(new Map<string, RecentMealAdd & { log: FoodLog; pending: Promise<unknown> }>());
   const mealAddLocalSavedRef = useRef(new Set<string>());
+  const failedMealRollbacksRef = useRef(new Map<string, { owner?: string; turn: number; historyKey: string; date: string; wasCompletedDay: boolean }>());
   const setMealAddStatus = useCallback((status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); }, []);
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
@@ -281,6 +284,30 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
   }, [diaryJson]);
+  const preserveCorruptRaw = useCallback(async (key: string, raw: string | null): Promise<boolean> => {
+    if (!raw || readData(raw)) return false;
+    const backupKey = corruptBackupKey(key);
+    const existing = await AsyncStorage.getItem(backupKey).catch(() => null);
+    if (!existing) await AsyncStorage.setItem(backupKey, raw).catch(() => undefined);
+    return true;
+  }, []);
+  const withoutFailedMeals = useCallback((data: AccountData, owner: string | undefined, turn: number): AccountData => {
+    let next = data;
+    for (const [logId, info] of failedMealRollbacksRef.current) {
+      if (info.owner !== owner || info.turn !== turn || !next.logs.some(entry => entry.id === logId)) continue;
+      const logs = next.logs.filter(entry => entry.id !== logId);
+      const foodHistory = next.foodHistory.flatMap(entry => {
+        if (entry.id !== info.historyKey) return [entry];
+        if (entry.logCount <= 1) return [];
+        return [{ ...entry, logCount: entry.logCount - 1 }];
+      });
+      const completedDays = info.wasCompletedDay && !next.completedDays.includes(info.date)
+        ? [...next.completedDays, info.date].sort()
+        : next.completedDays;
+      next = { ...next, logs, foodHistory, completedDays };
+    }
+    return next;
+  }, []);
   const persistAncestor = useCallback(async (owner: string, data: AccountData, updatedAt: number | null) => {
     // Best effort: the in memory ancestor still protects this session, and
     // a stale stored ancestor only weakens the next merge to a union.
@@ -657,7 +684,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     try {
       const cachedRaw = await AsyncStorage.getItem(accountKey(oracleUser.id));
       if (turn !== revision.current) return;
-      const cached = readData(cachedRaw);
+      const corruptCached = await preserveCorruptRaw(accountKey(oracleUser.id), cachedRaw);
+      if (turn !== revision.current) return;
+      const cached = corruptCached ? null : readData(cachedRaw);
       if (cached) {
         if (!preserveLocal) {
           // Instant open: cached diary on screen and editable before the
@@ -779,19 +808,26 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         diaryRemoteExistsRef.current = false;
         diaryBaseKnownRef.current = true;
         let guest: AccountData | null = null;
+        let corruptGuest = false;
         if (!cached && !preserveLocal) {
           const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
           if (turn !== revision.current) return;
-          if (!claimedBy || claimedBy === oracleUser.id) guest = readData(await AsyncStorage.getItem(GUEST_KEY));
-          if (turn !== revision.current) return;
+          if (!claimedBy || claimedBy === oracleUser.id) {
+            const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
+            if (turn !== revision.current) return;
+            corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw);
+            if (turn !== revision.current) return;
+            guest = corruptGuest ? null : readData(guestRaw);
+          }
+        }
+        if ((corruptCached && !localBaseline) || corruptGuest) {
+          diaryLoadedRef.current = false;
+          diaryBlockedRef.current = CORRUPT_DIARY_MESSAGE;
+          setSyncStatus('error');
+          setError(CORRUPT_DIARY_MESSAGE);
+          return;
         }
         const source = localBaseline ? dataRef.current : guest;
-        if (source && guest && source === guest) {
-          await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
-          await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
-          await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
-          if (turn !== revision.current) return;
-        }
         if (source) {
           await AsyncStorage.setItem(dirtyKey(oracleUser.id), String(Date.now())).catch(() => undefined);
           for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -802,6 +838,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             if (localBaseline && (dataRevisionRef.current !== localRevision || dataRef.current !== local)) continue;
             apply(local);
             break;
+          }
+          if (guest && source === guest) {
+            await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
+            await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+            await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
+            if (turn !== revision.current) return;
           }
           diaryLoadedRef.current = true;
           settledRevision = dataRevisionRef.current;
@@ -856,7 +898,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         scheduleOracleSyncRef.current(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true);
       }
     }
-  }, [adoptRemoteDiary, apply, cancelOracleSync, handleSessionExpired, mergeAndAdoptDiary, migrateInlinePhotos, persist, readAncestor, readAncestorMeta, setAuthKind, setMealAddStatus, setSyncStatus]);
+  }, [adoptRemoteDiary, apply, cancelOracleSync, handleSessionExpired, mergeAndAdoptDiary, migrateInlinePhotos, persist, preserveCorruptRaw, readAncestor, readAncestorMeta, setAuthKind, setMealAddStatus, setSyncStatus]);
   loadOracleAccountRef.current = loadOracleAccount;
   const loadGuestAccount = useCallback(async () => {
     cancelOracleSync();
@@ -883,12 +925,24 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     userRef.current = null; setUser(null); setReady(false); setError(null);
     try {
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+      const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
+      if (turn !== revision.current) return;
+      const corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw);
+      if (turn !== revision.current) return;
       if (claimedBy) {
         await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
         await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
       }
-      const cached = claimedBy ? null : readData(await AsyncStorage.getItem(GUEST_KEY));
+      const cached = claimedBy || corruptGuest ? null : readData(guestRaw);
       if (turn !== revision.current) return;
+      if (!claimedBy && corruptGuest) {
+        apply(emptyAccount());
+        diaryLoadedRef.current = false;
+        diaryBlockedRef.current = CORRUPT_DIARY_MESSAGE;
+        setError(CORRUPT_DIARY_MESSAGE);
+        setSyncStatus('error');
+        return;
+      }
       if (cached) apply(cached); else { apply(emptyAccount()); await persist(dataRef.current, GUEST_KEY); }
       diaryLoadedRef.current = true;
       const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
@@ -896,7 +950,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       void activateReminderAccount(undefined, dataRef.current.appSettings).catch(() => {});
       setSyncStatus('local');
     } finally { if (turn === revision.current) setReady(true); }
-  }, [apply, cancelOracleSync, persist, setAuthKind, setMealAddStatus, setSyncStatus]);
+  }, [apply, cancelOracleSync, persist, preserveCorruptRaw, setAuthKind, setMealAddStatus, setSyncStatus]);
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -978,9 +1032,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         // Dirty before cache: a kill between the two must not leave an
         // edited cache that looks clean and gets replaced by the cloud.
         if (owner) await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
-        await persist(next, owner ? accountKey(owner) : GUEST_KEY);
-        if (turn === revision.current && owner) scheduleOracleSync(next);
-        return { before, next };
+        const dataToPersist = withoutFailedMeals(next, owner, turn);
+        await persist(dataToPersist, owner ? accountKey(owner) : GUEST_KEY);
+        if (turn === revision.current && owner) scheduleOracleSync(dataToPersist);
+        return { before, next: dataToPersist };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
         if (turn === revision.current) {
@@ -1250,7 +1305,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await clearAllScannerSettings().catch(() => undefined);
       await import('./services/backgroundSteps').then(module => module.deleteBackgroundStepsData(owner)).catch(() => undefined);
       await AsyncStorage.multiRemove([
-        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY,
+        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)), corruptBackupKey(GUEST_KEY), LAST_ORACLE_USER_KEY, GUEST_KEY,
         onboardingDraftKey(owner), GUEST_DRAFT_KEY,
         `oakawol.settings.local.v2.${scope}`,
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
@@ -1324,24 +1379,19 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       }).catch(async () => {
         recentMealAddsRef.current.delete(fingerprint);
         mealAddLocalSavedRef.current.delete(log.id);
-        if (turn !== revision.current) throw new Error('Could not save. Food removed. Totals restored.');
-        const current = dataRef.current;
-        if (current.logs.some(entry => entry.id === log.id)) {
-          const historyKey = snapshot.id;
-          const foodHistory = current.foodHistory.flatMap(entry => {
-            if (entry.id !== historyKey) return [entry];
-            if (entry.logCount <= 1) return [];
-            return [{ ...entry, logCount: entry.logCount - 1 }];
-          });
-          const logs = current.logs.filter(entry => entry.id !== log.id);
-          const completedDays = wasCompletedDay && !current.completedDays.includes(date)
-            ? [...current.completedDays, date].sort()
-            : current.completedDays;
-          const rolledBack = { ...current, logs, foodHistory, completedDays };
+        failedMealRollbacksRef.current.set(log.id, { owner, turn, historyKey: snapshot.id, date, wasCompletedDay });
+        const rollback = mutationQueue.current.catch(() => undefined).then(async () => {
+          if (turn !== revision.current) return;
+          const rolledBack = withoutFailedMeals(dataRef.current, owner, turn);
+          if (rolledBack === dataRef.current) return;
           apply(rolledBack);
+          if (owner) await AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
           await persist(rolledBack, owner ? accountKey(owner) : GUEST_KEY).catch(() => undefined);
-        }
-        if (turn !== revision.current) return;
+          if (owner && turn === revision.current) scheduleOracleSync(rolledBack);
+        });
+        mutationQueue.current = rollback;
+        await rollback.catch(() => undefined);
+        if (turn !== revision.current) throw new Error('Could not save. Food removed. Totals restored.');
         setMealAddStatus(makeMealAddStatus('failed', log.id, meal, date, log.name));
         setError('Could not save. Food removed. Totals restored.');
         setSyncStatus('error');

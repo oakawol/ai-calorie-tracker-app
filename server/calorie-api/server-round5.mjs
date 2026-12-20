@@ -147,13 +147,18 @@ export function dedupeInFlight(map, key, run) {
 // person. Word boundaries match the old behaviour.
 export function mentionIds(text, members, senderId) {
   const lower = String(text || '').toLowerCase();
-  const names = [];
+  const owners = new Map();
   for (const member of members || []) {
     for (const raw of [member.nickname, member.display_name]) {
       const name = String(raw || '').trim().toLowerCase();
-      if (name) names.push({ name, userId: member.user_id });
+      if (!name || name === 'everyone') continue;
+      if (!owners.has(name)) owners.set(name, new Set());
+      owners.get(name).add(member.user_id);
     }
   }
+  const names = [...owners.entries()]
+    .filter(([, ids]) => ids.size === 1)
+    .map(([name, ids]) => ({ name, userId: [...ids][0] }));
   names.push({ name: 'everyone', userId: null });
   names.sort((a, b) => b.name.length - a.name.length);
   const ids = [];

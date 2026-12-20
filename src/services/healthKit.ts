@@ -38,8 +38,35 @@ async function loadHealthKit(): Promise<HealthKit | null> {
   nativeModule ??= import('@kingstinct/react-native-healthkit').then(module => module.isHealthDataAvailable() ? module : null).catch(() => null);
   return nativeModule;
 }
+const OPT_IN_CACHE_MS = 60 * 1000;
+const optInCache = new Map<string, { value: boolean; at: number }>();
+const optInInFlight = new Map<string, Promise<boolean>>();
+const statusInFlight = new Map<string, Promise<HealthStatus>>();
+const summaryInFlight = new Map<string, Promise<HealthSummary>>();
+function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
+  const existing = map.get(key);
+  if (existing) return existing;
+  const job = work();
+  map.set(key, job);
+  const clear = () => { if (map.get(key) === job) map.delete(key); };
+  void job.then(clear, clear);
+  return job;
+}
+function invalidateHealthCaches(accountId?: string): void {
+  optInCache.delete(scope(accountId));
+  optInInFlight.delete(scope(accountId));
+  statusInFlight.clear();
+  summaryInFlight.clear();
+}
 async function optedIn(accountId?: string): Promise<boolean> {
-  return await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+  const key = scope(accountId);
+  const cached = optInCache.get(key);
+  if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
+  return dedupeHealth(optInInFlight, key, async () => {
+    const value = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+    optInCache.set(key, { value, at: Date.now() });
+    return value;
+  });
 }
 async function connected(accountId?: string): Promise<HealthKit | null> {
   if (!await optedIn(accountId)) return null;
@@ -52,7 +79,10 @@ function unavailableStatus(): HealthStatus {
   return { available: false, enabled: false, requiresDevelopmentBuild: ios, message: ios ? 'Apple Health requires an iOS development build with HealthKit enabled.' : 'Apple Health is available on iOS.' };
 }
 /** Availability and app opt-in only. Apple deliberately hides read denials. */
-export async function getHealthStatus(accountId?: string): Promise<HealthStatus> {
+export function getHealthStatus(accountId?: string): Promise<HealthStatus> {
+  return dedupeHealth(statusInFlight, scope(accountId), () => getHealthStatusOnce(accountId));
+}
+async function getHealthStatusOnce(accountId?: string): Promise<HealthStatus> {
   if (Platform.OS === 'android') return getHealthConnectStatus(accountId);
   const module = await loadHealthKit();
   if (!module) return unavailableStatus();
@@ -70,12 +100,15 @@ export async function requireHealthConnection(accountId?: string): Promise<Healt
 /** Explicit user action: asks HealthKit to show its type-by-type permission sheet. */
 export async function requestHealthAccess(accountId?: string): Promise<HealthStatus> {
   if (Platform.OS === 'android') return requestHealthConnectAccess(accountId);
+  invalidateHealthCaches(accountId);
   const module = await loadHealthKit();
   if (!module) throw new Error(unavailableStatus().message);
   const completed = await module.requestAuthorization({ toRead: [...READ_TYPES, ...EXTRA_READ_TYPES], toShare: WRITE_TYPES });
   if (!completed) throw new Error('Apple Health authorization could not finish. Please try connecting again.');
   // A completed sheet does not mean that every read/write permission was granted.
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
+  invalidateHealthCaches(accountId);
+  optInCache.set(scope(accountId), { value: true, at: Date.now() });
   await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
   return getHealthStatus(accountId);
 }
@@ -83,7 +116,10 @@ export async function requestHealthAccess(accountId?: string): Promise<HealthSta
 export async function setHealthEnabled(enabled: boolean, accountId?: string): Promise<HealthStatus> {
   if (Platform.OS === 'android') return setHealthConnectEnabled(enabled, accountId);
   if (enabled) return requestHealthAccess(accountId);
+  invalidateHealthCaches(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');
+  invalidateHealthCaches(accountId);
+  optInCache.set(scope(accountId), { value: false, at: Date.now() });
   await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
   return getHealthStatus(accountId);
 }
@@ -94,7 +130,10 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 }
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
-export async function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
+export function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
+  return dedupeHealth(summaryInFlight, `${scope(accountId)}:${date}`, () => readHealthSummaryOnce(date, accountId));
+}
+async function readHealthSummaryOnce(date: string, accountId?: string): Promise<HealthSummary> {
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId);
   const range = dateRange(date); const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };

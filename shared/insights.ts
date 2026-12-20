@@ -64,7 +64,7 @@ export function nutrientOverview(
     ['protein', 'Protein', macros.protein, 'g', goals.protein * 0.9, goals.protein * 1.6, `at least ${Math.round(goals.protein * 0.9)} g`, e => e.macros.protein],
     ['carbs', 'Carbs', macros.carbs, 'g', goals.carbs * 0.8, goals.carbs * 1.2, `${Math.round(goals.carbs * 0.8)} to ${Math.round(goals.carbs * 1.2)} g`, e => e.macros.carbs],
     ['fat', 'Fat', macros.fat, 'g', goals.fat * 0.8, goals.fat * 1.2, `${Math.round(goals.fat * 0.8)} to ${Math.round(goals.fat * 1.2)} g`, e => e.macros.fat],
-    ['fiber', 'Fiber', Math.round(fiber * 10) / 10, 'g', 25, 60, '25 g or more', e => microOf(e)?.fiber_g ?? 0],
+    ['fiber', 'Fiber', Math.round(fiber * 10) / 10, 'g', goals.fiber && goals.fiber > 0 ? goals.fiber : 25, Math.max(60, (goals.fiber && goals.fiber > 0 ? goals.fiber : 25) * 2), `${Math.round(goals.fiber && goals.fiber > 0 ? goals.fiber : 25)} g or more`, e => microOf(e)?.fiber_g ?? 0],
     ['sugar', 'Sugar', Math.round(sugar * 10) / 10, 'g', 0, 50, '50 g or less', e => microOf(e)?.sugar_g ?? 0],
     ['sodium', 'Sodium', Math.round(sodium), 'mg', 0, 2300, '2,300 mg or less', e => microOf(e)?.sodium_mg ?? 0],
     ['water', 'Water', waterMl, 'ml', waterTargetMl, waterTargetMl * 1.6, `${waterTargetMl.toLocaleString()} ml or more`, () => 0],
@@ -113,13 +113,14 @@ const clamp100 = (value: number) => Math.max(0, Math.min(100, Math.round(value))
 
 export function balanceScores(input: {
   entries: readonly FoodLog[]; goals: Goals; waterMl: number; waterTargetMl: number;
-  fiberG: number; steps: number | null; stepsGoal: number;
+  fiberG: number; fiberGoalG?: number; steps: number | null; stepsGoal: number;
   sleepMinutes: number | null;
 }): BalanceScores {
   const macros = sumMacros(input.entries);
   const calorieFit = input.goals.calories > 0 ? 100 - Math.min(100, Math.abs(macros.calories - input.goals.calories) / input.goals.calories * 160) : 0;
   const proteinFit = input.goals.protein > 0 ? Math.min(100, macros.protein / input.goals.protein * 100) : 0;
-  const fiberFit = Math.min(100, input.fiberG / 25 * 100);
+  const fiberGoal = input.fiberGoalG && input.fiberGoalG > 0 ? input.fiberGoalG : input.goals.fiber && input.goals.fiber > 0 ? input.goals.fiber : 25;
+  const fiberFit = Math.min(100, input.fiberG / fiberGoal * 100);
   const variety = Math.min(100, new Set(input.entries.map(e => e.name.toLowerCase())).size * 20);
   const nutrition = input.entries.length ? clamp100(calorieFit * 0.4 + proteinFit * 0.3 + fiberFit * 0.2 + variety * 0.1) : 0;
   const stepsFit = input.steps === null ? 0 : Math.min(100, input.steps / Math.max(1, input.stepsGoal) * 100);

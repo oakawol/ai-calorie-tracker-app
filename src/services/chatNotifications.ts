@@ -5,6 +5,7 @@ import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/s
 import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
+import { sha256 } from '../../shared/sha256';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
 
 export { CHAT_DELIVERED_TASK, flushPendingDeliveredAcks } from './chatDeliveredTask';
@@ -17,6 +18,7 @@ let activeRoomId: string | null = null;
 let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
+let lastRegisteredKey: string | null = null;
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 
@@ -269,7 +271,7 @@ export type ChatPushReason =
  * Cute local notifications still work while the app is alive, and step
  * milestones work closed-app through backgroundSteps.
  */
-async function registerChatNotificationsOnce(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+async function registerChatNotificationsOnce(options?: { ask?: boolean }, generation = registerGeneration): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
   if (Platform.OS === 'web') return { permission: false, push: false, reason: 'web' };
   try {
     const module = await notifications();
@@ -293,14 +295,21 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }): Promi
     }
     const session = await oracleSessionToken().catch(() => null);
     if (!token || !session) return { permission: true, push: false, reason: 'no-session' };
+    const registrationKey = sha256(`${session}:${Platform.OS}:${tokenType}:${token}`);
+    if (registrationKey === lastRegisteredKey) {
+      return { permission: true, push: true, reason: 'registered' };
+    }
+    if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
     const response = await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
       body: JSON.stringify({ token, platform: Platform.OS, tokenType }),
     }).catch(() => null);
     if (response?.ok) {
+      if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
       lastRegisteredToken = token;
       lastRegisteredTokenType = tokenType;
+      lastRegisteredKey = registrationKey;
       if (!tokenListenerStarted) {
         tokenListenerStarted = true;
         module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
@@ -329,13 +338,13 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
   const job = (async () => {
     await ensureChatDeliveredTask();
     void flushPendingDeliveredAcks().catch(() => undefined);
-    let result = await registerChatNotificationsOnce(options);
+    let result = await registerChatNotificationsOnce(options, generation);
     for (const delay of [1500, 4000]) {
       if (generation !== registerGeneration) return result;
       if (result.push || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
       await new Promise(resolve => setTimeout(resolve, delay));
       if (generation !== registerGeneration) return result;
-      result = await registerChatNotificationsOnce({ ask: false });
+      result = await registerChatNotificationsOnce({ ask: false }, generation);
     }
     return result;
   })();
@@ -356,6 +365,7 @@ export async function unregisterChatNotifications(): Promise<void> {
   let tokenType = lastRegisteredTokenType;
   lastRegisteredToken = null;
   lastRegisteredTokenType = null;
+  lastRegisteredKey = null;
   if (!token && Platform.OS !== 'web') {
     try {
       const module = await notifications();

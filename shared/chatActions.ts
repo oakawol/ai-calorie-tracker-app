@@ -7,11 +7,11 @@ export type ChatAction =
   | { kind: 'add_food'; query: string; quantity: number; grams?: number; meal: MealType }
   | { kind: 'add_saved_meal'; query: string; meal?: MealType }
   | { kind: 'delete_food'; query: string; meal?: MealType; requiresConfirmation: true }
-  | { kind: 'edit_food'; query: string; meal?: MealType; multiplier?: number; quantity?: number }
+  | { kind: 'edit_food'; query: string; meal?: MealType; multiplier?: number; quantity?: number; grams?: number }
   | { kind: 'delete_latest_water'; requiresConfirmation: true }
   | { kind: 'delete_weight'; requiresConfirmation: true }
-  | { kind: 'remember_memory'; text: string }
-  | { kind: 'forget_memory'; text: string; requiresConfirmation: true }
+  | { kind: 'remember_memory'; text: string; followUp?: string }
+  | { kind: 'forget_memory'; text: string; requiresConfirmation: true; followUp?: string }
   | { kind: 'log_weight'; weightKg: number }
   | { kind: 'set_steps_goal'; stepsGoal: number }
   | { kind: 'invalid_action'; message: string };
@@ -34,6 +34,31 @@ const ADVICE = /\b(kitna|kitni|kaise|kab|kyun|kyu|should|how much|how many|add k
 const QUESTION_OR_ADVICE = /\b(kya|should|karun|karu|chahiye|kaise|kitna|kitni|kyun|kyu|how much|how many|delete karun|hataun|batao)\b/;
 const DELETE_VERB = /\b(delete|remove|hatao|hata do|hatado|mitao|mita do|undo)\b/;
 const NON_FOOD_NOUNS = /\b(account|profile|chat|history|photo|goal|steps|kadam|water|paani|pani|weight|wazan|vajan|memory|memories|routine|saved)\b/;
+const FOOD_WATER = /\b(coconut water|nariyal paani|nariyal pani|narial paani|water chestnut|singhara|singhada)\b/;
+const COMMAND_WORDS = /\b(add|log|record|note|update|set|change|edit|delete|remove|daalo|dalo|jodo|karo|kardo|kar do|hatao|hata do|mitao|badlo|badal|khaya|khayi|piya|piyi|drank|ate)\b/;
+const QUESTION_WORDS = /\b(kya|what|how|should|kitna|kitni|kaise|kab|kyun|kyu|chahiye|karun|karu|batao)\b/;
+
+function isQuestionText(normalized: string): boolean {
+  return QUESTION_WORDS.test(normalized);
+}
+
+function hasNegation(normalized: string): boolean {
+  if (/\b(do not|don t|dont|never|not add|not log|not delete|not remove|not change|not set)\b/.test(normalized)) return true;
+  if (/\bmat\b/.test(normalized) && COMMAND_WORDS.test(normalized)) return true;
+  if (/\b(nahi|nahin)\s+(add|log|record|delete|remove|change|set|karna|karo|kardo|khaya|khayi|piya|piyi)\b/.test(normalized)) return true;
+  if (/\b(add|log|record|delete|remove|change|set|edit)\s+(nahi|nahin)\b/.test(normalized)) return true;
+  if (/\bna\s+(karo|karna|add|log|delete)\b/.test(normalized)) return true;
+  if (/\b(karna|karo|kardo)\s+(nahi|nahin)\b/.test(normalized)) return true;
+  return false;
+}
+
+function hasNonTodayDate(normalized: string): boolean {
+  if (/\b(yesterday|tomorrow|kal|parso|parson|beeta kal|aane wala kal|next day|next week|last week|pichhle hafte|pichle hafte|agle hafte|agla hafta|agle din|pichhle din|pichle din)\b/.test(normalized)) return true;
+  if (/\b\d{4} \d{1,2} \d{1,2}\b/.test(normalized)) return true;
+  if (/\b\d{1,2} (jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b/.test(normalized)) return true;
+  if (/\b(jan|january|feb|february|mar|march|apr|april|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december) \d{1,2}\b/.test(normalized)) return true;
+  return false;
+}
 
 function normalize(text: string): string {
   const digits = '०१२३४५६७८९';
@@ -96,6 +121,7 @@ function parseMemory(original: string, normalized: string): ChatAction | null {
   if (/^(please )?(remember|yaad rakho)$/.test(normalized)) return { kind: 'invalid_action', message: 'Tell me what to remember. Try: remember that I am vegetarian.' };
   if (/^(please )?(forget|bhool jao)$/.test(normalized)) return { kind: 'invalid_action', message: 'Tell me which memory to forget. Try: forget that I like paneer.' };
   const forgetPatterns = [
+    /^(?:please\s+)?(?:do\s+not|don'?t|dont|never)\s+remember(?:\s+that)?\s*[:,-]?\s*(.+)$/i,
     /^(?:please\s+)?(?:forget|bhool\s+jao|bhul\s+jao|भूल\s+जाओ)(?:\s+karo|\s+kar\s+do)?(?:\s+that|\s+ki|\s+ke)?\s*[:,-]?\s*(.+)$/i,
     /^(?:yaad\s+mat\s+rakho|mat\s+yaad\s+rakho|याद\s+मत\s+रखो)(?:\s+ki)?\s*[:,-]?\s*(.+)$/i,
     /^(?:delete|remove|hata\s+do)\s+(?:my\s+|meri\s+)?memory\s*(?:that|ki|:)?\s*(.+)$/i,
@@ -114,6 +140,7 @@ function parseMemory(original: string, normalized: string): ChatAction | null {
     return { kind: 'forget_memory', text: memory, requiresConfirmation: true };
   }
   const rememberPatterns = [
+    /^(?:please\s+)?(?:do\s+not|don'?t|dont|never)\s+forget(?:\s+that)?\s*[:,-]?\s*(.+)$/i,
     /^(?:please\s+)?(?:remember|yaad\s+rakho|yaad\s+rakhna|याद\s+रखो)(?:\s+karo|\s+kar\s+lo)?(?:\s+that|\s+ki|\s+ke)?\s*[:,-]?\s*(.+)$/i,
     /^(?:save|add)\s+(?:this\s+)?(?:as\s+a\s+)?memory\s*(?:that|ki|:)?\s*(.+)$/i,
     /^memory\s+(?:me|mein|mai)\s+(?:save|add)\s+(?:karo|kar\s+do)(?:\s+ki)?\s*[:,-]?\s*(.+)$/i,
@@ -138,7 +165,7 @@ function parseDelete(text: string): ChatAction | null {
   if (!DELETE_VERB.test(text)) return null;
   if (QUESTION_OR_ADVICE.test(text)) return null;
   const deletesAll = /\b(all|saara|sara|saari|pura|poora|total|everything|sab)\b/.test(text);
-  if (/\b(water|paani|pani)\b/.test(text) || text.includes('पानी')) {
+  if ((/\b(water|paani|pani)\b/.test(text) || text.includes('पानी')) && !FOOD_WATER.test(text)) {
     if (deletesAll) {
       return { kind: 'invalid_action', message: 'I can only delete the latest water entry from chat. I did not delete anything.' };
     }
@@ -150,7 +177,7 @@ function parseDelete(text: string): ChatAction | null {
     }
     return { kind: 'delete_weight', requiresConfirmation: true };
   }
-  if (NON_FOOD_NOUNS.test(text)) {
+  if (NON_FOOD_NOUNS.test(text.replace(FOOD_WATER, 'food'))) {
     return { kind: 'invalid_action', message: 'I cannot delete that from chat, so I did not delete anything.' };
   }
   const { meal, rest } = extractMeal(text);
@@ -179,22 +206,24 @@ function parseEditFood(text: string): ChatAction | null {
   const multiplierWord = text.match(/\b(double|dugna|dugni|dugne|triple|tiguna|tiguni|half|aadha|aadhi|quarter|chauthai)\b/);
   const timesMatch = text.match(new RegExp(`${NUM}\\s*(?:times|guna|x)\\b`))
     ?? text.match(/\bx\s*(\d+(?:\.\d+)?)\b/);
+  const gramMatch = text.match(new RegExp(`${NUM}\\s*(kg|kilo|kilograms?|grams?|gm|g)\\b`));
   const quantityMatch = text.match(new RegExp(`(?:quantity|qty|servings?|pieces?)\\s*(?:to|ko|=)?\\s*${NUM}\\b`))
     ?? text.match(new RegExp(`${NUM}\\s*(?:servings?|pieces?|plates?|bowls?|katori|cups?)\\b`))
     ?? text.match(new RegExp(`\\b(?:to|ko)\\s+${NUM}\\b`))
     ?? text.match(new RegExp(`\\b${NUM}\\s+(?:kar do|karo|kardo)\\b`))
     ?? text.match(new RegExp(`\\bmake\\b.*\\b${NUM}$`));
-  const hasAmount = Boolean(multiplierWord || timesMatch || quantityMatch);
+  const hasAmount = Boolean(multiplierWord || timesMatch || quantityMatch || gramMatch);
   const makeVerb = /\b(kar do|karo|kardo|make)\b/.test(text);
   if (!editVerb && !(hasAmount && makeVerb)) return null;
   if (!editVerb && /\b(add|log|record|daalo|dalo|jodo)\b/.test(text)) return null;
   if (QUESTION_OR_ADVICE.test(text)) return null;
-  if (NON_FOOD_NOUNS.test(text)) return null;
+  if (NON_FOOD_NOUNS.test(text.replace(FOOD_WATER, 'food'))) return null;
 
   const { meal, rest } = extractMeal(text);
   let query = rest;
   let multiplier: number | undefined;
   let quantity: number | undefined;
+  let grams: number | undefined;
   if (multiplierWord) {
     multiplier = MULTIPLIER_WORDS[multiplierWord[1]!];
     query = query.replace(multiplierWord[0], ' ');
@@ -205,6 +234,13 @@ function parseEditFood(text: string): ChatAction | null {
     }
     multiplier = value;
     query = query.replace(timesMatch[0], ' ');
+  } else if (gramMatch) {
+    const value = numberValue(gramMatch[1]);
+    if (value === null) {
+      return { kind: 'invalid_action', message: 'I could not understand that weight, so I did not change anything. Try: paneer ko 200 gram kar do.' };
+    }
+    grams = /kg|kilo/.test(gramMatch[2]!) ? value * 1000 : value;
+    query = query.replace(gramMatch[0], ' ');
   } else if (quantityMatch) {
     const value = numberValue(quantityMatch[1]);
     if (value === null) {
@@ -220,18 +256,22 @@ function parseEditFood(text: string): ChatAction | null {
   if (!query || query.length < 2) {
     return { kind: 'invalid_action', message: 'Tell me which food to edit. Try: roti double kar do.' };
   }
-  if (multiplier === undefined && quantity === undefined) {
+  if (multiplier === undefined && quantity === undefined && grams === undefined) {
     return { kind: 'invalid_action', message: `Tell me the new quantity for ${query}. Try: ${query} ko 2 kar do, or ${query} double kar do.` };
   }
   const value = multiplier ?? quantity ?? 0;
-  if (!Number.isFinite(value) || value <= 0 || value > 20) {
-    return { kind: 'invalid_action', message: 'Keep the edited quantity between 0 and 20. I did not change anything.' };
+  if (grams !== undefined) {
+    if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) {
+      return { kind: 'invalid_action', message: 'Keep the edited food weight between 1 and 5000 grams. I did not change anything.' };
+    }
+  } else if (!Number.isFinite(value) || value <= 0 || value > 100) {
+    return { kind: 'invalid_action', message: 'Keep the edited quantity between 0 and 100. I did not change anything.' };
   }
   return {
     kind: 'edit_food',
     query,
     ...(meal ? { meal } : {}),
-    ...(multiplier !== undefined ? { multiplier } : { quantity }),
+    ...(multiplier !== undefined ? { multiplier } : grams !== undefined ? { grams } : { quantity }),
   };
 }
 
@@ -283,20 +323,35 @@ function parseWeight(text: string): ChatAction | null {
     return { kind: 'invalid_action', message: 'Weight cannot be logged for a future day. I did not log anything.' };
   }
   const pounds = text.match(new RegExp(`${NUM}\\s*(?:lbs?|pounds?)\\b`));
+  const kgGram = text.match(new RegExp(`${NUM}\\s*(?:kg|kilo|kilograms?|किलो)\\s*(?:and\\s+|aur\\s+)?${NUM}\\s*(?:grams?|gm|g)\\b`));
   const withUnit = text.match(new RegExp(`${NUM}\\s*(?:kg|kilo|kilograms?|किलो)\\b`));
+  const gramOnly = text.match(new RegExp(`${NUM}\\s*(?:grams?|gm|g)\\b`));
   const afterWord = text.match(new RegExp(`(?:weight|wazan|vajan)\\s*(?:ko\\s*)?(?:hai\\s*)?${NUM}\\b`));
-  const raw = numberValue(pounds?.[1] ?? withUnit?.[1] ?? afterWord?.[1]);
-  const weight = raw === null ? null : pounds ? raw / 2.2046226218 : raw;
+  let weight: number | null = null;
+  if (kgGram) {
+    const kg = numberValue(kgGram[1]);
+    const gram = numberValue(kgGram[2]);
+    if (kg === null || gram === null || !Number.isInteger(kg) || gram < 0 || gram >= 1000) {
+      return { kind: 'invalid_action', message: 'Write weight as whole kg plus grams under 1000. Try: log weight 68 kg 500 gram. I did not log anything.' };
+    }
+    weight = kg + gram / 1000;
+  } else if (gramOnly && withUnit) {
+    return { kind: 'invalid_action', message: 'That weight has two amounts so I did not log anything. Try: log weight 68 kg 500 gram.' };
+  } else {
+    const raw = numberValue(pounds?.[1] ?? withUnit?.[1] ?? afterWord?.[1]);
+    weight = raw === null ? null : pounds ? raw / 2.2046226218 : raw;
+  }
   if (weight === null) {
     return { kind: 'invalid_action', message: 'I could not understand that weight, so I did not log anything. Try: log my weight as 68.5 kg.' };
   }
   if (weight < 30 || weight > 400) {
     return { kind: 'invalid_action', message: 'Weight must be between 30 and 400 kg. I did not log anything.' };
   }
-  return { kind: 'log_weight', weightKg: Math.round(weight * 10) / 10 };
+  return { kind: 'log_weight', weightKg: Math.round(weight * 1000) / 1000 };
 }
 
 function parseWater(text: string, glassSizeMl: number): ChatAction | null {
+  if (FOOD_WATER.test(text)) return null;
   const hasWaterWord = /\b(water|paani|pani)\b/.test(text) || text.includes('पानी');
   if (!hasWaterWord) return null;
   const drank = /\b(piya|piyi|pi liya|pi li|peeya|drank|drink)\b/.test(text);
@@ -306,7 +361,7 @@ function parseWater(text: string, glassSizeMl: number): ChatAction | null {
   const ml = text.match(new RegExp(`${NUM}\\s*(?:ml|millilitres?|milliliters?)\\b`));
   const fluidOunces = text.match(new RegExp(`${NUM}\\s*(?:fl\\s*oz|fluid\\s*ounces?)\\b`));
   const litre = text.match(new RegExp(`${NUM}\\s*(?:litres?|liters?|ltr|l)\\b`));
-  const glass = text.match(new RegExp(`${NUM}\\s*(?:glass|gilas|गिलास)\\b`));
+  const glass = text.match(new RegExp(`${NUM}\\s*(?:glasses|glass|gilas|गिलास)\\b`));
   if (fluidOunces) {
     const value = numberValue(fluidOunces[1]);
     amountMl = value === null ? null : value * 29.5735295625;
@@ -319,7 +374,7 @@ function parseWater(text: string, glassSizeMl: number): ChatAction | null {
   } else if (glass) {
     const value = numberValue(glass[1]);
     amountMl = value === null ? null : value * glassSizeMl;
-  } else if (/\b(glass|gilas)\b/.test(text)) {
+  } else if (/\b(glasses|glass|gilas)\b/.test(text)) {
     amountMl = glassSizeMl;
   } else {
     const bare = text.match(new RegExp(`${NUM}\\s*(?:water|paani|pani)\\b`))
@@ -338,7 +393,7 @@ function parseWater(text: string, glassSizeMl: number): ChatAction | null {
 }
 
 function parseFood(text: string, hour: number): ChatAction | null {
-  const eaten = /\b(khaya|khayi|khaye|kha liya|kha li|ate|eaten)\b/.test(text);
+  const eaten = /\b(khaya|khayi|khaye|kha liya|kha li|ate|eaten|piya|piyi|pi liya|pi li|drank)\b/.test(text);
   const explicit = /^(add|log|record)\b/.test(text)
     || /\b(add|log|record|daalo|dalo|jodo)\b.*\b(karo|kardo|kar do)?\b/.test(text) && ACTION_VERB.test(text)
     || /\bdiary\b/.test(text) && ACTION_VERB.test(text);
@@ -363,16 +418,23 @@ function parseFood(text: string, hour: number): ChatAction | null {
   }
 
   let grams: number | undefined;
-  const gramMatch = rest.match(new RegExp(`${NUM}\\s*(?:grams?|gm|g)\\b`));
+  const gramMatch = rest.match(new RegExp(`${NUM}\\s*(kg|kilo|kilograms?|grams?|gm|g)\\b`));
   const volumeMatch = gramMatch ? null : rest.match(new RegExp(`${NUM}\\s*(ml|litres?|liters?|ltr|l)\\b`));
   if (gramMatch) {
     const value = numberValue(gramMatch[1]);
-    if (value !== null && value >= 1 && value <= 2000) grams = value;
+    const exactGrams = value === null ? null : /kg|kilo/.test(gramMatch[2]!) ? value * 1000 : value;
+    if (exactGrams === null || exactGrams < 1 || exactGrams > 5000) {
+      return { kind: 'invalid_action', message: 'Keep the food weight between 1 and 5000 grams. I did not add anything.' };
+    }
+    grams = exactGrams;
     rest = rest.replace(gramMatch[0], ' ');
   } else if (volumeMatch) {
     const value = numberValue(volumeMatch[1]);
     const volumeMl = value === null ? null : volumeMatch[2] === 'ml' ? value : value * 1000;
-    if (volumeMl !== null && volumeMl >= 1 && volumeMl <= 2000) grams = volumeMl;
+    if (volumeMl === null || volumeMl < 1 || volumeMl > 5000) {
+      return { kind: 'invalid_action', message: 'Keep the food amount between 1 and 5000 ml. I did not add anything.' };
+    }
+    grams = volumeMl;
     rest = rest.replace(volumeMatch[0], ' ');
   }
 
@@ -386,9 +448,9 @@ function parseFood(text: string, hour: number): ChatAction | null {
   rest = rest
     .replace(/\b(add karo|log karo|record karo|daal do|dal do|jod do|kar do|kha liya|kha li)\b/g, ' ')
     .replace(/\b(add|log|record|daalo|dalo|jodo|karo|kardo|kar|please|bhai|diary|entry|note|update|set)\b/g, ' ')
-    .replace(/\b(maine|mene|main|aaj|today|khaya|khayi|khaye|ate|eaten|hai|tha|thi|liya|li)\b/g, ' ')
+    .replace(/\b(maine|mene|main|aaj|today|khaya|khayi|khaye|ate|eaten|piya|piyi|drank|hai|tha|thi|liya|li)\b/g, ' ')
     .replace(/\b(mein|me|mai|ka|ki|ke|for|to|my|the|a|an|in|on|food|khana)\b/g, ' ')
-    .replace(/\b(servings?|pieces?|plate|bowl|katori|cup|glass|gilas)\b/g, ' ')
+    .replace(/\b(servings?|pieces?|plates?|bowls?|katori|cups?|glasses|glass|gilas|of)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -396,7 +458,10 @@ function parseFood(text: string, hour: number): ChatAction | null {
     const quantityMatch = rest.match(new RegExp(`^${NUM}\\s+`)) ?? rest.match(new RegExp(`\\s${NUM}$`));
     if (quantityMatch) {
       const value = numberValue(quantityMatch[1]);
-      if (value !== null && value > 0 && value <= 20) {
+      if (value !== null && (value <= 0 || value > 100)) {
+        return { kind: 'invalid_action', message: 'Keep the food quantity between 1 and 100. I did not add anything.' };
+      }
+      if (value !== null) {
         quantity = value;
         rest = rest.replace(quantityMatch[0], ' ').replace(/\s+/g, ' ').trim();
       }
@@ -406,17 +471,13 @@ function parseFood(text: string, hour: number): ChatAction | null {
   if (!rest || rest.length < 2) {
     return { kind: 'invalid_action', message: 'I could not understand the food name, so I did not add anything. Try: add 2 roti.' };
   }
-  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 20) {
-    return { kind: 'invalid_action', message: 'I could not understand the food quantity, so I did not add anything. Keep the quantity between 1 and 20.' };
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100) {
+    return { kind: 'invalid_action', message: 'I could not understand the food quantity, so I did not add anything. Keep the quantity between 1 and 100.' };
   }
   return { kind: 'add_food', query: rest, quantity, ...(grams ? { grams } : {}), meal };
 }
 
-export function parseChatAction(text: string, options: ChatActionOptions = {}): ChatAction | null {
-  const normalized = normalize(text);
-  if (!normalized) return null;
-  const glassSizeMl = options.glassSizeMl && options.glassSizeMl > 0 ? Math.round(options.glassSizeMl) : 250;
-  const hour = options.hour ?? new Date().getHours();
+function parseSingleAction(text: string, normalized: string, glassSizeMl: number, hour: number): ChatAction | null {
   return parseMemory(text, normalized)
     ?? parseDelete(normalized)
     ?? parseEditFood(normalized)
@@ -425,6 +486,108 @@ export function parseChatAction(text: string, options: ChatActionOptions = {}): 
     ?? parseWeight(normalized)
     ?? parseWater(normalized, glassSizeMl)
     ?? parseFood(normalized, hour);
+}
+
+function splitSegments(text: string): string[] {
+  return text
+    .split(/(?<!\d)[.;]\s+|(?<!\d),\s+|\n+|\s*\+\s*|\s*&\s*|\s+(?:and|aur|plus|then|phir)\s+/i)
+    .map(part => part.replace(/[.;]+$/, '').trim())
+    .filter(part => part.length > 1);
+}
+
+function startsWithQuestion(normalized: string): boolean {
+  return /^(what|how|should|kya|kitna|kitni|kaise|kab|kyun|kyu|batao)\b/.test(normalized);
+}
+
+function isSplitQuestion(original: string, normalized: string): boolean {
+  return original.trim().endsWith('?')
+    || /\b(should|chahiye|karun|karu|khaun|piun|batao)\b/.test(normalized)
+    || /^(how much|how many|kitna|kitni)\b/.test(normalized);
+}
+
+function splitMemoryAction(text: string, glassSizeMl: number, hour: number): ChatAction | null {
+  const boundary = /(\.\s+|;\s*|,\s+|\s+(?:and|aur|plus|then|phir)\s+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = boundary.exec(text)) !== null) {
+    const left = text.slice(0, match.index).trim();
+    const right = text.slice(match.index + match[0].length).trim();
+    if (left.length < 3 || right.length < 3) continue;
+    const leftMemory = parseMemory(left, normalize(left));
+    const rightMemory = parseMemory(right, normalize(right));
+    const rightAction = parseSingleAction(right, normalize(right), glassSizeMl, hour);
+    const leftAction = parseSingleAction(left, normalize(left), glassSizeMl, hour);
+    if (leftMemory && (leftMemory.kind === 'remember_memory' || leftMemory.kind === 'forget_memory')
+      && (isSplitQuestion(right, normalize(right)) || (rightAction && COMMAND_WORDS.test(normalize(right))))) {
+      return { ...leftMemory, followUp: right };
+    }
+    if (rightMemory && (rightMemory.kind === 'remember_memory' || rightMemory.kind === 'forget_memory')
+      && (isSplitQuestion(left, normalize(left)) || (leftAction && leftAction.kind !== 'invalid_action'))) {
+      return { ...rightMemory, followUp: left };
+    }
+  }
+  return null;
+}
+
+function compoundAction(text: string, normalized: string, glassSizeMl: number, hour: number): ChatAction | null {
+  const segments = splitSegments(text);
+  if (segments.length < 2) return null;
+  if (/\b\d+(?:\.\d+)?\s*(kg|kilo|kilograms?)\s+(and\s+|aur\s+)?\d+(?:\.\d+)?\s*(grams?|gm|g)\b/.test(normalized)
+    && /\b(weight|wazan|vajan)\b/.test(normalized)) return null;
+  let actions = 0;
+  let questions = 0;
+  let memories = 0;
+  for (const segment of segments) {
+    const segmentNorm = normalize(segment);
+    const action = parseSingleAction(segment, segmentNorm, glassSizeMl, hour);
+    if (action?.kind === 'remember_memory' || action?.kind === 'forget_memory') {
+      memories += 1;
+      continue;
+    }
+    if (action && action.kind !== 'invalid_action') {
+      actions += 1;
+      continue;
+    }
+    if (startsWithQuestion(segmentNorm) || isQuestionText(segmentNorm)) {
+      questions += 1;
+      continue;
+    }
+    const bareFood = segmentNorm.split(' ').length <= 4
+      && !/\b(walk|run|sleep|rest|exercise|workout|gym)\b/.test(segmentNorm)
+      && /\b(add|log|record|daalo|dalo|jodo)\b/.test(normalized);
+    if (bareFood) {
+      const inherited = parseSingleAction(`add ${segment}`, `add ${segmentNorm}`, glassSizeMl, hour);
+      if (inherited && inherited.kind !== 'invalid_action') actions += 1;
+      else if (/\b(water|paani|pani)\b/.test(segmentNorm)) actions += 1;
+    }
+  }
+  if (memories > 0) return null;
+  if (actions >= 2 || (actions >= 1 && questions >= 1)) {
+    return { kind: 'invalid_action', message: 'Please send one command at a time so nothing is changed by mistake. I did not change anything yet.' };
+  }
+  return null;
+}
+
+export function parseChatAction(text: string, options: ChatActionOptions = {}): ChatAction | null {
+  const normalized = normalize(text);
+  if (!normalized) return null;
+  const glassSizeMl = options.glassSizeMl && options.glassSizeMl > 0 ? Math.round(options.glassSizeMl) : 250;
+  const hour = options.hour ?? new Date().getHours();
+  const split = splitMemoryAction(text, glassSizeMl, hour);
+  if (split) return split;
+  const memory = parseMemory(text, normalized);
+  if (memory) return memory;
+  const compound = compoundAction(text, normalized, glassSizeMl, hour);
+  if (compound) return compound;
+  if (isQuestionText(normalized) && !/^(add|log|record|delete|remove|set|change|edit)\b/.test(normalized)) {
+    return parseSingleAction(text, normalized, glassSizeMl, hour);
+  }
+  if (hasNegation(normalized) && COMMAND_WORDS.test(normalized)) {
+    return { kind: 'invalid_action', message: 'Okay. I did not add, change or delete anything.' };
+  }
+  if (hasNonTodayDate(normalized) && COMMAND_WORDS.test(normalized)) {
+    return { kind: 'invalid_action', message: 'Chat actions work for today only, so I did not change anything. Send the command again on that day.' };
+  }
+  return parseSingleAction(text, normalized, glassSizeMl, hour);
 }
 
 export function waterTotalMlForDay(
@@ -481,6 +644,37 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ...(food.micronutrients ? { micronutrients: Object.fromEntries(Object.entries(food.micronutrients).filter(([, value]) => Number.isFinite(value) && value >= 0).map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000])) } : {}),
     ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
   };
+}
+
+export function scaleChatFoodEdit(
+  log: FoodLog,
+  action: Extract<ChatAction, { kind: 'edit_food' }>,
+): Food | null {
+  let multiplier: number | null = null;
+  if (action.multiplier !== undefined) {
+    multiplier = action.multiplier;
+  } else if (action.grams !== undefined) {
+    if (!log.servingGrams || !(log.servingGrams > 0)) return null;
+    multiplier = action.grams / log.servingGrams;
+  } else if (action.quantity !== undefined) {
+    const stored = String(log.quantity ?? '').trim().toLowerCase();
+    const count = stored.match(/^(\d+(?:\.\d+)?)(?:\s*(?:servings?|pieces?|pcs?|plates?|bowls?|katori|cups?|medium|small|large|roti|rotis|chapati|chapatis|banana|bananas|egg|eggs|idli|idlis|dosa|dosas|samosa|samosas|biscuit|biscuits|cookie|cookies|slice|slices))?$/);
+    if (!count) return null;
+    const base = Number(count[1]);
+    if (!(base > 0)) return null;
+    multiplier = action.quantity / base;
+  }
+  if (multiplier === null || !Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 100) return null;
+  const scaled = scaleChatFood(log, multiplier, action.grams);
+  const stored = String(log.quantity ?? '').trim();
+  const count = stored.match(/^(\d+(?:\.\d+)?)(\s+.+)?$/);
+  if (count && !/\b(kg|kilo|kilograms?|grams?|gm|g|ml|litres?|liters?|l)\b/i.test(stored)) {
+    const nextCount = Math.round(Number(count[1]) * multiplier * 100) / 100;
+    scaled.quantity = `${nextCount}${count[2] ?? ''}`;
+  } else if (scaled.servingGrams && /\b(kg|kilo|kilograms?|grams?|gm|g)\b/i.test(stored)) {
+    scaled.quantity = `${scaled.servingGrams} g`;
+  }
+  return scaled;
 }
 
 /**
