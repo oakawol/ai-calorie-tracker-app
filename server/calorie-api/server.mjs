@@ -10,6 +10,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { weeklyReportPdf } from './report.mjs';
+import { loginCodeEmailHtml } from './email-template.mjs';
 import {
   ROOM_MEDIA_FORMATS, classifyRoomMediaFile, cleanRoomMediaMimeType,
   detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead,
@@ -508,7 +509,7 @@ function sessionStillExists(user) {
 async function sendEmail(to, code) {
   const subject = `${code} is your Oakawol Calorie Tracker code`;
   const text = `Your sign in code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`;
-  const html = `<div style="font-family:Arial,sans-serif;padding:24px"><h2>Oakawol Calorie Tracker</h2><p>Your sign in code is</p><p style="font-size:34px;letter-spacing:8px;font-weight:bold">${code}</p><p>It expires in 10 minutes. If you did not request this, ignore this email.</p></div>`;
+  const html = loginCodeEmailHtml(code);
   if (RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',

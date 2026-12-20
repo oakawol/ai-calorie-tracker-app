@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { unsubscribeToken, weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
+import { weeklyReportEmailHtml } from './email-template.mjs';
 import { readProviderJson } from './server-round5.mjs';
 import { SQLITE_BUSY_TIMEOUT_PRAGMA } from './server-round17.mjs';
 
@@ -45,12 +46,7 @@ export async function runWeeklyReports({ users, range, secret, from, apiKey, fet
       const { report, pdf } = weeklyReportPdf(diary, range);
       const token = unsubscribeToken(secret, user.id, user.unsubscribe_version || 0);
       const unsubscribe = `https://oakawol.online/calorie-api/reports/unsubscribe?u=${encodeURIComponent(user.id)}&t=${token}`;
-      const html = `<div style="font-family:Arial,sans-serif;padding:24px;color:#2b2118">
-    <h2>Your Oakawol weekly report</h2>
-    <p>Hello ${String(report.name).replace(/[<>&"]/g, '')}, your report for ${range.start} to ${range.end} is attached as a PDF.</p>
-    <p>You logged ${report.meals} meals on ${report.loggedDays} of 7 days. Average ${report.average.calories} kcal and ${report.average.protein} g protein on logged days.</p>
-    <p>Small steps still move you forward.</p>
-    <p style="color:#66523f;font-size:13px">Do not want these emails? <a href="${unsubscribe}">Turn off weekly report emails</a>. You can also change this in Profile.</p></div>`;
+      const html = weeklyReportEmailHtml({ name: report.name, range, report, unsubscribe });
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         signal: AbortSignal.timeout(15000),
