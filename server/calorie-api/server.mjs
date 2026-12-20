@@ -9574,7 +9574,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && section === 'invite' && (messageId === 'rotate' || messageId === 'revoke') && !action) {
         if (room.owner_id !== user.id) return json(res, 403, { error: 'Only the room owner can change the invite code.' });
         if (!rateLimit(`room-invite:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many invite changes. Wait a while.' });
-        if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         let inviteCode = '';
         for (let attempt = 0; attempt < 20 && !inviteCode; attempt += 1) {
           const candidate = messageId === 'revoke'
@@ -9796,7 +9796,7 @@ const server = http.createServer(async (req, res) => {
           durationMs = Math.min(ROOM_VOICE_NOTE_MAX_DURATION_MS, Math.max(0, Number(body.durationMs || 0)));
           if (!buffer || !mimeType) return json(res, 400, { error: 'That voice note format is not supported or it is over 5 minutes.' });
         }
-        if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (buffer) {
           const mediaQuota = roomMediaQuotaDenied(roomId, user.id, buffer.length);
           if (mediaQuota) return json(res, mediaQuota.status, { error: mediaQuota.error });
@@ -10255,7 +10255,7 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
           if (!rateLimit(`room-pin-message:${user.id}`, 180, 3600000)) return json(res, 429, { error: 'Too many pin changes. Please wait a moment.' });
           const body = await readBody(req);
-          if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
           if (body.pinned) {
             db.prepare('INSERT OR IGNORE INTO room_pins (room_id, message_id, pinned_by, created_at) VALUES (?, ?, ?, ?)')
@@ -10288,7 +10288,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { message });
         }
         if (req.method === 'POST' && (action === 'delete-for-me' || action === 'undo-delete-for-me')) {
-          if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be deleted for you.' });
           if (action === 'delete-for-me') {
             db.prepare('INSERT OR IGNORE INTO room_message_hidden (room_id, message_id, user_id, created_at) VALUES (?, ?, ?, ?)')
@@ -10306,7 +10306,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (row.user_id !== user.id) return json(res, 403, { error: 'You can only edit your own message.' });
         if (req.method === 'DELETE' && !action) {
-          if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           db.prepare('DELETE FROM room_reactions WHERE message_id = ?').run(messageId);
@@ -10323,7 +10323,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'PUT' && !action) {
           if (row.kind !== 'text' || row.deleted) return json(res, 400, { error: 'Only text messages can be edited.' });
           const body = await readBody(req);
-          if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
           if (!text) return json(res, 400, { error: 'Write a message first.' });
           const editedAt = now();
