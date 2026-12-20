@@ -5518,11 +5518,9 @@ export default function RoomChatScreen() {
             {attachPanel === 'main' && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {([
-                  { label: 'Photos', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images']) },
-                  { label: 'Videos', color: '#A855F7', Icon: Video, onPress: () => void sendGalleryMedia(['videos']) },
+                  { label: 'Media', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
                   { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
                   { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); setCameraSession(value => value + 1); setTimeout(() => setShowCamera(true), 350); } },
-                  { label: 'Stickers', color: '#14B8A6', Icon: Sticker, onPress: () => { setShowAttach(false); setStickerMode(true); setShowEmoji(true); } },
                   { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
                 ] as const).map(({ label, color, Icon, onPress }) => (
                   <FeedbackPressable
