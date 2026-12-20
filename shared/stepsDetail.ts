@@ -134,6 +134,7 @@ export interface StepRecordInput {
   end: number;
   count: number;
   source?: string | null;
+  origin?: string | null;
 }
 
 export interface IntervalValueInput {
@@ -141,6 +142,7 @@ export interface IntervalValueInput {
   end: number;
   value: number;
   source?: string | null;
+  origin?: string | null;
 }
 
 /** Prorated sum of interval values overlapping a window, per source. */
@@ -155,7 +157,7 @@ function proratedBySource(
     const overlap = Math.min(end, record.end) - Math.max(start, record.start);
     if (overlap <= 0) continue;
     const share = record.value * (overlap / (record.end - record.start));
-    const key = record.source ?? '';
+    const key = record.origin ?? record.source ?? '';
     totals.set(key, (totals.get(key) ?? 0) + share);
   }
   return totals;
@@ -175,9 +177,37 @@ export function intervalValueForWindow(
 ): number | null {
   const totals = proratedBySource(records, start, end);
   if (!totals.size) return null;
-  const preferred = preferredSource ? totals.get(preferredSource) : undefined;
+  let preferred = preferredSource ? totals.get(preferredSource) : undefined;
+  if (preferred === undefined && preferredSource) {
+    const matchingOrigins = new Set(records.filter(r => r.source === preferredSource).map(r => r.origin ?? r.source ?? ''));
+    const values = [...matchingOrigins].map(key => totals.get(key)).filter((v): v is number => v !== undefined);
+    if (values.length) preferred = Math.max(...values);
+  }
   const value = preferred !== undefined ? preferred : Math.max(...totals.values());
   return value > 0 ? value : null;
+}
+
+
+export function fillZeroStepBuckets(
+  stepBuckets: (number | null)[],
+  skeleton: { start: Date; end: Date }[],
+  records: StepRecordInput[],
+): (number | null)[] {
+  return stepBuckets.map((aggregate, index) => {
+    if (aggregate !== 0) return aggregate;
+    const bucket = skeleton[index];
+    if (!bucket) return aggregate;
+    const byOrigin = new Map<string, number>();
+    for (const record of records) {
+      if (!(record.count > 0) || !(record.end > record.start)) continue;
+      const overlap = Math.min(bucket.end.getTime(), record.end) - Math.max(bucket.start.getTime(), record.start);
+      if (overlap <= 0) continue;
+      const share = record.count * (overlap / (record.end - record.start));
+      const key = record.origin ?? record.source ?? '';
+      byOrigin.set(key, (byOrigin.get(key) ?? 0) + share);
+    }
+    return byOrigin.size ? Math.round(Math.max(...byOrigin.values())) : aggregate;
+  });
 }
 
 const DERIVED_GAP_MS = 5 * 60 * 1000;
@@ -218,14 +248,15 @@ export function deriveWalkingSessions(
   const bySource = new Map<string, StepRecordInput[]>();
   for (const record of stepRecords) {
     if (!(record.count > 0) || !(record.end > record.start)) continue;
-    const key = record.source ?? '';
+    const key = record.origin ?? record.source ?? '';
     const list = bySource.get(key) ?? [];
     list.push(record);
     bySource.set(key, list);
   }
 
   const candidates: DerivedCandidate[] = [];
-  for (const [source, records] of bySource) {
+  for (const [, records] of bySource) {
+    const source = records[0]?.source ?? null;
     const sorted = [...records].sort((a, b) => a.start - b.start);
     let current: DerivedCandidate | null = null;
     let coveredUntil = 0;
@@ -233,7 +264,7 @@ export function deriveWalkingSessions(
     for (const record of sorted) {
       if (!current || record.start - current.end > DERIVED_GAP_MS) {
         flush();
-        current = { start: record.start, end: record.end, steps: record.count, source: source || null };
+        current = { start: record.start, end: record.end, steps: record.count, source };
         coveredUntil = record.end;
         continue;
       }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
+  bucketSkeleton, deriveWalkingSessions, fillZeroStepBuckets, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
 } from '../shared/stepsDetail';
 
@@ -104,5 +104,21 @@ describe('derived walking sessions', () => {
     expect(intervalValueForWindow([], at(7), at(8))).toBeNull();
     expect(paceMinPerKm(30, 0)).toBeNull();
     expect(paceMinPerKm(30, 3000)).toBe(10);
+  });
+});
+
+describe('android steps fallback', () => {
+  it('groups by real origin and only fills zero buckets', () => {
+    const skeleton = bucketSkeleton(stepsRangeWindow('day', new Date(2026, 11, 15, 14, 30)));
+    const records = [
+      { start: at(9), end: at(10), count: 1000, source: 'Connected app', origin: 'com.example.one' },
+      { start: at(9), end: at(10), count: 900, source: 'Connected app', origin: 'com.example.two' },
+      { start: at(10), end: at(11), count: 2000, source: 'Connected app', origin: 'com.example.one' },
+    ];
+    const buckets = skeleton.map(() => 0);
+    buckets[10] = 1200;
+    const filled = fillZeroStepBuckets(buckets, skeleton, records);
+    expect(filled[9]).toBe(1000);
+    expect(filled[10]).toBe(1200);
   });
 });

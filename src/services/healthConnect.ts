@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import {
-  bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
+  bucketSkeleton, deriveWalkingSessions, fillZeroStepBuckets, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
@@ -261,7 +261,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     for (const origin of group.result.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
   }
 
-  const stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
+  let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
   const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
   const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories) })));
   const buckets = skeleton.map((bucket, index) => ({
@@ -274,36 +274,19 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   const stepInputs: StepRecordInput[] = (stepRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), count: record.count,
     source: originLabel(record.metadata?.dataOrigin),
+    origin: record.metadata?.dataOrigin ?? null,
   }));
-  // Aggregate buckets can come back empty for a range even when real step
-  // records exist in it (seen with Samsung Health origins). Fill any bucket
-  // the aggregate left at zero from the richest single source records so
-  // Day Week and Month always agree with each other.
-  const rawByBucket = skeleton.map(bucket => {
-    const bySource = new Map<string, number>();
-    for (const record of stepInputs) {
-      if (!(record.count > 0) || !(record.end > record.start)) continue;
-      const overlap = Math.min(bucket.end.getTime(), record.end) - Math.max(bucket.start.getTime(), record.start);
-      if (overlap <= 0) continue;
-      const share = record.count * (overlap / (record.end - record.start));
-      const key = record.source ?? '';
-      bySource.set(key, (bySource.get(key) ?? 0) + share);
-    }
-    return bySource.size ? Math.max(...bySource.values()) : 0;
-  });
-  for (let i = 0; i < stepBuckets.length; i++) {
-    const aggregate = stepBuckets[i] ?? 0;
-    const raw = Math.round(rawByBucket[i] ?? 0);
-    if (raw > aggregate) stepBuckets[i] = raw;
-  }
+  stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
     source: originLabel(record.metadata?.dataOrigin),
+    origin: record.metadata?.dataOrigin ?? null,
   }));
   const energyInputs: IntervalValueInput[] = (energyRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.energy.inKilocalories,
     source: originLabel(record.metadata?.dataOrigin),
+    origin: record.metadata?.dataOrigin ?? null,
   }));
   for (const input of [...stepInputs, ...distanceInputs]) if (input.source) sources.add(input.source);
 
@@ -321,7 +304,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
       canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
     ]);
     const distanceMeters = nonnegative(distanceAgg?.DISTANCE?.inMeters)
-      ?? intervalValueForWindow(distanceInputs, start, end, originLabel(record.metadata?.dataOrigin));
+      ?? intervalValueForWindow(distanceInputs, start, end, record.metadata?.dataOrigin ?? null);
     return {
       id: `exercise-${record.metadata?.id ?? `${start}-${end}`}`,
       kind: 'exercise',
@@ -331,7 +314,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
       steps: nonnegative(stepsAgg?.COUNT_TOTAL),
       distanceMeters,
       activeCalories: nonnegative(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories)
-        ?? intervalValueForWindow(energyInputs, start, end, originLabel(record.metadata?.dataOrigin)),
+        ?? intervalValueForWindow(energyInputs, start, end, record.metadata?.dataOrigin ?? null),
       paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
       source: originLabel(record.metadata?.dataOrigin),
     };
