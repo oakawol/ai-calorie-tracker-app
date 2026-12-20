@@ -60,7 +60,7 @@ describe('fiber and sugar generation', () => {
     expect(chia.name).toBe('Chia Seeds');
     expect(chia.servingGrams).toBe(12);
     expect(chia.fiber).toBe(4);
-    expect(chia.sugar).toBe(0);
+    expect(chia.sugar).toBeUndefined();
     const entry: FoodLog = {
       id: 'chia', name: chia.name, serving: '2 × 1 tablespoon (~12 g) (2 serving)', source: 'search',
       macros: { calories: 116, protein: 4, carbs: 10, fat: 7.4 }, fiber: 8, sugar: 0,

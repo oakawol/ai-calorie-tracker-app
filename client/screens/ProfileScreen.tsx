@@ -25,9 +25,10 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, resolveWaterGoalMl } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, resolveWaterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
-import { bulkPlan, snapPace } from '../../shared/pace';
+import { effectivePacePlan, snapPace } from '../../shared/pace';
+import { calorieFloor } from '../../shared/gender';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -193,7 +194,26 @@ export default function ProfileScreen() {
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
-  const weeklyRate = n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5);
+  const journeyPace = (() => {
+    let maintenanceKcal: number | undefined;
+    let floorKcal: number | undefined;
+    try {
+      maintenanceKcal = calculateTdee(n.profile);
+      floorKcal = calorieFloor(n.profile);
+    } catch {
+      maintenanceKcal = undefined;
+      floorKcal = undefined;
+    }
+    return effectivePacePlan({
+      goal: n.profile.goal,
+      selectedRateKg: n.profile.weeklyRateKg,
+      weightKg: latestWeight,
+      experience: n.profile.trainingExperience,
+      maintenanceKcal,
+      calorieFloorKcal: floorKcal,
+    });
+  })();
+  const weeklyRate = journeyPace.effectiveRateKg;
   const remainingKg = Math.abs(latestWeight - goalWeight);
   const expectedGoalDate = n.profile.goal !== 'maintain' && journeyDone < 1 && weeklyRate > 0 && remainingKg > 0.05
     ? shiftDate(n.todayDate, Math.ceil((remainingKg / weeklyRate) * 7))
@@ -343,6 +363,8 @@ export default function ProfileScreen() {
           latestWeight={latestWeight}
           goalWeight={goalWeight}
           weeklyRate={weeklyRate}
+          surplusKcal={journeyPace.surplusKcal}
+          bulkTier={journeyPace.bulkTier ?? undefined}
           expectedGoalDate={expectedGoalDate}
           stableDays={stableDays}
           calories={n.goals.calories}
@@ -395,7 +417,28 @@ export default function ProfileScreen() {
 
       <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {formatWaterMl(finalTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
-        {p.goal === 'gain' && <Text style={s.sub}>{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).tier} · About +{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).surplusKcal.toLocaleString()} kcal surplus · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>}
+        {(() => {
+          let maintenanceKcal: number | undefined;
+          let floorKcal: number | undefined;
+          try {
+            maintenanceKcal = calculateTdee(p);
+            floorKcal = calorieFloor(p);
+          } catch {
+            maintenanceKcal = undefined;
+            floorKcal = undefined;
+          }
+          const pace = effectivePacePlan({
+            goal: p.goal,
+            selectedRateKg: p.weeklyRateKg,
+            weightKg: p.weight,
+            experience: p.trainingExperience,
+            maintenanceKcal,
+            calorieFloorKcal: floorKcal,
+          });
+          if (p.goal === 'gain') return <Text style={s.sub}>{pace.bulkTier} · About +{pace.surplusKcal.toLocaleString()} kcal surplus · Effective pace {pace.effectiveRateKg.toFixed(2)} kg a week · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>;
+          if (p.goal === 'lose') return <Text style={s.sub}>About {pace.deficitKcal.toLocaleString()} kcal deficit · Effective pace {pace.effectiveRateKg.toFixed(2)} kg a week{pace.capped ? ' after safety caps' : ''}.</Text>;
+          return null;
+        })()}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} autoCapitalize="words" />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (

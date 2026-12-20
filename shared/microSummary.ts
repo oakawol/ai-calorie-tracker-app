@@ -150,7 +150,13 @@ interface CatalogueIndex {
   byId: Map<string, IndianFood>;
   byAlias: Map<string, IndianFood[]>;
   aliases: { alias: string; food: IndianFood }[];
+  matchCache: Map<string, IndianFood | undefined>;
 }
+const MATCH_CACHE_LIMIT = 256;
+const GENERIC_WORDS = new Set([
+  'food', 'meal', 'dish', 'item', 'plate', 'bowl', 'serving', 'portion',
+  'snack', 'curry', 'sabzi', 'gravy', 'lunch', 'dinner', 'breakfast', 'thali',
+]);
 const INDEX_CACHE = new WeakMap<readonly IndianFood[], CatalogueIndex>();
 function catalogueIndex(catalogue: readonly IndianFood[]): CatalogueIndex {
   const cached = INDEX_CACHE.get(catalogue);
@@ -169,7 +175,7 @@ function catalogueIndex(catalogue: readonly IndianFood[]): CatalogueIndex {
     }
   }
   aliases.sort((a, b) => b.alias.length - a.alias.length);
-  const index = { byId, byAlias, aliases };
+  const index = { byId, byAlias, aliases, matchCache: new Map<string, IndianFood | undefined>() };
   INDEX_CACHE.set(catalogue, index);
   return index;
 }
@@ -186,10 +192,22 @@ function preferred(foods: IndianFood[] | undefined): IndianFood | undefined {
 function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | undefined {
   const cleaned = cleanPhrase(phrase);
   if (!cleaned) return undefined;
+  if (index.matchCache.has(cleaned)) return index.matchCache.get(cleaned);
+  const remember = (food: IndianFood | undefined): IndianFood | undefined => {
+    if (index.matchCache.size >= MATCH_CACHE_LIMIT) {
+      const oldest = index.matchCache.keys().next().value;
+      if (oldest !== undefined) index.matchCache.delete(oldest);
+    }
+    index.matchCache.set(cleaned, food);
+    return food;
+  };
   const specialId = SPECIAL_INGREDIENTS[cleaned] ?? SPECIAL_INGREDIENTS[singular(normalize(phrase))];
-  if (specialId && index.byId.has(specialId)) return index.byId.get(specialId);
+  if (specialId && index.byId.has(specialId)) return remember(index.byId.get(specialId));
   const exact = preferred(index.byAlias.get(cleaned));
-  if (exact) return exact;
+  if (exact) return remember(exact);
+  // Generic words alone name no catalogue food. Skip the full alias scan
+  // and let coverage stay partial instead of guessing a dish.
+  if (cleaned.split(' ').every(word => GENERIC_WORDS.has(word))) return remember(undefined);
   const padded = ' ' + cleaned + ' ';
   let best: IndianFood | undefined;
   let bestScore = 0;
@@ -198,14 +216,14 @@ function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | un
     const score = item.alias.length * 10 + (item.food.micronutrients ? 5 : 0) + (item.food.id.startsWith('usda-') ? 2 : 0);
     if (score > bestScore) { best = item.food; bestScore = score; }
   }
-  return best;
+  return remember(best);
 }
 
 interface IngredientClause { quantity: number; unit: string; phrase: string }
 function parseClause(raw: string): IngredientClause | null {
   const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
   if (!text) return null;
-  const match = text.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?)?\s+(.+)$/i);
+  const match = text.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?|servings?|portions?)?\s+(.+)$/i);
   if (!match) return null;
   const quantity = match[1] && match[2] ? Number(match[1]) / Number(match[2])
     : match[3] ? Number(match[3]) : NUMBER_WORDS[(match[4] ?? '').toLowerCase()] ?? NaN;
@@ -233,7 +251,21 @@ function clauseGrams(clause: IngredientClause, food: IndianFood): number | null 
   if (['handful', 'handfuls'].includes(unit)) return q * (food.serving_grams > 0 ? food.serving_grams : 25);
   if (PIECE_GRAMS[food.id]) return q * PIECE_GRAMS[food.id]!;
   if (/handful/i.test(food.serving_label)) return null;
-  return food.serving_grams > 0 ? q * food.serving_grams : null;
+  if (food.serving_grams <= 0) return null;
+  // Catalogue servings often bundle pieces. A serving of three pieces at
+  // one hundred grams means one piece is a third of the serving weight.
+  // A bare count with no unit reads as pieces only when the serving label
+  // itself counts pieces. Unknown piece weight stays unknown so coverage
+  // shows partial instead of inventing a full serving per piece.
+  if (['serving', 'servings', 'portion', 'portions'].includes(unit)) return q * food.serving_grams;
+  const pieceCount = food.serving_label.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|slices?)/i);
+  const pieceUnit = ['piece', 'pieces', 'pc', 'pcs', 'slice', 'slices'].includes(unit);
+  if (pieceUnit || (unit === '' && pieceCount)) {
+    if (!pieceCount) return null;
+    const count = Number(pieceCount[1]);
+    return count > 0 ? q * food.serving_grams / count : null;
+  }
+  return q * food.serving_grams;
 }
 function ingredientText(entry: FoodLog): string {
   const serving = entry.serving.replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '').trim();
@@ -253,11 +285,12 @@ function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | n
   const multiplier = breakdownClauses.length ? 1 : servingMultiplier(entry);
   const parsed: { food: IndianFood; grams: number }[] = [];
   let totalGrams = 0;
+  let unknownGrams = false;
   for (const clause of clauses) {
     const food = matchIngredient(clause.phrase, index);
     if (!food) continue;
     const grams = clauseGrams(clause, food);
-    if (!grams || grams <= 0) continue;
+    if (!grams || grams <= 0) { unknownGrams = true; continue; }
     parsed.push({ food, grams: grams * multiplier });
     totalGrams += grams * multiplier;
   }
@@ -269,7 +302,11 @@ function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | n
       if (grams) { parsed.push({ food, grams: grams * multiplier }); totalGrams = grams * multiplier; }
     }
   }
-  if (!parsed.length || totalGrams <= 0) return null;
+  if (!parsed.length || totalGrams <= 0) {
+    // A matched food with unknown piece weight must not fall back to a
+    // full catalogue serving. Unknown stays unknown and partial.
+    return unknownGrams ? { values: {}, coverage: {}, matched: false } : null;
+  }
   const values: Estimate['values'] = {};
   const coverage: Estimate['coverage'] = {};
   const allClausesMatched = clauses.length > 0 && parsed.length === clauses.length;

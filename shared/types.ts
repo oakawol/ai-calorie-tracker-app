@@ -99,7 +99,7 @@ export interface WeeklySummary {
 }
 
 export interface SleepLog { id: string; date: string; hours: number; start?: string; end?: string }
-export interface Routine { id: string; name: string; time?: string; doneDates: string[] }
+export interface Routine { id: string; name: string; time?: string; doneDates: string[]; createdDate?: string }
 export interface Milestone { id: string; date: string; title: string; value: string; detail: string; likes: number; liked?: boolean; comments: string[] }
 export interface BodyLog { id: string; date: string; bodyFatPct?: number; waistCm?: number; chestCm?: number; armCm?: number; thighCm?: number }
 export interface BiomarkerLog { id: string; date: string; name: string; value: string }

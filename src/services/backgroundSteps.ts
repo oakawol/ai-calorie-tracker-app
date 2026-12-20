@@ -114,6 +114,11 @@ export function runBackgroundStepCheck(): Promise<string | null> {
   wakeInFlight ??= (async () => {
     const config = await readConfig();
     if (!config.enabled) return null;
+    const health = await getHealthStatus(config.accountId).catch(() => null);
+    if (health && !health.enabled) {
+      await pauseBackgroundStepsMechanism();
+      return null;
+    }
     const summary = Platform.OS === 'android'
       ? await readHealthConnectSummary(localDate(), config.accountId)
       : await readHealthSummary(localDate(), config.accountId);
@@ -376,6 +381,11 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
       await pauseBackgroundStepsMechanism();
       return;
     }
+    const health = await getHealthStatus(accountId).catch(() => null);
+    if (health && !health.enabled) {
+      await pauseBackgroundStepsMechanism();
+      return;
+    }
     if (config.goal !== goal) {
       await writeConfig({ goal, accountId });
     }
@@ -428,4 +438,40 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
     lastCheckAt: ownConfig ? config.lastCheckAt ?? null : null,
     lastSteps: ownConfig ? config.lastSteps ?? null : null,
   };
+}
+
+/**
+ * Pause only. The saved opt in stays so reconnecting health can resume
+ * through the normal sync path without asking again.
+ */
+export async function pauseBackgroundSteps(): Promise<void> {
+  await pauseBackgroundStepsMechanism();
+}
+
+/**
+ * Account delete cleanup. Removes the config and the legacy config and
+ * every saved step milestone day for this account and stops the wake
+ * mechanism so nothing fires for a deleted account.
+ */
+export async function deleteBackgroundStepsData(accountId?: string): Promise<void> {
+  const config = await readConfig().catch(() => null);
+  const ownConfig = !accountId || !config?.accountId || config.accountId === accountId;
+  if (ownConfig) await pauseBackgroundStepsMechanism().catch(() => undefined);
+  const keys = ownConfig ? [CONFIG_KEY, LEGACY_ANDROID_CONFIG_KEY] : [];
+  if (accountId) {
+    const prefix = `@oakawol/step-milestones/${accountId}/`;
+    const all = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+    for (const key of all) if (key.startsWith(prefix)) keys.push(key);
+  }
+  await AsyncStorage.multiRemove(keys).catch(() => undefined);
+}
+
+/**
+ * Resume after health reconnect using the saved goal and account. A
+ * paused opt in comes back without another Settings tap.
+ */
+export async function resumeBackgroundSteps(): Promise<void> {
+  const config = await readConfig().catch(() => null);
+  if (!config?.enabled) return;
+  await syncBackgroundSteps(config.goal, config.accountId);
 }

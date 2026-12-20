@@ -34,3 +34,12 @@ export function trimHealthExportMap(
   for (const key of keys.slice(keys.length - cap)) trimmed[key] = map[key]!;
   return trimmed;
 }
+
+/**
+ * One shared source check for imported weights. A weight imported on one
+ * platform must never export back on the other platform after a phone
+ * switch or a cloud diary move.
+ */
+export function isImportedHealthWeight(note: string | undefined): boolean {
+  return Boolean(note?.startsWith('Imported from Apple Health (') || note?.startsWith('Imported from Health Connect ('));
+}

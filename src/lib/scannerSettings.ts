@@ -181,3 +181,30 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
   if (!response.ok) throw new Error('Provider test failed. Please try again later.');
 }
+
+/**
+ * Account boundary clear. Keys belong to whoever entered them so logout
+ * and account switch and delete all remove every scanner secret and the
+ * saved mode. The next person starts on the server scanner.
+ */
+export async function clearAllScannerSettings(): Promise<void> {
+  await writeInOrder(async () => {
+    browserMode = 'proxy';
+    browserModeChosen = false;
+    browserApiKey = null;
+    browserOpenAi = { key: null, baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL };
+    if (Platform.OS === 'web') return;
+    try {
+      await Promise.all([
+        SecureStore.deleteItemAsync(MODE_KEY, KEY_OPTIONS),
+        SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS),
+        SecureStore.deleteItemAsync(API_KEY, KEY_OPTIONS),
+        SecureStore.deleteItemAsync(OPENAI_KEY, KEY_OPTIONS),
+        SecureStore.deleteItemAsync(OPENAI_BASE, KEY_OPTIONS),
+        SecureStore.deleteItemAsync(OPENAI_MODEL, KEY_OPTIONS),
+      ]);
+    } catch {
+      throw new Error('Could not remove scanner settings. Unlock your device and try again.');
+    }
+  });
+}

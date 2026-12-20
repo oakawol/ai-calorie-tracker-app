@@ -24,8 +24,43 @@ export class BarcodeNotFoundError extends Error {
   }
 }
 
-interface CacheEntry { food: Food; savedAt: number; corrected?: boolean }
+interface CacheEntry { food: Food; savedAt: number; corrected?: boolean; accountId?: string }
 type Cache = Record<string, CacheEntry>;
+
+export interface BarcodeLookupOptions {
+  accountId?: string;
+  barcodeType?: string;
+}
+
+function cacheScope(accountId?: string): string {
+  const clean = accountId?.trim();
+  return clean ? clean : 'guest';
+}
+function normalCacheKey(barcode: string): string {
+  return barcode;
+}
+function correctedCacheKey(barcode: string, accountId?: string): string {
+  return `corrected:${cacheScope(accountId)}:${barcode}`;
+}
+function cacheEntryFresh(entry: CacheEntry | undefined, now = Date.now()): entry is CacheEntry {
+  return Boolean(entry && Number.isFinite(entry.savedAt) && now - entry.savedAt < CACHE_MS && entry.food?.barcode);
+}
+function coreBarcodeFood(food: Food): string {
+  return JSON.stringify([
+    food.name.trim().toLowerCase(),
+    (food.brand ?? '').trim().toLowerCase(),
+    food.serving.trim().toLowerCase().replace(/\s+/g, ''),
+    food.servingGrams ?? null,
+    food.macros.calories,
+    food.macros.protein,
+    food.macros.carbs,
+    food.macros.fat,
+    food.fiber ?? null,
+    food.sugar ?? null,
+    food.sodiumMg ?? null,
+    food.saturatedFat ?? null,
+  ]);
+}
 
 async function readCache(): Promise<Cache> {
   try {
@@ -36,21 +71,60 @@ async function readCache(): Promise<Cache> {
 }
 async function writeCache(cache: Cache): Promise<void> {
   try {
-    const entries = Object.entries(cache).sort((a, b) => b[1].savedAt - a[1].savedAt).slice(0, 300);
+    const now = Date.now();
+    const entries = Object.entries(cache)
+      .filter(([key, entry]) => cacheEntryFresh(entry, now)
+        && (!entry.corrected || (entry.accountId && key === correctedCacheKey(entry.food.barcode!, entry.accountId))))
+      .sort((a, b) => b[1].savedAt - a[1].savedAt)
+      .slice(0, 300);
     await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch { /* cache is optional */ }
+  } catch { return; }
 }
-export async function cacheBarcodeFood(food: Food, corrected = false): Promise<void> {
+export async function cacheBarcodeFood(food: Food, corrected = false, accountId?: string): Promise<void> {
   if (!food.barcode) return;
   const cache = await readCache();
   const { image, ...rest } = food;
   const keepImage = image && !image.startsWith('data:') ? { image } : {};
-  cache[food.barcode] = { food: { ...rest, ...keepImage, source: 'barcode' }, savedAt: Date.now(), corrected };
+  const stored: Food = { ...rest, ...keepImage, source: 'barcode' };
+  if (!corrected) {
+    cache[normalCacheKey(food.barcode)] = { food: stored, savedAt: Date.now(), corrected: false };
+    await writeCache(cache);
+    return;
+  }
+  const normal = cache[normalCacheKey(food.barcode)];
+  const existingCorrected = cache[correctedCacheKey(food.barcode, accountId)];
+  if (cacheEntryFresh(normal) && !normal.corrected && coreBarcodeFood(normal.food) === coreBarcodeFood(stored)) {
+    delete cache[correctedCacheKey(food.barcode, accountId)];
+    await writeCache(cache);
+    return;
+  }
+  if (cacheEntryFresh(existingCorrected) && coreBarcodeFood(existingCorrected.food) === coreBarcodeFood(stored)) {
+    return;
+  }
+  cache[correctedCacheKey(food.barcode, accountId)] = {
+    food: stored,
+    savedAt: Date.now(),
+    corrected: true,
+    accountId: cacheScope(accountId),
+  };
   await writeCache(cache);
 }
-export async function getCachedBarcodeFoods(): Promise<Food[]> {
+export async function getCachedBarcodeFoods(accountId?: string): Promise<Food[]> {
   const cache = await readCache();
-  return Object.values(cache).sort((a, b) => b.savedAt - a.savedAt).map(entry => entry.food);
+  const scope = cacheScope(accountId);
+  const now = Date.now();
+  const byBarcode = new Map<string, CacheEntry>();
+  for (const [key, entry] of Object.entries(cache)) {
+    if (!cacheEntryFresh(entry, now)) continue;
+    const barcode = entry.food.barcode!;
+    if (entry.corrected) {
+      if (key !== correctedCacheKey(barcode, accountId) || entry.accountId !== scope) continue;
+      byBarcode.set(barcode, entry);
+    } else if (key === normalCacheKey(barcode) && !byBarcode.has(barcode)) {
+      byBarcode.set(barcode, entry);
+    }
+  }
+  return [...byBarcode.values()].sort((a, b) => b.savedAt - a.savedAt).map(entry => entry.food);
 }
 
 async function request(url: string, externalSignal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -92,10 +166,49 @@ export function validBarcodeChecksum(code: string): boolean {
   return (10 - (sum % 10)) % 10 === check;
 }
 
-export async function searchFoods(query: string, signal?: AbortSignal): Promise<Food[]> {
+export function expandUpcE(code: string): string {
+  const clean = code.replace(/[\s-]/g, '').trim();
+  if (!/^\d{8}$/.test(clean)) throw new Error('Enter a valid UPC E barcode.');
+  const numberSystem = clean[0]!;
+  if (numberSystem !== '0' && numberSystem !== '1') {
+    throw new Error('UPC E barcode number system is not supported for food lookup.');
+  }
+  const digits = clean.slice(1, 7);
+  const check = clean[7]!;
+  const last = digits[5]!;
+  let manufacturer = '';
+  let product = '';
+  if (last === '0' || last === '1' || last === '2') {
+    manufacturer = `${digits[0]}${digits[1]}${last}00`;
+    product = `00${digits[2]}${digits[3]}${digits[4]}`;
+  } else if (last === '3') {
+    manufacturer = `${digits[0]}${digits[1]}${digits[2]}00`;
+    product = `000${digits[3]}${digits[4]}`;
+  } else if (last === '4') {
+    manufacturer = `${digits[0]}${digits[1]}${digits[2]}${digits[3]}0`;
+    product = `0000${digits[4]}`;
+  } else {
+    manufacturer = digits.slice(0, 5);
+    product = `0000${last}`;
+  }
+  return `${numberSystem}${manufacturer}${product}${check}`;
+}
+
+export function normalizeBarcodeForLookup(barcode: string, barcodeType?: string): string {
+  const type = (barcodeType ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (type === 'code128') {
+    throw new Error('Code 128 barcodes are not supported for food lookup. Scan the EAN or UPC barcode on the packet.');
+  }
+  const clean = barcode.replace(/[\s-]/g, '').trim();
+  if (type === 'upce') return expandUpcE(clean);
+  if (!/^\d{8,14}$/.test(clean)) throw new Error('Enter a valid 8 to 14 digit product barcode.');
+  return clean;
+}
+
+export async function searchFoods(query: string, signal?: AbortSignal, accountId?: string): Promise<Food[]> {
   const clean = query.trim();
   if (clean.length < 2) return [];
-  const cached = (await getCachedBarcodeFoods()).filter(food =>
+  const cached = (await getCachedBarcodeFoods(accountId)).filter(food =>
     `${food.name} ${food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
   try {
     const params = new URLSearchParams({
@@ -122,13 +235,16 @@ export async function searchFoods(query: string, signal?: AbortSignal): Promise<
   }
 }
 
-export async function getFoodByBarcode(barcode: string, signal?: AbortSignal): Promise<Food> {
-  const code = barcode.replace(/[\s-]/g, '').trim();
-  if (!/^\d{8,14}$/.test(code)) throw new Error('Enter a valid 8–14 digit product barcode.');
+export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, options: BarcodeLookupOptions = {}): Promise<Food> {
+  const code = normalizeBarcodeForLookup(barcode, options.barcodeType);
   if (!validBarcodeChecksum(code)) throw new Error('Barcode check digit does not match. Scan again or type it carefully.');
   const cache = await readCache();
-  const hit = cache[code];
-  if (hit && (hit.corrected || Date.now() - hit.savedAt < CACHE_MS)) return hit.food;
+  const correctedHit = cache[correctedCacheKey(code, options.accountId)];
+  if (cacheEntryFresh(correctedHit) && correctedHit.corrected && correctedHit.accountId === cacheScope(options.accountId)) {
+    return correctedHit.food;
+  }
+  const hit = cache[normalCacheKey(code)];
+  if (cacheEntryFresh(hit) && !hit.corrected) return hit.food;
   const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
   if (data.status !== 1) throw new BarcodeNotFoundError(code);
   const food = normalizeProduct(data.product);

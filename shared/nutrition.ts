@@ -1,6 +1,6 @@
 import { localDate, weekDates } from './dates';
 import type { FoodLog, Goals, Macros, MealType, Profile, WeeklySummary } from './types';
-import { bulkPlan, BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG } from './pace';
+import { BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG, effectivePacePlan } from './pace';
 import { bmrConstant, calculationBasis, calorieFloor } from './gender';
 export function mealForHour(hour: number): MealType {
   if (hour >= 5 && hour < 11) return 'breakfast';
@@ -172,13 +172,14 @@ export function calculateGoals(profile: Profile): Goals {
 export function calculateTargetsForTdee(profile: Profile, tdee: number): Goals {
   assertProfile(profile);
   if (!Number.isFinite(tdee) || tdee <= 0) throw new RangeError('Maintenance calories must be positive.');
-  const rate = profile.weeklyRateKg ?? (profile.goal === 'gain' ? 0.3 : 0.5);
-  const requested = rate * 1100;
-  const adjustment = profile.goal === 'lose'
-    ? -Math.min(requested, tdee * 0.25)
-    : profile.goal === 'gain'
-      ? bulkPlan(rate, profile.weight, profile.trainingExperience).surplusKcal
-      : 0;
+  const adjustment = effectivePacePlan({
+    goal: profile.goal,
+    selectedRateKg: profile.weeklyRateKg,
+    weightKg: profile.weight,
+    experience: profile.trainingExperience,
+    maintenanceKcal: tdee,
+    calorieFloorKcal: calorieFloor(profile),
+  }).dailyKcalChange;
   const calories = Math.max(calorieFloor(profile), Math.round(tdee + adjustment));
   return calculateMacrosForCalories(profile, calories);
 }

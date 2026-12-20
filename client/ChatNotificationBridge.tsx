@@ -3,10 +3,10 @@ import { AppState, InteractionManager, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
-import { connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { clearRoomDownloadsForAccount, connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setPendingChatRoom } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
 import { subscribeSocialUnread } from '../shared/socialUnread';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
@@ -62,6 +62,20 @@ export default function ChatNotificationBridge() {
   const socketRef = useRef<ReturnType<typeof connectRoomSocket> | null>(null);
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const owner = n.user?.id;
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const previousOwnerRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousOwnerRef.current;
+    if (previous && previous !== owner) {
+      // Logout or account switch removes the old account downloads
+      // even when the chat screen is not mounted at that moment.
+      void clearRoomDownloadsForAccount(previous);
+      setActiveChatRoom(null);
+      setPendingChatRoom(null);
+    }
+    previousOwnerRef.current = owner;
+  }, [owner]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
 
   useEffect(() => {
@@ -119,7 +133,9 @@ export default function ChatNotificationBridge() {
     // local banner stays quiet on a phone with no push token.
     const suppressedMusicInvites = new Set<string>();
     const seenSocketMessages = new Set<string>();
+    const capturedOwner = owner;
     const socket = connectRoomSocket(event => {
+      if (ownerRef.current !== capturedOwner) return;
       const suppress = event as { type?: string; inviteId?: string };
       if (suppress.type === 'suppress_music_invite' && suppress.inviteId) {
         suppressedMusicInvites.add(suppress.inviteId);
@@ -131,7 +147,10 @@ export default function ChatNotificationBridge() {
       if (event.type === 'music') {
         const invite = event.music.invite;
         if (invite && !suppressedMusicInvites.has(invite.id)) {
-          void lookupRooms().then(({ rooms }) => notifyMusicInvite(event.roomId, invite, owner, { muted: rooms.find(item => item.id === event.roomId)?.muted })).catch(() => undefined);
+          void lookupRooms().then(({ rooms, me }) => {
+            if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
+            return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: rooms.find(item => item.id === event.roomId)?.muted });
+          }).catch(() => undefined);
         }
         return;
       }
@@ -147,11 +166,12 @@ export default function ChatNotificationBridge() {
       queueRoomDelivered(event.roomId, event.message.createdAt);
       // Never banner my own message or a silent send. The server
       // marks silent live messages so this phone stays quiet too.
-      if (event.message.userId === owner) return;
+      if (event.message.userId === capturedOwner) return;
       if ((event.message as { suppressNotification?: boolean }).suppressNotification) return;
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
       void lookupRooms()
         .then(({ rooms, me }) => {
+          if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
           const room = rooms.find(item => item.id === event.roomId);
           return notifyChatMessage(room?.name ?? 'Chat', event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
         })
@@ -159,8 +179,10 @@ export default function ChatNotificationBridge() {
         // is safer than banner-ing a muted room.
         .catch(() => undefined);
     }, live => {
-      if (!live) return;
+      if (!live || ownerRef.current !== capturedOwner) return;
       void syncRoomDeliveryReceipts().catch(() => undefined);
+      // Reconnect sends presence once. The server ping refreshes
+      // it after that so no repeating presence timer runs.
       const foreground = appForeground();
       socketRef.current?.sendPresenceState(
         foreground,
@@ -168,18 +190,21 @@ export default function ChatNotificationBridge() {
       );
     });
     socketRef.current = socket;
+    let lastPresenceKey = '';
     const sendPresenceState = () => {
+      if (ownerRef.current !== capturedOwner) return;
       const foreground = appForeground();
-      socket.sendPresenceState(
-        foreground,
-        foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null,
-      );
+      const roomId = foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null;
+      const key = `${foreground ? 1 : 0}:${roomId ?? ''}`;
+      if (key === lastPresenceKey) return;
+      lastPresenceKey = key;
+      socket.sendPresenceState(foreground, roomId);
     };
     sendPresenceState();
-    // Switching rooms keeps the same path, so no effect fires. A
-    // short resend keeps the open room on the server fresh. Push
-    // suppression for the room being read depends on it.
-    const presenceTimer = setInterval(sendPresenceState, 10000);
+    // Presence sends only when something real changes. Foreground
+    // changes and room changes and reconnects and account changes
+    // cover every case. Steady state sends nothing.
+    const unsubscribeRoom = subscribeActiveChatRoom(() => sendPresenceState());
     const subscription = AppState.addEventListener('change', state => {
       sendPresenceState();
       if (state === 'active') {
@@ -190,7 +215,7 @@ export default function ChatNotificationBridge() {
     });
     return () => {
       subscription.remove();
-      clearInterval(presenceTimer);
+      unsubscribeRoom();
       socketRef.current = null;
       socket.sendPresenceState(false, null);
       socket.close();

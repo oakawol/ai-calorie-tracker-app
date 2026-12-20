@@ -48,6 +48,8 @@ type CurrentJourneyCardProps = {
   latestWeight: number;
   goalWeight: number;
   weeklyRate: number;
+  surplusKcal?: number;
+  bulkTier?: string;
   expectedGoalDate: string | null;
   stableDays: number;
   calories: number;
@@ -187,6 +189,8 @@ export default function CurrentJourneyCard({
   latestWeight,
   goalWeight,
   weeklyRate,
+  surplusKcal,
+  bulkTier,
   expectedGoalDate,
   stableDays,
   calories,
@@ -393,7 +397,7 @@ export default function CurrentJourneyCard({
       <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} />
       {goal === 'gain' && (
         <Text style={[s.sub, { color: colors.muted, fontSize: 11.5, lineHeight: 17, textAlign: 'center' }]}>
-          {bulkPlan(weeklyRate, latestWeight).tier} · About +{bulkPlan(weeklyRate, latestWeight).surplusKcal.toLocaleString()} kcal surplus
+          {bulkTier ?? bulkPlan(weeklyRate, latestWeight).tier} · About +{(surplusKcal ?? bulkPlan(weeklyRate, latestWeight).surplusKcal).toLocaleString()} kcal surplus
         </Text>
       )}
       <EditJourneyButton onEdit={onEdit} />

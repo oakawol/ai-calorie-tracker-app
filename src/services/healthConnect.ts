@@ -10,6 +10,7 @@ import {
 } from '../../shared/stepsDetail';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
+import { isImportedHealthWeight } from '../../shared/healthExport';
 
 type HealthConnect = typeof import('react-native-health-connect');
 export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
@@ -65,6 +66,7 @@ export async function requestHealthConnectAccess(accountId?: string): Promise<He
   const granted = await module.requestPermission([...READ_PERMISSIONS, ...WRITE_PERMISSIONS]);
   if (!hasPermission(granted, 'read', 'Steps')) throw new Error('Health Connect steps permission was not allowed. You can allow it in Health Connect and try again.');
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
+  await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
   return getHealthConnectStatus(accountId);
 }
 export interface HealthConnectBackgroundStatus {
@@ -99,6 +101,7 @@ export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
 export async function setHealthConnectEnabled(enabled: boolean, accountId?: string): Promise<HealthConnectStatus> {
   if (enabled) return requestHealthConnectAccess(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');
+  await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
   return getHealthConnectStatus(accountId);
 }
 export async function openHealthConnectSettings(): Promise<void> {
@@ -427,7 +430,7 @@ export function removeWeightFromHealthConnect(date: string, accountId?: string):
 }
 export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<void> {
   return ordered(async () => {
-    if (log.note?.startsWith('Imported from Health Connect (')) return;
+    if (isImportedHealthWeight(log.note)) return;
     const module = await connected(accountId); if (!module) return;
     if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
     await ensureWrite(module, 'Weight');

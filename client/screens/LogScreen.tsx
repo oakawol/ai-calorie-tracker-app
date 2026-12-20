@@ -36,7 +36,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
-import { combineFoods } from '../../shared/foodHistory';
+import { combineFoods, findSavedFoodRoutine } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
@@ -44,7 +44,7 @@ import { fiberGoalG, mealForNow, resolveWaterGoalMl, scaleMacros, sumMacros } fr
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
-import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
+import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarcodeForLookup, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutritionPick } from '../../src/store';
@@ -787,7 +787,7 @@ export default function LogScreen() {
     setUnit(itemBaseQuantity.grams ? 'gram' : 'plate');
     setQty(quantityForMultiplier(itemBaseQuantity.grams ? 'gram' : 'plate', 1, itemBaseQuantity));
     setCookingStyle('normal');
-    setFavorite(Boolean(item.favorite));
+    setFavorite(Boolean(item.favorite || findSavedFoodRoutine(n.savedFoods, item)));
     setPackWeightChecked(!item.needsPackWeight);
     setCorrection('');
     setEditTranscript(item.transcript ?? '');
@@ -866,6 +866,14 @@ export default function LogScreen() {
   }, [n.logs, queueGeneratedFoodImage]);
   const correctedBarcodeFood = (): Food | null => {
     if (!food?.barcode || !editName.trim()) return null;
+    const unchanged = editName.trim() === food.name
+      && baseMacros.calories === food.macros.calories
+      && baseMacros.protein === food.macros.protein
+      && baseMacros.carbs === food.macros.carbs
+      && baseMacros.fat === food.macros.fat
+      && baseExtras.fiber === food.fiber
+      && baseExtras.sugar === food.sugar;
+    if (unchanged && food.sourceName === 'Open Food Facts') return null;
     const grams = food.servingGrams;
     const per100 = grams && grams > 0 ? 100 / grams : null;
     const per100Extras = { ...(food.nutritionPer100g ?? {}) };
@@ -894,7 +902,7 @@ export default function LogScreen() {
   const saveBarcodeCorrection = async () => {
     const corrected = correctedBarcodeFood();
     if (!corrected) return;
-    await cacheBarcodeFood(corrected, true);
+    await cacheBarcodeFood(corrected, true, n.user?.id);
     setMissingBarcode('');
   };
   // A cleared or invalid macro box must not silently save the old value.
@@ -953,15 +961,22 @@ export default function LogScreen() {
   };
   const closePreview = () => { setFood(null); setEditingLog(null); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
 
-  const lookup = (code: string) => {
+  const lookup = (code: string, barcodeType?: string) => {
     if (latch.current) return;
+    let lookupCode = code;
+    try {
+      lookupCode = normalizeBarcodeForLookup(code, barcodeType);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'This barcode type is not supported for food lookup.');
+      return;
+    }
     latch.current = true;
     setMissingBarcode('');
     setMessage('');
     aiProcessing.startAiJob({
-      key: aiJobKey('barcode', code),
+      key: aiJobKey('barcode', lookupCode),
       title: 'Checking the barcode',
-      detail: code,
+      detail: lookupCode,
       statuses: [
         'Hang tight. Finding the product.',
         'Checking the label macros.',
@@ -969,7 +984,7 @@ export default function LogScreen() {
       ],
       readyLabel: 'Barcode product is ready',
       resultRoute: '/log',
-      task: signal => getFoodByBarcode(code, signal),
+      task: signal => getFoodByBarcode(lookupCode, signal, { accountId: n.user?.id }),
       onResult: item => {
         openPreview(item);
         setMessage('Barcode product found. Check label numbers before saving.', 'success');
@@ -1188,10 +1203,10 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const isLiked = (item: Food) => n.savedFoods.some(routine => routine.name === item.name && routine.foods.length === 1 && (routine.foods[0]?.brand ?? '') === (item.brand ?? ''));
+  const isLiked = (item: Food) => Boolean(findSavedFoodRoutine(n.savedFoods, item));
   const toggleLike = async (item: Food) => {
     void hapticButtonPress();
-    const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1 && (routine.foods[0]?.brand ?? '') === (item.brand ?? ''));
+    const existing = findSavedFoodRoutine(n.savedFoods, item);
     try {
       if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`, 'success'); }
       else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`, 'success'); }
@@ -1264,7 +1279,7 @@ export default function LogScreen() {
           statuses: ['Hang tight. Checking products in India.', 'Matching the label macros.', 'Almost there.'],
           readyLabel: 'Packaged food results are ready',
           resultRoute: '/log',
-          task: signal => searchFoods(searchText, signal),
+          task: signal => searchFoods(searchText, signal, n.user?.id),
           onResult: found => { onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
           onError: error => setMessage(error.message),
           onCancel: () => setMessage('Packaged food search cancelled.', 'info'),
@@ -1355,22 +1370,49 @@ export default function LogScreen() {
           value={quick[k]} onChange={v => setQuick({ ...quick, [k]: v })} keyboard={!['name', 'brand', 'quantity'].includes(k)} />)}
       <Button title="Preview nutrition" onPress={() => {
         const vals = [quick.calories, quick.protein, quick.carbs, quick.fat];
-        const optional = [quick.servingGrams, quick.fiber, quick.sugar, quick.sodium, quick.saturatedFat];
-        if (!quick.name.trim() || quick.name.trim().length > 300 ||
-          vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
+        if (!quick.name.trim() || quick.name.trim().length > 300 || quick.brand.trim().length > 300 || quick.quantity.trim().length > 200) {
+          setMessage('Add a food name up to 300 characters. Brand and pack quantity must stay short.'); return;
+        }
+        if (vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
           Number(quick.calories) > 20000 ||
           [quick.protein, quick.carbs, quick.fat].some(v => Number(v) > 3000) ||
-          vals.every(v => Number(v) === 0) ||
-          (quick.servingGrams.trim() && (!Number.isFinite(Number(quick.servingGrams)) || Number(quick.servingGrams) <= 0)) ||
-          optional.some(v => v.trim() && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
-          setMessage('Add a food name and valid nonnegative nutrition values.'); return;
+          vals.every(v => Number(v) === 0)) {
+          setMessage('Calories must be up to 20000 kcal. Protein and carbs and fat must each be up to 3000 g.'); return;
         }
         const servingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
+        if (servingGrams !== undefined && (!Number.isFinite(servingGrams) || servingGrams < 1 || servingGrams > 5000)) {
+          setMessage('Serving grams must be between 1 and 5000. Leave it blank if unknown.'); return;
+        }
+        const optionalValues = {
+          fiber: quick.fiber.trim() ? Number(quick.fiber) : undefined,
+          sugar: quick.sugar.trim() ? Number(quick.sugar) : undefined,
+          sodium: quick.sodium.trim() ? Number(quick.sodium) : undefined,
+          saturatedFat: quick.saturatedFat.trim() ? Number(quick.saturatedFat) : undefined,
+        };
+        if (Object.values(optionalValues).some(v => v !== undefined && (!Number.isFinite(v) || v < 0))) {
+          setMessage('Optional nutrients must be valid numbers or left blank if unknown.'); return;
+        }
+        const gramLimit = servingGrams ?? 3000;
+        if ((optionalValues.fiber !== undefined && optionalValues.fiber > gramLimit) ||
+          (optionalValues.sugar !== undefined && optionalValues.sugar > gramLimit) ||
+          (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > gramLimit)) {
+          setMessage(servingGrams ? 'Fiber and sugar and saturated fat cannot be more than the serving grams.' : 'Fiber and sugar and saturated fat must each be up to 3000 g.'); return;
+        }
+        if (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > Number(quick.fat) + 0.1) {
+          setMessage('Saturated fat cannot be more than total fat.'); return;
+        }
+        if (optionalValues.sugar !== undefined && optionalValues.sugar > Number(quick.carbs) + 0.5) {
+          setMessage('Sugar cannot be more than total carbs.'); return;
+        }
+        const sodiumLimit = servingGrams ? servingGrams * 1000 : 100000;
+        if (optionalValues.sodium !== undefined && optionalValues.sodium > sodiumLimit) {
+          setMessage(servingGrams ? 'Sodium cannot be more than the serving weight.' : 'Sodium must be up to 100000 mg.'); return;
+        }
         const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
         // Blank fiber or sugar stays unknown. A same-name catalogue entry
         // is a different portion and must not fill these numbers.
-        const manualFiber = quick.fiber.trim() ? Number(quick.fiber) : undefined;
-        const manualSugar = quick.sugar.trim() ? Number(quick.sugar) : undefined;
+        const manualFiber = optionalValues.fiber;
+        const manualSugar = optionalValues.sugar;
         const per100 = servingGrams ? 100 / servingGrams : undefined;
         openPreview({
           id: missingBarcode ? 'off-' + missingBarcode : 'manual-' + Date.now(),
@@ -1384,8 +1426,8 @@ export default function LogScreen() {
           macros,
           ...(manualFiber !== undefined ? { fiber: manualFiber } : {}),
           ...(manualSugar !== undefined ? { sugar: manualSugar } : {}),
-          ...(quick.sodium.trim() ? { sodiumMg: Number(quick.sodium) } : {}),
-          ...(quick.saturatedFat.trim() ? { saturatedFat: Number(quick.saturatedFat) } : {}),
+          ...(optionalValues.sodium !== undefined ? { sodiumMg: optionalValues.sodium } : {}),
+          ...(optionalValues.saturatedFat !== undefined ? { saturatedFat: optionalValues.saturatedFat } : {}),
           ...(per100 ? { nutritionPer100g: {
             calories: Math.round(macros.calories * per100),
             protein: Math.round(macros.protein * per100 * 10) / 10,
@@ -1393,6 +1435,8 @@ export default function LogScreen() {
             fat: Math.round(macros.fat * per100 * 10) / 10,
             ...(manualFiber !== undefined ? { fiber: Math.round(manualFiber * per100 * 10) / 10 } : {}),
             ...(manualSugar !== undefined ? { sugar: Math.round(manualSugar * per100 * 10) / 10 } : {}),
+            ...(optionalValues.sodium !== undefined ? { sodiumMg: Math.round(optionalValues.sodium * per100) } : {}),
+            ...(optionalValues.saturatedFat !== undefined ? { saturatedFat: Math.round(optionalValues.saturatedFat * per100 * 10) / 10 } : {}),
           } } : {}),
         });
       }} />
@@ -1416,7 +1460,7 @@ export default function LogScreen() {
           ? <Button title="Enable camera" onPress={() => void requestPermission().then(p => { if (!p.granted) setMessage('Camera access is disabled. Enable it in device settings, or use search.'); })} />
           : focused && !food ? <CameraView ref={camera} style={{ height: tiny ? 292 : 340, width: '100%', borderRadius: 18, overflow: 'hidden' }} facing={facing}
               barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128'] }}
-              onBarcodeScanned={!busy ? e => lookup(e.data) : undefined} /> : null}
+              onBarcodeScanned={!busy ? e => lookup(e.data, e.type) : undefined} /> : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <StampChip label={facing === 'back' ? 'Back camera' : 'Front camera'} selected={facing === 'front'} onPress={() => setFacing(f => f === 'back' ? 'front' : 'back')} />
         </View>
@@ -2019,7 +2063,7 @@ export default function LogScreen() {
                   .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'))
                   .finally(() => { addingRef.current = false; });
                 if (correctedBarcodeEdit) {
-                  void cacheBarcodeFood(correctedBarcodeEdit, true)
+                  void cacheBarcodeFood(correctedBarcodeEdit, true, n.user?.id)
                     .then(() => setMissingBarcode(''))
                     .catch(() => setMessage('Changes saved. Barcode memory could not save yet.', 'info'));
                 }
@@ -2042,11 +2086,11 @@ export default function LogScreen() {
                 .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
                 .finally(() => { addingRef.current = false; });
               if (correctedBarcode) {
-                void cacheBarcodeFood(correctedBarcode, true)
+                void cacheBarcodeFood(correctedBarcode, true, n.user?.id)
                   .then(() => setMissingBarcode(''))
                   .catch(() => setMessage('Food added. Barcode memory could not save yet.', 'info'));
               }
-              if (favoriteAtTap) {
+              if (favoriteAtTap && !findSavedFoodRoutine(n.savedFoods, foodToAdd)) {
                 void n.saveRoutine(foodToAdd.name, [foodToAdd], mealAtTap)
                   .catch(() => setMessage('Food added. Favourite save did not finish.', 'info'));
               }

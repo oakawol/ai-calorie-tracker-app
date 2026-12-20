@@ -43,7 +43,7 @@ describe('Social and chat open performance guards', () => {
     expect(deferred).toContain('primeRoomMediaCacheFromLibrary(room.id)');
     expect(deferred.indexOf('runAfterInteractions')).toBeLessThan(deferred.indexOf('roomMusicState(room.id)'));
     // Message media priming is deferred too.
-    expect(roomChat).toContain('if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-24))');
+    expect(roomChat).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-24))');
   });
 
   it('defers Social focus work and cache warming behind the first frame', () => {

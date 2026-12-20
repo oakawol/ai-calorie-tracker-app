@@ -659,6 +659,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, [owner, signedIn, today]));
 
   const sleepHours = n.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
+  const todayMicro = useMemo(() => {
+    const todayLogs = n.logs.filter(log => log.date === today);
+    return { todayLogs, summary: microSummary(todayLogs) };
+  }, [n.logs, today]);
   const context = useMemo(() => buildChatContext({
     today, now: contextNow, profile: n.profile, goals: n.goals,
     dynamicCalories: { enabled: n.dynamicCaloriesEnabled, baseCalories: n.baseGoals.calories, extraCalories: n.dynamicExtraCalories, baselineSteps: n.dynamicBaselineSteps, steps: n.dynamicSteps },
@@ -667,13 +671,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     savedFoods: n.savedFoods, routines: n.routines, bodyLogs: n.bodyLogs,
     memories: memories.map(memory => memory.text), weather,
     fiberG: (() => {
-      const todayLogs = n.logs.filter(log => log.date === today);
-      const summary = microSummary(todayLogs);
-      const row = summary.rows.find(item => item.key === 'fiber_g');
-      return todayLogs.length && row && !row.known ? null : summary.fiberG;
+      const row = todayMicro.summary.rows.find(item => item.key === 'fiber_g');
+      return todayMicro.todayLogs.length && row && !row.known ? null : todayMicro.summary.fiberG;
     })(),
-    fiberCoveragePct: microSummary(n.logs.filter(log => log.date === today)).rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
-  }), [contextNow, memories, weather, n.bodyLogs, n.goals, n.baseGoals.calories, n.dynamicCaloriesEnabled, n.dynamicExtraCalories, n.dynamicBaselineSteps, n.dynamicSteps, n.logs, n.profile, n.routines, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
+    fiberCoveragePct: todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
+  }), [contextNow, memories, weather, n.bodyLogs, n.goals, n.baseGoals.calories, n.dynamicCaloriesEnabled, n.dynamicExtraCalories, n.dynamicBaselineSteps, n.dynamicSteps, n.logs, n.profile, n.routines, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today, todayMicro]);
 
   const coachSummary = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
@@ -687,7 +689,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       calorieGoal: n.goals.calories,
       protein: todayMacros.protein,
       proteinGoal: n.goals.protein,
-      fiber: microSummary(todayLogs).fiberG,
+      fiber: todayMicro.summary.fiberG,
       fiberGoal,
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today),
       waterGoalMl: waterGoal,
@@ -697,7 +699,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       goalWeightKg: n.profile.targetWeight,
       streakDays: n.streak.current,
     });
-  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights, steps, today]);
+  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights, steps, today, todayMicro]);
 
   const scrollToEnd = useCallback(() => {
     setTimeout(() => {

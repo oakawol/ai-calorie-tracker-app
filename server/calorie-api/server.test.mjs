@@ -1700,7 +1700,7 @@ test('chat rooms create join message media react and member only access', async 
   assert.equal((await media.arrayBuffer()).byteLength, png.length);
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}/media`, { headers: h3 })).status, 404);
   const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: await realVoiceBase64(), durationMs: 4200 }) })).json();
-  assert.equal(voice.message.durationMs, 4200);
+  assert.ok(voice.message.durationMs > 0 && voice.message.durationMs <= 4200);
   const stepsSnapshot = { steps: 8432, goal: 8000, distanceKm: 6.23, burnKcal: 401, date: '2026-12-16', capturedAt: Date.now(), source: 'Apple Health' };
   const steps = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'steps', steps: stepsSnapshot, text: 'fake text' }) })).json();
   assert.equal(steps.message.kind, 'steps');

@@ -3,7 +3,7 @@ import type { ChatThemeId } from '../../shared/chatThemes';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageUsesOrientedPreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
-import { chatMediaCacheKind, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
+import { chatMediaCacheAccountFolder, chatMediaCacheKind, chatMediaCacheRoomFolder, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
 import {
   activeChatMediaCacheAccount,
   cachedChatMediaThumbUriSync,
@@ -205,6 +205,7 @@ export type RoomSocketEvent =
   | { type: 'message'; roomId: string; message: RoomMessage }
   | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string } }
   | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage }
+  | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[] }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
@@ -543,6 +544,117 @@ function dedupRoomFileDownload(key: string, work: () => Promise<string>): Promis
   return job;
 }
 
+// Download folders carry the account and the room so leaving a room
+// or deleting a message or switching account can remove exactly the
+// files this client owns. A stamp guards work still in flight when
+// cleanup runs so a late write never brings a deleted file back.
+const downloadInvalidations = new Map<string, number>();
+function downloadStamp(roomId: string, messageId: string, accountId: string | null): number {
+  return (downloadInvalidations.get(`message:${roomId}:${messageId}`) ?? 0)
+    + (downloadInvalidations.get(`room:${accountId ?? ''}:${roomId}`) ?? 0)
+    + (downloadInvalidations.get(`account:${accountId ?? ''}`) ?? 0);
+}
+function invalidateDownloads(key: string): void {
+  downloadInvalidations.set(key, (downloadInvalidations.get(key) ?? 0) + 1);
+}
+function downloadStillValid(roomId: string, messageId: string, accountId: string | null, stamp: number): boolean {
+  return downloadStamp(roomId, messageId, accountId) === stamp
+    && activeChatMediaCacheAccount() === accountId;
+}
+
+type FileSystemModule = typeof import('expo-file-system');
+function roomDownloadDirectory(
+  fs: FileSystemModule,
+  kind: 'room-originals' | 'room-documents',
+  roomId: string,
+  accountId: string | null,
+): InstanceType<FileSystemModule['Directory']> {
+  const dir = new fs.Directory(
+    fs.Paths.document,
+    kind,
+    chatMediaCacheAccountFolder(accountId || 'guest'),
+    chatMediaCacheRoomFolder(roomId),
+  );
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  return dir;
+}
+function roomVoiceDirectory(
+  fs: FileSystemModule,
+  roomId: string,
+  accountId: string | null,
+): InstanceType<FileSystemModule['Directory']> {
+  const dir = new fs.Directory(
+    fs.Paths.cache,
+    'room-voice',
+    chatMediaCacheAccountFolder(accountId || 'guest'),
+    chatMediaCacheRoomFolder(roomId),
+  );
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  return dir;
+}
+function deleteEntry(entry: { exists: boolean; delete: () => void }): void {
+  try { if (entry.exists) entry.delete(); } catch { /* cleanup only */ }
+}
+function deleteFilesMatching(
+  fs: FileSystemModule,
+  dir: InstanceType<FileSystemModule['Directory']>,
+  matches: (name: string) => boolean,
+): void {
+  try {
+    if (!dir.exists) return;
+    for (const item of dir.list()) {
+      if (item instanceof fs.File && matches(item.name)) deleteEntry(item);
+    }
+  } catch { /* cleanup only */ }
+}
+function deleteLegacyMessageDownloads(fs: FileSystemModule, messageId: string): void {
+  for (const kind of ['room-originals', 'room-documents'] as const) {
+    deleteFilesMatching(fs, new fs.Directory(fs.Paths.document, kind), name => name.startsWith(`${messageId}-`));
+  }
+  deleteEntry(new fs.File(fs.Paths.cache, `room-voice-${messageId}.m4a`));
+}
+
+export async function removeRoomDownloadsForMessage(
+  roomId: string,
+  messageId: string,
+  accountId: string | null | undefined = activeChatMediaCacheAccount(),
+): Promise<void> {
+  invalidateDownloads(`message:${roomId}:${messageId}`);
+  const fs = await import('expo-file-system').catch(() => null);
+  if (!fs) return;
+  for (const kind of ['room-originals', 'room-documents'] as const) {
+    deleteFilesMatching(fs, roomDownloadDirectory(fs, kind, roomId, accountId ?? null), name => name.startsWith(`${messageId}-`));
+  }
+  deleteFilesMatching(fs, roomVoiceDirectory(fs, roomId, accountId ?? null), name => name === `room-voice-${messageId}.m4a`);
+  deleteLegacyMessageDownloads(fs, messageId);
+}
+
+export async function removeRoomDownloadsForRoom(
+  roomId: string,
+  accountId: string | null | undefined = activeChatMediaCacheAccount(),
+): Promise<void> {
+  invalidateDownloads(`room:${accountId ?? ''}:${roomId}`);
+  const fs = await import('expo-file-system').catch(() => null);
+  if (!fs) return;
+  for (const kind of ['room-originals', 'room-documents'] as const) {
+    deleteEntry(roomDownloadDirectory(fs, kind, roomId, accountId ?? null));
+  }
+  deleteEntry(roomVoiceDirectory(fs, roomId, accountId ?? null));
+}
+
+export async function clearRoomDownloadsForAccount(accountId: string | null | undefined): Promise<void> {
+  if (!accountId) return;
+  invalidateDownloads(`account:${accountId}`);
+  const fs = await import('expo-file-system').catch(() => null);
+  if (!fs) return;
+  for (const kind of ['room-originals', 'room-documents'] as const) {
+    deleteEntry(new fs.Directory(fs.Paths.document, kind, chatMediaCacheAccountFolder(accountId)));
+    deleteFilesMatching(fs, new fs.Directory(fs.Paths.document, kind), () => true);
+  }
+  deleteEntry(new fs.Directory(fs.Paths.cache, 'room-voice', chatMediaCacheAccountFolder(accountId)));
+  deleteFilesMatching(fs, new fs.Directory(fs.Paths.cache), name => name.startsWith('room-voice-') && name.endsWith('.m4a'));
+}
+
 
 // Write to a temp file first, rename into place only when complete.
 // A crash or failed write never leaves a partial file at the final
@@ -569,40 +681,54 @@ async function writeRoomFileAtomic(
 }
 
 export async function downloadRoomOriginal(roomId: string, message: RoomMessage): Promise<string> {
-  return dedupRoomFileDownload(`original:${roomId}:${message.id}`, () => downloadRoomOriginalOnce(roomId, message));
+  if (message.deleted) throw new Error('This message was deleted.');
+  const accountId = activeChatMediaCacheAccount();
+  return dedupRoomFileDownload(`original:${accountId ?? 'guest'}:${roomId}:${message.id}`, () => downloadRoomOriginalOnce(roomId, message, accountId));
 }
 
-async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage): Promise<string> {
-  const { Directory, File, Paths } = await import('expo-file-system');
-  const dir = new Directory(Paths.document, 'room-originals');
-  if (!dir.exists) dir.create({ intermediates: true });
+async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage, accountId: string | null): Promise<string> {
+  const fs = await import('expo-file-system');
+  const stamp = downloadStamp(roomId, message.id, accountId);
+  const dir = roomDownloadDirectory(fs, 'room-originals', roomId, accountId);
   const format = classifyRoomMediaFile(message.originalMimeType || message.mimeType, message.fileName);
   const fallbackName = `original.${format?.extension || 'bin'}`;
   const safeName = (message.fileName || fallbackName).replace(/[^\w. -]/g, '_').slice(-100);
   const finalName = `${message.id}-${safeName}`;
-  const file = new File(dir, finalName);
+  const file = new fs.File(dir, finalName);
   const expected = message.originalBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
-    return writeRoomFileAtomic(File, dir, finalName, bytes);
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+    const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
+      deleteEntry(new fs.File(uri));
+      throw new Error('This message was deleted.');
+    }
+    return uri;
   }
   return file.uri;
 }
 
 export async function downloadRoomDocument(roomId: string, message: RoomMessage): Promise<string> {
-  return dedupRoomFileDownload(`document:${roomId}:${message.id}`, async () => {
-    const { Directory, File, Paths } = await import('expo-file-system');
-    const dir = new Directory(Paths.document, 'room-documents');
-    if (!dir.exists) dir.create({ intermediates: true });
+  if (message.deleted) throw new Error('This message was deleted.');
+  const accountId = activeChatMediaCacheAccount();
+  return dedupRoomFileDownload(`document:${accountId ?? 'guest'}:${roomId}:${message.id}`, async () => {
+    const fs = await import('expo-file-system');
+    const stamp = downloadStamp(roomId, message.id, accountId);
+    const dir = roomDownloadDirectory(fs, 'room-documents', roomId, accountId);
     const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
     const finalName = `${message.id}-${safeName}`;
-    const file = new File(dir, finalName);
+    const file = new fs.File(dir, finalName);
     const expected = message.originalBytes || message.bytes;
-    // A partial file from a crash was trusted forever: exists was the
-    // only check, with no size validation like originals have.
     if (!file.exists || (expected > 0 && file.size !== expected)) {
       const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
-      return writeRoomFileAtomic(File, dir, finalName, bytes);
+      if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+      const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
+      if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
+        deleteEntry(new fs.File(uri));
+        throw new Error('This message was deleted.');
+      }
+      return uri;
     }
     return file.uri;
   });
@@ -1563,17 +1689,27 @@ export async function roomIconBytes(roomId: string): Promise<{ bytes: Uint8Array
 }
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {
-  return dedupRoomFileDownload(`voice:${roomId}:${message.id}`, () => roomVoiceFileUriOnce(roomId, message));
+  if (message.deleted) throw new Error('This message was deleted.');
+  const accountId = activeChatMediaCacheAccount();
+  return dedupRoomFileDownload(`voice:${accountId ?? 'guest'}:${roomId}:${message.id}`, () => roomVoiceFileUriOnce(roomId, message, accountId));
 }
 
-async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage): Promise<string> {
-  const { File, Paths } = await import('expo-file-system');
+async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage, accountId: string | null): Promise<string> {
+  const fs = await import('expo-file-system');
+  const stamp = downloadStamp(roomId, message.id, accountId);
+  const dir = roomVoiceDirectory(fs, roomId, accountId);
   const finalName = `room-voice-${message.id}.m4a`;
-  const file = new File(Paths.cache, finalName);
+  const file = new fs.File(dir, finalName);
   const expected = message.previewBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const { bytes } = await roomMediaBytes(roomId, message.id, 'preview');
-    return writeRoomFileAtomic(File, Paths.cache, finalName, bytes);
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+    const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
+      deleteEntry(new fs.File(uri));
+      throw new Error('This message was deleted.');
+    }
+    return uri;
   }
   return file.uri;
 }
@@ -1636,8 +1772,18 @@ let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | 
 let presenceHeld = false;
 let presenceVerifyId = 0;
 let presenceFreshDuringHold = false;
+// Events arriving while a token check runs may belong to the old
+// account. They wait here and replay only when the token proves
+// unchanged. A changed token drops them with the old socket.
+let heldSocketEvents: RoomSocketEvent[] = [];
+let lastSentPresence: { socket: WebSocket; foreground: boolean; activeRoomId: string | null } | null = null;
 
 function emitRoomSocketEvent(event: RoomSocketEvent): void {
+  if (presenceHeld) {
+    heldSocketEvents.push(event);
+    while (heldSocketEvents.length > 500) heldSocketEvents.shift();
+    return;
+  }
   for (const subscriber of [...roomSocketSubscribers]) {
     if (!roomSocketSubscribers.has(subscriber)) continue;
     // One subscriber throwing must not break the others or the socket.
@@ -1656,12 +1802,19 @@ function emitRoomSocketLive(next: boolean): void {
 
 const flushPresenceState = (): void => {
   if (presenceHeld || !ready || !socket || socket.readyState !== WebSocket.OPEN || !latestPresenceState) return;
+  // The same presence on the same connection never sends twice.
+  // A reconnect uses a new socket so it always sends once there.
+  // The server ping keeps the stored presence fresh between sends.
+  if (lastSentPresence?.socket === socket
+    && lastSentPresence.foreground === latestPresenceState.foreground
+    && lastSentPresence.activeRoomId === latestPresenceState.activeRoomId) return;
   try {
     socket.send(JSON.stringify({
       type: 'presence_state',
       foreground: latestPresenceState.foreground,
       activeRoomId: latestPresenceState.activeRoomId,
     }));
+    lastSentPresence = { socket, foreground: latestPresenceState.foreground, activeRoomId: latestPresenceState.activeRoomId };
   } catch { /* reconnect handles it */ }
 };
 
@@ -1733,6 +1886,8 @@ function stopSharedSocket(): void {
   generation += 1;
   presenceHeld = false;
   presenceVerifyId += 1;
+  heldSocketEvents = [];
+  lastSentPresence = null;
   if (retry) { clearTimeout(retry); retry = null; }
   if (authRetry) { clearTimeout(authRetry); authRetry = null; }
   clearRoomSocketTimers();
@@ -1777,17 +1932,36 @@ function resetSharedSocket(): void {
 // The token can change under a live socket when the account switches
 // while a subscriber stays mounted. Restart on the fresh token
 // instead of keeping the old account connection alive.
-let tokenVerifyPromise: Promise<void> | null = null;
-function verifyRoomSocketToken(): Promise<void> {
-  if (socketToken === undefined) return Promise.resolve();
+let tokenVerifyPromise: Promise<boolean> | null = null;
+function verifyRoomSocketToken(): Promise<boolean> {
+  if (socketToken === undefined) return Promise.resolve(false);
   tokenVerifyPromise ??= (async () => {
     let token: string | null;
-    try { token = await oracleSessionToken(); } catch { return; }
-    if (!roomSocketSubscribers.size) return;
-    if (token === socketToken) return;
+    try { token = await oracleSessionToken(); } catch { return false; }
+    if (!roomSocketSubscribers.size) return false;
+    if (token === socketToken) return false;
     restartSharedSocket(token);
+    return true;
   })().finally(() => { tokenVerifyPromise = null; });
   return tokenVerifyPromise;
+}
+
+// One hold path for every join that needs a token check. Held
+// events replay in order when the token is unchanged and drop
+// when the socket restarted for a new account.
+function holdForTokenCheck(after?: (changed: boolean) => void): void {
+  const verifyId = ++presenceVerifyId;
+  presenceHeld = true;
+  void verifyRoomSocketToken().then(changed => {
+    if (presenceVerifyId !== verifyId) return;
+    presenceHeld = false;
+    presenceFreshDuringHold = false;
+    const held = heldSocketEvents;
+    heldSocketEvents = [];
+    if (!changed) held.forEach(event => emitRoomSocketEvent(event));
+    flushPresenceState();
+    after?.(changed);
+  });
 }
 
 async function connectSharedSocket(gen: number): Promise<void> {
@@ -1881,6 +2055,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
     socket = null;
     ready = false;
     readyUserId = null;
+    lastSentPresence = null;
     socketDeliveredAt.clear();
     if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
     emitRoomSocketLive(false);
@@ -1913,23 +2088,17 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     kickConnect();
   } else if (ready && readyUserId) {
     // Late subscriber on a live socket: replay ready so it syncs
-    // exactly like a fresh connection would. Deferred a microtask
-    // so the caller holds its handle first, and a close before the
-    // replay cancels it.
+    // exactly like a fresh connection would. The replay waits for
+    // the token check so a new account never syncs on old data.
     const userId = readyUserId;
-    queueMicrotask(() => {
-      if (!roomSocketSubscribers.has(subscriber) || !ready || readyUserId !== userId) return;
-      try { subscriber.onState(true); } catch { /* subscriber only */ }
-      if (!roomSocketSubscribers.has(subscriber)) return;
-      try { subscriber.onEvent({ type: 'ready', userId }); } catch { /* subscriber only */ }
-    });
-    const verifyId = ++presenceVerifyId;
-    presenceHeld = true;
-    void verifyRoomSocketToken().finally(() => {
-      if (presenceVerifyId !== verifyId) return;
-      presenceHeld = false;
-      presenceFreshDuringHold = false;
-      flushPresenceState();
+    holdForTokenCheck(changed => {
+      if (changed) return;
+      queueMicrotask(() => {
+        if (!roomSocketSubscribers.has(subscriber) || !ready || readyUserId !== userId) return;
+        try { subscriber.onState(true); } catch { /* subscriber only */ }
+        if (!roomSocketSubscribers.has(subscriber)) return;
+        try { subscriber.onEvent({ type: 'ready', userId }); } catch { /* subscriber only */ }
+      });
     });
   } else if (authFailed || retry) {
     // A new subscriber used to open its own socket right away, so
@@ -1940,8 +2109,8 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     kickConnect();
   } else {
     // A connection attempt is already running. Only a token change
-    // under it needs a restart.
-    void verifyRoomSocketToken();
+    // under it needs a restart. Events wait for that check too.
+    holdForTokenCheck();
   }
 
   let closed = false;

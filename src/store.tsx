@@ -28,6 +28,7 @@ import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/so
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
 import { diaryValuesEqual, mergeDiaryData, type DiarySectionEdits } from '../shared/diaryMerge';
+import { clearAllScannerSettings } from './lib/scannerSettings';
 export { pickNutritionFields };
 
 export interface AppUser { id: string; email?: string }
@@ -131,20 +132,27 @@ const dirtyKey = (id: string) => `@reshape/account/${id}/dirty/v1`;
 // the three way merge ancestor: without it a dirty cache can only be
 // unioned with the cloud copy, which resurrects deletions.
 const ancestorKey = (id: string) => `@reshape/account/${id}/syncAncestor/v1`;
+const ancestorMetaKey = (id: string) => `@reshape/account/${id}/syncAncestorMeta/v1`;
+export const onboardingDraftKey = (owner: string) => `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
+const GUEST_DRAFT_KEY = onboardingDraftKey('guest');
+function isSessionExpiredError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  return status === 401 || (error instanceof Error && error.message === 'Sign in again.');
+}
 const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
 const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-function readData(raw: string | null): AccountData | null {
-  if (!raw) return null;
-  try { const value = JSON.parse(raw);
-    if (Array.isArray(value.logs) && Array.isArray(value.weights) && value.goals && value.profile) {
+function normalizeDiaryData(input: unknown): AccountData | null {
+  try {
+    const value = input as AccountData & Record<string, unknown> & { workouts?: unknown; savedSessions?: unknown; workoutPlan?: unknown };
+    if (value && typeof value === 'object' && Array.isArray(value.logs) && Array.isArray(value.weights) && value.goals && value.profile) {
       value.completedDays = Array.isArray(value.completedDays) ? value.completedDays.filter((date: unknown) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) : [];
       value.foodHistory = buildFoodHistory(value.logs, Array.isArray(value.foodHistory) ? value.foodHistory : []);
       value.savedFoods = Array.isArray(value.savedFoods) ? value.savedFoods : [];
       value.waterLogs = Array.isArray(value.waterLogs) ? value.waterLogs : [];
       value.coachCheckins = Array.isArray(value.coachCheckins) ? value.coachCheckins : [];
       const extras = emptyExtras();
-      for (const key of ['sleepLogs','routines','milestones','bodyLogs','biomarkers','progressPhotos'] as const) value[key] = Array.isArray(value[key]) ? value[key] : extras[key];
+      for (const key of ['sleepLogs','routines','milestones','bodyLogs','biomarkers','progressPhotos'] as const) (value as Record<string, unknown>)[key] = Array.isArray(value[key]) ? value[key] : extras[key];
       delete value.workouts; delete value.savedSessions; delete value.workoutPlan;
       value.appSettings = normalizeAppSettings(value.appSettings, DEFAULT_APP_SETTINGS);
       // Existing installations keep their diary; new installs start with guided setup.
@@ -154,6 +162,10 @@ function readData(raw: string | null): AccountData | null {
     }
   } catch { /* Start from the bundled data if storage is damaged. */ }
   return null;
+}
+function readData(raw: string | null): AccountData | null {
+  if (!raw) return null;
+  try { return normalizeDiaryData(JSON.parse(raw)); } catch { return null; }
 }
 
 function goalsLookCustom(current: AccountData): boolean {
@@ -229,6 +241,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const diaryBaseKnownRef = useRef(false);
   const diaryRemoteExistsRef = useRef(false);
   const diaryAncestorRef = useRef<AccountData | null>(null);
+  const sessionExpiredOwnerRef = useRef<string | null>(null);
   const diaryBaseLoadTurnRef = useRef<number | null>(null);
   const dataRevisionRef = useRef(0);
   const loadOracleAccountRef = useRef<((user: AppUser, options?: { preserveLocal?: boolean; attempt?: number }) => Promise<void>) | null>(null);
@@ -253,28 +266,50 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (dataRef.current !== next) dataRevisionRef.current += 1;
     dataRef.current = next; setData(next);
   }, []);
+  // One entry identity cache. Cache write and cloud upload and ancestor
+  // write for the same diary object share one stringify.
+  const diaryJsonCache = useRef<{ data: AccountData; json: string } | null>(null);
+  const diaryJson = useCallback((data: AccountData): string => {
+    const cached = diaryJsonCache.current;
+    if (cached && cached.data === data) return cached.json;
+    const json = JSON.stringify(data);
+    diaryJsonCache.current = { data, json };
+    return json;
+  }, []);
   const persist = useCallback(async (next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY) => {
-    const payload = JSON.stringify(next);
+    const payload = diaryJson(next);
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
-  }, []);
+  }, [diaryJson]);
   const persistAncestor = useCallback(async (owner: string, data: AccountData, updatedAt: number | null) => {
     // Best effort: the in memory ancestor still protects this session, and
     // a stale stored ancestor only weakens the next merge to a union.
     // Queued with cache writes so an older ancestor cannot land last.
-    const payload = JSON.stringify({ updatedAt, data });
-    const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(ancestorKey(owner), payload));
+    // The small meta value lands after the ancestor itself so a clean cold
+    // start can prove the version match without parsing the ancestor diary.
+    const payload = `{"updatedAt":${JSON.stringify(updatedAt)},"data":${diaryJson(data)}}`;
+    const pending = persistQueue.current.catch(() => {}).then(async () => {
+      await AsyncStorage.setItem(ancestorKey(owner), payload);
+      await AsyncStorage.setItem(ancestorMetaKey(owner), JSON.stringify({ updatedAt })).catch(() => undefined);
+    });
     persistQueue.current = pending;
     await pending.catch(() => undefined);
-  }, []);
-  const readAncestor = useCallback(async (owner: string): Promise<{ data: AccountData; updatedAt: number | null } | null> => {
+  }, [diaryJson]);
+  const readAncestor = useCallback(async (owner: string): Promise<{ rawData: unknown; updatedAt: number | null } | null> => {
     try {
       const raw = await AsyncStorage.getItem(ancestorKey(owner));
       if (!raw) return null;
       const envelope = JSON.parse(raw) as { updatedAt?: unknown; data?: unknown };
-      const data = envelope.data ? readData(JSON.stringify(envelope.data)) : null;
-      if (!data) return null;
-      return { data, updatedAt: typeof envelope.updatedAt === 'number' ? envelope.updatedAt : null };
+      if (!envelope.data) return null;
+      return { rawData: envelope.data, updatedAt: typeof envelope.updatedAt === 'number' ? envelope.updatedAt : null };
+    } catch { return null; }
+  }, []);
+  const readAncestorMeta = useCallback(async (owner: string): Promise<number | null> => {
+    try {
+      const raw = await AsyncStorage.getItem(ancestorMetaKey(owner));
+      if (!raw) return null;
+      const meta = JSON.parse(raw) as { updatedAt?: unknown };
+      return typeof meta.updatedAt === 'number' ? meta.updatedAt : null;
     } catch { return null; }
   }, []);
   /**
@@ -289,7 +324,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
    */
   const mergeAndAdoptDiary = useCallback(async (input: {
     owner: string; turn: number; remote: AccountData; remoteUpdatedAt: number;
-    ancestor: AccountData | null;
+    ancestor: AccountData | null; ancestorAlreadyStored?: boolean;
     localEdited: boolean | DiarySectionEdits | ((local: AccountData) => boolean | DiarySectionEdits);
   }): Promise<AccountData | null> => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -310,7 +345,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       diaryAncestorRef.current = input.remote;
       diaryRemoteExistsRef.current = true;
       diaryBaseKnownRef.current = true;
-      await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
+      if (!input.ancestorAlreadyStored) await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
       if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
       // An edit during the ancestor write sits on top of the merged diary
       // with a known base, so it is safe for the caller to upload it.
@@ -324,7 +359,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
    */
   const adoptRemoteDiary = useCallback(async (input: {
     owner: string; turn: number; remote: AccountData; remoteUpdatedAt: number;
-    cleanLocal: AccountData; ancestor: AccountData | null;
+    cleanLocal: AccountData; ancestor: AccountData | null; ancestorAlreadyStored?: boolean;
   }): Promise<{ data: AccountData; mergedLocalEdits: boolean } | null> => {
     const localRevision = dataRevisionRef.current;
     await persist(input.remote, accountKey(input.owner));
@@ -334,6 +369,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         owner: input.owner, turn: input.turn, remote: input.remote,
         remoteUpdatedAt: input.remoteUpdatedAt,
         ancestor: input.ancestor ?? input.cleanLocal,
+        ancestorAlreadyStored: input.ancestorAlreadyStored,
         localEdited: local => ({
           profile: !diaryValuesEqual(local.profile, input.cleanLocal.profile),
           goals: !diaryValuesEqual(local.goals, input.cleanLocal.goals),
@@ -347,10 +383,33 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     diaryAncestorRef.current = input.remote;
     diaryRemoteExistsRef.current = true;
     diaryBaseKnownRef.current = true;
-    await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
+    if (!input.ancestorAlreadyStored) await persistAncestor(input.owner, input.remote, input.remoteUpdatedAt);
     if (input.turn !== revision.current || userRef.current?.id !== input.owner) return null;
     return { data: dataRef.current, mergedLocalEdits: dataRef.current !== input.remote };
   }, [apply, mergeAndAdoptDiary, persist, persistAncestor]);
+  /**
+   * Expired session path. Token and saved user are cleared and scanner
+   * secrets go with them. The local diary stays on screen and on disk
+   * under its account cache with its dirty flag so signing in again
+   * merges it instead of losing it. Profile shows the sign in button
+   * because the signed in user is cleared.
+   */
+  const handleSessionExpired = useCallback(async (owner: string) => {
+    if (userRef.current?.id !== owner || sessionExpiredOwnerRef.current === owner) return;
+    sessionExpiredOwnerRef.current = owner;
+    oracleSyncSeq.current += 1;
+    if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
+    oracleSyncTimer.current = null;
+    diaryBaseKnownRef.current = false;
+    diaryBaseLoadTurnRef.current = null;
+    setAuthKind('guest');
+    setUser(null);
+    setSyncStatus('error');
+    setError('Your session expired. Your diary is safe on this device. Sign in again from Profile to resume sync.');
+    await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
+    await clearAllScannerSettings().catch(() => undefined);
+    await unregisterChatNotifications().catch(() => undefined);
+  }, [setAuthKind, setSyncStatus]);
   const oracleSyncRunning = useRef(false);
   const oracleSyncPending = useRef(false);
   const mergeMigratedPhotos = (current: AccountData, migrated: AccountData): AccountData => {
@@ -436,7 +495,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             scheduleOracleSync(dataRef.current, 0, attempt, true);
             return;
           }
-          const savedUpdatedAt = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current);
+          const savedUpdatedAt = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current, diaryJson(dataToSave));
           if (userRef.current?.id !== owner) return;
           diaryUpdatedAtRef.current = savedUpdatedAt;
           diaryAncestorRef.current = dataToSave;
@@ -457,6 +516,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         } catch (error) {
           if (seq === oracleSyncSeq.current && userRef.current?.id === owner) {
             const status = (error as { status?: number })?.status;
+            if (isSessionExpiredError(error)) { await handleSessionExpired(owner); return; }
             if (status === 409 && attempt < 5) {
               // Another device saved first. Load its diary, merge the
               // latest local edits into it, then retry on the new base
@@ -464,7 +524,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
               try {
                 const remoteResult = await oracleLoadDiary<AccountData>();
                 if (userRef.current?.id !== owner) return;
-                const parsed = remoteResult.data ? readData(JSON.stringify(remoteResult.data)) : null;
+                const parsed = remoteResult.data ? normalizeDiaryData(remoteResult.data) : null;
                 if (remoteResult.data && !parsed) throw new Error('The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.');
                 if (!parsed) {
                   diaryUpdatedAtRef.current = null;
@@ -487,6 +547,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
                 return;
               } catch (mergeError) {
                 if (userRef.current?.id !== owner) return;
+                if (isSessionExpiredError(mergeError)) { await handleSessionExpired(owner); return; }
                 setSyncStatus('error');
                 setError(mergeError instanceof Error && mergeError.message ? mergeError.message : 'Cloud sync failed.');
                 return;
@@ -586,6 +647,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     diaryBaseLoadTurnRef.current = turn;
     void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
     setAuthKind('oracle');
+    sessionExpiredOwnerRef.current = null;
     userRef.current = oracleUser; setUser(oracleUser);
     if (!preserveLocal) { setReady(false); setHealthSyncMessage(null); }
     setError(null);
@@ -614,14 +676,35 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (preserveLocal) { diaryLoadedRef.current = true; setReady(true); }
       const localBaseline: AccountData | null = preserveLocal ? dataRef.current : cached;
       setSyncStatus('syncing');
-      const [remoteResult, dirtyRaw, storedAncestor] = await Promise.all([
+      const [remoteResult, dirtyRaw, ancestorMeta] = await Promise.all([
         oracleLoadDiary<AccountData>(),
         AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null),
-        readAncestor(oracleUser.id),
+        readAncestorMeta(oracleUser.id),
       ]);
       if (turn !== revision.current) return;
       const remote = remoteResult.data;
-      const parsed = remote ? readData(JSON.stringify(remote)) : null;
+      const dirty = Boolean(dirtyRaw);
+      const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && JSON.stringify(localBaseline) !== JSON.stringify(cached));
+      const editedWhileSyncing = Boolean(localBaseline && (dataRef.current !== localBaseline || localDiffersFromCache));
+      const metaMatchesRemote = Boolean(remote && remoteResult.updatedAt !== null && ancestorMeta !== null && ancestorMeta === remoteResult.updatedAt);
+      const cleanSource = localBaseline && dataRef.current === localBaseline ? localBaseline : null;
+      if (metaMatchesRemote && !dirty && !editedWhileSyncing && cleanSource) {
+        // Clean cold start fast path. The ancestor version already equals
+        // the cloud version and the cache is clean so the diary on screen
+        // is the shared diary. Skip remote normalize and ancestor read
+        // and ancestor rewrite entirely.
+        diaryUpdatedAtRef.current = remoteResult.updatedAt;
+        diaryAncestorRef.current = cleanSource;
+        diaryRemoteExistsRef.current = true;
+        diaryBaseKnownRef.current = true;
+        diaryLoadedRef.current = true;
+        settledRevision = dataRevisionRef.current;
+        pendingUpload = hasInlineMealPhoto(dataRef.current) || Boolean(dataRef.current.profile.profilePhotoDataUri);
+        void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
+      } else {
+      const storedAncestor = remote ? await readAncestor(oracleUser.id) : null;
+      if (turn !== revision.current) return;
+      const parsed = remote ? normalizeDiaryData(remote) : null;
       if (remote && (!parsed || remoteResult.updatedAt === null)) {
         // Never let a later edit overwrite a cloud diary we could not
         // read or version. Local diary stays visible, uploads blocked.
@@ -633,38 +716,27 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         setError(diaryBlockedRef.current);
         return;
       }
-      const dirty = Boolean(dirtyRaw);
-      const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && JSON.stringify(localBaseline) !== JSON.stringify(cached));
-      const editedWhileSyncing = Boolean(localBaseline && (dataRef.current !== localBaseline || localDiffersFromCache));
+      const ancestorAlreadyStored = Boolean(parsed && remoteResult.updatedAt !== null && storedAncestor?.updatedAt === remoteResult.updatedAt);
+      if (ancestorAlreadyStored && ancestorMeta === null) {
+        void AsyncStorage.setItem(ancestorMetaKey(oracleUser.id), JSON.stringify({ updatedAt: remoteResult.updatedAt })).catch(() => undefined);
+      }
       // Merge ancestor: the stored last shared version when it is not
       // newer than the cloud copy. A clean cache is itself the previous
       // shared version, so edits made while syncing still merge three way
       // on installs that predate stored ancestors.
       let ancestor: AccountData | null = null;
       if (parsed && remoteResult.updatedAt !== null && storedAncestor?.updatedAt !== null && storedAncestor?.updatedAt !== undefined && storedAncestor.updatedAt <= remoteResult.updatedAt) {
-        ancestor = storedAncestor.updatedAt === remoteResult.updatedAt ? parsed : storedAncestor.data;
+        ancestor = storedAncestor.updatedAt === remoteResult.updatedAt ? parsed : normalizeDiaryData(storedAncestor.rawData);
       } else if (parsed && !dirty && cached) {
         ancestor = cached;
       }
       if (parsed && remoteResult.updatedAt !== null) {
-        const unchanged = Boolean(cached && parsed && !dirty && !editedWhileSyncing && dataRef.current === cached && JSON.stringify(cached) === JSON.stringify(parsed));
-        if (unchanged) {
-          diaryUpdatedAtRef.current = remoteResult.updatedAt;
-          diaryAncestorRef.current = parsed;
-          diaryRemoteExistsRef.current = true;
-          diaryBaseKnownRef.current = true;
-          diaryLoadedRef.current = true;
-          settledRevision = dataRevisionRef.current;
-          await persistAncestor(oracleUser.id, parsed, remoteResult.updatedAt);
-          if (turn !== revision.current) return;
-          pendingUpload = dataRevisionRef.current !== settledRevision || hasInlineMealPhoto(dataRef.current) || Boolean(dataRef.current.profile.profilePhotoDataUri);
-          void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
-        } else if (localBaseline && (dirty || editedWhileSyncing)) {
+        if (localBaseline && (dirty || editedWhileSyncing)) {
           // Dirty cached diary or edits made during the load: merge with
           // the cloud copy on its real base, never upload over it.
           const merged = await mergeAndAdoptDiary({
             owner: oracleUser.id, turn, remote: parsed,
-            remoteUpdatedAt: remoteResult.updatedAt, ancestor,
+            remoteUpdatedAt: remoteResult.updatedAt, ancestor, ancestorAlreadyStored,
             localEdited: dirty ? true : (local: AccountData) => {
               const sectionBaseline = localDiffersFromCache && cached ? cached : localBaseline;
               return {
@@ -686,7 +758,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           const adopted = await adoptRemoteDiary({
             owner: oracleUser.id, turn, remote: parsed,
             remoteUpdatedAt: remoteResult.updatedAt,
-            cleanLocal: localBaseline ?? dataRef.current, ancestor,
+            cleanLocal: localBaseline ?? dataRef.current, ancestor, ancestorAlreadyStored,
           });
           if (!adopted) {
             if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); retryLoad = true; }
@@ -717,6 +789,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (source && guest && source === guest) {
           await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
           await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+          await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
           if (turn !== revision.current) return;
         }
         if (source) {
@@ -746,6 +819,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           void activateReminderAccount(oracleUser.id, fresh.appSettings).catch(() => {});
         }
       }
+      }
       if (!preserveLocal) {
         const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
         todayRef.current = diaryToday; setToday(diaryToday); setSelectedDate(diaryToday);
@@ -770,8 +844,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       } else if (turn === revision.current && dataRevisionRef.current === settledRevision) {
         setSyncStatus('synced'); setError(null);
       }
-    } catch {
-      if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); retryLoad = diaryLoadedRef.current; }
+    } catch (loadError) {
+      if (turn === revision.current && isSessionExpiredError(loadError)) {
+        await handleSessionExpired(oracleUser.id);
+      } else if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); retryLoad = diaryLoadedRef.current; }
     } finally {
       if (diaryBaseLoadTurnRef.current === turn) diaryBaseLoadTurnRef.current = null;
       if (turn === revision.current) setReady(true);
@@ -780,7 +856,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         scheduleOracleSyncRef.current(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true);
       }
     }
-  }, [adoptRemoteDiary, apply, cancelOracleSync, mergeAndAdoptDiary, migrateInlinePhotos, persist, persistAncestor, readAncestor, setAuthKind, setMealAddStatus, setSyncStatus]);
+  }, [adoptRemoteDiary, apply, cancelOracleSync, handleSessionExpired, mergeAndAdoptDiary, migrateInlinePhotos, persist, readAncestor, readAncestorMeta, setAuthKind, setMealAddStatus, setSyncStatus]);
   loadOracleAccountRef.current = loadOracleAccount;
   const loadGuestAccount = useCallback(async () => {
     cancelOracleSync();
@@ -803,10 +879,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     setHealthSyncMessage(null);
     const turn = ++revision.current;
     setAuthKind('guest');
+    sessionExpiredOwnerRef.current = null;
     userRef.current = null; setUser(null); setReady(false); setError(null);
     try {
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-      if (claimedBy) await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+      if (claimedBy) {
+        await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+        await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
+      }
       const cached = claimedBy ? null : readData(await AsyncStorage.getItem(GUEST_KEY));
       if (turn !== revision.current) return;
       if (cached) apply(cached); else { apply(emptyAccount()); await persist(dataRef.current, GUEST_KEY); }
@@ -891,7 +971,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     // Apply in the tap frame. Phone storage and cloud sync finish behind it.
     apply(next);
     setError(null);
-    setSyncStatus(owner ? 'syncing' : 'local');
+    setSyncStatus(owner && authKind.current === 'oracle' ? 'syncing' : 'local');
     if (owner) void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
@@ -926,7 +1006,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const now = diaryDateFor(new Date(), next.appSettings.dayCutoffHour);
     const oldTotal = sumMacros(before.logs.filter(log => log.date === date));
     const newTotal = sumMacros(next.logs.filter(log => log.date === date));
-    const extended = calculateStreak(next.logs, now, next.appSettings.dayCutoffHour).current > calculateStreak(before.logs, now, before.appSettings.dayCutoffHour).current;
+    const memo = streakMemoRef.current;
+    const beforeStreak = memo && memo.logs === before.logs && memo.today === now && memo.cutoff === before.appSettings.dayCutoffHour
+      ? memo.current
+      : calculateStreak(before.logs, now, before.appSettings.dayCutoffHour).current;
+    const extended = calculateStreak(next.logs, now, next.appSettings.dayCutoffHour).current > beforeStreak;
     const effectiveGoals = dynamicCalorieGoals({ enabled: resolveDynamicCalories(next.profile, next.appSettings), profile: next.profile, baseGoals: next.goals, steps: healthSteps }).goals;
     const reached = date === now && ((oldTotal.calories < effectiveGoals.calories && newTotal.calories >= effectiveGoals.calories) || (oldTotal.protein < effectiveGoals.protein && newTotal.protein >= effectiveGoals.protein));
     void playPopSound();
@@ -983,7 +1067,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           setSyncStatus('syncing');
           const remoteResult = await oracleLoadDiary<AccountData>();
           if (turn !== revision.current || userRef.current?.id !== owner) return;
-          const parsed = remoteResult.data ? readData(JSON.stringify(remoteResult.data)) : null;
+          const parsed = remoteResult.data ? normalizeDiaryData(remoteResult.data) : null;
           if (remoteResult.data && (!parsed || remoteResult.updatedAt === null)) {
             diaryBlockedRef.current = parsed
               ? 'Cloud sync could not confirm the diary version. It was not overwritten, so your data stays safe. Try again in a moment.'
@@ -1027,8 +1111,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             if (!merged) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); }
             else scheduleOracleSync(dataRef.current, 0);
           }
-        } catch {
-          if (turn === revision.current && userRef.current?.id === owner) setSyncStatus('error');
+        } catch (refreshError) {
+          if (turn === revision.current && userRef.current?.id === owner && isSessionExpiredError(refreshError)) await handleSessionExpired(owner);
+          else if (turn === revision.current && userRef.current?.id === owner) setSyncStatus('error');
         }
       }
     }
@@ -1036,6 +1121,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     await syncHealthInternal(false).catch(() => undefined);
   }
   async function syncHealthInternal(manual = true): Promise<void> {
+    if (sessionExpiredOwnerRef.current) {
+      if (manual) throw new Error('Your session expired. Sign in again from Profile to resume sync.');
+      return;
+    }
     if (healthSyncing.current) return;
     const owner = userRef.current?.id; const turn = revision.current;
     const status = await getHealthStatus(owner).catch(() => null);
@@ -1087,6 +1176,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, [ready, foregroundTick, user?.id]);
   const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
   const streak = useMemo(() => calculateStreak(data.logs, today, data.appSettings.dayCutoffHour), [data.logs, today, data.appSettings.dayCutoffHour]);
+  const streakMemoRef = useRef<{ logs: AccountData['logs']; today: string; cutoff: number; current: number } | null>(null);
+  streakMemoRef.current = { logs: data.logs, today, cutoff: data.appSettings.dayCutoffHour, current: streak.current };
   const dynamicCaloriesEnabled = resolveDynamicCalories(data.profile, data.appSettings);
   const dynamic = useMemo(
     () => dynamicCalorieGoals({ enabled: dynamicCaloriesEnabled, profile: data.profile, baseGoals: data.goals, steps: healthSteps }),
@@ -1107,7 +1198,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           routine.name.trim().toLowerCase() === clean.toLowerCase() && (routine.time ?? '') === (time ?? ''));
         return duplicate
           ? current
-          : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [] }] });
+          : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [], createdDate: localDate() }] });
       });
       if (duplicate) throw new Error('That routine is already saved.');
     },
@@ -1156,8 +1247,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // Remove this account's device-only records too: phone and date of
       // birth, reminder and health opt-ins, coach voice and chat wallpaper.
       const scope = sha256(owner).slice(0, 24);
+      await clearAllScannerSettings().catch(() => undefined);
+      await import('./services/backgroundSteps').then(module => module.deleteBackgroundStepsData(owner)).catch(() => undefined);
       await AsyncStorage.multiRemove([
-        accountKey(owner), dirtyKey(owner), ancestorKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY,
+        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY,
+        onboardingDraftKey(owner), GUEST_DRAFT_KEY,
         `oakawol.settings.local.v2.${scope}`,
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
@@ -1167,6 +1261,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       ]).catch(() => undefined);
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
       if (claimedBy === owner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
+      await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
       await loadGuestAccount();
     },
     healthSyncMessage, runWeeklyCoach,
@@ -1336,10 +1431,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async completeOnboarding(profile) {
       // Reviewing onboarding must not wipe custom protein, fiber and water
       // goals or the journey start weight that the form never shows.
+      // Finishing setup for the first time is the explicit new journey
+      // start so start weight and journey start date reset to today.
+      // A simple review after setup keeps the old journey values.
       const defined = Object.fromEntries(Object.entries(profile).filter(([, value]) => value !== undefined));
-      const nextProfile = migrateProfileAvatar({ ...dataRef.current.profile, ...defined, startWeight: dataRef.current.profile.startWeight ?? profile.weight, profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });
-      const goals = calculateDailyTargets(nextProfile);
       const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
+      const explicitStart = !dataRef.current.profile.onboardingCompleted;
+      const nextProfile = migrateProfileAvatar({ ...dataRef.current.profile, ...defined,
+        startWeight: explicitStart ? profile.weight : dataRef.current.profile.startWeight ?? profile.weight,
+        journeyStartDate: explicitStart ? diaryToday : dataRef.current.profile.journeyStartDate ?? diaryToday,
+        profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });
+      const goals = calculateDailyTargets(nextProfile);
       const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === diaryToday)?.id ?? id(), date: diaryToday, weight: profile.weight };
       await mutate(current => ({ ...current, profile: nextProfile, goals, weights: [...current.weights.filter(entry => entry.date !== diaryToday), weight].sort((a, b) => a.date.localeCompare(b.date)) }));
     },
@@ -1394,11 +1496,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     },
     async resetDemo() { if (userRef.current) throw new Error('Sign out to reset the sample diary.'); await mutate(() => createDemo()); },
     async requestOtp(email) { await requestEmailOtp(email); },
-    async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
+    async verifyOtp(email, code) {
+      const previousOwner = userRef.current?.id ?? null;
+      const oracleUser = await verifyEmailOtp(email, code);
+      if (previousOwner !== oracleUser.id) await clearAllScannerSettings().catch(() => undefined);
+      await loadOracleAccount(oracleUser);
+    },
     async signOut() {
       const owner = userRef.current?.id;
       if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
       if (authKind.current === 'oracle') await oracleLogout();
+      await clearAllScannerSettings().catch(() => undefined);
       cancelOracleSync();
       if (owner) {
         clearAvatarCache(owner);

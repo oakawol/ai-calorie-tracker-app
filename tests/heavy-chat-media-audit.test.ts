@@ -32,8 +32,8 @@ describe('heavy chat media audit', () => {
   });
 
   it('stops the queue flush on account switch and guards enqueue', () => {
-    expect(screen).toContain('if (queueOwnerRef.current !== owner) break;');
-    expect(screen).toContain('if (owner && queueOwnerRef.current !== owner)');
+    expect(screen).toContain('if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;');
+    expect(screen).toContain('if (!isCapturedAccountCurrent(captured) || (owner && queueOwnerRef.current !== owner))');
   });
 
   it('closes the viewer on room and account switch', () => {

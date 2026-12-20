@@ -30,7 +30,7 @@ describe('chat video save', () => {
     expect(overlay).toContain("message.mediaStatus !== 'processing'");
     expect(overlay).toContain('>Save video</Text>');
     expect(overlay.indexOf('>Save video</Text>')).toBeLessThan(overlay.indexOf('>Reply</Text>'));
-    expect(roomChat).toContain('openFullVideo(actionFor, true)');
+    expect(roomChat).toContain('openFullVideo(latest, true)');
     expect(roomChat).toContain("message.kind === 'video') void hapticStrongSelection()");
   });
 

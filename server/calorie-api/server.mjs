@@ -46,8 +46,8 @@ import {
 } from './video-compression.mjs';
 import { cleanChatVoiceNote, voiceNoisePlan } from './voice-noise.mjs';
 import {
-  CHAT_GAME_TYPES, ChatGameError, applyChatGameAction, chatGameNotice, chatGameText,
-  createChatGame, publicChatGame,
+  CHAT_GAME_TYPES, ChatGameError, abandonChatGameForUser, applyChatGameAction,
+  chatGameNotice, chatGameText, createChatGame, publicChatGame,
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
@@ -75,6 +75,11 @@ import {
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
   normalizeLinkUrl,
 } from './link-preview.mjs';
+import {
+  BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
+  ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
+  audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
+} from './server-round6.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -3535,6 +3540,11 @@ fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
 // Short lived lens payloads for video uploads. The overlay PNG plus track
 // are too big for headers, so the app stashes them and uploads by id.
 const lensStash = new Map();
+const documentPreviewCache = new BoundedCache({
+  weightOf: preview => (preview?.text?.length || 0)
+    + (preview?.entries || []).reduce((sum, entry) => sum + String(entry.name || '').length + 16, 0)
+    + (preview?.warnings || []).join('').length + 256,
+});
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
 const ROOM_IMAGE_TYPES = roomMediaTypesForKind('image');
 const ROOM_ASSET_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -3595,6 +3605,9 @@ const LINK_PREVIEW_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 const linkPreviewJobs = new Map();
 const linkPreviewQueue = [];
 let linkPreviewActive = 0;
+let linkPreviewRecoveryCursor = null;
+let linkPreviewRecoveryTimer = null;
+let linkPreviewRecoveryPending = false;
 
 function linkPreviewUrlHash(url) {
   return sha(normalizeLinkUrl(url) || String(url || ''));
@@ -3738,29 +3751,71 @@ function pumpLinkPreviewQueue() {
         linkPreviewActive -= 1;
         linkPreviewJobs.delete(job.urlHash);
         pumpLinkPreviewQueue();
+        if (linkPreviewRecoveryPending) scheduleLinkPreviewRecovery(250);
       });
   }
 }
 function queueLinkPreview(url) {
   const normalized = normalizeLinkUrl(url);
-  if (!normalized || !linkUrlMayBePublic(normalized)) return;
+  if (!normalized || !linkUrlMayBePublic(normalized)) return false;
   const urlHash = linkPreviewUrlHash(normalized);
-  if (linkPreviewJobs.has(urlHash)) return;
+  if (linkPreviewJobs.has(urlHash)) return true;
+  if (linkPreviewQueue.length + linkPreviewActive >= LINK_PREVIEW_QUEUE_MAX) {
+    linkPreviewRecoveryPending = true;
+    scheduleLinkPreviewRecovery(1000);
+    return false;
+  }
   linkPreviewJobs.set(urlHash, true);
   linkPreviewQueue.push({ url: normalized, urlHash });
   pumpLinkPreviewQueue();
+  return true;
+}
+function maybeQueueStaleLinkPreview(row) {
+  if (!row || row.deleted || !row.link_preview_json) return false;
+  if (now() - (Number(row.created_at) || 0) < LINK_PREVIEW_STALE_MS) return false;
+  const preview = parseJsonColumn(row.link_preview_json);
+  if (preview?.status !== 'loading' || !preview.url) return false;
+  return queueLinkPreview(preview.url);
+}
+function scheduleLinkPreviewRecovery(delayMs = 30000) {
+  if (linkPreviewRecoveryTimer) return;
+  linkPreviewRecoveryTimer = setTimeout(() => {
+    linkPreviewRecoveryTimer = null;
+    recoverLoadingLinkPreviews();
+  }, delayMs);
+  linkPreviewRecoveryTimer.unref?.();
 }
 function recoverLoadingLinkPreviews() {
   try {
-    const rows = db.prepare(`SELECT link_preview_json FROM room_messages
-      WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
-      AND link_preview_json LIKE '%"status":"loading"%'
-      ORDER BY created_at DESC LIMIT 100`).all();
+    const cursor = linkPreviewRecoveryCursor;
+    const rows = cursor === null
+      ? db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages
+        WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
+        AND link_preview_json LIKE '%"status":"loading"%'
+        ORDER BY rowid DESC LIMIT 100`).all()
+      : db.prepare(`SELECT rowid AS seq, link_preview_json FROM room_messages
+        WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
+        AND link_preview_json LIKE '%"status":"loading"%' AND rowid < ?
+        ORDER BY rowid DESC LIMIT 100`).all(cursor);
+    if (!rows.length) {
+      linkPreviewRecoveryCursor = null;
+      if (linkPreviewRecoveryPending) {
+        linkPreviewRecoveryPending = false;
+        scheduleLinkPreviewRecovery(1000);
+      }
+      return;
+    }
+    linkPreviewRecoveryCursor = rows[rows.length - 1].seq;
+    let queued = 0;
     for (const row of rows) {
       const preview = parseJsonColumn(row.link_preview_json);
-      if (preview?.url) queueLinkPreview(preview.url);
+      if (preview?.url && queueLinkPreview(preview.url)) queued += 1;
     }
-  } catch {}
+    if (queued < rows.length) linkPreviewRecoveryPending = true;
+    if (rows.length === 100 || queued < rows.length) scheduleLinkPreviewRecovery(1000);
+  } catch {
+    scheduleLinkPreviewRecovery(30000);
+  }
 }
 async function linkPreviewAsset(row, kind) {
   const preview = parseJsonColumn(row.link_preview_json);
@@ -4940,6 +4995,19 @@ function repairMusicSession(room) {
     state.positionMs = Math.min(12 * 60 * 60 * 1000, Math.max(0, Number(state.positionMs) || 0));
     changed = true;
   }
+  const memberIds = roomMembers(room.id).map(member => member.user_id);
+  if (state.hostUserId && !memberIds.includes(state.hostUserId)) {
+    const staleHostId = state.hostUserId;
+    state.hostUserId = nextMusicHostId(memberIds, room.owner_id);
+    changed = true;
+    db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
+      .run(room.id, staleHostId);
+  }
+  if (!memberIds.length && state.status === 'playing') {
+    state.positionMs = musicPositionAt(state, serverNow);
+    state.status = 'paused';
+    changed = true;
+  }
   const hostOnlineNow = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
   const stale = repairStaleMusicState(state, [...queueIds], serverNow, hostOnlineNow);
   if (stale.changed) {
@@ -4952,7 +5020,8 @@ function repairMusicSession(room) {
     : null;
   const inviteRecipients = invite ? musicRecipientCount(room.id, invite.host_user_id) : 0;
   const inviteStale = invite && serverNow - invite.created_at > 2 * 60 * 60 * 1000;
-  if (invite && (invite.queue_id !== state.currentQueueId || inviteRecipients === 0 || inviteStale)) {
+  if (invite && (invite.queue_id !== state.currentQueueId || inviteRecipients === 0 || inviteStale
+    || !memberIds.includes(invite.host_user_id))) {
     db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE id = ?').run(invite.id);
     if (inviteRecipients === 0 && state.status === 'playing') {
       state.positionMs = musicPositionAt(state, serverNow);
@@ -5014,9 +5083,60 @@ function broadcastMusic(room) {
   return music;
 }
 function canControlMusic(room, state, userId) {
-  return userId === room.owner_id || (state.hostUserId && userId === state.hostUserId);
+  return !state.hostUserId || userId === room.owner_id || userId === state.hostUserId;
+}
+function cleanupRoomUserExit(room, userId) {
+  const members = roomMembers(room.id).filter(member => member.user_id !== userId);
+  const memberIds = members.map(member => member.user_id);
+  const state = musicStateShape(musicStateRow(room.id));
+  let musicChanged = false;
+  const inviteResult = db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
+    .run(room.id, userId);
+  if (inviteResult.changes) musicChanged = true;
+  const responseResult = db.prepare('DELETE FROM room_music_invite_responses WHERE user_id = ? AND invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ?)')
+    .run(userId, room.id);
+  const reactionResult = db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND user_id = ?').run(room.id, userId);
+  if (responseResult.changes || reactionResult.changes) musicChanged = true;
+  if (state.hostUserId === userId || (state.hostUserId && !memberIds.includes(state.hostUserId))) {
+    state.hostUserId = nextMusicHostId(memberIds, room.owner_id, userId);
+    musicChanged = true;
+  }
+  if (!state.hostUserId && state.status === 'playing') {
+    state.positionMs = musicPositionAt(state, now());
+    state.status = 'paused';
+    state.updatedAt = now();
+    musicChanged = true;
+  }
+  if (musicChanged) {
+    state.updatedAt = now();
+    saveMusicState(room.id, state);
+  }
+  const gameRows = [];
+  const rows = db.prepare(`SELECT * FROM room_messages
+    WHERE room_id = ? AND kind = 'game' AND deleted = 0 AND game_json IS NOT NULL
+      AND (game_json LIKE '%"status":"invited"%'
+        OR (game_json LIKE ? AND (game_json LIKE '%"status":"active"%'
+          OR game_json LIKE '%"rematchRequestedBy":"host"%' OR game_json LIKE '%"rematchRequestedBy":"guest"%')))`)
+    .all(room.id, `%"${userId}"%`);
+  for (const row of rows) {
+    const before = parseJsonColumn(row.game_json);
+    const after = abandonChatGameForUser(before, userId, now(), memberIds);
+    if (!after) continue;
+    const updated = { ...row, text: chatGameText(after), game_json: JSON.stringify(after) };
+    db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ? AND deleted = 0')
+      .run(updated.text, updated.game_json, row.id, room.id);
+    gameRows.push(updated);
+  }
+  return { musicChanged, gameRows, memberCount: members.length };
+}
+function broadcastRoomUserExit(room, cleanup, options = {}) {
+  if (!roomMembers(room.id).length) return;
+  broadcastPresence(room.id);
+  for (const row of cleanup.gameRows) broadcastGameMessage(room.id, row);
+  if (cleanup.musicChanged || options.forceMusic) broadcastMusic(room);
 }
 async function addMusicSong(room, member, input, songOverride = null) {
+  repairMusicSession(room);
   const songId = parseSaavnSongId(typeof input === 'string' ? input : (songOverride?.songId || ''));
   if (!songId) return { error: 'Search for a song or paste a valid JioSaavn link.' };
   const existing = musicQueueRows(room.id);
@@ -5763,6 +5883,43 @@ async function copyRoomVideoPreview(messageId, sourcePath, probe) {
   fs.renameSync(tempPath, outputPath);
   return { outputPath, bytes: fs.statSync(outputPath).size, videoKbps: 0, scaledTo720: false };
 }
+const mediaFinishJobs = new Map();
+const mediaFinishQueue = [];
+let mediaFinishActive = 0;
+function pumpMediaFinishQueue() {
+  while (mediaFinishActive < 3 && mediaFinishQueue.length) {
+    const job = mediaFinishQueue.shift();
+    mediaFinishActive += 1;
+    Promise.resolve()
+      .then(job.run)
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        mediaFinishActive -= 1;
+        mediaFinishJobs.delete(job.id);
+        pumpMediaFinishQueue();
+      });
+  }
+}
+function enqueueMediaFinish(row, run) {
+  const existing = mediaFinishJobs.get(row.id);
+  if (existing) return existing;
+  let resolveJob;
+  let rejectJob;
+  const promise = new Promise((resolve, reject) => {
+    resolveJob = resolve;
+    rejectJob = reject;
+  });
+  mediaFinishJobs.set(row.id, promise);
+  mediaFinishQueue.push({ id: row.id, run, resolve: resolveJob, reject: rejectJob });
+  pumpMediaFinishQueue();
+  return promise;
+}
+function queueFinishRoomVideo(row, sourcePath, filterOptions = null) {
+  return enqueueMediaFinish(row, () => finishRoomVideo(row, sourcePath, filterOptions));
+}
+function queueFinishRoomAudio(row, sourcePath, suppliedWaveform = null, options = {}) {
+  return enqueueMediaFinish(row, () => finishRoomAudio(row, sourcePath, suppliedWaveform, options));
+}
 async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   let finalPath = sourcePath;
   try {
@@ -5934,11 +6091,12 @@ async function makeRoomAudioPreview(messageId, sourcePath, probe, cleaned = null
   fs.renameSync(tempPath, outputPath);
   return { outputPath, bytes: fs.statSync(outputPath).size };
 }
-let voiceCleanQueue = Promise.resolve();
+const voiceCleanQueue = new BoundedSerialQueue({
+  maxWaiting: VOICE_CLEAN_QUEUE_MAX,
+  maxWaitMs: VOICE_CLEAN_MAX_WAIT_MS,
+});
 function queueVoiceClean(task) {
-  const run = voiceCleanQueue.then(task, task);
-  voiceCleanQueue = run.catch(() => {});
-  return run;
+  return voiceCleanQueue.run(task);
 }
 async function roomAudioWaveform(sourcePath, durationMs) {
   try {
@@ -5976,11 +6134,15 @@ async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options
     const probe = await probeRoomMedia(sourcePath);
     if (!probe?.audio) throw new Error('audio stream missing');
     const durationMs = probe.durationMs || row.duration_ms;
-    if (!durationMs || durationMs > ROOM_AUDIO_MAX_DURATION_MS) throw new Error('audio too long');
+    const voiceNote = options.voiceNote === true || row.media_voice_note === 1;
+    const durationLimitMs = audioDurationLimitMs({ voiceNote, audioMaxMs: ROOM_AUDIO_MAX_DURATION_MS });
+    if (!durationMs || durationMs > durationLimitMs) {
+      throw new Error(voiceNote ? 'voice note too long' : 'audio too long');
+    }
     // Server side noise reduction is only for recorded chat voice notes.
     // Audio files and every other recording path stay untouched. Any
     // cleaning failure delivers the original voice note instead.
-    if (options.voiceNote && VOICE_NOISE_PLAN.enabled) {
+    if (voiceNote && VOICE_NOISE_PLAN.enabled) {
       cleaned = await queueVoiceClean(() => cleanChatVoiceNote({
         sourcePath, workDir: CHAT_MEDIA_DIR, plan: VOICE_NOISE_PLAN, durationMs,
       })).catch(error => {
@@ -6023,6 +6185,52 @@ async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options
   }
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
+}
+let mediaRecoveryCursor = 0;
+function recoverProcessingMedia() {
+  try {
+    if (mediaFinishQueue.length >= 25) {
+      setTimeout(recoverProcessingMedia, 5000).unref?.();
+      return;
+    }
+    const rows = db.prepare(`SELECT rowid AS seq, * FROM room_messages
+      WHERE kind IN ('video', 'voice') AND media_status = 'processing' AND deleted = 0 AND rowid > ?
+      ORDER BY rowid ASC LIMIT 50`).all(mediaRecoveryCursor);
+    if (!rows.length) {
+      mediaRecoveryCursor = 0;
+      return;
+    }
+    mediaRecoveryCursor = rows[rows.length - 1].seq;
+    for (const row of rows) {
+      const sourcePath = roomOriginalMediaPath(row);
+      let sourceReady = false;
+      try {
+        const stat = fs.statSync(sourcePath);
+        sourceReady = stat.isFile() && stat.size > 0;
+      } catch {}
+      if (!sourceReady) {
+        db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE id = ? AND media_status = 'processing'").run(row.id);
+        const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
+        if (updated) {
+          broadcastToRoom(row.room_id, {
+            type: 'message_update',
+            roomId: row.room_id,
+            message: serializeRoomMessage(updated, roomMembers(row.room_id)),
+          });
+        }
+        continue;
+      }
+      if (row.kind === 'video') void queueFinishRoomVideo(row, sourcePath);
+      else {
+        void queueFinishRoomAudio(row, sourcePath, parseJsonColumn(row.waveform_json) || null, {
+          voiceNote: row.media_voice_note === 1,
+        });
+      }
+    }
+    if (rows.length === 50) setTimeout(recoverProcessingMedia, 1000).unref?.();
+  } catch {
+    setTimeout(recoverProcessingMedia, 30000).unref?.();
+  }
 }
 let videoStorageJobRunning = false;
 async function migrateOneVideoToR2(row, localGraceMs) {
@@ -7540,6 +7748,50 @@ function handleTranscribeLiveSocket(req, socket) {
 // Resumable large video uploads. Native phone tasks send raw 8 MB parts
 // with a scoped capability in each part URL. The account token is never
 // stored in native task state. Complete is idempotent by client message id.
+const directVideoReservations = new Map();
+function checkVideoUploadAdmission(userId, totalBytes, excludeUploadId = '') {
+  const direct = [...directVideoReservations.values()];
+  const activeForUser = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
+    WHERE user_id = ? AND state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+    .get(userId, now(), excludeUploadId).count
+    + direct.filter(entry => entry.userId === userId).length;
+  const activeGlobal = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
+    WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+    .get(now(), excludeUploadId).count + direct.length;
+  const reservedBytes = db.prepare(`SELECT COALESCE(SUM(total_bytes), 0) AS bytes FROM room_video_uploads
+    WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+    .get(now(), excludeUploadId).bytes
+    + direct.reduce((sum, entry) => sum + entry.bytes, 0);
+  let availableBytes;
+  try {
+    fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+    const disk = fs.statfsSync(CHAT_MEDIA_DIR);
+    availableBytes = Number(disk.bavail) * Number(disk.bsize);
+  } catch {}
+  return videoUploadAdmission({
+    activeForUser,
+    activeGlobal,
+    reservedBytes,
+    totalBytes,
+    availableBytes,
+  });
+}
+function reserveDirectVideoUpload(req, res, userId, totalBytes) {
+  const denied = checkVideoUploadAdmission(userId, totalBytes);
+  if (denied) return { denied };
+  if (!acquireUploadSlot(req, res, userId)) return { busy: true };
+  const id = crypto.randomUUID();
+  directVideoReservations.set(id, { userId, bytes: totalBytes, startedAt: now() });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    directVideoReservations.delete(id);
+  };
+  res.once('close', release);
+  req.once('aborted', release);
+  return { id, release };
+}
 function videoUploadDirectory(uploadId) {
   return path.join(CHAT_MEDIA_DIR, 'video-uploads', uploadId);
 }
@@ -7737,7 +7989,7 @@ async function completeVideoUploadInternal(row) {
     const message = serializeRoomMessage(messageRow, roomMembers(row.room_id));
     broadcastRoomMessage(row.room_id, message, row.user_id);
     void sendRoomPush(room, message);
-    void finishRoomVideo(messageRow, sourcePath, {
+    void queueFinishRoomVideo(messageRow, sourcePath, {
       filter: row.filter_id || 'original',
       filterIntensity: row.filter_intensity ?? 1,
       lens,
@@ -7792,7 +8044,7 @@ const server = http.createServer(async (req, res) => {
       }
       const cacheKey = healthCacheKey();
       if (healthCache && healthCache.key === cacheKey && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
-      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } };
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), key: cacheKey, payload: healthPayload };
       return json(res, 200, healthPayload);
     }
@@ -8429,34 +8681,11 @@ const server = http.createServer(async (req, res) => {
         }
         let upload = db.prepare('SELECT * FROM room_video_uploads WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
-        const activeForUser = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
-          WHERE user_id = ? AND state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-          .get(user.id, now(), upload?.id || '').count;
-        if (activeForUser >= 3) return json(res, 429, { error: 'Three videos are already uploading. Let one finish first.' });
-        // Global video admission cap: at most 20 uploads may be in
-        // flight or processing across all users. Resuming an existing
-        // session does not count against itself.
-        const activeGlobal = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
-          WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-          .get(now(), upload?.id || '').count;
-        if (activeGlobal >= 20) {
-          res.setHeader('Retry-After', '30');
-          return json(res, 503, { error: 'Video uploads are busy right now. It will retry automatically.', code: 'video_admission_busy' });
+        const denied = checkVideoUploadAdmission(user.id, totalBytes, upload?.id || '');
+        if (denied) {
+          if (denied.retryAfter) res.setHeader('Retry-After', denied.retryAfter);
+          return json(res, denied.status, { error: denied.error, ...(denied.code ? { code: denied.code } : {}) });
         }
-        const reservedBytes = db.prepare(`SELECT COALESCE(SUM(total_bytes), 0) AS bytes FROM room_video_uploads
-          WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
-          .get(now(), upload?.id || '').bytes;
-        if (reservedBytes + totalBytes > 20 * 1024 * 1024 * 1024) {
-          return json(res, 507, { error: 'Video upload space is busy. It will retry automatically.' });
-        }
-        try {
-          fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
-          const disk = fs.statfsSync(CHAT_MEDIA_DIR);
-          const availableBytes = Number(disk.bavail) * Number(disk.bsize);
-          if (availableBytes < totalBytes + 150 * 1024 * 1024) {
-            return json(res, 507, { error: 'Server video space is low. It will retry automatically.' });
-          }
-        } catch {}
         const token = crypto.randomBytes(32).toString('base64url');
         const caption = String(body.caption || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         let replyTo = null;
@@ -8557,6 +8786,14 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
+        const admissionBytes = declared > 0 ? declared : ROOM_VIDEO_SOURCE_MAX_BYTES;
+        const directReservation = reserveDirectVideoUpload(req, res, user.id, admissionBytes);
+        if (directReservation.denied) {
+          const denied = directReservation.denied;
+          if (denied.retryAfter) res.setHeader('Retry-After', denied.retryAfter);
+          return json(res, denied.status, { error: denied.error, ...(denied.code ? { code: denied.code } : {}) });
+        }
+        if (directReservation.busy) return uploadBusy(res);
         const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
         const videoFilter = cleanRoomFilter(url.searchParams.get('filter') || 'original');
         const videoFilterIntensity = cleanFilterIntensity(url.searchParams.get('filterIntensity'));
@@ -8653,7 +8890,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
-        void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens, quality: url.searchParams.get('quality') === 'compact' ? 'compact' : 'best' });
+        void queueFinishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens, quality: url.searchParams.get('quality') === 'compact' ? 'compact' : 'best' });
         return json(res, 201, { message });
       }
 
@@ -8755,7 +8992,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
-        void finishRoomAudio(row, sourcePath);
+        void queueFinishRoomAudio(row, sourcePath);
         return json(res, 201, { message });
       }
 
@@ -8784,6 +9021,7 @@ const server = http.createServer(async (req, res) => {
           const rows = musicQueueRows(musicRoomId);
           const target = rows.find(row => row.id === musicQueueId);
           if (!target) return json(res, 404, { error: 'That song was not found in the queue.' });
+          repairMusicSession(room);
           const state = musicStateShape(musicStateRow(musicRoomId));
           if (target.added_by !== user.id && !canControlMusic(room, state, user.id)) {
             return json(res, 403, { error: 'Only the person who added the song or the host can remove it.' });
@@ -8858,6 +9096,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music, notice });
         }
         if (musicSection === 'respond' && req.method === 'POST') {
+          repairMusicSession(room);
           const body = await readBody(req);
           const status = body.status === 'accepted' || body.status === 'declined' ? body.status : null;
           if (!status || typeof body.inviteId !== 'string') return json(res, 400, { error: 'Choose Accept or Decline.' });
@@ -8870,6 +9109,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'host' && req.method === 'POST') {
+          repairMusicSession(room);
           const state = musicStateShape(musicStateRow(musicRoomId));
           const hostOnline = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
           if (state.hostUserId && state.hostUserId !== user.id && hostOnline && room.owner_id !== user.id) {
@@ -8881,6 +9121,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (musicSection === 'control' && req.method === 'POST') {
           const body = await readBody(req);
+          repairMusicSession(room);
           const state = musicStateShape(musicStateRow(musicRoomId));
           const type = typeof body.type === 'string' ? body.type : '';
           const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
@@ -8895,7 +9136,8 @@ const server = http.createServer(async (req, res) => {
           const durationByQueueId = Object.fromEntries(queueRows.map(row => [row.id, row.duration_ms || 0]));
           const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds, durationByQueueId);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
-          if (result.changed) {
+          if (!state.hostUserId && type !== 'duration') result.state.hostUserId = user.id;
+          if (result.changed || result.state.hostUserId !== state.hostUserId) {
             if (result.state.currentQueueId !== state.currentQueueId) {
               db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
             }
@@ -9069,6 +9311,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const pageRows = selected.slice(0, limit);
+        for (const row of pageRows) maybeQueueStaleLinkPreview(row);
         const libraryCtx = buildRoomMessageContext(roomId, pageRows, members);
         const hasMore = selected.length > limit || rows.length === scanLimit;
         const cursorRow = hasMore ? (selected.length > limit ? pageRows[pageRows.length - 1] : rows[rows.length - 1]) : null;
@@ -9104,10 +9347,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
-        const left = db.prepare('SELECT COUNT(*) AS count FROM room_members WHERE room_id = ?').get(roomId).count;
-        // Room and history stay alive even when the last member leaves.
-        // The invite code keeps working so anyone can rejoin later.
-        if (left) broadcastPresence(roomId);
+        const cleanup = cleanupRoomUserExit(room, user.id);
+        if (cleanup.memberCount) broadcastRoomUserExit(room, cleanup);
         return json(res, 200, { ok: true, roomKept: true });
       }
       if (req.method === 'GET' && section === 'members' && !messageId) {
@@ -9216,6 +9457,7 @@ const server = http.createServer(async (req, res) => {
             const seen = new Set(rows.map(row => row.id));
             rows = [...rows, ...albumRows.filter(row => !seen.has(row.id))].sort((a, b) => a.created_at - b.created_at || a._seq - b._seq);
           }
+          for (const row of rows) maybeQueueStaleLinkPreview(row);
           const membersAround = roomMembers(roomId);
           const aroundCtx = buildRoomMessageContext(roomId, rows, membersAround);
           return json(res, 200, {
@@ -9236,6 +9478,7 @@ const server = http.createServer(async (req, res) => {
         const hasMore = rows.length > limit;
         const members = roomMembers(roomId);
         const pageRows = rows.slice(0, limit).reverse();
+        for (const row of pageRows) maybeQueueStaleLinkPreview(row);
         const messagesCtx = buildRoomMessageContext(roomId, pageRows, members);
         return json(res, 200, { messages: pageRows.map(row => serializeRoomMessage(row, members, user.id, messagesCtx)), hasMore, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
       }
@@ -9294,7 +9537,7 @@ const server = http.createServer(async (req, res) => {
           buffer = decodeRoomMedia(body.dataBase64, ROOM_VOICE_MAX_BYTES);
           detectedFormat = buffer ? detectRoomMediaFormat(buffer, null, null, 'audio') || detectRoomMediaFormat(buffer, body.mimeType, mediaFileName, 'audio') : null;
           mimeType = detectedFormat?.mimeType || null;
-          durationMs = Math.min(300000, Math.max(0, Number(body.durationMs || 0)));
+          durationMs = Math.min(ROOM_VOICE_NOTE_MAX_DURATION_MS, Math.max(0, Number(body.durationMs || 0)));
           if (!buffer || !mimeType) return json(res, 400, { error: 'That voice note format is not supported or it is over 5 minutes.' });
         }
         const membersNow = roomMembers(roomId);
@@ -9330,6 +9573,19 @@ const server = http.createServer(async (req, res) => {
           if (!await scanRoomMediaFile(tempPath)) {
             try { await fs.promises.unlink(tempPath); } catch {}
             return json(res, 400, { error: 'That file could not be accepted safely.' });
+          }
+          if (kind === 'voice') {
+            const voiceProbe = await probeRoomMedia(tempPath);
+            if (!voiceProbe?.audio || !voiceProbe.durationMs) {
+              try { await fs.promises.unlink(tempPath); } catch {}
+              return json(res, 400, { error: 'That voice note could not be read safely.' });
+            }
+            if (voiceProbe.durationMs > ROOM_VOICE_NOTE_MAX_DURATION_MS) {
+              try { await fs.promises.unlink(tempPath); } catch {}
+              return json(res, 400, { error: 'That voice note is over 5 minutes. Send a shorter voice note.' });
+            }
+            durationMs = voiceProbe.durationMs;
+            row.duration_ms = durationMs;
           }
           if (kind === 'image') {
             const strippedImage = await stripChatOriginalImageFile(tempPath, mimeType);
@@ -9390,7 +9646,7 @@ const server = http.createServer(async (req, res) => {
         broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
         if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
-        if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
+        if (kind === 'voice' && mediaSourcePath) void queueFinishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
         return json(res, 201, { message });
       }
       if (section === 'messages' && messageId) {
@@ -9439,6 +9695,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && (action === 'link-image' || action === 'link-favicon')) {
           if (row.deleted) return json(res, 404, { error: 'Link preview image not found.' });
           if (!memoryRateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
+          maybeQueueStaleLinkPreview(row);
           const filePath = await linkPreviewAsset(row, action === 'link-favicon' ? 'favicon' : 'image');
           if (!filePath) return json(res, 404, { error: 'Link preview image not found.' });
           let stat;
@@ -9535,8 +9792,21 @@ const server = http.createServer(async (req, res) => {
             if (!format) return json(res, 404, { error: 'Document preview is not available.' });
             try {
               const documentPath = fs.existsSync(roomOriginalMediaPath(row)) ? roomOriginalMediaPath(row) : roomMediaPath(row.id, row.mime_type);
-              const docBuffer = await fs.promises.readFile(documentPath);
-              const preview = roomDocumentPreviewFromBuffer(docBuffer, format, row.media_name || `document.${format.extension}`);
+              const stat = await fs.promises.stat(documentPath);
+              const fileName = row.media_name || `document.${format.extension}`;
+              const messageKey = `message:${row.id}:${stat.size}:${stat.mtimeMs}:${format.extension}:${fileName}`;
+              let preview = documentPreviewCache.get(messageKey);
+              if (!preview) {
+                const docBuffer = await fs.promises.readFile(documentPath);
+                const fileHash = row.media_sha256 || crypto.createHash('sha256').update(docBuffer).digest('hex');
+                const hashKey = `hash:${fileHash}:${format.extension}`;
+                const cachedByHash = documentPreviewCache.get(hashKey);
+                preview = cachedByHash
+                  ? { ...cachedByHash, fileName, bytes: docBuffer.length }
+                  : roomDocumentPreviewFromBuffer(docBuffer, format, fileName);
+                documentPreviewCache.set(hashKey, preview);
+                documentPreviewCache.set(messageKey, preview);
+              }
               res.setHeader('Cache-Control', 'private, no-store, max-age=0');
               res.setHeader('X-Content-Type-Options', 'nosniff');
               return json(res, 200, { preview });
@@ -10554,6 +10824,21 @@ const server = http.createServer(async (req, res) => {
       const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
       const roomMediaRows = db.prepare('SELECT * FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
       const videoUploadRows = db.prepare('SELECT id FROM room_video_uploads WHERE user_id = ?').all(user.id);
+      const affectedRooms = db.prepare(`SELECT * FROM rooms WHERE id IN (
+        SELECT room_id FROM room_members WHERE user_id = ?
+        UNION SELECT room_id FROM room_music_state WHERE host_user_id = ?
+        UNION SELECT room_id FROM room_music_invites WHERE host_user_id = ?
+        UNION SELECT room_id FROM room_music_queue WHERE added_by = ?
+        UNION SELECT room_id FROM room_messages WHERE user_id = ?
+        UNION SELECT room_id FROM room_messages WHERE kind = 'game' AND game_json LIKE ?
+      )`).all(user.id, user.id, user.id, user.id, user.id, `%"${user.id}"%`);
+      const deletedMessageIdsByRoom = new Map();
+      for (const row of db.prepare('SELECT id, room_id FROM room_messages WHERE user_id = ?').all(user.id)) {
+        const ids = deletedMessageIdsByRoom.get(row.room_id) || [];
+        ids.push(row.id);
+        deletedMessageIdsByRoom.set(row.room_id, ids);
+      }
+      let exitCleanups = [];
       const deletedNtfyCredentials = ntfyCredentialsForRow(ntfyCompanionRow(user.id));
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -10571,9 +10856,10 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM room_pins WHERE pinned_by = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_message_hidden WHERE user_id = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
+        exitCleanups = affectedRooms.map(room => ({ room, cleanup: cleanupRoomUserExit(room, user.id) }));
         db.prepare('DELETE FROM room_music_invite_responses WHERE user_id = ? OR invite_id IN (SELECT id FROM room_music_invites WHERE host_user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_music_reactions WHERE user_id = ?').run(user.id);
-        db.prepare('UPDATE room_music_state SET current_queue_id = NULL, status = \'idle\', host_user_id = NULL WHERE current_queue_id IN (SELECT id FROM room_music_queue WHERE added_by = ?) OR host_user_id = ?').run(user.id, user.id);
+        db.prepare('UPDATE room_music_state SET current_queue_id = NULL, status = \'idle\', position_ms = 0 WHERE current_queue_id IN (SELECT id FROM room_music_queue WHERE added_by = ?)').run(user.id);
         db.prepare('DELETE FROM room_music_invites WHERE host_user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_music_queue WHERE added_by = ?').run(user.id);
         db.prepare('DELETE FROM room_video_uploads WHERE user_id = ?').run(user.id);
@@ -10592,6 +10878,21 @@ const server = http.createServer(async (req, res) => {
       closeRoomSockets(user.id);
       closeCoachVoiceSockets(user.id);
       closeTranscribeLiveSockets(user.id);
+      for (const { room, cleanup } of exitCleanups) {
+        const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(room.id);
+        if (!freshRoom || !roomMembers(room.id).length) continue;
+        const deletedIds = deletedMessageIdsByRoom.get(room.id) || [];
+        for (let index = 0; index < deletedIds.length; index += 500) {
+          broadcastToRoom(room.id, {
+            type: 'message_cleanup',
+            roomId: room.id,
+            userId: user.id,
+            messageIds: deletedIds.slice(index, index + 500),
+          });
+        }
+        broadcastPins(room.id);
+        broadcastRoomUserExit(freshRoom, cleanup, { forceMusic: true });
+      }
       for (const row of videoUploadRows) {
         try { deleteVideoUploadFiles(row.id); } catch {}
       }
@@ -10636,7 +10937,7 @@ server.on('upgrade', (req, socket) => {
   if (url.pathname === '/scanner/voice/live/socket') return handleTranscribeLiveSocket(req, socket);
   socket.destroy();
 });
-try { db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE media_status = 'processing'").run(); } catch {}
+
 noteR2StorageAlert();
 setTimeout(() => { void runVideoStorageJobs().catch(() => {}); }, 15000).unref?.();
 setInterval(() => { void runVideoStorageJobs().catch(() => {}); }, 60000).unref?.();
@@ -10646,7 +10947,7 @@ setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unre
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();
 setInterval(() => { void runR2OrphanCleanup().catch(() => {}); }, 24 * 60 * 60 * 1000).unref?.();
-server.listen(PORT, '127.0.0.1', () => { console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured} videoStorageConfigured=${R2_CONFIG.configured}`); recoverLoadingLinkPreviews(); });
+server.listen(PORT, '127.0.0.1', () => { console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured} videoStorageConfigured=${R2_CONFIG.configured}`); recoverLoadingLinkPreviews(); recoverProcessingMedia(); });
 
 function shutdownServer() {
   server.close(() => {

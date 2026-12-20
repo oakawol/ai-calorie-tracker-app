@@ -82,6 +82,69 @@ export function bulkPlan(rateKgPerWeek = 0.3, weightKg?: number, experience?: Tr
   };
 }
 
+export interface EffectivePaceInput {
+  goal: 'lose' | 'maintain' | 'gain';
+  selectedRateKg?: number;
+  weightKg?: number;
+  experience?: TrainingExperience;
+  maintenanceKcal?: number;
+  calorieFloorKcal?: number;
+}
+
+export interface EffectivePacePlan {
+  goal: 'lose' | 'maintain' | 'gain';
+  selectedRateKg: number;
+  effectiveRateKg: number;
+  dailyKcalChange: number;
+  surplusKcal: number;
+  deficitKcal: number;
+  capped: boolean;
+  bulkTier: BulkTier | null;
+}
+
+export function effectivePacePlan(input: EffectivePaceInput): EffectivePacePlan {
+  const fallback = input.goal === 'gain' ? 0.3 : input.goal === 'lose' ? 0.5 : 0;
+  const raw = input.selectedRateKg !== undefined && Number.isFinite(input.selectedRateKg)
+    ? input.selectedRateKg
+    : fallback;
+  if (input.goal === 'maintain') {
+    return { goal: input.goal, selectedRateKg: 0, effectiveRateKg: 0, dailyKcalChange: 0, surplusKcal: 0, deficitKcal: 0, capped: false, bulkTier: null };
+  }
+  if (input.goal === 'gain') {
+    const bulk = bulkPlan(raw, input.weightKg, input.experience);
+    return {
+      goal: input.goal,
+      selectedRateKg: bulk.selectedRateKg,
+      effectiveRateKg: bulk.effectiveRateKg,
+      dailyKcalChange: bulk.surplusKcal,
+      surplusKcal: bulk.surplusKcal,
+      deficitKcal: 0,
+      capped: bulk.effectiveRateKg < raw - 0.001,
+      bulkTier: bulk.tier,
+    };
+  }
+  const selectedRateKg = Math.min(1, Math.max(0, raw));
+  let deficitKcal = selectedRateKg * 1100;
+  if (input.maintenanceKcal !== undefined && Number.isFinite(input.maintenanceKcal) && input.maintenanceKcal > 0) {
+    deficitKcal = Math.min(deficitKcal, input.maintenanceKcal * 0.25);
+    if (input.calorieFloorKcal !== undefined && Number.isFinite(input.calorieFloorKcal)) {
+      deficitKcal = Math.min(deficitKcal, Math.max(0, input.maintenanceKcal - input.calorieFloorKcal));
+    }
+  }
+  deficitKcal = Math.max(0, deficitKcal);
+  const effectiveRateKg = Math.round(deficitKcal / 1100 * 1000) / 1000;
+  return {
+    goal: input.goal,
+    selectedRateKg,
+    effectiveRateKg,
+    dailyKcalChange: -deficitKcal,
+    surplusKcal: 0,
+    deficitKcal: Math.round(deficitKcal),
+    capped: effectiveRateKg < selectedRateKg - 0.001,
+    bulkTier: null,
+  };
+}
+
 export function paceNeedsAcknowledgement(goal: 'lose' | 'maintain' | 'gain', rate: number): boolean {
   return goal !== 'maintain' && rate >= PACE_CAUTION;
 }

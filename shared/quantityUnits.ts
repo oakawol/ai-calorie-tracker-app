@@ -21,36 +21,54 @@ function gramValue(text: string): number | null {
   return valid(unit === 'kg' || unit.startsWith('kilogram') || unit === 'l' || unit.startsWith('lit') ? value * 1000 : value);
 }
 
+const PIECE_WORDS = '(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
+
+function pieceValue(text: string): number | null {
+  const match = text.toLowerCase().match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\b`));
+  return match ? valid(Number(match[1]), 200) : null;
+}
+
+function plateValue(text: string): number | null {
+  const match = text.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(?:plates?|katoris?|bowls?)\b/);
+  return match ? valid(Number(match[1]), 20) : null;
+}
+
 export function quantityBase(food: Food): QuantityBase {
-  // Macros belong to the serving. Pack quantity (food.quantity) is the whole
-  // pack size and must never become the gram base for per-serve macros.
   const servingText = food.serving || '';
-  let grams = valid(food.servingGrams) ?? gramValue(servingText);
+  const trailing = servingText.match(/\(([^()]*)\)\s*$/);
+  const inner = trailing?.[1] ?? '';
+  const head = trailing ? servingText.slice(0, trailing.index).trim() : servingText;
+  const scaled = head.match(/^(\d+(?:\.\d+)?)\s*[\u00d7x]\s*(.+)$/i);
+  const scale = scaled ? valid(Number(scaled[1]), 100) : null;
+  const outer = scaled && scale ? scaled[2]! : head;
+  const scaledOuter = (value: number | null, max: number): number | null =>
+    value !== null && scale !== null ? valid(Math.round(value * scale * 100) / 100, max) : value;
+
+  let grams = valid(food.servingGrams) ?? gramValue(inner);
+  if (!grams) grams = scaledOuter(gramValue(outer), 5000);
   if (!grams && food.ingredients?.length) {
-    const ingredientGrams = food.ingredients
-      .map(item => gramValue(item.quantity || ''))
-      .filter((value): value is number => value !== null);
-    const total = ingredientGrams.reduce((sum, value) => sum + value, 0);
-    if (ingredientGrams.length >= 2 && total >= 20) grams = valid(Math.round(total * 10) / 10);
+    const ingredientGrams = food.ingredients.map(item => gramValue(item.quantity || ''));
+    if (ingredientGrams.length >= 2 && ingredientGrams.every(value => value !== null)) {
+      const total = (ingredientGrams as number[]).reduce((sum, value) => sum + value, 0);
+      if (total >= 20) grams = valid(Math.round(total * 10) / 10);
+    }
   }
 
-  // Piece count must describe this serving, not the pack, the product name,
-  // or one ingredient inside a larger meal.
-  const pieceWords = '(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
-  let pieceMatch = servingText.toLowerCase().match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceWords}\\b`));
-  if (!pieceMatch && food.ingredients?.length === 1) {
+  let pieces = pieceValue(inner);
+  if (!pieces) pieces = scaledOuter(pieceValue(outer), 200);
+  if (!pieces && !scaled && food.ingredients?.length === 1) {
     const item = food.ingredients[0]!;
-    pieceMatch = `${item.quantity} ${item.name}`.toLowerCase()
-      .match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceWords}\\b`));
+    pieces = pieceValue(`${item.quantity} ${item.name}`);
   }
-  const pieces = pieceMatch ? valid(Number(pieceMatch[1]), 200) : null;
-  const plateMatch = servingText.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(?:plates?|katoris?|bowls?)\b/);
-  const plates = plateMatch ? valid(Number(plateMatch[1]), 20) ?? 1 : 1;
+
+  let plates = plateValue(inner);
+  if (!plates) plates = scaledOuter(plateValue(outer), 20);
+
   return {
     grams,
     pieces,
-    plates,
-    plateLabel: /katori/i.test(servingText) ? 'Katori' : 'Plate',
+    plates: plates ?? 1,
+    plateLabel: /katori/i.test(inner) || /katori/i.test(outer) ? 'Katori' : 'Plate',
   };
 }
 

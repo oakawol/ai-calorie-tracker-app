@@ -31,11 +31,13 @@ import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../sr
 import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';
 import { FeedbackPressable } from './Motion';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
+import { localDate } from '../shared/dates';
 
 export type ChatCameraPhotoResult = {
   uri: string;
   mimeType: string;
   caption: string;
+  createdAt?: string;
 };
 
 export type ChatCameraVideoResult = {
@@ -68,14 +70,50 @@ type Mode = 'photo' | 'video';
 type CaptureMode = 'normal' | 'create' | 'boomerang' | 'layout' | 'handsfree';
 type TimerSeconds = 0 | 3 | 10;
 type Preview =
-  | { kind: 'photo'; uri: string; displayUri?: string; mimeType: string }
+  | { kind: 'photo'; uri: string; displayUri?: string; mimeType: string; createdAt?: string }
   | { kind: 'video'; uri: string; mimeType: string; durationMs: number }
   | { kind: 'text'; text: string; background: string }
-  | { kind: 'layout'; photos: { uri: string; displayUri?: string; mimeType: string }[] };
+  | { kind: 'layout'; photos: { uri: string; displayUri?: string; mimeType: string; createdAt?: string }[] };
 
 const FLASH_ORDER: FlashMode[] = ['off', 'on', 'auto'];
 const TIMER_ORDER: TimerSeconds[] = [0, 3, 10];
 const MAX_VIDEO_SECONDS = 60;
+
+export function photoDateFromExif(exif: Record<string, unknown> | null | undefined): string | undefined {
+  if (!exif) return undefined;
+  for (const key of ['DateTimeOriginal', 'CreateDate', 'DateTimeDigitized', 'DateTime', 'datetimeoriginal', 'createdate']) {
+    const value = exif[key];
+    if (typeof value !== 'string') continue;
+    const match = value.match(/^(\d{4})[:\/-](\d{2})[:\/-](\d{2})/);
+    if (!match) continue;
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    return `${match[1]}-${match[2]}-${match[3]}`;
+  }
+  return undefined;
+}
+
+async function galleryAssetCreationDate(asset: ImagePicker.ImagePickerAsset): Promise<string | undefined> {
+  if (asset.assetId) {
+    try {
+      const mediaLibrary = await import('expo-media-library').catch(() => null) as unknown as {
+        getAssetInfoAsync?: (assetId: string) => Promise<{ creationTime?: number }>;
+      } | null;
+      const info = mediaLibrary?.getAssetInfoAsync
+        ? await mediaLibrary.getAssetInfoAsync(asset.assetId).catch(() => null)
+        : null;
+      const creationTime = info?.creationTime;
+      if (creationTime && Number.isFinite(creationTime) && creationTime > 0) {
+        const millis = creationTime < 100000000000 ? creationTime * 1000 : creationTime;
+        return localDate(new Date(millis));
+      }
+    } catch {
+      return photoDateFromExif(asset.exif as Record<string, unknown> | null | undefined);
+    }
+  }
+  return photoDateFromExif(asset.exif as Record<string, unknown> | null | undefined);
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -162,7 +200,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const [flash, setFlash] = useState<FlashMode>('off');
   const [timerSeconds, setTimerSeconds] = useState<TimerSeconds>(0);
   const [mode, setMode] = useState<Mode>('photo');
-  const [layoutPhotos, setLayoutPhotos] = useState<{ uri: string; mimeType: string }[]>([]);
+  const [layoutPhotos, setLayoutPhotos] = useState<{ uri: string; mimeType: string; createdAt?: string }[]>([]);
   const longVideoRef = useRef(false);
   const pendingLongVideoRef = useRef(false);
   const sendingPreviewRef = useRef(false);
@@ -387,7 +425,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       }
       const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 2048, quality: 0.94 }).catch(() => photo.uri);
       setLastCaptureUri(displayUri);
-      const captured = { uri: photo.uri, displayUri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg' };
+      const captured = { uri: photo.uri, displayUri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg', createdAt: localDate() };
       if (false) {
         const next = [...layoutPhotos, captured].slice(0, 4);
         setLayoutPhotos(next);
@@ -517,11 +555,13 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           durationMs: asset.duration ?? 0,
         });
       } else {
+        const createdAt = await galleryAssetCreationDate(asset);
         setPreview({
           kind: 'photo',
           uri: asset.uri,
           displayUri,
           mimeType: asset.mimeType ?? 'image/jpeg',
+          ...(createdAt ? { createdAt } : {}),
         });
       }
     } catch {
@@ -543,7 +583,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         if (onPhotos) onPhotos(results);
         else results.forEach(onPhoto);
       } else if (preview.kind === 'photo') {
-        onPhoto({ uri: preview.uri, mimeType: preview.mimeType, caption: caption.trim() });
+        onPhoto({ uri: preview.uri, mimeType: preview.mimeType, caption: caption.trim(), ...(preview.createdAt ? { createdAt: preview.createdAt } : {}) });
       } else {
         onVideo({
           uri: preview.uri,

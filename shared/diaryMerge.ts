@@ -201,7 +201,8 @@ function mergeSection<T extends object>(
 function mergeRoutine(local: Routine, remote: Routine): Routine {
   // Same routine edited on both sides: local fields win, done days union so
   // a tick on either device survives.
-  return { ...local, doneDates: [...new Set([...remote.doneDates, ...local.doneDates])].sort() };
+  const createdDates = [local.createdDate, remote.createdDate].filter((date): date is string => Boolean(date)).sort();
+  return { ...local, ...(createdDates[0] ? { createdDate: createdDates[0] } : {}), doneDates: [...new Set([...remote.doneDates, ...local.doneDates])].sort() };
 }
 
 function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): FoodHistoryEntry {

@@ -128,18 +128,25 @@ export function calculateStreak(
 ): Streak {
   const cutoff = Number.isFinite(dayCutoffHour) ? Math.max(0, Math.min(6, Math.round(dayCutoffHour))) : 0;
   dayNumber(asOfDate);
-  const realDates = [...new Set(logged.flatMap(entry => {
+  // Dedupe by diary date first. One qualifying log proves the day so the
+  // rest of that day needs no date parsing at all.
+  const dayState = new Map<string, boolean | null>();
+  for (const entry of logged) {
     const date = typeof entry === 'string' ? entry : entry.date;
-    try {
-      dayNumber(date);
-      if (date > asOfDate) return [];
-      if (typeof entry !== 'string') {
-        const created = new Date(entry.createdAt);
-        if (!Number.isFinite(created.getTime()) || localDate(new Date(created.getTime() - cutoff * 60 * 60 * 1000)) !== date) return [];
-      }
-      return [date];
-    } catch { return []; }
-  }))].sort();
+    if (dayState.get(date) !== false && dayState.has(date)) continue;
+    if (!dayState.has(date)) {
+      try { dayNumber(date); } catch { dayState.set(date, null); continue; }
+      if (date > asOfDate) { dayState.set(date, null); continue; }
+      dayState.set(date, false);
+    }
+    if (typeof entry === 'string') { dayState.set(date, true); continue; }
+    const created = new Date(entry.createdAt);
+    if (Number.isFinite(created.getTime())
+      && localDate(new Date(created.getTime() - cutoff * 60 * 60 * 1000)) === date) {
+      dayState.set(date, true);
+    }
+  }
+  const realDates = [...dayState].filter(([, qualifies]) => qualifies).map(([date]) => date).sort();
 
   let chain = 0;
   let longest = 0;
@@ -163,8 +170,10 @@ export function calculateStreak(
     }
   };
 
+  let previousDay = 0;
   for (const date of realDates) {
-    if (previous && dayNumber(date) - dayNumber(previous) > 1) {
+    const day = dayNumber(date);
+    if (previous && day - previousDay > 1) {
       applyMissedDays(shiftDate(previous, 1), shiftDate(date, -1));
     }
     chain++;
@@ -174,6 +183,7 @@ export function calculateStreak(
       freezes = Math.min(3, freezes + 1);
     }
     previous = date;
+    previousDay = day;
   }
 
   if (previous && previous < shiftDate(asOfDate, -1)) {

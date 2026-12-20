@@ -313,7 +313,34 @@ export function zipEntries(buffer, maxEntries = 500) {
   return { entries, totalUncompressed };
 }
 
-function zipEntryData(buffer, entry, maxBytes = 2 * 1024 * 1024) {
+export const DOCUMENT_PREVIEW_TIME_BUDGET_MS = 1500;
+export const DOCUMENT_PREVIEW_DECOMPRESSED_MAX_BYTES = 8 * 1024 * 1024;
+export const DOCUMENT_PREVIEW_ENTRY_MAX_BYTES = 2 * 1024 * 1024;
+
+function makeDocumentPreviewBudget(options = {}) {
+  const timeBudgetMs = Number.isFinite(Number(options.timeBudgetMs))
+    ? Math.max(0, Number(options.timeBudgetMs)) : DOCUMENT_PREVIEW_TIME_BUDGET_MS;
+  const maxBytes = Number.isFinite(Number(options.decompressedMaxBytes))
+    ? Math.max(0, Number(options.decompressedMaxBytes)) : DOCUMENT_PREVIEW_DECOMPRESSED_MAX_BYTES;
+  return {
+    deadline: Date.now() + timeBudgetMs,
+    remainingBytes: maxBytes,
+    exhausted: false,
+    check(bytes = 0) {
+      if (this.exhausted || Date.now() >= this.deadline || bytes > this.remainingBytes) {
+        this.exhausted = true;
+        return false;
+      }
+      return true;
+    },
+    spend(bytes) {
+      this.remainingBytes = Math.max(0, this.remainingBytes - Math.max(0, Number(bytes) || 0));
+      if (this.remainingBytes <= 0) this.exhausted = true;
+    },
+  };
+}
+
+function zipEntryData(buffer, entry, maxBytes = DOCUMENT_PREVIEW_ENTRY_MAX_BYTES) {
   if (!entry || entry.uncompressedSize > maxBytes || entry.flags & 1) return null;
   const offset = entry.localOffset;
   if (offset + 30 > buffer.length || buffer.readUInt32LE(offset) !== 0x04034b50) return null;
@@ -400,7 +427,7 @@ function cleanPreviewText(text, maxChars = 16000) {
   return { text: clean.slice(0, maxChars), truncated: clean.length > maxChars };
 }
 
-function pdfPreview(buffer) {
+function pdfPreview(buffer, budget) {
   const raw = buffer.toString('latin1');
   const warnings = [];
   if (/\/(?:JavaScript|JS|OpenAction|Launch|EmbeddedFile)\b/.test(raw)) warnings.push('This PDF contains active content. It is shown as text only.');
@@ -411,9 +438,13 @@ function pdfPreview(buffer) {
   let match;
   let streams = 0;
   while ((match = streamPattern.exec(raw)) && streams < 80 && pieces.join(' ').length < 24000) {
+    if (!budget.check(1)) break;
     streams += 1;
     let content = Buffer.from(match[1], 'latin1');
-    try { content = zlib.inflateSync(content, { maxOutputLength: 2 * 1024 * 1024 }); } catch { /* plain stream */ }
+    const outputCap = Math.min(DOCUMENT_PREVIEW_ENTRY_MAX_BYTES, budget.remainingBytes);
+    try { content = zlib.inflateSync(content, { maxOutputLength: outputCap }); } catch { /* plain stream */ }
+    if (content.length > outputCap) content = content.subarray(0, outputCap);
+    budget.spend(content.length);
     const text = content.toString('latin1');
     for (const item of text.matchAll(/\((?:\\.|[^\\)]){1,500}\)\s*Tj/g)) {
       pieces.push(item[0].slice(1, item[0].lastIndexOf(')')).replace(/\\([()\\])/g, '$1'));
@@ -425,22 +456,34 @@ function pdfPreview(buffer) {
     }
   }
   const cleaned = cleanPreviewText(pieces.join(' ').replace(/\s+/g, ' '));
-  return { title, pageCount: pageCount || undefined, warnings, ...cleaned };
+  if (budget.exhausted) warnings.push('Preview stopped at the safe time or size limit.');
+  return { title, pageCount: pageCount || undefined, warnings, ...cleaned, truncated: cleaned.truncated || budget.exhausted };
 }
 
-function legacyOfficePreview(buffer) {
+function legacyOfficePreview(buffer, budget) {
   const pieces = [];
-  const asciiText = buffer.toString('latin1').match(/[\x20-\x7e]{5,}/g) || [];
-  const utf16 = buffer.toString('utf16le').match(/[\x20-\x7e\u00a0-\u024f\u0900-\u097f]{5,}/g) || [];
+  if (!budget.check(1)) {
+    return { text: '', truncated: true, warnings: ['Preview stopped at the safe time or size limit.'] };
+  }
+  const scan = buffer.subarray(0, Math.min(buffer.length, 4 * 1024 * 1024));
+  budget.spend(scan.length);
+  const asciiText = scan.toString('latin1').match(/[\x20-\x7e]{5,}/g) || [];
+  const utf16 = budget.check(1)
+    ? scan.toString('utf16le').match(/[\x20-\x7e\u00a0-\u024f\u0900-\u097f]{5,}/g) || [] : [];
   for (const item of [...utf16, ...asciiText]) {
     const clean = item.replace(/\s+/g, ' ').trim();
     if (clean.length >= 5 && !/^(?:Microsoft|Office|Word|Excel|PowerPoint|Root Entry|SummaryInformation|DocumentSummaryInformation)/i.test(clean)) pieces.push(clean);
     if (pieces.join('\n').length > 24000) break;
   }
-  return cleanPreviewText([...new Set(pieces)].slice(0, 240).join('\n'));
+  const cleaned = cleanPreviewText([...new Set(pieces)].slice(0, 240).join('\n'));
+  return {
+    ...cleaned,
+    truncated: cleaned.truncated || budget.exhausted || scan.length < buffer.length,
+    warnings: budget.exhausted ? ['Preview stopped at the safe time or size limit.'] : [],
+  };
 }
 
-function zipDocumentPreview(buffer, format) {
+function zipDocumentPreview(buffer, format, budget) {
   const zip = zipEntries(buffer);
   if (!zip) return { text: '', truncated: false, entries: [], warnings: ['This package could not be previewed safely.'] };
   const entries = zip.entries.filter(entry => !entry.name.endsWith('/')).slice(0, 200)
@@ -458,16 +501,29 @@ function zipDocumentPreview(buffer, format) {
   const pieces = [];
   for (const entry of zip.entries) {
     if (!wanted.some(pattern => pattern.test(entry.name))) continue;
-    const data = zipEntryData(buffer, entry);
+    const entryCap = Math.min(DOCUMENT_PREVIEW_ENTRY_MAX_BYTES, budget.remainingBytes);
+    if (!budget.check(1) || entry.uncompressedSize > entryCap) {
+      budget.exhausted = true;
+      break;
+    }
+    const data = zipEntryData(buffer, entry, entryCap);
     if (!data) continue;
+    budget.spend(data.length);
     const text = xmlToText(data.toString('utf8'));
     if (text) pieces.push(text);
+    if (budget.exhausted) break;
     if (pieces.join('\n\n').length > 24000) break;
   }
-  return { ...cleanPreviewText(pieces.join('\n\n')), entries, warnings: [] };
+  const cleaned = cleanPreviewText(pieces.join('\n\n'));
+  return {
+    ...cleaned,
+    truncated: cleaned.truncated || budget.exhausted,
+    entries,
+    warnings: budget.exhausted ? ['Preview stopped at the safe time or size limit.'] : [],
+  };
 }
 
-export function roomDocumentPreviewFromBuffer(buffer, format, fileName) {
+export function roomDocumentPreviewFromBuffer(buffer, format, fileName, options = {}) {
   const base = {
     kind: 'document',
     format: format.label,
@@ -480,23 +536,26 @@ export function roomDocumentPreviewFromBuffer(buffer, format, fileName) {
     text: '',
     truncated: false,
   };
-  if (format.extension === 'pdf') return { ...base, ...pdfPreview(buffer) };
-  if (['doc', 'xls', 'ppt'].includes(format.extension)) return { ...base, ...legacyOfficePreview(buffer) };
+  const budget = makeDocumentPreviewBudget(options);
+  if (format.extension === 'pdf') return { ...base, ...pdfPreview(buffer, budget) };
+  if (['doc', 'xls', 'ppt'].includes(format.extension)) return { ...base, ...legacyOfficePreview(buffer, budget) };
   if (['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub'].includes(format.extension)) {
-    return { ...base, ...zipDocumentPreview(buffer, format) };
+    return { ...base, ...zipDocumentPreview(buffer, format, budget) };
   }
-  let text = buffer.toString('utf8');
+  const textBuffer = buffer.subarray(0, Math.min(buffer.length, 256 * 1024));
+  let text = textBuffer.toString('utf8');
   if (format.extension === 'rtf') {
     text = text.replace(/\\par[d]?\b/g, '\n').replace(/\\'[0-9a-f]{2}/gi, ' ')
       .replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '');
   }
-  if (format.extension === 'json') {
+  if (format.extension === 'json' && textBuffer.length === buffer.length) {
     try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* validation already ran */ }
   }
-  return { ...base, ...cleanPreviewText(text) };
+  const cleaned = cleanPreviewText(text);
+  return { ...base, ...cleaned, truncated: cleaned.truncated || textBuffer.length < buffer.length };
 }
 
-export function roomDocumentPreview(filePath, format, fileName) {
+export function roomDocumentPreview(filePath, format, fileName, options = {}) {
   const buffer = fs.readFileSync(filePath);
-  return roomDocumentPreviewFromBuffer(buffer, format, fileName);
+  return roomDocumentPreviewFromBuffer(buffer, format, fileName, options);
 }

@@ -1,4 +1,4 @@
-import type { Food, FoodHistoryEntry, FoodLog } from './types';
+import type { Food, FoodHistoryEntry, FoodLog, SavedFood } from './types';
 import { sha256 } from './sha256';
 
 function normalize(value: string): string { return value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -19,6 +19,41 @@ export function foodHistoryKey(food: Food): string {
   validateFood(food);
   // A fixed-size key also fits PostgreSQL B-tree indexes with long Unicode names.
   return 'history:' + sha256(foodIdentity(food));
+}
+function normalizeServing(value: string): string {
+  return normalize(value).replace(/\s+/g, '');
+}
+function normalizeBarcode(value: string | undefined): string {
+  return (value ?? '').replace(/[\s-]/g, '').trim();
+}
+
+export function sameSavedFood(a: Food, b: Food): boolean {
+  const barcodeA = normalizeBarcode(a.barcode);
+  const barcodeB = normalizeBarcode(b.barcode);
+  if (barcodeA && barcodeB) {
+    return barcodeA === barcodeB && normalizeServing(a.serving) === normalizeServing(b.serving);
+  }
+  const foodIdA = normalize(a.foodId ?? '');
+  const foodIdB = normalize(b.foodId ?? '');
+  if (foodIdA && foodIdB) {
+    return foodIdA === foodIdB && normalizeServing(a.serving) === normalizeServing(b.serving);
+  }
+  try {
+    if (foodHistoryKey(a) === foodHistoryKey(b)) return true;
+  } catch {
+    return false;
+  }
+  return normalize(a.name) === normalize(b.name)
+    && normalize(a.brand ?? '') === normalize(b.brand ?? '')
+    && normalizeServing(a.serving) === normalizeServing(b.serving)
+    && a.macros.calories === b.macros.calories
+    && a.macros.protein === b.macros.protein
+    && a.macros.carbs === b.macros.carbs
+    && a.macros.fat === b.macros.fat;
+}
+
+export function findSavedFoodRoutine(savedFoods: readonly SavedFood[], food: Food): SavedFood | undefined {
+  return savedFoods.find(routine => routine.foods.length === 1 && routine.foods[0] !== undefined && sameSavedFood(routine.foods[0], food));
 }
 const HISTORY_ID = /^history:[0-9a-f]{64}$/;
 function entryKey(entry: FoodHistoryEntry): string {

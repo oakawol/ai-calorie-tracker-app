@@ -6,7 +6,7 @@ import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
-import { healthExportKey, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
+import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
   bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
@@ -76,6 +76,7 @@ export async function requestHealthAccess(accountId?: string): Promise<HealthSta
   if (!completed) throw new Error('Apple Health authorization could not finish. Please try connecting again.');
   // A completed sheet does not mean that every read/write permission was granted.
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
+  await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
   return getHealthStatus(accountId);
 }
 /** Disconnects Oakawol Calorie Tracker; OS permissions are managed separately in Apple Health. */
@@ -83,6 +84,7 @@ export async function setHealthEnabled(enabled: boolean, accountId?: string): Pr
   if (Platform.OS === 'android') return setHealthConnectEnabled(enabled, accountId);
   if (enabled) return requestHealthAccess(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');
+  await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
   return getHealthStatus(accountId);
 }
 function dateRange(date: string): { startDate: Date; endDate: Date; strictStartDate: true; strictEndDate: true } {
@@ -458,7 +460,7 @@ function removeWeightNow(date: string, accountId?: string): Promise<void> {
 function writeWeightNow(log: WeightLog, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return writeWeightToHealthConnect(log, accountId);
   return ordered(async () => {
-    if (log.note?.startsWith('Imported from Apple Health (')) return;
+    if (isImportedHealthWeight(log.note)) return;
     const module = await connected(accountId); if (!module) return;
     if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
     const type = READ_TYPES[2]; ensureSharing(module, [type]);

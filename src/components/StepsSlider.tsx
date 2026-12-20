@@ -33,7 +33,7 @@ export function StepsSlider({ value, onChange, colors }: {
   const roll = useRef<ReturnType<typeof setInterval> | null>(null);
   const label = stepsDifficulty(value);
   const color = stepsColor(value);
-  const fraction = (value - STEPS_MIN) / (STEPS_MAX - STEPS_MIN);
+  const fraction = Math.min(1, Math.max(0, (value - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)));
 
   useEffect(() => {
     if (roll.current) clearInterval(roll.current);

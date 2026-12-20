@@ -20,11 +20,22 @@ let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 
+const activeRoomListeners = new Set<(roomId: string | null) => void>();
 export function setActiveChatRoom(roomId: string | null): void {
+  if (activeRoomId === roomId) return;
   activeRoomId = roomId;
+  // Room switches keep the same path so presence listeners need
+  // this signal instead of a repeating timer.
+  activeRoomListeners.forEach(listener => {
+    try { listener(roomId); } catch { /* listener only */ }
+  });
 }
 export function getActiveChatRoom(): string | null {
   return activeRoomId;
+}
+export function subscribeActiveChatRoom(listener: (roomId: string | null) => void): () => void {
+  activeRoomListeners.add(listener);
+  return () => { activeRoomListeners.delete(listener); };
 }
 export function setPendingChatRoom(roomId: string | null): void { pendingRoomId = roomId; }
 export function peekPendingChatRoom(): string | null { return pendingRoomId; }

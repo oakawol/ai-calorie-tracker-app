@@ -10,6 +10,7 @@ import Star from 'lucide-react-native/icons/star';
 import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
+import { routineWeekScore } from '../../shared/routines';
 import { calculateTdee, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { getLoadedBundledFoods } from '../../src/services/indianFoods';
 import { useFoodCatalogueReady } from '../MicronutrientsCard';
@@ -193,8 +194,9 @@ export default function WeeklyReportScreen() {
   ];
   const confidence = loggedDays.length >= 6 ? 'High' : loggedDays.length >= 4 ? 'Medium' : loggedDays.length >= 1 ? 'Low' : 'No data yet';
   const mealMoments = weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse();
-  const routineDone = n.routines.reduce((sum, routine) => sum + routine.doneDates.filter((date) => days.includes(date)).length, 0);
-  const routinePossible = n.routines.length * 7;
+  const routineScore = routineWeekScore(n.routines, days);
+  const routineDone = routineScore.done;
+  const routinePossible = routineScore.possible;
 
   const reportText = [
     `Oakawol Weekly Report ${days[0]} to ${today}`,
@@ -382,12 +384,15 @@ export default function WeeklyReportScreen() {
               <>
                 <Text style={s.sub}>{routineDone} of {routinePossible} routine checks done this week.</Text>
                 <Progress value={routinePossible ? routineDone / routinePossible : 0} color={C.green} />
-                {n.routines.map((routine) => (
+                {n.routines.map((routine) => {
+                  const score = routineScore.perRoutine.find((item) => item.id === routine.id);
+                  return (
                   <View key={routine.id} style={s.row}>
                     <Text style={{ color: C.text, fontWeight: '700', flex: 1 }}>{routine.name}{routine.time ? ` · ${routine.time}` : ''}</Text>
-                    <Text style={s.sub}>{routine.doneDates.filter((date) => days.includes(date)).length} of 7 days</Text>
+                    <Text style={s.sub}>{score?.done ?? 0} of {score?.possible ?? 0} eligible days</Text>
                   </View>
-                ))}
+                  );
+                })}
               </>
             )}
           </Card>

@@ -49,7 +49,12 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
-  if (!response.ok) { const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number }; error.status = response.status; throw error; }
+  if (!response.ok) {
+    if (auth && response.status === 401) await setToken(null).catch(() => undefined);
+    const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 export async function oracleSessionToken(): Promise<string | null> {
@@ -88,8 +93,9 @@ export async function oracleLoadDiary<T>(): Promise<{ data: T | null; updatedAt:
   const body = await call('/diary', {}, true);
   return { data: (body.data as T | null) ?? null, updatedAt: typeof body.updatedAt === 'number' ? body.updatedAt : null };
 }
-export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null): Promise<number | null> {
-  const body = await call('/diary', { method: 'PUT', body: JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt ?? null }) }, true);
+export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null, dataJson?: string): Promise<number | null> {
+  const payload = dataJson ? `{"data":${dataJson},"baseUpdatedAt":${JSON.stringify(baseUpdatedAt ?? null)}}` : JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt ?? null });
+  const body = await call('/diary', { method: 'PUT', body: payload }, true);
   return typeof body.updatedAt === 'number' ? body.updatedAt : null;
 }
 export async function oracleLogout(): Promise<void> {
@@ -145,7 +151,7 @@ export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) throw new Error('This meal photo is not available.');
+  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This meal photo is not available.'); }
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
 }
@@ -182,7 +188,7 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) throw new Error('This food image is not available.');
+  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This food image is not available.'); }
   const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
   const bytes = new Uint8Array(await response.arrayBuffer());
   return `data:${mime};base64,${bytesToBase64(bytes)}`;
@@ -217,9 +223,12 @@ export async function oracleScannerRequest(
   let payload: Record<string, unknown> = {};
   try { payload = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
-    throw new Error(typeof payload.error === 'string' && payload.error
+    if (response.status === 401) await setToken(null).catch(() => undefined);
+    const error = new Error(typeof payload.error === 'string' && payload.error
       ? payload.error
-      : 'The server scanner could not finish. Please try again.');
+      : 'The server scanner could not finish. Please try again.') as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -446,7 +455,7 @@ export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt:
   try {
     response = await fetchWithTimeout(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) throw new Error('This profile photo is not available.');
+  if (!response.ok) { if (response.status === 401) await setToken(null).catch(() => undefined); throw new Error('This profile photo is not available.'); }
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
 }

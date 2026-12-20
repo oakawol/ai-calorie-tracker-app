@@ -155,7 +155,8 @@ test('weekly sender isolates one bad user from the rest', async () => {
 });
 
 test('otp deletes and email timeouts stay scoped in server source', () => {
-  const source = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8')
+    + fs.readFileSync(new URL('./server-round6.mjs', import.meta.url), 'utf8');
   // Every OTP delete after a request or verify names the matching hash.
   const otpDeletes = source.match(/DELETE FROM otp WHERE [^']+/g) || [];
   assert.ok(otpDeletes.length >= 3);

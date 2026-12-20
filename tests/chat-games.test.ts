@@ -33,7 +33,7 @@ describe('chat games', () => {
       expect(card).toContain(text);
     }
     expect(roomChat).toContain('<ChatGameCard');
-    expect(roomChat).toContain('actOnRoomGame(message.roomId, message.id, action, expectedVersion)');
+    expect(roomChat).toContain('actOnRoomGame(roomId, message.id, action, expectedVersion)');
     expect(roomChat).toContain('optimisticChatGameAction(message.game, me, action)');
   });
 

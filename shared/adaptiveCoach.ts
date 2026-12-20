@@ -1,7 +1,7 @@
 import { smoothWeightTrend } from './algorithms';
 import { parseLocalDate, shiftDate } from './dates';
 import { calculateMacrosForCalories, calculateTdee } from './nutrition';
-import { bulkPlan } from './pace';
+import { effectivePacePlan } from './pace';
 import { calorieFloor } from './gender';
 import type { CoachCheckin, FoodLog, Goals, Profile, WeightLog } from './types';
 
@@ -32,9 +32,14 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const baseline = calculateTdee(profile);
   const weekStart = sundayWeekStart(asOfDate);
   if (!Object.values(goals).every(value => Number.isFinite(value) && value >= 0) || goals.calories <= 0) throw new RangeError('Current goals must contain finite nonnegative nutrition.');
-  const requestedRate = profile.goal === 'gain'
-    ? bulkPlan(profile.weeklyRateKg ?? 0.3, profile.weight, profile.trainingExperience).effectiveRateKg
-    : profile.weeklyRateKg ?? 350 * 7 / 7700;
+  const requestedRate = effectivePacePlan({
+    goal: profile.goal,
+    selectedRateKg: profile.weeklyRateKg ?? (profile.goal === 'lose' ? 350 * 7 / 7700 : undefined),
+    weightKg: profile.weight,
+    experience: profile.trainingExperience,
+    maintenanceKcal: baseline,
+    calorieFloorKcal: calorieFloor(profile),
+  }).effectiveRateKg;
   const expectedWeeklyChange = profile.goal === 'lose' ? -requestedRate : profile.goal === 'gain' ? requestedRate : 0;
   const result: WeeklyCoachResult = { weekStart, date: asOfDate, previousGoals: { ...goals }, goals: { ...goals },
     adjustment: 0, explanation: profile.goal === 'gain'

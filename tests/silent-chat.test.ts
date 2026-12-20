@@ -30,7 +30,7 @@ describe('silent chat command', () => {
     expect(server).toContain("type: 'suppress_music_invite'");
     const bridge = read('client/ChatNotificationBridge.tsx');
     expect(bridge).toContain('suppressNotification');
-    expect(bridge).toContain('event.message.userId === owner');
+    expect(bridge).toContain('event.message.userId === capturedOwner');
     expect(bridge).toContain('suppress_music_invite');
   });
 });

@@ -100,16 +100,10 @@ interface PixelAvatarProps {
 
 const SPRITE_SHEETS: Record<AvatarSpriteId, ImageSourcePropType> = {
   'male-01': require('../assets/sprites/male-01.webp'),
-  'male-02': require('../assets/sprites/male-02.webp'),
-  'male-03': require('../assets/sprites/male-03.webp'),
-  'female-01': require('../assets/sprites/female-01.webp'),
-  'female-02': require('../assets/sprites/female-02.webp'),
-  'female-03': require('../assets/sprites/female-03.webp'),
 };
 
-// Generated atlases use four columns and thirty activity cells. The first
-// male and female atlases then carry four real frames each for sleeping,
-// laptop, eating and alert.
+// The kept atlas uses four columns and thirty activity cells then four
+// real frames each for sleeping and laptop and eating and alert.
 const ACTIVITY_CELL: Record<PixelAvatarActivity, number> = {
   sleeping: 0, stretching: 1, laptop: 2, gaming: 3, eating: 4, waving: 5,
   reading: 6, watering: 7, fishing: 8, cooking: 9, drinking: 10, alert: 11,
@@ -182,7 +176,7 @@ function PhotoPixelAvatar({
   selected = false, bare = false, interactive = true, breathing = true, animated = true,
 }: PixelAvatarProps & { spriteId: AvatarSpriteId }) {
   const activity = requestedActivity ?? POSE_ACTIVITY[pose];
-  const hasRealFrames = spriteId === 'male-01' || spriteId === 'female-01';
+  const hasRealFrames = spriteId === 'male-01';
   const realRow = hasRealFrames ? REAL_FRAME_ROW[activity] : undefined;
   const frames = realRow === undefined
     ? [ACTIVITY_CELL[activity]]

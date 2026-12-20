@@ -235,7 +235,7 @@ describe('diary sync safety wiring', () => {
 
   it('stores a per account sync ancestor and clears it on account deletion', () => {
     expect(store).toContain('syncAncestor/v1');
-    expect(store).toContain('ancestorKey(owner), LAST_ORACLE_USER_KEY');
+    expect(store).toContain('ancestorKey(owner), ancestorMetaKey(owner), LAST_ORACLE_USER_KEY');
   });
 
   it('guards refresh and persist races with revision checks', () => {

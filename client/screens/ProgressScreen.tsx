@@ -19,11 +19,11 @@ import Sparkles from 'lucide-react-native/icons/sparkles';
 import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
-import { localDate, shiftDate } from '../../shared/dates';
+import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
-import { ChatCamera } from '../ChatCamera';
+import { ChatCamera, type ChatCameraPhotoResult } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
 import { waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
@@ -212,12 +212,12 @@ export default function ProgressScreen() {
   const todayLogs = useMemo(() => n.logs.filter((log) => log.date === today), [n.logs, today]);
   const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
   const avgProteinG = useMemo(
-    () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : 0,
+    () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : null,
     [week.loggedDays, weekLogs],
   );
   const weightDeltaKg = useMemo(() => {
     const weekWeights = [...n.weights].filter((item) => item.date >= shiftDate(today, -6) && item.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-    return weekWeights.length > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : 0;
+    return weekWeights.length > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
   }, [n.weights, today]);
   const todayWater = useMemo(
     () => waterTotalMl(n.waterLogs, todayLogs, today),
@@ -267,31 +267,59 @@ export default function ProgressScreen() {
   // itself changes, not on every Progress render.
   const handleAddPhotoPress = useCallback(() => { setError(''); setCameraOpen(true); }, []);
 
-  const saveProgressPhoto = async (uri: string) => {
-    if (photoBusyRef.current) return;
+  const progressPhotoDate = (createdAt?: string): string => {
+    if (!createdAt) return today;
+    try {
+      parseLocalDate(createdAt);
+      return createdAt > today ? today : createdAt;
+    } catch {
+      return today;
+    }
+  };
+
+  const saveOneProgressPhoto = async (result: ChatCameraPhotoResult, owner: string | undefined) => {
+    const uri = result.uri;
+    const date = progressPhotoDate(result.createdAt);
+    let base64 = await preparePhotoBase64(uri, undefined, undefined, 1080);
+    let photoId: string | null = null;
+    try {
+      photoId = await n.uploadMealPhoto(base64);
+    } catch {
+      try {
+        base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
+        photoId = await n.uploadMealPhoto(base64);
+      } catch {
+        photoId = null;
+      }
+    }
+    if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
+    await n.addProgressPhoto(photoId ? { date, photoId } : { date, image: `data:image/jpeg;base64,${base64}` });
+  };
+
+  const saveProgressPhotos = async (results: ChatCameraPhotoResult[]) => {
+    if (photoBusyRef.current || results.length === 0) return;
     const owner = n.user?.id;
     photoBusyRef.current = true;
     setPhotoBusy(true);
     setError('');
+    let saved = 0;
+    let firstError: Error | null = null;
     try {
-      let base64 = await preparePhotoBase64(uri, undefined, undefined, 1080);
-      let photoId: string | null = null;
-      try {
-        photoId = await n.uploadMealPhoto(base64);
-      } catch {
+      for (const result of results) {
         try {
-          base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
-          photoId = await n.uploadMealPhoto(base64);
-        } catch {
-          photoId = null;
+          await saveOneProgressPhoto(result, owner);
+          saved += 1;
+        } catch (captureError) {
+          firstError ??= captureError instanceof Error ? captureError : new Error('Photo could not save.');
+          if (userRef.current !== owner) break;
         }
       }
-      if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
-      await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
-      void hapticGoalCelebration();
-      setCameraOpen(false);
-    } catch (captureError) {
-      setError(captureError instanceof Error ? captureError.message : 'Photo could not save.');
+      if (saved > 0) void hapticGoalCelebration();
+      if (firstError) {
+        setError(saved > 0
+          ? `${saved} of ${results.length} progress photos saved. ${firstError.message}`
+          : firstError.message);
+      }
       setCameraOpen(false);
     } finally {
       photoBusyRef.current = false;
@@ -464,9 +492,12 @@ export default function ProgressScreen() {
         mealsLogged={weekLogs.length}
         weightDeltaKg={weightDeltaKg}
         loggedDays={week.loggedDays}
-        avgCalories={week.average.calories}
+        avgCalories={week.loggedDays ? week.average.calories : null}
         topFood={topFood}
-        waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
+        waterLitres={(() => {
+          const weekWaterLogs = n.waterLogs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today);
+          return weekWaterLogs.length ? weekWaterLogs.reduce((sum, log) => sum + log.amountMl, 0) / 1000 : null;
+        })()}
       />
 
       <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => { setOpen(false); setError(''); }}>
@@ -491,8 +522,8 @@ export default function ProgressScreen() {
         visible={cameraOpen}
         roomName="Progress photo"
         onClose={() => setCameraOpen(false)}
-        onPhoto={(result) => void saveProgressPhoto(result.uri)}
-        onPhotos={(results) => { const first = results[0]; if (first) void saveProgressPhoto(first.uri); }}
+        onPhoto={(result) => void saveProgressPhotos([result])}
+        onPhotos={(results) => void saveProgressPhotos(results)}
         onVideo={() => setCameraOpen(false)}
         colors={{ accent: C.coral, onAccent: C.onAccent, surface: C.card, text: C.text }}
       />}

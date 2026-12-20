@@ -55,11 +55,12 @@ describe('settings onboarding auth audit', () => {
     expect(store).toContain('normalizeAppSettings(value.appSettings, DEFAULT_APP_SETTINGS)');
     expect(store).toContain('setHealthSteps(null)');
     // Reviewing onboarding keeps custom goals and records today's weight.
-    expect(store).toContain('startWeight: dataRef.current.profile.startWeight');
+    expect(store).toContain('explicitStart ? profile.weight : dataRef.current.profile.startWeight');
     // Account deletion removes device-only phone and date of birth.
     expect(store).toContain('oakawol.settings.local.v2.${scope}');
     // Onboarding resets on account switch and restores a scoped draft.
-    expect(onboarding).toContain('oakawol.onboardingDraft.v1.');
+    expect(onboarding).toContain('onboardingDraftKey(owner)');
+    expect(store).toContain('oakawol.onboardingDraft.v1.');
     expect(onboarding).toContain("setName('')");
     // Auth cannot submit a short code from the keyboard.
     expect(auth).toContain('if (code.length === 6)');

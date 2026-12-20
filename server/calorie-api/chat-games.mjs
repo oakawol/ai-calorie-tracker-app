@@ -305,6 +305,38 @@ export function applyChatGameAction(stored, { userId, userName, action, at, memb
   return game;
 }
 
+export function abandonChatGameForUser(stored, userId, at, memberIds = []) {
+  if (!stored || !CHAT_GAME_TYPES.includes(stored.gameType) || !userId) return null;
+  const game = structuredClone(stored);
+  const side = sideOf(game, userId);
+  let changed = false;
+  if (game.status === 'invited') {
+    if (userId === game.hostId) {
+      game.status = 'declined';
+      changed = true;
+    } else if (!game.declinedBy.includes(userId)) {
+      game.declinedBy.push(userId);
+      const others = memberIds.filter(id => id && id !== game.hostId && id !== userId);
+      if (!others.length || others.every(id => game.declinedBy.includes(id))) game.status = 'declined';
+      changed = true;
+    }
+  } else if (game.status === 'active' && side) {
+    game.status = 'abandoned';
+    game.winner = null;
+    game.rematchRequestedBy = null;
+    game.leftBy = side;
+    if (game.board) game.board.turn = null;
+    changed = true;
+  } else if (game.status === 'finished' && side && game.rematchRequestedBy) {
+    game.rematchRequestedBy = null;
+    changed = true;
+  }
+  if (!changed) return null;
+  game.version += 1;
+  game.updatedAt = at;
+  return game;
+}
+
 // What one viewer may see. Secrets never leave the server: the number
 // target stays hidden until the round ends, rock paper scissors shows
 // only that a choice is locked plus your own choice, and face down

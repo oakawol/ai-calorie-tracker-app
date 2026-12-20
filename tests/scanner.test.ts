@@ -28,6 +28,15 @@ describe('scanner key storage and transports',()=>{
     await settings.saveScannerSettings('byok','');expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
     await settings.clearScannerApiKey();expect(state.remove).toHaveBeenCalled();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
   });
+  it('clears every scanner secret and mode at an account boundary',async()=>{
+    state.os='ios';const settings=await import('../src/lib/scannerSettings');
+    await settings.saveScannerSettings('openai','',{key:'sk-test-key-123',baseUrl:'https://api.openai.com/v1',model:'gpt-4o-mini'});
+    await settings.saveScannerSettings('byok',key);
+    expect((await settings.getScannerSettings()).hasApiKey).toBe(true);
+    await settings.clearAllScannerSettings();
+    expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
+    expect(state.storage.size).toBe(0);
+  });
   it('auto selects server scanner for existing installs until a manual choice is saved',async()=>{
     state.os='ios';state.storage.set('reshape.scanner.mode.v1','byok');state.storage.set('reshape.scanner.gemini-key.v1',key);
     const settings=await import('../src/lib/scannerSettings');

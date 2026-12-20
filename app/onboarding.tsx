@@ -15,9 +15,9 @@ import Unplug from 'lucide-react-native/icons/unplug';
 import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../shared/types';
 import { bmrConstant } from '../shared/gender';
 import GenderOptions from '../client/GenderOptions';
-import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
+import { calculateDailyTargets, calculateMinBurnToday, calculateTdee, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
-import { useNutritionPick } from '../src/store';
+import { onboardingDraftKey, useNutritionPick } from '../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { PaceSlider } from '../src/components/PaceSlider';
@@ -29,7 +29,8 @@ import PixelAvatar, { type PixelAvatarPose } from '../client/PixelAvatar';
 import ThemeLogo from '../client/ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
-import { bulkPlan, paceNeedsAcknowledgement, snapPace } from '../shared/pace';
+import { effectivePacePlan, paceMax, paceMin, paceNeedsAcknowledgement } from '../shared/pace';
+import { calorieFloor } from '../shared/gender';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
 import { EnterMotion, FeedbackBanner, MotionPressable, FeedbackPressable } from '../client/Motion';
@@ -51,6 +52,13 @@ const ACTIVITIES: readonly { value: ActivityLevel; title: string; description: s
 ];
 const KG_TO_LB = 2.20462;
 const clampInt = (value: number, min: number, max: number, fallback: number) => Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
+const preserveNumber = (value: unknown, min: number, max: number, fallback: number) =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+const preserveRate = (goal: Profile['goal'], value: unknown) => {
+  if (goal === 'maintain') return 0;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1) return value;
+  return goal === 'gain' ? 0.3 : 0.5;
+};
 
 function Stamp({ active }: { active: boolean }) {
   const scale = useRef(new Animated.Value(active ? 1 : 0)).current;
@@ -133,7 +141,7 @@ export default function OnboardingScreen() {
   const owner = n.user?.id ?? 'guest';
   const initialized = useRef<string | null>(null);
   const draftLoadedFor = useRef<string | null>(null);
-  const draftKey = `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
+  const draftKey = onboardingDraftKey(owner);
   const lastScrollActivityAt = useRef(Date.now());
 
   useEffect(() => {
@@ -169,17 +177,17 @@ export default function OnboardingScreen() {
       const p = n.profile;
       const savedGoal = ['lose', 'maintain', 'gain'].includes(p.goal) ? p.goal : 'lose';
       setGoal(savedGoal);
-      setTargetKg(clampInt(p.targetWeight, 30, 200, 64));
-      setRate(savedGoal === 'gain' ? snapPace(p.weeklyRateKg || 0.3, 'gain') : snapPace(p.weeklyRateKg || 0.5, 'lose'));
+      setTargetKg(preserveNumber(p.targetWeight, 30, 400, 64));
+      setRate(preserveRate(savedGoal, p.weeklyRateKg));
       setName(typeof p.displayName === 'string' ? p.displayName : '');
-      setAge(clampInt(p.age, 18, 100, 24));
-      setHeightCm(clampInt(p.height, 100, 250, 170));
-      setWeightKg(clampInt(p.weight, 30, 200, 70));
+      setAge(preserveNumber(p.age, 18, 100, 24));
+      setHeightCm(preserveNumber(p.height, 100, 250, 170));
+      setWeightKg(preserveNumber(p.weight, 30, 400, 70));
       setSex(['male', 'female', 'transgender', 'attackHelicopter'].includes(p.sex) ? p.sex : 'male');
       setCalculationBasis(['male', 'female', 'average'].includes(p.calculationBasis ?? '') ? p.calculationBasis : undefined);
       const savedActivity = normalizeActivity(p.activity);
-      setActivity(savedActivity === 1.8 ? 1.625 : [1.2, 1.375, 1.45, 1.625].includes(savedActivity) ? savedActivity : 1.45);
-      setDailySteps(clampInt(p.dailyStepsGoal ?? 8000, 4000, 16000, 8000));
+      setActivity([1.2, 1.375, 1.45, 1.625, 1.8].includes(savedActivity) ? savedActivity : 1.45);
+      setDailySteps(preserveNumber(p.dailyStepsGoal ?? 8000, 0, 30000, 8000));
       void AsyncStorage.removeItem(draftKey).catch(() => undefined);
       return;
     }
@@ -194,20 +202,20 @@ export default function OnboardingScreen() {
         const d = JSON.parse(raw) as Record<string, unknown>;
         const savedGoal = ['lose', 'maintain', 'gain'].includes(d.goal as string) ? d.goal as Profile['goal'] : 'lose';
         setGoal(savedGoal);
-        setTargetKg(clampInt(d.targetKg as number, 30, 200, 64));
+        setTargetKg(preserveNumber(d.targetKg, 30, 400, 64));
         setTargetUnit(d.targetUnit === 'lb' ? 'lb' : 'kg');
-        setRate(savedGoal === 'gain' ? snapPace((d.rate as number) || 0.3, 'gain') : snapPace((d.rate as number) || 0.5, 'lose'));
+        setRate(preserveRate(savedGoal, d.rate));
         setPaceAcknowledged(d.paceAcknowledged === true);
         setName(typeof d.name === 'string' ? d.name.slice(0, 100) : '');
-        setAge(clampInt(d.age as number, 18, 100, 24));
-        setHeightCm(clampInt(d.heightCm as number, 100, 250, 170));
+        setAge(preserveNumber(d.age, 18, 100, 24));
+        setHeightCm(preserveNumber(d.heightCm, 100, 250, 170));
         setHeightUnit(d.heightUnit === 'ft/in' ? 'ft/in' : 'cm');
-        setWeightKg(clampInt(d.weightKg as number, 30, 200, 70));
+        setWeightKg(preserveNumber(d.weightKg, 30, 400, 70));
         setWeightUnit(d.weightUnit === 'lb' ? 'lb' : 'kg');
         setSex(['male', 'female', 'transgender', 'attackHelicopter'].includes(d.sex as string) ? d.sex as GenderOption : 'male');
         setCalculationBasis(['male', 'female', 'average'].includes(d.calculationBasis as string) ? d.calculationBasis as CalculationBasis : undefined);
-        setActivity([1.2, 1.375, 1.45, 1.625].includes(d.activity as number) ? d.activity as ActivityLevel : 1.45);
-        setDailySteps(clampInt(d.dailySteps as number, 4000, 16000, 8000));
+        setActivity([1.2, 1.375, 1.45, 1.625, 1.8].includes(d.activity as number) ? d.activity as ActivityLevel : 1.45);
+        setDailySteps(preserveNumber(d.dailySteps, 0, 30000, 8000));
         setStep(clampInt(d.step as number, 0, 4, 0));
       } catch { /* damaged draft: keep the fresh defaults */ }
     }).catch(() => { if (live) draftLoadedFor.current = owner; });
@@ -285,8 +293,8 @@ export default function OnboardingScreen() {
     if (forStep === 2) {
       if (!name.trim()) return 'Enter your name.';
       if (name.trim().length > 100) return 'Keep your name to 100 characters or less.';
-      if (![age, heightCm, weightKg, targetKg].every(Number.isFinite) || age < 18 || age > 100 || heightCm < 100 || heightCm > 250 || weightKg < 30 || weightKg > 200 || targetKg < 30 || targetKg > 200) {
-        return 'Check your age, height and weight. Age 18 to 100, height 100 to 250 cm, weight 30 to 200 kg.';
+      if (![age, heightCm, weightKg, targetKg].every(Number.isFinite) || age < 18 || age > 100 || heightCm < 100 || heightCm > 250 || weightKg < 30 || weightKg > 400 || targetKg < 30 || targetKg > 400) {
+        return 'Check your age, height and weight. Age 18 to 100, height 100 to 250 cm, weight 30 to 400 kg.';
       }
       if (goal === 'lose' && targetKg >= weightKg) return 'For weight loss your target should be below your current weight. Go back to adjust it.';
       if (goal === 'gain' && targetKg <= weightKg) return 'For weight gain your target should be above your current weight. Go back to adjust it.';
@@ -485,13 +493,13 @@ export default function OnboardingScreen() {
                 <>
                   <UnitToggle options={['kg', 'lb']} value={targetUnit} onChange={setTargetUnit} colors={colors} />
                   {targetUnit === 'kg' ? (
-                    <WheelPicker label="Target weight" value={targetKg} min={30} max={200} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
+                    <WheelPicker label="Target weight" value={targetKg} min={30} max={Math.max(200, Math.ceil(targetKg))} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
                   ) : (
                     <WheelPicker
                       label="Target weight"
                       value={Math.round(targetKg * KG_TO_LB)}
                       min={66}
-                      max={441}
+                      max={Math.max(441, Math.ceil(targetKg * KG_TO_LB))}
                       unit="lb"
                       onChange={value => setTargetKg(Math.round(value / KG_TO_LB * 10) / 10)}
                       onFocus={() => setCompanionFocus('target')}
@@ -500,12 +508,19 @@ export default function OnboardingScreen() {
                   )}
                   <PaceSlider
                     goal={goal}
-                    rate={rate}
+                    rate={Math.min(paceMax(goal), Math.max(paceMin(goal), rate))}
                     onRateChange={value => { setCompanionFocus('pace'); setRate(value); setError(''); }}
                     acknowledged={paceAcknowledged}
                     onAcknowledgedChange={value => { setPaceAcknowledged(value); setError(''); }}
                     colors={colors}
+                    weightKg={n.profile.onboardingCompleted ? n.profile.weight : undefined}
+                    experience={n.profile.trainingExperience}
+                    maintenanceKcal={(() => { try { return n.profile.onboardingCompleted ? calculateTdee(n.profile) : undefined; } catch { return undefined; } })()}
+                    calorieFloorKcal={calorieFloor(n.profile)}
                   />
+                  {(rate < paceMin(goal) || rate > paceMax(goal)) && (
+                    <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>Saved pace {rate.toFixed(2)} kg a week stays unless you move the slider.</Text>
+                  )}
                 </>
               ))}
 
@@ -540,13 +555,13 @@ export default function OnboardingScreen() {
                       <UnitToggle options={['kg', 'lb']} value={weightUnit} onChange={setWeightUnit} colors={colors} />
                     </View>
                     {weightUnit === 'kg' ? (
-                      <WheelPicker label="Current weight" value={weightKg} min={30} max={200} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
+                      <WheelPicker label="Current weight" value={weightKg} min={30} max={Math.max(200, Math.ceil(weightKg))} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
                     ) : (
                       <WheelPicker
                         label="Current weight"
                         value={Math.round(weightKg * KG_TO_LB)}
                         min={66}
-                        max={441}
+                        max={Math.max(441, Math.ceil(weightKg * KG_TO_LB))}
                         unit="lb"
                         onChange={value => setWeightKg(Math.round(value / KG_TO_LB * 10) / 10)}
                         onFocus={() => setCompanionFocus('weight')}
@@ -592,8 +607,12 @@ export default function OnboardingScreen() {
                     );
                   })}
                   {!!activityHint && <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>{activityHint}</Text>}
+                  {activity === 1.8 && <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>Saved activity level stays unless you choose another level.</Text>}
                   <View style={{ marginTop: 4, paddingTop: 14, borderTopWidth: 1, borderColor: colors.line }}>
-                    <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
+                    <StepsSlider value={Math.min(16000, Math.max(4000, dailySteps))} onChange={setDailySteps} colors={colors} />
+                    {(dailySteps < 4000 || dailySteps > 16000) && (
+                      <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>Saved step goal {dailySteps.toLocaleString()} stays unless you move the slider.</Text>
+                    )}
                   </View>
                   <View style={{ gap: 12, padding: windowWidth < 380 ? 14 : 16, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? colors.green : colors.line, backgroundColor: colors.cardInner }}>
                     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
@@ -681,9 +700,21 @@ export default function OnboardingScreen() {
                   </View>
                   <TdeeBreakdown value={minBurn} />
                   <Text style={[s.sub, { color: colors.muted, fontSize: 11 }]}>
-                    {goal === 'gain'
-                      ? `${bulkPlan(rate, weightKg, profile.trainingExperience).tier} · About +${bulkPlan(rate, weightKg, profile.trainingExperience).surplusKcal.toLocaleString()} kcal surplus. Hold for 2 to 3 weeks, then adjust by 50 to 100 kcal from your trend.`
-                      : 'These are estimates. Your targets can evolve with your logged intake and weight trend.'}
+                    {(() => {
+                      let maintenanceKcal: number | undefined;
+                      try { maintenanceKcal = calculateTdee(profile); } catch { maintenanceKcal = undefined; }
+                      const pace = effectivePacePlan({
+                        goal,
+                        selectedRateKg: rate,
+                        weightKg,
+                        experience: profile.trainingExperience,
+                        maintenanceKcal,
+                        calorieFloorKcal: calorieFloor(profile),
+                      });
+                      if (goal === 'gain') return `${pace.bulkTier} · About +${pace.surplusKcal.toLocaleString()} kcal surplus · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week. Hold for 2 to 3 weeks, then adjust by 50 to 100 kcal from your trend.`;
+                      if (goal === 'lose') return `About ${pace.deficitKcal.toLocaleString()} kcal deficit · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week${pace.capped ? ' after safety caps' : ''}. These are estimates.`;
+                      return 'These are estimates. Your targets can evolve with your logged intake and weight trend.';
+                    })()}
                   </Text>
                 </>
               )}

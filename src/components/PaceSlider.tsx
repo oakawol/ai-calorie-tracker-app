@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import AlertTriangle from 'lucide-react-native/icons/alert-triangle';
 import Check from 'lucide-react-native/icons/check';
-import { bulkPlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
+import { effectivePacePlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
+import type { TrainingExperience } from '../../shared/types';
 import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 import { FeedbackPressable } from '../../client/Motion';
@@ -29,13 +30,17 @@ function paceColor(rate: number, goal: Goal): string {
   return '#EF4444';
 }
 
-export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowledgedChange, colors }: {
+export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowledgedChange, colors, weightKg, experience, maintenanceKcal, calorieFloorKcal }: {
   goal: Goal;
   rate: number;
   onRateChange: (rate: number) => void;
   acknowledged: boolean;
   onAcknowledgedChange: (value: boolean) => void;
   colors: { text: string; muted: string; cardInner: string; line: string; coral: string; green: string; yellow: string; danger: string };
+  weightKg?: number;
+  experience?: TrainingExperience;
+  maintenanceKcal?: number;
+  calorieFloorKcal?: number;
 }) {
   const [width, setWidth] = useState(0);
   const rateRef = useRef(rate);
@@ -47,8 +52,9 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const maxRate = paceMax(goal);
   const paceLabel = paceDifficulty(rate, goal);
   const chips = goal === 'gain' ? GAIN_CHIPS : LOSE_CHIPS;
-  const fraction = (rate - minRate) / (maxRate - minRate);
-  const dailyChange = goal === 'gain' ? bulkPlan(rate).surplusKcal : Math.round(rate * 1100);
+  const fraction = Math.min(1, Math.max(0, (rate - minRate) / (maxRate - minRate)));
+  const pacePlan = effectivePacePlan({ goal, selectedRateKg: rate, weightKg, experience, maintenanceKcal, calorieFloorKcal });
+  const dailyChange = goal === 'gain' ? pacePlan.surplusKcal : pacePlan.deficitKcal;
 
   useEffect(() => () => {
     if (animation.current) clearInterval(animation.current);
