@@ -137,7 +137,7 @@ describe('round 5 main screens', () => {
     expect(store).toContain('goalsForWeightChange');
     expect(store).toContain("date > localDate()");
     expect(store).toContain('latestPastWeight(weights, localDate())');
-    expect(store).toContain('removeWeightFromHealth(date, deleted?.weight, owner)');
+    expect(store).toContain('removeWeightFromHealth(date, deleted.weight, owner)');
     expect(store).toContain("'dailyStepsGoal'");
     expect(store).toContain("'bodyFatPct'");
     expect(store).toContain('explicitGoalKeys.some(key => key in patch)');

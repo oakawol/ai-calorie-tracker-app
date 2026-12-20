@@ -1,5 +1,5 @@
 import { smoothWeightTrend } from './algorithms';
-import { calendarDayNumber as dayNumber, parseLocalDate, shiftDate } from './dates';
+import { calendarDayNumber as dayNumber, localDate, parseLocalDate, shiftDate } from './dates';
 import { calculateMacrosForCalories, calculateTdee } from './nutrition';
 import { effectivePacePlan } from './pace';
 import { calorieFloor } from './gender';
@@ -14,7 +14,11 @@ export interface WeeklyCoachResult extends CoachCheckin {
 }
 
 /** Calendar Sunday, with local noon preventing daylight-saving midnight ambiguity. */
-export function sundayWeekStart(date: string): string { return shiftDate(date, -parseLocalDate(date).getDay()); }
+export function sundayWeekStart(date: string): string {
+  const parsed = parseLocalDate(date);
+  parsed.setDate(parsed.getDate() - parsed.getDay());
+  return localDate(parsed);
+}
 
 /**
  * Conservative feedback heuristic, not a metabolic measurement. Loss and
@@ -43,19 +47,31 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
     status: 'insufficient_data', ready: false, expectedWeeklyChange, observedWeeklyChange: null, averageIntake: null };
   const isGain = profile.goal === 'gain';
   const evidenceDays = isGain ? 21 : 7;
-  const days = Array.from({ length: evidenceDays }, (_, i) => shiftDate(weekStart, i - evidenceDays));
+  const weekStartDate = parseLocalDate(weekStart);
+  const weekStartDay = weekStartDate.getDate();
+  const days = Array.from({ length: evidenceDays }, (_, i) => {
+    const date = new Date(weekStartDate);
+    date.setDate(weekStartDay + i - evidenceDays);
+    return localDate(date);
+  });
   const confirmed = new Set(completedDays);
   const confirmedDays = days.filter(date => confirmed.has(date));
   if (isGain ? confirmedDays.length < 17 : confirmedDays.length !== 7) return result;
   const confirmedSet = new Set(confirmedDays);
+  const firstEvidenceDate = days[0]!;
+  const lastEvidenceDate = days[days.length - 1]!;
   const byDate = new Map<string, { count: number; total: number; negative: boolean }>();
   for (const log of logs) {
+    if (log.date < firstEvidenceDate || log.date > lastEvidenceDate) continue;
     if (!confirmedSet.has(log.date)) continue;
-    const day = byDate.get(log.date) ?? { count: 0, total: 0, negative: false };
+    let day = byDate.get(log.date);
+    if (!day) {
+      day = { count: 0, total: 0, negative: false };
+      byDate.set(log.date, day);
+    }
     day.count += 1;
     day.total += log.macros.calories;
     if (log.macros.calories < 0) day.negative = true;
-    byDate.set(log.date, day);
   }
   let calories = 0;
   for (const date of confirmedDays) {
@@ -69,11 +85,26 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const first = data[0], last = data.at(-1);
   if (data.length < (isGain ? 8 : 3) || !first || !last || dayNumber(last.date) - dayNumber(first.date) < (isGain ? 14 : 7) || dayNumber(weekStart) - dayNumber(last.date) > 3 ||
       data.some((point, i) => i > 0 && dayNumber(point.date) - dayNumber(data[i - 1]!.date) > 7)) return result;
-  const xs = data.map(point => dayNumber(point.date) - dayNumber(first.date));
-  const meanX = xs.reduce((sum, value) => sum + value, 0) / xs.length;
-  const meanY = data.reduce((sum, point) => sum + point.trend, 0) / data.length;
-  const denominator = xs.reduce((sum, value) => sum + (value - meanX) ** 2, 0);
-  const observed = data.reduce((sum, point, i) => sum + (xs[i]! - meanX) * (point.trend - meanY), 0) / denominator * 7;
+  const firstDay = dayNumber(first.date);
+  const xs = new Array<number>(data.length);
+  let sumX = 0;
+  let sumY = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const x = dayNumber(data[index]!.date) - firstDay;
+    xs[index] = x;
+    sumX += x;
+    sumY += data[index]!.trend;
+  }
+  const meanX = sumX / xs.length;
+  const meanY = sumY / data.length;
+  let denominator = 0;
+  let numerator = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const xDelta = xs[index]! - meanX;
+    denominator += xDelta ** 2;
+    numerator += xDelta * (data[index]!.trend - meanY);
+  }
+  const observed = numerator / denominator * 7;
   result.observedWeeklyChange = Math.round(observed * 100) / 100;
   if (Math.abs(observed) > profile.weight * 0.015 || averageIntake < baseline * 0.5 || averageIntake > baseline * 1.5) {
     result.explanation = 'Intake or weight changed too much for a reliable weekly adjustment. Keep targets steady and review your records.'; return result;

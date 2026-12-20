@@ -192,6 +192,7 @@ export default function SettingsScreen() {
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
   const ageSyncRef = useRef('');
+  const dobOwnerRef = useRef<string | null>(null);
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [savingPersonal, setSavingPersonal] = useState(false);
@@ -201,11 +202,15 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     let active = true;
+    const ownerKey = n.user?.id ?? 'guest';
+    dobOwnerRef.current = null;
     setPhone('');
     setDob('');
     void AsyncStorage.removeItem(OLD_LOCAL_KEY).catch(() => undefined);
     void AsyncStorage.getItem(localKey(n.user?.id)).then((raw) => {
-      if (!active || !raw) return;
+      if (!active) return;
+      dobOwnerRef.current = ownerKey;
+      if (!raw) return;
       try {
         const parsed = JSON.parse(raw) as { phone?: string; dob?: string };
         setPhone(parsed.phone ?? '');
@@ -213,7 +218,7 @@ export default function SettingsScreen() {
       } catch {
         return;
       }
-    }).catch(() => undefined);
+    }).catch(() => { if (active) dobOwnerRef.current = ownerKey; });
     return () => { active = false; };
   }, [n.user?.id]);
 
@@ -228,6 +233,7 @@ export default function SettingsScreen() {
     return () => { sub.remove(); clearInterval(timer); };
   }, []);
   useEffect(() => {
+    if (dobOwnerRef.current !== (n.user?.id ?? 'guest')) return;
     const cleanDob = dob.trim();
     if (!cleanDob) return;
     const dobAge = ageToSyncFromDob(cleanDob, n.profile.age);
@@ -417,7 +423,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
               <Field label="Phone with country code" value={phone} onChange={setPhone} keyboardType="phone-pad" />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={setDob} keyboardType="numbers-and-punctuation" />
+              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value); }} keyboardType="numbers-and-punctuation" />
               <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow

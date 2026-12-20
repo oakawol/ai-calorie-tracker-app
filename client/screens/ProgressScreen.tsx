@@ -232,6 +232,11 @@ export default function ProgressScreen() {
     () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
     [weekLogs],
   );
+  const weekWaterLitres = useMemo(() => {
+    const dates = Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6));
+    if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
+    return dates.reduce((sum, date) => sum + waterTotalMl(n.waterLogs, weekLogs.filter(log => log.date === date), date), 0) / 1000;
+  }, [n.waterLogs, today, weekLogs]);
 
   const badges = [
     { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },
@@ -519,11 +524,7 @@ export default function ProgressScreen() {
         loggedDays={week.loggedDays}
         avgCalories={week.loggedDays ? week.average.calories : null}
         topFood={topFood}
-        waterLitres={(() => {
-          const dates = Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6));
-          if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
-          return dates.reduce((sum, date) => sum + waterTotalMl(n.waterLogs, weekLogs.filter(log => log.date === date), date), 0) / 1000;
-        })()}
+        waterLitres={weekWaterLitres}
         waterIsFloor={waterIsFloor(weekLogs)}
       />
 

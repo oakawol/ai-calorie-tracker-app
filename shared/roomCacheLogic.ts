@@ -69,10 +69,21 @@ export function compareMessageOrder(a: CacheMessageLike, b: CacheMessageLike): n
 // window. A row inside the window but missing from the page was
 // hidden or deleted for me. It must not return from cache.
 // Rows older than the window stay because the page never reached them.
-export function insideFreshWindow(message: CacheMessageLike, fresh: CacheMessageLike[], freshComplete = false): boolean {
-  if (freshComplete || !fresh.length) return true;
-  const oldest = fresh.reduce((low, item) => (compareMessageOrder(item, low) < 0 ? item : low), fresh[0] as CacheMessageLike);
+function oldestFreshMessage(fresh: CacheMessageLike[]): CacheMessageLike | null {
+  let oldest: CacheMessageLike | null = null;
+  for (const item of fresh) {
+    if (!oldest || compareMessageOrder(item, oldest) < 0) oldest = item;
+  }
+  return oldest;
+}
+
+function insideFreshWindowFrom(message: CacheMessageLike, oldest: CacheMessageLike | null, freshComplete = false): boolean {
+  if (freshComplete || !oldest) return true;
   return compareMessageOrder(message, oldest) >= 0;
+}
+
+export function insideFreshWindow(message: CacheMessageLike, fresh: CacheMessageLike[], freshComplete = false): boolean {
+  return insideFreshWindowFrom(message, oldestFreshMessage(fresh), freshComplete);
 }
 
 export interface MergeResult<T> {
@@ -114,6 +125,10 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
   options?: { freshComplete?: boolean },
 ): T[] {
   const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
+  const snapshotByClientId = new Map(
+    atFetchStart.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
+  );
+  const oldestFresh = oldestFreshMessage(fetched);
   const currentById = new Map(current.map(message => [message.id, message]));
   const currentByClientId = new Map(
     current.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
@@ -131,7 +146,7 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
     }
     usedCurrentIds.add(local.id);
     const snapshot = snapshotById.get(local.id)
-      ?? (local.clientMessageId ? atFetchStart.find(item => item.clientMessageId === local.clientMessageId) : undefined);
+      ?? (local.clientMessageId ? snapshotByClientId.get(local.clientMessageId) : undefined);
     // Changed locally during the fetch: the local copy is newer.
     // A queued local copy the server just confirmed is the exception:
     // the fetched server copy replaces it.
@@ -143,7 +158,7 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
     // A snapshot row inside the fresh window but missing from the
     // page is gone for me. Socket arrivals were not in the snapshot
     // and queued rows are local. Both stay.
-    if (!message.queued && snapshotById.has(message.id) && insideFreshWindow(message, fetched, options?.freshComplete)) continue;
+    if (!message.queued && snapshotById.has(message.id) && insideFreshWindowFrom(message, oldestFresh, options?.freshComplete)) continue;
     merged.push(message);
   }
   return merged.sort(compareMessageOrder);
@@ -164,7 +179,8 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   const freshIds = fresh.filter(message => !cachedIds.has(message.id)).map(message => message.id);
   const cachedById = new Map(cached.map(message => [message.id, message]));
   const freshById = new Map(fresh.map(message => [message.id, message]));
-  const keptCached = cached.filter(message => !freshById.has(message.id) && !insideFreshWindow(message, fresh, options?.freshComplete));
+  const oldestFresh = oldestFreshMessage(fresh);
+  const keptCached = cached.filter(message => !freshById.has(message.id) && !insideFreshWindowFrom(message, oldestFresh, options?.freshComplete));
   const mergedFresh = fresh.map(message => {
     const local = cachedById.get(message.id);
     return local ? fresherMessage(local, message) : message;
@@ -248,15 +264,24 @@ export function applyHiddenToRooms<R extends CacheRoomLike>(
   messageId: string,
   info?: RemovedUnreadInfo,
 ): R[] {
-  return rooms.map(room => {
+  let changed = false;
+  const next = rooms.map(room => {
     if (room.id !== roomId) return room;
+    const counts = removedCounts(room, messageId, info);
+    const pinnedMessageIds = (room.pinnedMessageIds ?? []).filter(id => id !== messageId);
+    if (counts.unread === room.unread
+      && counts.mentionUnread === (room.mentionUnread ?? 0)
+      && room.lastMessage?.id !== messageId
+      && pinnedMessageIds.length === (room.pinnedMessageIds ?? []).length) return room;
+    changed = true;
     return {
       ...room,
-      ...removedCounts(room, messageId, info),
+      ...counts,
       lastMessage: room.lastMessage?.id === messageId ? null : room.lastMessage,
-      pinnedMessageIds: (room.pinnedMessageIds ?? []).filter(id => id !== messageId),
+      pinnedMessageIds,
     };
   });
+  return changed ? next : rooms;
 }
 
 export function applyRoomFieldToRooms<R extends CacheRoomLike>(
@@ -265,11 +290,23 @@ export function applyRoomFieldToRooms<R extends CacheRoomLike>(
   field: 'wallpaper' | 'icon',
   value: unknown,
 ): R[] {
-  return rooms.map(room => (room.id === roomId ? { ...room, [field]: value } : room));
+  let changed = false;
+  const next = rooms.map(room => {
+    if (room.id !== roomId || room[field] === value) return room;
+    changed = true;
+    return { ...room, [field]: value };
+  });
+  return changed ? next : rooms;
 }
 
 export function clearUnreadInRooms<R extends CacheRoomLike>(rooms: R[], roomId: string): R[] {
-  return rooms.map(room => (room.id === roomId ? { ...room, unread: 0, mentionUnread: 0 } : room));
+  let changed = false;
+  const next = rooms.map(room => {
+    if (room.id !== roomId || (room.unread === 0 && (room.mentionUnread ?? 0) === 0)) return room;
+    changed = true;
+    return { ...room, unread: 0, mentionUnread: 0 };
+  });
+  return changed ? next : rooms;
 }
 
 // A message update refreshes the room list preview when it is the
@@ -286,10 +323,13 @@ export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends Cac
     if (room.id !== message.roomId) return room;
     const isLast = room.lastMessage?.id === message.id;
     if (!isLast && !message.deleted) return room;
-    changed = true;
     const counts = message.deleted
       ? removedCounts(room, message.id, { ...info, message: info?.message ?? (isLast ? room.lastMessage : message) })
       : { unread: room.unread, mentionUnread: room.mentionUnread ?? 0 };
+    if ((!isLast || room.lastMessage === (message as unknown as R['lastMessage']))
+      && counts.unread === room.unread
+      && counts.mentionUnread === (room.mentionUnread ?? 0)) return room;
+    changed = true;
     return {
       ...room,
       ...counts,

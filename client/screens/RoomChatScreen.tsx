@@ -85,7 +85,7 @@ import { linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPrev
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
-import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
+import { headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
@@ -256,6 +256,16 @@ function timeLabel(at: number): string {
 }
 function dayLabel(at: number): string {
   return chatDayLabel(at, 'weekday');
+}
+function withReceiptState(current: RoomMessage[], merged: RoomMessage[]): RoomMessage[] {
+  const byId = new Map(current.map(message => [message.id, message]));
+  const byClientId = new Map(
+    current.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
+  );
+  return merged.map(item => mergeRoomMessageReceiptState(
+    byId.get(item.id) ?? (item.clientMessageId ? byClientId.get(item.clientMessageId) : undefined),
+    item,
+  ));
 }
 function previewText(message: RoomMessage | null, me: string, memberCount = 2, members: ChatRoom['members'] = []): string {
   if (!message) return 'Room created. Send the first message.';
@@ -650,8 +660,8 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
   const compact = height < 520;
   const active = recorders.length > 0 || typers.length > 0;
   const [shown, setShown] = useState(active);
-  const lastRecorders = useRef(recorders);
-  if (recorders.length) lastRecorders.current = recorders;
+  const lastPresence = useRef({ recorders, typers });
+  if (active) lastPresence.current = { recorders, typers };
   useEffect(() => {
     if (active) {
       setShown(true);
@@ -661,8 +671,8 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
     return () => clearTimeout(timer);
   }, [active]);
   if (!shown) return null;
-  const shownRecorders = recorders.length ? recorders : active ? [] : lastRecorders.current;
-  const shownTypers = typers.length ? typers : [];
+  const shownRecorders = active ? recorders : lastPresence.current.recorders;
+  const shownTypers = active ? typers : lastPresence.current.typers;
   return (
     <View
       pointerEvents="none"
@@ -1956,9 +1966,11 @@ export default function RoomChatScreen() {
   const composerRef = useRef<RoomComposerHandle | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const mentionQueryRef = useRef<string | null>(null);
+  const stopTypingRef = useRef<() => void>(() => undefined);
   const setDraft = useCallback((value: string | ((current: string) => string)) => {
     const next = typeof value === 'function' ? value(draftRef.current) : value;
     draftRef.current = next;
+    if (!next) stopTypingRef.current();
     composerRef.current?.setText(next);
     const nextMentionQuery = mentionQueryForDraft(next);
     if (nextMentionQuery !== mentionQueryRef.current) {
@@ -2325,11 +2337,7 @@ export default function RoomChatScreen() {
         const atFetchStart = messagesRef.current;
         void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== done.roomId) return;
-          setMessages(current => mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })
-            .map(item => mergeRoomMessageReceiptState(
-              current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
-              item,
-            )));
+          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
         }).catch(() => undefined);
       }
     });
@@ -2383,6 +2391,15 @@ export default function RoomChatScreen() {
   const typingActiveRef = useRef(false);
   const typingRoomRef = useRef<string | null>(null);
   const lastTypingSentAtRef = useRef(0);
+  stopTypingRef.current = () => {
+    if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
+    if (typingActiveRef.current && typingRoomRef.current) {
+      socketRef.current?.sendTyping(typingRoomRef.current, false);
+    }
+    typingActiveRef.current = false;
+    typingRoomRef.current = null;
+    lastTypingSentAtRef.current = 0;
+  };
   showRoomSearchRef.current = showRoomSearch;
 
   const hasLivePresence = Object.keys(voiceRecorders).length > 0 || Object.keys(typersByRoom).length > 0;
@@ -2403,6 +2420,14 @@ export default function RoomChatScreen() {
   }, [recording, activeRoomId, live]);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
+  const activeTypers = useMemo(
+    () => (activeRoomId ? Object.values(typersByRoom[activeRoomId] ?? {}) : []),
+    [activeRoomId, typersByRoom],
+  );
+  const activeRecorders = useMemo(
+    () => (activeRoomId ? Object.values(voiceRecorders[activeRoomId] ?? {}) : []),
+    [activeRoomId, voiceRecorders],
+  );
   // Chat open paints header, wallpaper tint and composer first. The message
   // list, animated wallpaper and music party mount one frame later, so the
   // tap never waits on bubble, media and blur mount cost in the same commit.
@@ -2531,6 +2556,8 @@ export default function RoomChatScreen() {
 
   const applyRooms = useCallback((next: ChatRoom[], nextMe?: string, options?: ApplyRoomsOptions) => {
     if (options?.captured && !isCapturedAccountCurrent(options.captured)) return;
+    if (next === roomsRef.current && !options?.confirmRoomFields
+      && (nextMe === undefined || nextMe === meRef.current)) return;
     const previousById = new Map(roomsRef.current.map(room => [room.id, room]));
     const nextIds = new Set(next.map(room => room.id));
     let merged: ChatRoom[];
@@ -2809,10 +2836,7 @@ export default function RoomChatScreen() {
         // Socket updates that landed while this fetch was in flight
         // are newer than its snapshot and must not be overwritten.
         const withFreshness = mergeFetchedMessages(current, merged.messages, atFetchStart, { freshComplete: !result.hasMore });
-        return withFreshness.map(item => mergeRoomMessageReceiptState(
-          current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
-          item,
-        ));
+        return withReceiptState(current, withFreshness);
       });
       setHasMore(result.hasMore);
       setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
@@ -3097,8 +3121,15 @@ export default function RoomChatScreen() {
         if (!duplicateSocket && !staleSocket && !event.message.deleted && !isHeavyRoom(roomsRef.current.find(room => room.id === event.roomId))) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
-            if (current.some(item => item.id === event.message.id)) {
-              return current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item);
+            const existingIndex = current.findIndex(item => item.id === event.message.id);
+            if (existingIndex >= 0) {
+              const existing = current[existingIndex]!;
+              if (duplicateSocket
+                && (existing.read || !event.message.read)
+                && (existing.delivered || existing.read || !event.message.delivered)) return current;
+              const next = [...current];
+              next[existingIndex] = mergeRoomMessageReceiptState(existing, event.message);
+              return next;
             }
             const localIndex = event.message.clientMessageId
               ? current.findIndex(item => item.queued && item.clientMessageId === event.message.clientMessageId)
@@ -3173,7 +3204,13 @@ export default function RoomChatScreen() {
           refreshForUnknownRoom();
         }
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
+          setMessages(current => {
+            const index = current.findIndex(item => item.id === event.message.id);
+            if (index < 0) return current;
+            const next = [...current];
+            next[index] = mergeRoomMessageReceiptState(current[index], event.message);
+            return next;
+          });
           if (event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
             triggerReactionBurst(event.reactionBurst.emoji);
           }
@@ -3187,11 +3224,19 @@ export default function RoomChatScreen() {
         }
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
-            if (event.hidden) return current.filter(item => item.id !== event.messageId);
+            if (event.hidden) {
+              return current.some(item => item.id === event.messageId)
+                ? current.filter(item => item.id !== event.messageId)
+                : current;
+            }
             if (!event.message || current.some(item => item.id === event.messageId)) return current;
             return [...current, event.message].sort((a, b) => a.createdAt - b.createdAt);
           });
-          if (event.hidden) setPinnedIds(current => current.filter(id => id !== event.messageId));
+          if (event.hidden) {
+            setPinnedIds(current => (current.includes(event.messageId)
+              ? current.filter(id => id !== event.messageId)
+              : current));
+          }
         }
         if (event.hidden) {
           const roomBefore = roomsRef.current.find(room => room.id === event.roomId);
@@ -3215,8 +3260,12 @@ export default function RoomChatScreen() {
           handleDeletedMessage(event.roomId, messageId);
         }
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => current.filter(item => !gone.has(item.id)));
-          setPinnedIds(current => current.filter(id => !gone.has(id)));
+          setMessages(current => (current.some(item => gone.has(item.id))
+            ? current.filter(item => !gone.has(item.id))
+            : current));
+          setPinnedIds(current => (current.some(id => gone.has(id))
+            ? current.filter(id => !gone.has(id))
+            : current));
         }
         refreshForUnknownRoom();
       }
@@ -3243,16 +3292,24 @@ export default function RoomChatScreen() {
       }
       if (event.type === 'presence') {
         const names = new Map(event.members.map(member => [member.userId, memberDisplayName(member)]));
-        applyRooms(roomsRef.current.map(room => room.id === event.roomId
-          ? {
-              ...room,
-              members: event.members,
-              memberCount: event.members.length,
-              lastMessage: room.lastMessage && names.has(room.lastMessage.userId)
-                ? { ...room.lastMessage, senderName: names.get(room.lastMessage.userId)! }
-                : room.lastMessage,
-            }
-          : room));
+        const presenceRoom = roomsRef.current.find(room => room.id === event.roomId);
+        const lastSenderName = presenceRoom?.lastMessage
+          ? names.get(presenceRoom.lastMessage.userId)
+          : undefined;
+        if (presenceRoom && (!presenceMembersEqual(presenceRoom.members, event.members)
+          || presenceRoom.memberCount !== event.members.length
+          || (lastSenderName !== undefined && lastSenderName !== presenceRoom.lastMessage?.senderName))) {
+          applyRooms(roomsRef.current.map(room => room.id === event.roomId
+            ? {
+                ...room,
+                members: event.members,
+                memberCount: event.members.length,
+                lastMessage: room.lastMessage && names.has(room.lastMessage.userId)
+                  ? { ...room.lastMessage, senderName: names.get(room.lastMessage.userId)! }
+                  : room.lastMessage,
+              }
+            : room));
+        }
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             let changed = false;
@@ -3281,7 +3338,12 @@ export default function RoomChatScreen() {
       }
       if (event.type === 'wallpaper') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
       if (event.type === 'room_icon') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'icon', event.icon));
-      if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
+      if (event.type === 'pins' && activeRoomRef.current === event.roomId) {
+        setPinnedIds(current => (current.length === event.pinnedMessageIds.length
+          && current.every((id, index) => id === event.pinnedMessageIds[index])
+          ? current
+          : event.pinnedMessageIds));
+      }
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
     }, liveNow => {
       if (!isCapturedAccountCurrent(captured)) return;
@@ -3297,11 +3359,7 @@ export default function RoomChatScreen() {
         const atFetchStart = messagesRef.current;
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-          setMessages(current => mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })
-            .map(item => mergeRoomMessageReceiptState(
-              current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
-              item,
-            )));
+          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
         }).catch(() => undefined);
       }
     });
@@ -5502,10 +5560,19 @@ export default function RoomChatScreen() {
       } else items.push({ kind: 'message', message } as ChatDisplayItem);
     }
     let lastDay = '';
+    let dayStart = Number.POSITIVE_INFINITY;
+    let dayEnd = Number.NEGATIVE_INFINITY;
+    let cachedDay = '';
     return items.map((item, index) => {
       if (item.kind === 'unread') return item;
       const message = item.kind === 'stack' ? item.messages[item.messages.length - 1]! : item.message;
-      const day = dayLabel(message.createdAt);
+      if (message.createdAt < dayStart || message.createdAt >= dayEnd) {
+        const date = new Date(message.createdAt);
+        dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+        dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+        cachedDay = dayLabel(message.createdAt);
+      }
+      const day = cachedDay;
       const showDay = day !== lastDay;
       lastDay = day;
       const prevItem = items[index - 1];
@@ -5523,11 +5590,17 @@ export default function RoomChatScreen() {
   }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
   const roomLargeAlbum = Boolean(activeRoom?.largeAlbum);
   const roomImageCount = activeRoom?.imageCount ?? 0;
-  const heavyChat = useMemo(
-    () => roomLargeAlbum || roomImageCount >= 50
-      || messages.filter(message => message.kind === 'image' && !message.deleted).length >= 10,
-    [messages, roomImageCount, roomLargeAlbum],
-  );
+  const heavyChat = useMemo(() => {
+    if (roomLargeAlbum || roomImageCount >= 50) return true;
+    let images = 0;
+    for (const message of messages) {
+      if (message.kind === 'image' && !message.deleted) {
+        images += 1;
+        if (images >= 10) return true;
+      }
+    }
+    return false;
+  }, [messages, roomImageCount, roomLargeAlbum]);
   const visibleDisplayItems = useMemo(
     () => (heavyChat ? displayItems.slice(-heavyDisplayLimit) : displayItems),
     [displayItems, heavyChat, heavyDisplayLimit],
@@ -6294,7 +6367,6 @@ export default function RoomChatScreen() {
     );
   }
 
-  const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
@@ -6361,9 +6433,7 @@ export default function RoomChatScreen() {
               memberCount: activeRoom.memberCount,
               me,
               recordingLabel: activeRecorders.length ? 'recording audio...' : undefined,
-              typingLabel: Object.keys(typersByRoom[activeRoom.id] ?? {}).length
-                ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
-                : undefined,
+              typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
             });
             return (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
@@ -6542,7 +6612,11 @@ export default function RoomChatScreen() {
             if (!first || first.queued) return;
             const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
             if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-            setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
+            setMessages(current => {
+              const knownIds = new Set(current.map(old => old.id));
+              const older = result.messages.filter(item => !knownIds.has(item.id));
+              return older.length ? [...older, ...current] : current;
+            });
             setHasMore(result.hasMore);
             // Heavy chat slices to the last heavyDisplayLimit items, so
             // a fetched older page stayed hidden behind Show earlier.
@@ -6553,8 +6627,8 @@ export default function RoomChatScreen() {
         ) : null}
         ListFooterComponent={(
           <ChatPresenceLane
-            recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
-            typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
+            recorders={activeRecorders}
+            typers={activeTypers}
             members={activeRoom.members}
             colors={colors}
           />
@@ -7127,8 +7201,12 @@ export default function RoomChatScreen() {
             // The user may have switched rooms while this ran. Only
             // touch the open chat if it is still this room.
             if (activeRoomRef.current === roomId) {
-              setMessages(current => current.filter(item => item.id !== target.id));
-              setPinnedIds(current => current.filter(id => id !== target.id));
+              setMessages(current => (current.some(item => item.id === target.id)
+                ? current.filter(item => item.id !== target.id)
+                : current));
+              setPinnedIds(current => (current.includes(target.id)
+                ? current.filter(id => id !== target.id)
+                : current));
               if (replyTo?.id === target.id) setReplyTo(null);
             }
             showToast('Deleted for you', {

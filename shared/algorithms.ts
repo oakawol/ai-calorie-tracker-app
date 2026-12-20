@@ -1,5 +1,5 @@
 import { calendarDayNumber as dayNumber, localDate, shiftDate } from './dates';
-import { calculateGoals, calculateTdee, calculateTargetsForTdee } from './nutrition';
+import { calculateTdee, calculateTargetsForTdee } from './nutrition';
 import type { FoodLog, Goals, Macros, Profile, WeightLog, Streak } from './types';
 
 export { calculateBmr, calculateTdee, calculateTdeeBreakdown, calculateGoals, calculateHybridBMR, calculateDailyTargets, type TdeeBreakdown } from './nutrition';
@@ -28,14 +28,44 @@ function clamp(value: number, min: number, max: number): number { return Math.ma
  */
 export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'weight'>[], halfLifeDays = 3): WeightTrendPoint[] {
   positive(halfLifeDays, 'Half-life');
+  const ordered: WeightTrendPoint[] = [];
+  let orderedPrevious: WeightTrendPoint | undefined;
+  let orderedPreviousDay = 0;
+  let strictlyOrdered = true;
+  for (const point of weights) {
+    const day = dayNumber(point.date); positive(point.weight, 'Weight');
+    if (orderedPrevious && point.date <= orderedPrevious.date) {
+      strictlyOrdered = false;
+      break;
+    }
+    const alpha = orderedPrevious ? 1 - Math.pow(2, -(day - orderedPreviousDay) / halfLifeDays) : 1;
+    const trend = orderedPrevious ? orderedPrevious.trend + alpha * (point.weight - orderedPrevious.trend) : point.weight;
+    orderedPrevious = { date: point.date, weight: point.weight, trend };
+    orderedPreviousDay = day;
+    ordered.push(orderedPrevious);
+  }
+  if (strictlyOrdered) return ordered;
   const grouped = new Map<string, number[]>();
   for (const point of weights) {
     dayNumber(point.date); positive(point.weight, 'Weight');
-    const values = grouped.get(point.date) ?? []; values.push(point.weight); grouped.set(point.date, values);
+    const values = grouped.get(point.date);
+    if (values) values.push(point.weight);
+    else grouped.set(point.date, [point.weight]);
   }
-  const daily = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([date, values]) => ({
-    date, weight: values.sort((a, b) => a - b).reduce((sum, weight) => sum + weight, 0) / values.length,
-  }));
+  const daily: { date: string; weight: number }[] = [];
+  for (const [date, values] of grouped) {
+    let weight: number;
+    if (values.length === 1) {
+      weight = values[0]!;
+    } else {
+      values.sort((a, b) => a - b);
+      let sum = 0;
+      for (const value of values) sum += value;
+      weight = sum / values.length;
+    }
+    daily.push({ date, weight });
+  }
+  daily.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let previous: WeightTrendPoint | undefined;
   let previousDay = 0;
   return daily.map(point => {
@@ -63,15 +93,23 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
   if (!Number.isInteger(windowDays) || windowDays < 14 || windowDays > 90) throw new RangeError('Use a 14–90 day adaptation window.');
   const baselineTdee = calculateTdee(profile);
   const result: AdaptiveTdeeResult = { status: 'insufficient-data', reason: 'Log at least 14 days of weights and confirm complete food diaries to unlock an estimate.',
-    tdee: baselineTdee, baselineTdee, suggestedGoals: calculateGoals(profile), averageIntake: null, weightChangeKgPerWeek: null, days: 0, completeDays: 0 };
+    tdee: baselineTdee, baselineTdee, suggestedGoals: calculateTargetsForTdee(profile, baselineTdee), averageIntake: null, weightChangeKgPerWeek: null, days: 0, completeDays: 0 };
   const all = smoothWeightTrend(weights.filter(point => point.date <= asOfDate));
-  const data = all.filter(point => point.date >= shiftDate(asOfDate, -windowDays));
+  const windowStart = shiftDate(asOfDate, -windowDays);
+  const data = all.filter(point => point.date >= windowStart);
   const first = data[0], last = data.at(-1);
   if (!first || !last) return result;
-  const days = dayNumber(last.date) - dayNumber(first.date); result.days = days;
-  if (days < 14 || data.length < 7 || dayNumber(asOfDate) - dayNumber(last.date) > 3) return result;
-  if (data.some((point, i) => i > 0 && dayNumber(point.date) - dayNumber(data[i - 1]!.date) > 7)) {
-    result.reason = 'Weigh in at least weekly across the trend window before adapting targets.'; return result;
+  const firstDay = dayNumber(first.date);
+  const lastDay = dayNumber(last.date);
+  const days = lastDay - firstDay; result.days = days;
+  if (days < 14 || data.length < 7 || dayNumber(asOfDate) - lastDay > 3) return result;
+  let previousDay = firstDay;
+  for (let index = 1; index < data.length; index += 1) {
+    const day = dayNumber(data[index]!.date);
+    if (day - previousDay > 7) {
+      result.reason = 'Weigh in at least weekly across the trend window before adapting targets.'; return result;
+    }
+    previousDay = day;
   }
   const daily = new Map<string, DailyIntake>();
   for (const entry of intake) {
@@ -90,11 +128,25 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
   }
   const averageIntake = total / days;
   // Least-squares trend uses elapsed days, so irregular weigh-ins don't distort the rate.
-  const xs = data.map(point => dayNumber(point.date) - dayNumber(first.date));
-  const meanX = xs.reduce((sum, x) => sum + x, 0) / xs.length;
-  const meanY = data.reduce((sum, point) => sum + point.trend, 0) / data.length;
-  const denominator = xs.reduce((sum, x) => sum + (x - meanX) ** 2, 0);
-  const slope = data.reduce((sum, point, i) => sum + (xs[i]! - meanX) * (point.trend - meanY), 0) / denominator;
+  const xs = new Array<number>(data.length);
+  let sumX = 0;
+  let sumY = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const x = dayNumber(data[index]!.date) - firstDay;
+    xs[index] = x;
+    sumX += x;
+    sumY += data[index]!.trend;
+  }
+  const meanX = sumX / xs.length;
+  const meanY = sumY / data.length;
+  let denominator = 0;
+  let numerator = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const xDelta = xs[index]! - meanX;
+    denominator += xDelta ** 2;
+    numerator += xDelta * (data[index]!.trend - meanY);
+  }
+  const slope = numerator / denominator;
   const weeklyChange = slope * 7;
   if (Math.abs(weeklyChange) > profile.weight * 0.015) {
     result.reason = 'Weight is changing too quickly for a reliable adaptation. Keep logging a stable trend.'; return result;
@@ -131,20 +183,26 @@ export function calculateStreak(
   const dayState = new Map<string, boolean | null>();
   for (const entry of logged) {
     const date = typeof entry === 'string' ? entry : entry.date;
-    if (dayState.get(date) !== false && dayState.has(date)) continue;
-    if (!dayState.has(date)) {
+    const state = dayState.get(date);
+    if (state !== undefined && state !== false) continue;
+    if (state === undefined) {
       try { dayNumber(date); } catch { dayState.set(date, null); continue; }
       if (date > asOfDate) { dayState.set(date, null); continue; }
       dayState.set(date, false);
     }
     if (typeof entry === 'string') { dayState.set(date, true); continue; }
     const created = new Date(entry.createdAt);
-    if (Number.isFinite(created.getTime())
-      && localDate(new Date(created.getTime() - cutoff * 60 * 60 * 1000)) === date) {
+    const createdTime = created.getTime();
+    if (Number.isFinite(createdTime)
+      && localDate(cutoff === 0 ? created : new Date(createdTime - cutoff * 60 * 60 * 1000)) === date) {
       dayState.set(date, true);
     }
   }
-  const realDates = [...dayState].filter(([, qualifies]) => qualifies).map(([date]) => date).sort();
+  const realDates: string[] = [];
+  for (const [date, qualifies] of dayState) {
+    if (qualifies) realDates.push(date);
+  }
+  realDates.sort();
 
   let chain = 0;
   let longest = 0;
@@ -184,8 +242,9 @@ export function calculateStreak(
     previousDay = day;
   }
 
-  if (previous && previous < shiftDate(asOfDate, -1)) {
-    applyMissedDays(shiftDate(previous, 1), shiftDate(asOfDate, -1));
+  if (previous) {
+    const yesterday = shiftDate(asOfDate, -1);
+    if (previous < yesterday) applyMissedDays(shiftDate(previous, 1), yesterday);
   }
 
   return {
@@ -224,9 +283,13 @@ export function completedIntakeFromLogs(
 ): DailyIntake[] {
   dayNumber(asOfDate);
   const dates = [...new Set(confirmedDates)].sort().filter(date => { dayNumber(date); return date < asOfDate; });
+  if (!dates.length) return [];
+  const firstDate = dates[0]!;
+  const lastDate = dates[dates.length - 1]!;
   const wanted = new Set(dates);
   const caloriesByDate = new Map<string, number>();
   for (const log of logs) {
+    if (log.date < firstDate || log.date > lastDate) continue;
     if (wanted.has(log.date)) {
       caloriesByDate.set(log.date, (caloriesByDate.get(log.date) ?? 0) + log.macros.calories);
     }

@@ -3927,7 +3927,11 @@ test('cloud image signed variants forward and delete reference checks', async t 
   }
   const outsider = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/original`, { headers: { Authorization: `Bearer ${TOKEN2}` }, redirect: 'manual' });
   assert.equal(outsider.status, 404);
-  const health = await (await fetch(`${base}/health`)).json();
+  let health = await (await fetch(`${base}/health`)).json();
+  for (let attempt = 0; attempt < 48 && health.imageStorage.cloudImages !== 1; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    health = await (await fetch(`${base}/health`)).json();
+  }
   assert.equal(health.imageStorage.cloudImages, 1);
   assert.equal(health.imageStorage.cloudObjects, 3);
   assert.equal(health.imageStorage.usedBytes, Object.values(variants).reduce((sum, item) => sum + item.bytes.length, 0));

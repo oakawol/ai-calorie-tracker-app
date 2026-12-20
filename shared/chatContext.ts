@@ -67,7 +67,10 @@ export const CHAT_CONTEXT_MAX_CHARS = 7000;
 const MEALS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const round = (value: number) => Math.round(value);
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
-const clean = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
+const clean = (value: string, max: number) => {
+  if (!/^\s|\s$|\s\s|[^\S ]/.test(value)) return value.length <= max ? value : value.slice(0, max);
+  return value.replace(/\s+/g, ' ').trim().slice(0, max);
+};
 const finite = (value: number | undefined | null): value is number => typeof value === 'number' && Number.isFinite(value);
 
 function fitWholeLines(lines: readonly string[], budget: number): { lines: string[]; dropped: number } {
@@ -117,9 +120,11 @@ export function buildChatContext(input: ChatContextInput): string {
   const today = input.today ?? localDate(validNow);
   const recentDates = Array.from({ length: 14 }, (_, index) => shiftDate(today, -(index + 1)));
   const neededDates = new Set([today, ...recentDates]);
+  const oldestNeededDate = recentDates[13]!;
   const logsByDate = new Map<string, FoodLog[]>();
   const foodWaterByDate = new Map<string, number>();
   for (const log of input.logs) {
+    if (log.date < oldestNeededDate || log.date > today) continue;
     if (!neededDates.has(log.date)) continue;
     const dayLogs = logsByDate.get(log.date);
     if (dayLogs) dayLogs.push(log);
@@ -128,6 +133,7 @@ export function buildChatContext(input: ChatContextInput): string {
   }
   const loggedWaterByDate = new Map<string, number>();
   for (const log of input.waterLogs) {
+    if (log.date < oldestNeededDate || log.date > today) continue;
     if (!neededDates.has(log.date)) continue;
     loggedWaterByDate.set(log.date, (loggedWaterByDate.get(log.date) ?? 0) + log.amountMl);
   }
@@ -143,7 +149,7 @@ export function buildChatContext(input: ChatContextInput): string {
   const stepsGoal = profile.dailyStepsGoal && profile.dailyStepsGoal > 0 ? profile.dailyStepsGoal : 8000;
   const sleepGoal = profile.sleepGoalHours ?? 8;
   const scores = balanceScores({
-    entries: [...entries],
+    entries,
     goals,
     waterMl: water,
     waterTargetMl: waterGoal,
@@ -153,9 +159,18 @@ export function buildChatContext(input: ChatContextInput): string {
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
   });
-  const sortedWeights = [...input.weights]
-    .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const sortedWeights = input.weights
+    .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0);
+  let weightsOrdered = true;
+  for (let index = 1; index < sortedWeights.length; index += 1) {
+    if (sortedWeights[index]!.date < sortedWeights[index - 1]!.date) {
+      weightsOrdered = false;
+      break;
+    }
+  }
+  if (!weightsOrdered) {
+    sortedWeights.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  }
   const latestWeight = sortedWeights.at(-1);
 
   // Local clock plus day or night, so meal advice matches the user's moment.
@@ -230,8 +245,10 @@ export function buildChatContext(input: ChatContextInput): string {
 
   // Previous 14 days, one honest line per day, missing days included.
   const recentDateSet = new Set(recentDates);
+  const newestRecentDate = recentDates[0]!;
   const sleepByDate = new Map<string, SleepLog>();
   for (const log of input.sleepLogs) {
+    if (log.date < oldestNeededDate || log.date > newestRecentDate) continue;
     if (recentDateSet.has(log.date) && !sleepByDate.has(log.date)) sleepByDate.set(log.date, log);
   }
   const weightByDate = new Map<string, WeightLog>();
@@ -293,7 +310,7 @@ export function buildChatContext(input: ChatContextInput): string {
     : 'Weather: not available.';
 
   const allRoutineLines = (input.routines ?? []).map(routine =>
-    `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.includes(today) ? 'done today' : 'not done today'}`);
+    `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.at(-1) === today || routine.doneDates.includes(today) ? 'done today' : 'not done today'}`);
   const routineFit = fitWholeLines(allRoutineLines, 350);
   const routineLines = routineFit.lines;
   const routinesText = input.routines === undefined
@@ -301,9 +318,11 @@ export function buildChatContext(input: ChatContextInput): string {
     : allRoutineLines.length
       ? `Routines today: ${routineLines.join('; ')}${routineFit.dropped ? `; plus ${routineFit.dropped} more routines not shown` : ''}.`
       : 'Routines: none saved yet.';
-  const latestBody = [...(input.bodyLogs ?? [])]
-    .filter(log => log.date <= today && (log.bodyFatPct !== undefined || log.waistCm !== undefined))
-    .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  let latestBody: BodyLog | undefined;
+  for (const log of input.bodyLogs ?? []) {
+    if (log.date > today || (log.bodyFatPct === undefined && log.waistCm === undefined)) continue;
+    if (!latestBody || log.date >= latestBody.date) latestBody = log;
+  }
   const bodyText = latestBody
     ? `Latest body log ${latestBody.date}:${finite(latestBody.bodyFatPct) ? ` body fat ${oneDecimal(latestBody.bodyFatPct)} percent` : ''}${finite(latestBody.waistCm) ? ` waist ${oneDecimal(latestBody.waistCm)} cm` : ''}.`
     : null;

@@ -496,7 +496,11 @@ test('voice note probe enforces five minute limit and document preview caches', 
     headers: headersFor(0),
   })).json();
   assert.deepEqual(second.preview, first.preview);
-  const health = await (await fetch(`${base}/health`)).json();
+  let health = await (await fetch(`${base}/health`)).json();
+  for (let attempt = 0; attempt < 48 && health.documentPreviewCache.entries < 1; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    health = await (await fetch(`${base}/health`)).json();
+  }
   assert.ok(health.documentPreviewCache.entries >= 1);
   assert.equal(health.voiceCleanQueue.maxWaiting, 12);
 });

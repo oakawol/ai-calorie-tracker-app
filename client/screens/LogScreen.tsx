@@ -69,6 +69,22 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? meal;
+type SavedFoodCandidate = { serving: string; barcode: string; foodId: string; calories: number; protein: number; carbs: number; fat: number };
+const savedCandidate = (food: Food): SavedFoodCandidate => ({
+  serving: food.serving.normalize('NFKC').toLowerCase().replace(/\s+/g, ''),
+  barcode: (food.barcode ?? '').replace(/[\s-]/g, '').trim(),
+  foodId: (food.foodId ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(),
+  calories: food.macros.calories,
+  protein: food.macros.protein,
+  carbs: food.macros.carbs,
+  fat: food.macros.fat,
+});
+const couldMatchSaved = (candidate: SavedFoodCandidate, item: SavedFoodCandidate): boolean =>
+  candidate.serving === item.serving
+  && ((candidate.barcode !== '' && candidate.barcode === item.barcode)
+    || (candidate.foodId !== '' && candidate.foodId === item.foodId)
+    || (candidate.calories === item.calories && candidate.protein === item.protein
+      && candidate.carbs === item.carbs && candidate.fat === item.fat));
 
 function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
@@ -839,6 +855,10 @@ export default function LogScreen() {
     if (routine.foods.length < 2) return [];
     try { return [{ routine, combined: combineFoods(routine.name, routine.foods) }]; } catch { return []; }
   }), [n.savedFoods]);
+  const savedCandidates = useMemo(() => [
+    ...n.savedFoods.flatMap(routine => routine.foods.length === 1 && routine.foods[0] ? [savedCandidate(routine.foods[0])] : []),
+    ...combinedSavedRoutines.map(entry => savedCandidate(entry.combined)),
+  ], [combinedSavedRoutines, n.savedFoods]);
   const baseQuantity = food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const };
   const knownBaseGrams = baseQuantity.grams;
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
@@ -1379,7 +1399,10 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const isLiked = (item: Food) => Boolean(findOriginalRoutine(item));
+  const isLiked = (item: Food) => {
+    const candidate = savedCandidate(item);
+    return savedCandidates.some(saved => couldMatchSaved(saved, candidate)) && Boolean(findOriginalRoutine(item));
+  };
   const toggleLike = async (item: Food) => {
     void hapticButtonPress();
     const existing = findOriginalRoutine(item);
@@ -1388,12 +1411,15 @@ export default function LogScreen() {
       else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`, 'success'); }
     } catch { setMessage('Could not save. Please try again.'); }
   };
-  const heartButton = (item: Food) => (
-    <FeedbackPressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
+  const heartButton = (item: Food) => {
+    const liked = isLiked(item);
+    return (
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
       onPress={() => void toggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
-      <Heart size={22} color={isLiked(item) ? '#FF4D6D' : C.muted} fill={isLiked(item) ? '#FF4D6D' : 'transparent'} />
+      <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
     </FeedbackPressable>
-  );
+    );
+  };
 
   const openPreviewRef = useRef(openPreview);
   openPreviewRef.current = openPreview;
@@ -1412,7 +1438,7 @@ export default function LogScreen() {
     />
   // isLiked reads the current saved foods.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [n.savedFoods, stablePreview, stableToggleLike]);
+  ), [savedCandidates, stablePreview, stableToggleLike]);
 
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -1744,7 +1770,7 @@ export default function LogScreen() {
     );
   };
 
-  const fasting = (() => {
+  const fasting = mode === null ? (() => {
     void fastTick;
     if (!n.appSettings.fastingTracker) return null;
     let hours: number | null = null;
@@ -1779,9 +1805,9 @@ export default function LogScreen() {
         {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => void n.updateAppSettings({ fastingTargetHours: target })} />)}
       </View>
     </Card>;
-  })();
+  })() : null;
 
-  const nutritionDateStrip = <ScrollView
+  const nutritionDateStrip = mode === null ? <ScrollView
     ref={dateStripRef}
     horizontal
     showsHorizontalScrollIndicator={false}
@@ -1798,19 +1824,22 @@ export default function LogScreen() {
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
       </FeedbackPressable>;
     })}
-  </ScrollView>;
+  </ScrollView> : null;
 
-  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+  const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
+  const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
+  const entriesWaterFloor = waterIsFloor(entries);
+  const nutritionSummaryCards = mode === null ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
     {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
     {nutrientCard('Protein', formatMacroGrams(total.protein), 'of ' + formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
-    {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? (micros.rows.find(row => row.key === 'fiber_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
+    {nutrientCard('Fiber', fiberRow?.known ? (fiberRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', fiberRow?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + fiberRow.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
     {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
     {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
-    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? (micros.rows.find(row => row.key === 'sugar_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
-    {nutrientCard('Water', (waterIsFloor(entries) ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (waterIsFloor(entries) ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
-  </View>;
+    {nutrientCard('Sugar', sugarRow?.known ? (sugarRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', sugarRow?.known ? 'of 50 g guide · ' + sugarRow.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
+    {nutrientCard('Water', (entriesWaterFloor ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (entriesWaterFloor ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
+  </View> : null;
 
-  const nutritionMealCards = MEALS.map((m, mealIndex) => {
+  const nutritionMealCards = mode === null ? MEALS.map((m, mealIndex) => {
     const foods = entriesByMeal.get(m.id) ?? [];
     const sectionKey = n.selectedDate + ':' + m.id;
     const sectionOpen = mealSectionOpen[sectionKey] ?? foods.length > 0;
@@ -1858,7 +1887,7 @@ export default function LogScreen() {
       {sectionOpen && !foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>
     </StaggeredGlassBlock>;
-  });
+  }) : null;
 
   const nutritionView = mode === null && <>
     {tabletLandscape

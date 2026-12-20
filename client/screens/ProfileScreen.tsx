@@ -175,17 +175,21 @@ export default function ProfileScreen() {
     }
   }, [n.profile, n.todayDate, n.weights]);
 
-  const act = async (fn: () => Promise<unknown>, success: string) => {
+  const act = async (fn: () => Promise<unknown>, success: string, ownerAtTap?: string) => {
     setBusy(true);
     setMessage('');
     setMessageIsError(false);
     try {
       const result = await fn();
-      setMessageIsError(false);
-      setMessage(typeof result === 'string' ? result : success);
+      if (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap) {
+        setMessageIsError(false);
+        setMessage(typeof result === 'string' ? result : success);
+      }
     } catch (e) {
-      setMessageIsError(true);
-      setMessage(e instanceof Error ? e.message : 'Something went wrong.');
+      if (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap) {
+        setMessageIsError(true);
+        setMessage(e instanceof Error ? e.message : 'Something went wrong.');
+      }
     } finally {
       setBusy(false);
     }
@@ -311,6 +315,7 @@ export default function ProfileScreen() {
       setMessage('Check your journey targets. Protein up to 500 g. Fiber up to 200 g. Steps up to 30000. Water up to 10 litres. Weight goal between 30 and 400 kg.');
       return;
     }
+    const ownerAtTap = n.user?.id ?? 'guest';
     void act(async () => {
       const patch: Partial<Profile> = {};
       if (changed.rate) {
@@ -327,6 +332,7 @@ export default function ProfileScreen() {
       if (changed.water) patch.waterGoalMl = Math.max(250, Math.round(waterMl));
       if (changed.weight) patch.targetWeight = targetKg;
       await n.updateProfile(patch);
+      if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
       setP(prev => ({ ...prev, ...patch }));
       setSavedGoalProfile(prev => ({ ...prev, ...patch }));
       if (patch.weeklyRateKg !== undefined) setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg, unitSystem).toFixed(2))));
@@ -335,7 +341,7 @@ export default function ProfileScreen() {
       if (patch.dailyStepsGoal !== undefined) setStepsGoal(String(patch.dailyStepsGoal));
       if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
       if (patch.targetWeight !== undefined) setWeightGoal(String(Number(weightValueKg(patch.targetWeight, unitSystem).toFixed(1))));
-    }, 'Journey targets saved.');
+    }, 'Journey targets saved.', ownerAtTap);
   };
   return (
     <Page keyboardShouldPersistTaps="handled" refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
@@ -519,7 +525,7 @@ export default function ProfileScreen() {
         {goalDirty && (
           <View style={{ backgroundColor: C.cardInner, borderColor: C.yellow, borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
             <Text style={s.sub}>You changed your goal settings. Save to use the new daily target.</Text>
-            <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
+            <Button title="Save my daily target" disabled={busy} onPress={() => { const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => {
               const displayName = p.displayName.trim();
               if (!displayName) throw new Error('Enter your display name.');
               // Merge only the goal fields onto the latest profile, so a
@@ -537,13 +543,14 @@ export default function ProfileScreen() {
               if (!Number.isFinite(merged.weight) || merged.weight < 30 || merged.weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
               if (!Number.isFinite(merged.targetWeight) || merged.targetWeight < 30 || merged.targetWeight > 400) throw new Error('Enter a target weight between 30 and 400 kg.');
               await n.updateGoals(calculateGoals(merged), merged);
+              if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
               setP(merged);
               setSavedGoalProfile(merged);
               setRawFields({});
               if (merged.weeklyRateKg !== savedGoalProfile.weeklyRateKg) setFatLossRate(String(Number(weeklyRateValueKg(merged.weeklyRateKg ?? (merged.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
               if (merged.dailyStepsGoal !== savedGoalProfile.dailyStepsGoal) setStepsGoal(String(merged.dailyStepsGoal ?? 8000));
               if (merged.targetWeight !== savedGoalProfile.targetWeight) setWeightGoal(String(Number(weightValueKg(merged.targetWeight, unitSystem).toFixed(1))));
-            }, 'Your goals are updated.')} />
+            }, 'Your goals are updated.', ownerAtTap); }} />
           </View>
         )}
       </ProfileSection>
@@ -579,7 +586,7 @@ export default function ProfileScreen() {
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
-                onValueChange={(value) => { void hapticStrongSelection(); void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.'); }}
+                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value); if ((accountRef.current ?? 'guest') === ownerAtTap) setWeeklyReport(saved); }, 'Weekly report email setting saved.', ownerAtTap); }}
                 trackColor={{ true: C.green, false: C.line }} thumbColor="#FFFFFF" ios_backgroundColor={C.line} />
               <Text style={{ color: weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>

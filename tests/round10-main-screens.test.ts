@@ -72,7 +72,7 @@ describe('round ten main screens track', () => {
     expect(source).toContain('Object.entries(patch).every(([key, value]) => Object.is(');
     expect(source).toContain('if (!current.logs.some(log => log.id === logId)) return current;');
     expect(source).toContain('result.before !== result.next');
-    expect(source).toContain('generatedSpriteKey: key ?? log.generatedSpriteKey');
+    expect(source).toContain('const generatedSpriteKey = key ?? log.generatedSpriteKey;');
     expect(source).toContain('if (!target.generatedImagePending && (key === null || target.generatedSpriteKey === key)) return;');
   });
 

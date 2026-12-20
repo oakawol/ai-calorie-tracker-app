@@ -1,4 +1,4 @@
-import { readProviderJson } from './server-round5.mjs';
+import { cancelProviderBody, readProviderJson } from './server-round5.mjs';
 // Room music party helpers.
 // Playback uses JioSaavn audio streams via expo-audio on clients.
 // The server stores queue rows plus playback state with timestamps.
@@ -235,7 +235,7 @@ export async function fetchSaavnSearch(query, fetchImpl = fetch, baseUrl = proce
   } catch {
     return { ok: false, reason: 'unavailable', results: [] };
   }
-  if (!response.ok) return { ok: false, reason: 'unavailable', results: [] };
+  if (!response.ok) { cancelProviderBody(response); return { ok: false, reason: 'unavailable', results: [] }; }
   let body;
   try {
     body = await readProviderJson(response, 1048576);
@@ -270,8 +270,8 @@ export async function fetchSaavnSongById(songId, fetchImpl = fetch, baseUrl = pr
   } catch {
     return { ok: false, reason: 'unavailable' };
   }
-  if (response.status === 404) return { ok: false, reason: 'not_found' };
-  if (!response.ok) return { ok: false, reason: 'unavailable' };
+  if (response.status === 404) { cancelProviderBody(response); return { ok: false, reason: 'not_found' }; }
+  if (!response.ok) { cancelProviderBody(response); return { ok: false, reason: 'unavailable' }; }
   let body;
   try {
     body = await readProviderJson(response, 1048576);

@@ -1310,8 +1310,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async toggleRoutine(routineId, date) { await mutate(current => current.routines.some(r => r.id === routineId) ? ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) }) : current); },
     async deleteRoutine(routineId) { await mutate(current => current.routines.some(r => r.id === routineId) ? ({ ...current, routines: current.routines.filter(r => r.id !== routineId) }) : current); },
     async addMilestone(milestone) { await mutate(current => ({ ...current, milestones: [{ ...milestone, id: id(), likes: 0, comments: [] }, ...current.milestones] })); },
-    async toggleMilestoneLike(milestoneId) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, liked: !m.liked, likes: Math.max(0, m.likes + (m.liked ? -1 : 1)) } : m) })); },
-    async commentMilestone(milestoneId, text) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, comments: [...m.comments, text] } : m) })); },
+    async toggleMilestoneLike(milestoneId) { await mutate(current => current.milestones.some(m => m.id === milestoneId) ? ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, liked: !m.liked, likes: Math.max(0, m.likes + (m.liked ? -1 : 1)) } : m) }) : current); },
+    async commentMilestone(milestoneId, text) { await mutate(current => current.milestones.some(m => m.id === milestoneId) ? ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, comments: [...m.comments, text] } : m) }) : current); },
     async addBodyLog(log) { await mutate(current => ({ ...current, bodyLogs: [...current.bodyLogs, { ...log, id: id() }] })); },
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
@@ -1328,7 +1328,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await rescheduleReminders(userRef.current?.id, settings).catch(() => undefined);
       }
     },
-    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); return { ...current, profile, goals: goalsForProfilePatch(current, profile, patch) }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const goals = goalsForProfilePatch(current, profile, patch); return diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) ? current : { ...current, profile, goals }; }); },
     async uploadMealPhoto(imageBase64) {
       if (authKind.current !== 'oracle') return null;
       const owner = userRef.current?.id;
@@ -1461,25 +1461,35 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!target || target.photoId || target.image) return;
       if (!target.generatedImagePending && (key === null || target.generatedSpriteKey === key)) return;
       await mutate(current => {
-        const logs = current.logs.map(log => log.id === logId && !log.photoId && !log.image
-          ? { ...log, generatedSpriteKey: key ?? log.generatedSpriteKey, generatedImagePending: false }
-          : log);
+        let changed = false;
+        const logs = current.logs.map(log => {
+          if (log.id !== logId || log.photoId || log.image) return log;
+          const generatedSpriteKey = key ?? log.generatedSpriteKey;
+          if (log.generatedSpriteKey === generatedSpriteKey && !log.generatedImagePending) return log;
+          changed = true;
+          return { ...log, generatedSpriteKey, generatedImagePending: false };
+        });
         const historyId = foodSnapshot(target).id;
-        const foodHistory = current.foodHistory.map(entry => entry.id === historyId && !entry.photoId && !entry.image
-          ? { ...entry, generatedSpriteKey: key ?? entry.generatedSpriteKey, generatedImagePending: false }
-          : entry);
+        const foodHistory = current.foodHistory.map(entry => {
+          if (entry.id !== historyId || entry.photoId || entry.image) return entry;
+          const generatedSpriteKey = key ?? entry.generatedSpriteKey;
+          if (entry.generatedSpriteKey === generatedSpriteKey && !entry.generatedImagePending) return entry;
+          changed = true;
+          return { ...entry, generatedSpriteKey, generatedImagePending: false };
+        });
         const savedFoods = current.savedFoods.map(routine => {
-          let changed = false;
+          let routineChanged = false;
           const foods = routine.foods.map(food => {
             if (food.name !== target.name || food.serving !== target.serving || food.photoId || food.image) return food;
             const generatedSpriteKey = key ?? food.generatedSpriteKey;
             if (food.generatedSpriteKey === generatedSpriteKey && !food.generatedImagePending) return food;
+            routineChanged = true;
             changed = true;
             return { ...food, generatedSpriteKey, generatedImagePending: false };
           });
-          return changed ? { ...routine, foods } : routine;
+          return routineChanged ? { ...routine, foods } : routine;
         });
-        return { ...current, logs, foodHistory, savedFoods };
+        return changed ? { ...current, logs, foodHistory, savedFoods } : current;
       });
     },
     async deleteFood(logId) {
@@ -1564,6 +1574,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const existing = current.logs.find(log => log.id === logId);
         if (!existing) throw new Error('This food entry is no longer in your diary.');
         updated = mergeFoodLogUpdate(existing, patch);
+        if (diaryValuesEqual(updated, existing) && !current.completedDays.includes(existing.date)) return current;
         const logs = current.logs.map(log => log.id === logId ? updated! : log);
         return {
           ...current,
@@ -1573,9 +1584,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         };
       });
       if (!result || !updated) throw new Error('Your food could not be updated. Please try again.');
-      cleanupOrphanPhotos(result.before, result.next);
-      const owner = userRef.current?.id;
-      void healthWrite(() => writeMealToHealth(updated!, owner), owner);
+      if (result.before !== result.next) {
+        cleanupOrphanPhotos(result.before, result.next);
+        const owner = userRef.current?.id;
+        void healthWrite(() => writeMealToHealth(updated!, owner), owner);
+      }
       return updated;
     },
     async completeOnboarding(profile) {
@@ -1599,38 +1612,44 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       parseLocalDate(date);
       if (date >= diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour)) throw new Error('Only past days can be confirmed complete.');
       if (complete && !dataRef.current.logs.some(log => log.date === date)) throw new Error('Log your full day of food before confirming it.');
-      await mutate(current => ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }));
+      await mutate(current => current.completedDays.includes(date) === complete ? current : ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }));
     },
     async addWeight(weight, date = today) {
       parseLocalDate(date);
       if (date > localDate()) throw new Error('Weight cannot be logged for a future day.');
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
-      const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = latestPastWeight(weights, localDate()); const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; return { ...current, weights, profile, goals: latest ? goalsForWeightChange(current, profile) : current.goals }; });
+      const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = latestPastWeight(weights, localDate()); const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; const goals = latest ? goalsForWeightChange(current, profile) : current.goals; return diaryValuesEqual(weights, current.weights) && diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) ? current : { ...current, weights, profile, goals }; });
       if (!result) throw new Error('Your weight could not be saved. Please try again.');
-      { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
+      if (result.before !== result.next) { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
     },
     async deleteWeight(date = today) {
       parseLocalDate(date);
       const deleted = dataRef.current.weights.find(w => w.date === date);
-      await mutate(current => {
+      const result = await mutate(current => {
         const weights = current.weights.filter(w => w.date !== date);
         const latest = latestPastWeight(weights, localDate());
         const restored = latest?.weight ?? (isValidWeightKg(current.profile.startWeight) ? current.profile.startWeight : undefined);
         const profile = restored !== undefined ? { ...current.profile, weight: restored } : current.profile;
-        return { ...current, weights, profile, goals: restored !== undefined ? goalsForWeightChange(current, profile) : current.goals };
+        const goals = restored !== undefined ? goalsForWeightChange(current, profile) : current.goals;
+        return diaryValuesEqual(weights, current.weights) && diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) ? current : { ...current, weights, profile, goals };
       });
-      const owner = userRef.current?.id;
-      void healthWrite(() => removeWeightFromHealth(date, deleted?.weight, owner), owner);
+      if (deleted && result) {
+        const owner = userRef.current?.id;
+        void healthWrite(() => removeWeightFromHealth(date, deleted.weight, owner), owner);
+      }
     },
     async updateGoals(goals, profile?: Profile) {
       const numeric = [goals.calories, goals.protein, goals.carbs, goals.fat, goals.fiber, goals.waterMl]
         .filter(value => value !== undefined);
       if (!numeric.every(v => Number.isFinite(v) && (v as number) > 0)) throw new Error('Daily goals must be positive numbers.');
       await mutate(current => {
-        if (!profile) return { ...current, goals: { ...goals, manualGoals: true } };
-        if (goalsLookCustom(current)) {
+        let nextGoals: Goals;
+        let nextProfile = current.profile;
+        if (!profile) {
+          nextGoals = { ...goals, manualGoals: true };
+        } else if (goalsLookCustom(current)) {
           const patch: Partial<Profile> = {};
           for (const key of Object.keys(profile) as (keyof Profile)[]) {
             if (profile[key] !== current.profile[key]) {
@@ -1638,11 +1657,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             }
           }
           const explicitChanged = explicitGoalKeys.some(key => key in patch);
-          if (!explicitChanged) {
-            return { ...current, profile, goals: goalsForProfilePatch(current, profile, patch) };
-          }
+          nextProfile = profile;
+          nextGoals = explicitChanged ? { ...goals, manualGoals: undefined } : goalsForProfilePatch(current, profile, patch);
+        } else {
+          nextProfile = profile;
+          nextGoals = { ...goals, manualGoals: undefined };
         }
-        return { ...current, goals: { ...goals, manualGoals: undefined }, profile };
+        return diaryValuesEqual(nextGoals, current.goals) && diaryValuesEqual(nextProfile, current.profile)
+          ? current
+          : { ...current, goals: nextGoals, profile: nextProfile };
       });
     },
     async resetDemo() { if (userRef.current) throw new Error('Sign out to reset the sample diary.'); await mutate(() => createDemo()); },

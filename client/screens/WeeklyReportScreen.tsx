@@ -69,7 +69,7 @@ export default function WeeklyReportScreen() {
 
   const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
   const loggedDays = useMemo(() => days.filter((date) => weekLogs.some((log) => log.date === date)), [days, weekLogs]);
-  const totals = sumMacros(weekLogs);
+  const totals = useMemo(() => sumMacros(weekLogs), [weekLogs]);
   const avgCalories = loggedDays.length ? Math.round(totals.calories / loggedDays.length) : 0;
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
   const fiberGoal = n.baseGoals.fiber ?? n.profile.fiberGoalG ?? 30;
@@ -80,8 +80,14 @@ export default function WeeklyReportScreen() {
   const loggedGoalProtein = loggedDays.length
     ? Math.round(loggedDays.reduce((sum, date) => sum + n.goalsForDate(date).protein, 0) / loggedDays.length)
     : n.goals.protein;
-  const completedWeekDays = days.filter((date) => date < today && n.completedDays.includes(date));
-  const completedTotals = sumMacros(weekLogs.filter((log) => completedWeekDays.includes(log.date)));
+  const completedWeekDays = useMemo(
+    () => days.filter((date) => date < today && n.completedDays.includes(date)),
+    [days, n.completedDays, today],
+  );
+  const completedTotals = useMemo(
+    () => sumMacros(weekLogs.filter((log) => completedWeekDays.includes(log.date))),
+    [completedWeekDays, weekLogs],
+  );
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
@@ -91,9 +97,9 @@ export default function WeeklyReportScreen() {
   ])) as Record<string, number>, [days, n.waterLogs, weekLogs]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
   const weekWaterFloor = waterIsFloor(weekLogs);
-  const sortedWeights = [...n.weights]
+  const sortedWeights = useMemo(() => [...n.weights]
     .filter((item) => item.date <= today && isValidWeightKg(item.weight))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, today]);
   const goalWeight = n.profile.targetWeight;
   const latestWeight = sortedWeights.at(-1)?.weight
     ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
@@ -125,7 +131,13 @@ export default function WeeklyReportScreen() {
   const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
   const methodSplit = useMemo(() => {
-    const earlierNames = new Set(n.logs.filter((log) => log.date < days[0]!).map((log) => log.name.toLowerCase()));
+    const weekNames = new Set(weekLogs.map((log) => log.name.toLowerCase()));
+    const earlierNames = new Set<string>();
+    for (const log of n.logs) {
+      if (log.date >= days[0]!) continue;
+      const name = log.name.toLowerCase();
+      if (weekNames.has(name)) earlierNames.add(name);
+    }
     let photo = 0;
     let textVoice = 0;
     let search = 0;
@@ -208,7 +220,10 @@ export default function WeeklyReportScreen() {
   const averageSteps = knownSteps.length ? Math.round(weeklySteps / knownSteps.length) : null;
   const bestSteps = knownSteps.length ? Math.max(...knownSteps) : null;
 
-  const dayMacros = days.map((date) => ({ date, macros: sumMacros(weekLogs.filter((log) => log.date === date)), logged: weekLogs.some((log) => log.date === date) }));
+  const dayMacros = useMemo(
+    () => days.map((date) => ({ date, macros: sumMacros(weekLogs.filter((log) => log.date === date)), logged: weekLogs.some((log) => log.date === date) })),
+    [days, weekLogs],
+  );
   const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
     { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
     { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
@@ -386,9 +401,10 @@ export default function WeeklyReportScreen() {
             {heatRows.map((row) => (
               <View key={row.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text style={[s.sub, { width: 70 }]}>{row.label}</Text>
-                {days.map((date) => (
-                  <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: heatColor(row.ratio(date)), opacity: row.ratio(date) === null ? 0.55 : 0.9 }} />
-                ))}
+                {days.map((date) => {
+                  const ratio = row.ratio(date);
+                  return <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: heatColor(ratio), opacity: ratio === null ? 0.55 : 0.9 }} />;
+                })}
               </View>
             ))}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>

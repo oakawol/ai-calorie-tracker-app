@@ -259,6 +259,10 @@ export default function TodayScreen() {
 
   const entries = useMemo(() => n.logs.filter(l => l.date === today), [n.logs, today]);
   const total = useMemo(() => sumMacros(entries), [entries]);
+  const mealTotals = useMemo(() => MEALS.map(meal => {
+    const foods = entries.filter(entry => entry.meal === meal.id);
+    return { ...meal, count: foods.length, calories: sumMacros(foods).calories };
+  }), [entries]);
   const goal = n.goals;
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
   const waterFloor = waterIsFloor(entries);
@@ -479,13 +483,12 @@ export default function TodayScreen() {
             <ChevronRight color={C.muted} size={19} />
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {MEALS.map(meal => {
-              const foods = entries.filter(e => e.meal === meal.id);
-              return <View key={meal.id} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 12, gap: 2 }}>
+            {mealTotals.map(meal => (
+              <View key={meal.id} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 12, gap: 2 }}>
                 <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>{meal.label}</Text>
-                <Text style={[s.sub, { fontSize: 12 }]}>{foods.length ? Math.round(sumMacros(foods).calories).toLocaleString() + ' kcal · ' + foods.length + ' foods' : 'Not logged yet'}</Text>
-              </View>;
-            })}
+                <Text style={[s.sub, { fontSize: 12 }]}>{meal.count ? Math.round(meal.calories).toLocaleString() + ' kcal · ' + meal.count + ' foods' : 'Not logged yet'}</Text>
+              </View>
+            ))}
           </View>
           <Text style={[s.sub, { fontSize: 12 }]}>Full meals live in the Nutrition tab.</Text>
         </Card>

@@ -75,7 +75,17 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
   };
   env = setLine(env, 'FCM_SERVICE_ACCOUNT_FILE', absoluteTarget);
   env = setLine(env, 'FCM_PROJECT_ID', FCM_PROJECT_ID);
-  fs.writeFileSync(envFile, env, { mode: 0o600 });
+  const envDirectory = path.dirname(path.resolve(envFile));
+  fs.mkdirSync(envDirectory, { recursive: true, mode: 0o700 });
+  const tempEnv = path.join(envDirectory, `.env.tmp-${crypto.randomBytes(6).toString('hex')}`);
+  try {
+    fs.writeFileSync(tempEnv, env, { mode: 0o600 });
+    fs.chmodSync(tempEnv, 0o600);
+    fs.renameSync(tempEnv, envFile);
+  } catch (error) {
+    try { fs.unlinkSync(tempEnv); } catch {}
+    throw error;
+  }
   fs.chmodSync(envFile, 0o600);
   return { ok: true, targetFile: absoluteTarget };
 }

@@ -1,11 +1,31 @@
 /** Calendar dates use device-local time, never a UTC ISO slice. */
 export function localDate(date: Date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  return `${date.getFullYear()}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`;
 }
 export function parseLocalDate(value: string): Date {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) throw new RangeError('Expected a date in YYYY-MM-DD format.');
-  const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
+  if (value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) {
+    throw new RangeError('Expected a date in YYYY-MM-DD format.');
+  }
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    year = year * 10 + digit;
+  }
+  for (let index = 5; index < 7; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    month = month * 10 + digit;
+  }
+  for (let index = 8; index < 10; index += 1) {
+    const digit = value.charCodeAt(index) - 48;
+    if (digit < 0 || digit > 9) throw new RangeError('Expected a date in YYYY-MM-DD format.');
+    day = day * 10 + digit;
+  }
   const result = new Date(year, month - 1, day, 12);
   if (result.getFullYear() !== year || result.getMonth() !== month - 1 || result.getDate() !== day) {
     throw new RangeError('Invalid calendar date.');
@@ -55,7 +75,33 @@ export function formatDate(value: string, options: Intl.DateTimeFormatOptions = 
   return parseLocalDate(value).toLocaleDateString('en-US', options);
 }
 export function weekDates(endDate: string = localDate()): string[] {
-  return Array.from({ length: 7 }, (_, index) => shiftDate(endDate, index - 6));
+  const base = parseLocalDate(endDate);
+  const baseDay = base.getDate();
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(base);
+    date.setDate(baseDay + index - 6);
+    return localDate(date);
+  });
+}
+
+let lastTodayYear = Number.NaN;
+let lastTodayMonth = Number.NaN;
+let lastTodayDay = Number.NaN;
+let lastTodayKey = '';
+
+function todayKeyFor(now: Date): string {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  if (year === lastTodayYear && month === lastTodayMonth && day === lastTodayDay) return lastTodayKey;
+  const key = localDate(now);
+  if (Number.isFinite(year)) {
+    lastTodayYear = year;
+    lastTodayMonth = month;
+    lastTodayDay = day;
+    lastTodayKey = key;
+  }
+  return key;
 }
 
 // Chat day headings. Every message row used to build dates and run
@@ -70,14 +116,10 @@ const dayLabelCache = new Map<string, string>();
 export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
   if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   const dayKey = localDate(new Date(at));
-  const todayKey = localDate(now);
+  const todayKey = todayKeyFor(now);
   const key = `${style}|${todayKey}|${dayKey}`;
   const cached = dayLabelCache.get(key);
-  if (cached !== undefined) {
-    dayLabelCache.delete(key);
-    dayLabelCache.set(key, cached);
-    return cached;
-  }
+  if (cached !== undefined) return cached;
   let label: string;
   if (dayKey === todayKey) label = 'Today';
   else if (dayKey === shiftDate(todayKey, -1)) label = 'Yesterday';
@@ -133,7 +175,7 @@ export function chatTimeLabel(at: number, now: Date = new Date()): string {
   if (!Number.isFinite(date.getTime()) || !Number.isFinite(now.getTime())) {
     return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
   }
-  const todayKey = localDate(now);
+  const todayKey = todayKeyFor(now);
   const key = timeLabelKey(at, date, true);
   const cached = timeLabelCache.get(key);
   if (cached && cached.todayKey === todayKey) return cached.label;

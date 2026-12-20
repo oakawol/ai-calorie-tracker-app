@@ -2,6 +2,25 @@ export interface PresenceMember {
   userId: string;
   online: boolean;
   lastSeenAt?: number;
+  displayName?: string;
+  nickname?: string;
+  avatarId?: string;
+  joinedAt?: number;
+}
+
+export function presenceMembersEqual(a: readonly PresenceMember[], b: readonly PresenceMember[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((member, index) => {
+    const other = b[index]!;
+    return member.userId === other.userId
+      && member.online === other.online
+      && member.lastSeenAt === other.lastSeenAt
+      && member.displayName === other.displayName
+      && member.nickname === other.nickname
+      && member.avatarId === other.avatarId
+      && member.joinedAt === other.joinedAt;
+  });
 }
 
 export type HeaderStatusKind = 'recording' | 'typing' | 'active' | 'lastSeen' | 'group';

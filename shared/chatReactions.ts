@@ -31,6 +31,7 @@ export function albumCanonicalMessage<T extends AlbumMessageLike>(messages: read
 // One reaction per person wins, taken from the lowest album index they
 // reacted on, so reacting to two photos never counts one person twice.
 export function aggregateAlbumReactions<T extends AlbumMessageLike>(messages: readonly T[]): ChatReactionLike[] {
+  if (!messages.some(message => message.reactions?.some(reaction => reaction.emoji))) return [];
   const ordered = [...messages].sort((a, b) => (
     (a.albumIndex ?? Number.MAX_SAFE_INTEGER) - (b.albumIndex ?? Number.MAX_SAFE_INTEGER)
     || a.createdAt - b.createdAt

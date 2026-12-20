@@ -26,8 +26,10 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
   receipts: RoomReceipt[],
 ): T[] {
   if (!receipts.length) return messages;
+  if (messages.every(message => (message.queued ? !message.delivered && !message.read : message.read && message.delivered))) return messages;
   let changed = false;
   const next = messages.map(message => {
+    if (!message.queued && message.read && message.delivered) return message;
     if (message.queued) {
       if (!message.delivered && !message.read) return message;
       changed = true;
@@ -52,7 +54,9 @@ export function mergeRoomMessageReceiptState<T extends { queued?: boolean; deliv
 ): T {
   if (!current || incoming.queued) return incoming;
   const read = current.read || incoming.read;
-  return { ...incoming, delivered: current.delivered || incoming.delivered || read, read };
+  const delivered = current.delivered || incoming.delivered || read;
+  if (read === incoming.read && delivered === incoming.delivered) return incoming;
+  return { ...incoming, delivered, read };
 }
 
 export function isHdRoomImage(message: { bytes?: number; width?: number; height?: number; original?: boolean }): boolean {
@@ -134,8 +138,11 @@ export function normalizeWaveform(samples: number[], bars = 32): number[] {
   for (let i = 0; i < bars; i += 1) {
     const start = Math.floor((i * clean.length) / bars);
     const end = Math.max(start + 1, Math.floor(((i + 1) * clean.length) / bars));
-    const slice = clean.slice(start, end);
-    out.push(Math.max(0.12, Math.min(1, Math.max(...slice))));
+    let peak = 0;
+    for (let index = start; index < end; index += 1) {
+      if (clean[index]! > peak) peak = clean[index]!;
+    }
+    out.push(Math.max(0.12, Math.min(1, peak)));
   }
   return out;
 }

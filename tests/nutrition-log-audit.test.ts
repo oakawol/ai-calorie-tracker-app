@@ -69,7 +69,7 @@ describe('nutrition log audit fixes', () => {
     };
     const summary = microSummary([entry], []);
     expect(summary.rows.find(row => row.key === 'fiber_g')?.known).toBe(false);
-    expect(logScreen).toContain("micros.rows.find(row => row.key === 'fiber_g')?.known ? (micros.rows.find(row => row.key === 'fiber_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown'");
+    expect(logScreen).toContain("fiberRow?.known ? (fiberRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown'");
   });
 
   it('selector pick repicks when the picked field list changes', () => {

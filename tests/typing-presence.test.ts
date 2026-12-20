@@ -23,7 +23,7 @@ describe('typing presence', () => {
     expect(lane).toContain('marginTop: compact ? 6 : 8');
     expect(lane).toContain('paddingBottom: compact ? 2 : 4');
     expect(lane).toContain('minHeight: compact ? 60 : 68');
-    expect(roomChat).toContain('typingLabel(Object.values(typersByRoom[activeRoom.id]');
+    expect(roomChat).toContain('typingLabel(activeTypers)');
     expect(roomChat).toContain('typingLabel(roomTypers)');
     expect(roomChat.indexOf('voiceRecordingLabel(roomRecorders)')).toBeLessThan(roomChat.indexOf('typingLabel(roomTypers)'));
   });

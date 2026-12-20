@@ -34,14 +34,20 @@ export function applyTypingEvent(
 }
 
 export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoom {
-  let changed = false;
+  let expired = false;
+  for (const typers of Object.values(current)) {
+    for (const typer of Object.values(typers)) {
+      if (typer.expiresAt <= at) { expired = true; break; }
+    }
+    if (expired) break;
+  }
+  if (!expired) return current;
   const next: TypersByRoom = {};
   for (const [roomId, typers] of Object.entries(current)) {
     const alive = Object.fromEntries(Object.entries(typers).filter(([, typer]) => typer.expiresAt > at));
-    if (Object.keys(alive).length !== Object.keys(typers).length) changed = true;
     if (Object.keys(alive).length) next[roomId] = alive;
   }
-  return changed ? next : current;
+  return next;
 }
 
 export function typingLabel(typers: TyperPresence[]): string {

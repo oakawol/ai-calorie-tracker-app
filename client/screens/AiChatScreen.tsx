@@ -1788,8 +1788,17 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   const messageItems = useMemo(() => {
     let lastDay = '';
+    let dayStart = Number.POSITIVE_INFINITY;
+    let dayEnd = Number.NEGATIVE_INFINITY;
+    let cachedDay = '';
     return messages.map(message => {
-      const day = dayLabel(message.createdAt);
+      if (message.createdAt < dayStart || message.createdAt >= dayEnd) {
+        const date = new Date(message.createdAt);
+        dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+        dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+        cachedDay = dayLabel(message.createdAt);
+      }
+      const day = cachedDay;
       const showDay = day !== lastDay;
       lastDay = day;
       return { message, day, showDay };
@@ -1860,7 +1869,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   // The row's own action card arrives as a prop, so this renderer stays
   // stable across card status changes and memoised rows can skip.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAiTheme, compactChat, n.appSettings.unitSystem, n.appSettings.waterUnit, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
+  }, [activeAiTheme, compactChat, n.appSettings.unitSystem, n.appSettings.waterUnit, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, reducedMotion, spriteId, themeMode]);
   const renderMessage = useCallback(
     ({ item }: { item: CoachMessageItem }) => (
       <MemoCoachRow item={item} actionCard={actionCards[item.message.id]} renderRow={renderMessageRow} />

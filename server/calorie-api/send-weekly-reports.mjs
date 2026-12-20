@@ -104,7 +104,7 @@ const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row 
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 if (!prefColumns.includes('unsubscribe_version')) db.exec('ALTER TABLE report_prefs ADD COLUMN unsubscribe_version INTEGER NOT NULL DEFAULT 0');
 const range = weekRange();
-const users = db.prepare(`SELECT users.id, users.email, diary.json, report_prefs.last_sent_week,
+const users = db.prepare(`SELECT users.id, users.email, report_prefs.last_sent_week,
   COALESCE(report_prefs.unsubscribe_version, 0) AS unsubscribe_version
   FROM users JOIN diary ON diary.user_id = users.id
   LEFT JOIN report_prefs ON report_prefs.user_id = users.id

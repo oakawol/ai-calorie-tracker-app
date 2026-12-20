@@ -89,6 +89,11 @@ import {
   CHAT_CONVERSATION_LIST_MAX, ChunkBuffer, ROOM_ALBUM_MAX, diaryEtag,
 } from './server-round10.mjs';
 import {
+  COACH_VOICE_PREAUTH_GLOBAL_MAX, COACH_VOICE_PREAUTH_IP_MAX, PreAuthGate,
+  diaryPayloadText, groupMusicReactions, pinInsertAllowed,
+  r2ReferenceNeedles, validPacketSearchItems,
+} from './server-round11.mjs';
+import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
   audioDurationLimitMs, nextMusicHostId, videoUploadAdmission,
@@ -476,6 +481,7 @@ async function sendEmail(to, code) {
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
       body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text, html }),
     });
+    cancelProviderBody(res);
     if (!res.ok) throw new Error('email provider rejected');
     return;
   }
@@ -489,7 +495,9 @@ async function sendEmail(to, code) {
   await transport.sendMail({ from: EMAIL_FROM, to, subject, text, html });
 }
 function json(res, status, body) {
-  const payload = JSON.stringify(body);
+  return jsonText(res, status, JSON.stringify(body));
+}
+function jsonText(res, status, payload) {
   const acceptEncoding = String(res.req?.headers?.['accept-encoding'] || '');
   if (payload.length > 1024 && /\bgzip\b/i.test(acceptEncoding)) {
     zlib.gzip(payload, { level: 3 }, (error, compressed) => {
@@ -1230,6 +1238,7 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   }
   // Never echo the upstream body: it may contain user or credential data.
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'The server scanner is busy. Try again shortly, or use your own Gemini key in Settings.', 'scanner_quota');
     if ([400, 401, 403].includes(response.status)) throw new ScannerError(502, 'The server scanner key was rejected by Google. The server owner needs to check GEMINI_API_KEY on Oracle.', 'scanner_key_rejected');
     throw new ScannerError(502, 'The meal scanner is temporarily unavailable. Please try again.', 'scanner_upstream');
@@ -1268,6 +1277,7 @@ async function geminiGroundedPacketSearch(estimate, parts, kind) {
         }),
       });
       if (!response.ok) {
+        cancelProviderBody(response);
         console.log(`packet search provider=google model=${model} status=${response.status}`);
         break;
       }
@@ -1419,9 +1429,9 @@ function cachePacketCandidate(estimate, candidate, provider) {
 
 const packetSearchInFlight = new Map();
 
-async function extractPacketCandidate(estimate, kind, items, provider, sourceKind) {
+async function extractPacketCandidate(estimate, kind, rawItems, provider, sourceKind) {
+  const items = validPacketSearchItems(rawItems);
   if (!items.length) return { candidate: null, providerError: false };
-  const retailerItems = items.filter(item => !new URL(item.link).hostname.includes('openfoodfacts.org'));
   const itemGroups = [items];
   for (const group of itemGroups) {
     const sources = group.map(item => ({ uri: item.link, title: new URL(item.link).hostname.replace(/^www\./, '') }));
@@ -1766,6 +1776,7 @@ async function geminiTranscribeRecorded(mimeType, audioBase64) {
     throw new ScannerError(502, 'Voice transcription could not be reached. Please try again shortly.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Voice transcription is busy. Try again shortly.', 'scanner_quota');
     if ([400, 401, 403].includes(response.status)) throw new ScannerError(502, 'Voice transcription was rejected by Google. Please try again shortly.', 'scanner_key_rejected');
     throw new ScannerError(502, 'Voice transcription is temporarily unavailable. Please try again.', 'scanner_upstream');
@@ -1812,6 +1823,7 @@ async function cloudflareTextEstimate(prompt) {
     throw new ScannerError(502, 'Meal parsing could not be reached. Please try again shortly.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Meal parsing is busy right now. Please try again shortly.', 'scanner_quota');
     throw new ScannerError(502, 'Meal parsing is temporarily unavailable. Please try again.', 'scanner_upstream');
   }
@@ -1924,6 +1936,7 @@ async function cloudflareVisionEstimate(prompt, images, options = {}) {
     throw new ScannerError(502, 'The meal scanner could not be reached. Please try again shortly.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_quota');
     throw new ScannerError(502, 'Meal scanning is temporarily unavailable. Please try again.', 'scanner_upstream');
   }
@@ -2027,6 +2040,7 @@ async function cohereVisionJson(prompt, images, maxTokens = 1600) {
     throw new ScannerError(502, 'Command A Vision could not be reached.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Command A Vision is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Command A Vision is temporarily unavailable.', 'scanner_upstream');
   }
@@ -2071,6 +2085,7 @@ async function vercelVisionJson(prompt, images, maxTokens = 2400) {
     throw new ScannerError(502, 'Qwen3.7 Flash could not be reached.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Qwen3.7 Flash is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Qwen3.7 Flash is temporarily unavailable.', 'scanner_upstream');
   }
@@ -2107,6 +2122,7 @@ async function vercelTextJson(prompt) {
     throw new ScannerError(502, 'Qwen3.7 Flash could not be reached.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Qwen3.7 Flash is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'Qwen3.7 Flash is temporarily unavailable.', 'scanner_upstream');
   }
@@ -2157,6 +2173,7 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium', maxToke
     throw new ScannerError(502, 'GPT-6 Luna could not be reached.', 'scanner_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'GPT-6 Luna is busy right now.', 'scanner_quota');
     throw new ScannerError(502, 'GPT-6 Luna is temporarily unavailable.', 'scanner_upstream');
   }
@@ -2530,6 +2547,7 @@ async function generateFoodSprite(displayName, quantity) {
     throw new ScannerError(502, 'Food image generation could not be reached.', 'food_sprite_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'Food image generation is busy.', 'food_sprite_quota');
     if ([400, 401, 403, 404].includes(response.status)) {
       throw new ScannerError(502, 'Food image generation is not configured on the server yet.', 'food_sprite_not_configured');
@@ -2540,6 +2558,7 @@ async function generateFoodSprite(displayName, quantity) {
   let buffer;
   if (contentType.startsWith('image/')) {
     if (Number(response.headers.get('content-length') || 0) > 8 * 1024 * 1024) {
+      cancelProviderBody(response);
       throw new ScannerError(502, 'Food image generation returned an invalid image.', 'food_sprite_bad_image');
     }
     try { buffer = await readProviderBytes(response, 8 * 1024 * 1024); }
@@ -3026,6 +3045,7 @@ async function cloudflareChatAttempt(user, sessionId, context, history, message,
     throw new ScannerError(502, 'Your message could not reach the AI service. Wait a moment and tap Send again.', 'chat_unreachable');
   }
   if (!response.ok) {
+    cancelProviderBody(response);
     if (response.status === 429) throw new ScannerError(429, 'AI Chat is busy right now. Wait a minute and tap Send again.', 'chat_quota');
     throw new ScannerError(502, 'AI Chat cannot reply right now. Wait a moment and tap Send again.', 'chat_upstream');
   }
@@ -3373,6 +3393,25 @@ function updateHeaders(res) {
   res.setHeader('Cache-Control', 'private, max-age=0');
   res.setHeader('Vary', 'Accept, Expo-Platform, Expo-Runtime-Version, Expo-Channel-Name, Expo-Current-Update-ID');
 }
+const updateManifestCache = new Map();
+function readUpdateManifest(manifestPath) {
+  let stat;
+  try { stat = fs.statSync(manifestPath); } catch { return null; }
+  if (!stat.isFile()) return null;
+  const cached = updateManifestCache.get(manifestPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached;
+  let manifestText;
+  try { manifestText = fs.readFileSync(manifestPath, 'utf8'); } catch { return null; }
+  let manifest = null;
+  try { manifest = JSON.parse(manifestText); } catch { manifest = null; }
+  const entry = { mtimeMs: stat.mtimeMs, size: stat.size, manifestText, manifest };
+  updateManifestCache.delete(manifestPath);
+  updateManifestCache.set(manifestPath, entry);
+  while (updateManifestCache.size > 8) {
+    updateManifestCache.delete(updateManifestCache.keys().next().value);
+  }
+  return entry;
+}
 function serveUpdateManifest(req, res) {
   const platform = String(req.headers['expo-platform'] || '').toLowerCase();
   const runtimeVersion = String(req.headers['expo-runtime-version'] || '');
@@ -3384,11 +3423,10 @@ function serveUpdateManifest(req, res) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(runtimeVersion)) return json(res, 400, { error: 'Expo-Runtime-Version is missing or invalid.' });
   if (channel !== UPDATES_CHANNEL) { res.writeHead(204); return res.end(); }
   const manifestPath = path.join(UPDATES_DIR, channel, runtimeVersion, platform, 'manifest.json');
-  let manifestText;
-  try { manifestText = fs.readFileSync(manifestPath, 'utf8'); }
-  catch { res.writeHead(204); return res.end(); }
-  let manifest;
-  try { manifest = JSON.parse(manifestText); } catch { return json(res, 500, { error: 'Published update manifest is unreadable.' }); }
+  const cachedManifest = readUpdateManifest(manifestPath);
+  if (!cachedManifest) { res.writeHead(204); return res.end(); }
+  const { manifestText, manifest } = cachedManifest;
+  if (!manifest) return json(res, 500, { error: 'Published update manifest is unreadable.' });
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(manifest.id || '')) ||
       manifest.runtimeVersion !== runtimeVersion || !manifest.launchAsset?.url || !manifest.launchAsset?.key ||
       !Array.isArray(manifest.assets)) {
@@ -3455,7 +3493,8 @@ function updatesPublished() {
   const published = {};
   for (const platform of ['ios', 'android']) {
     try {
-      const manifest = JSON.parse(fs.readFileSync(path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', platform, 'manifest.json'), 'utf8'));
+      const manifest = readUpdateManifest(path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', platform, 'manifest.json'))?.manifest;
+      if (!manifest) throw new Error('manifest unavailable');
       published[platform] = {
         id: manifest.id,
         createdAt: manifest.createdAt,
@@ -3708,6 +3747,7 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
   const targetExtension = kind === 'favicon' ? 'png' : 'jpg';
   const targetName = `${urlHash}-${kind}.${targetExtension}`;
   const targetPath = path.join(LINK_PREVIEW_DIR, targetName);
+  const tempPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${targetExtension}`;
   try {
     await fs.promises.writeFile(sourcePath, fetched.buffer, { mode: 0o600 });
     const scale = kind === 'favicon'
@@ -3716,13 +3756,15 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
     const args = ['-v', 'error', '-y', '-i', sourcePath, '-frames:v', '1', '-vf', scale, '-map_metadata', '-1'];
     if (kind === 'favicon') args.push('-c:v', 'png');
     else args.push('-c:v', 'mjpeg', '-q:v', '4');
-    args.push(targetPath);
+    args.push(tempPath);
     await runFfmpeg(args, 30000);
-    const stat = fs.statSync(targetPath);
+    const stat = fs.statSync(tempPath);
     if (!stat.size || stat.size > 1024 * 1024) throw new Error('preview image too large');
+    fs.renameSync(tempPath, targetPath);
+    try { fs.chmodSync(targetPath, 0o600); } catch {}
     return targetName;
   } catch {
-    try { fs.unlinkSync(targetPath); } catch {}
+    try { fs.unlinkSync(tempPath); } catch {}
     return null;
   } finally {
     try { fs.unlinkSync(sourcePath); } catch {}
@@ -4487,7 +4529,10 @@ function referencedR2Keys(keys, exceptMessageId = null) {
     if (videoRefs > 0) referenced.add(key);
   }
   if (referenced.size === wanted.size) return referenced;
-  for (const row of db.prepare("SELECT id, media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
+  const needles = r2ReferenceNeedles([...wanted]);
+  if (!needles.length) return referenced;
+  const needleSql = needles.map(() => 'media_r2_image_json LIKE ?').join(' OR ');
+  for (const row of db.prepare(`SELECT id, media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL AND (${needleSql})`).all(...needles.map(needle => `%${needle}%`))) {
     if (exceptMessageId && row.id === exceptMessageId) continue;
     const objects = parseR2ImageObjects(row);
     if (!objects) continue;
@@ -5287,7 +5332,11 @@ function musicPayload(room) {
   const serverNow = now();
   const row = musicStateRow(room.id);
   const state = musicStateShape(row);
-  const queue = musicQueueRows(room.id).map(item => ({
+  const queueRows = musicQueueRows(room.id);
+  const reactionsByQueueId = groupMusicReactions(queueRows.length
+    ? db.prepare(`SELECT queue_id, user_id, emoji FROM room_music_reactions WHERE room_id = ? AND queue_id IN (${queueRows.map(() => '?').join(',')}) ORDER BY created_at ASC`).all(room.id, ...queueRows.map(item => item.id))
+    : []);
+  const queue = queueRows.map(item => ({
     id: item.id,
     songId: item.video_id,
     videoId: item.video_id,
@@ -5299,8 +5348,7 @@ function musicPayload(room) {
     addedBy: item.added_by,
     addedByName: item.added_by_name,
     createdAt: item.created_at,
-    reactions: db.prepare('SELECT user_id, emoji FROM room_music_reactions WHERE room_id = ? AND queue_id = ? ORDER BY created_at ASC').all(room.id, item.id)
-      .map(reaction => ({ userId: reaction.user_id, emoji: reaction.emoji })),
+    reactions: reactionsByQueueId.get(item.id) || [],
   }));
   const hostMember = state.hostUserId ? roomMember(room.id, state.hostUserId) : null;
   return {
@@ -5383,7 +5431,7 @@ function broadcastRoomUserExit(room, cleanup, options = {}) {
   for (const row of cleanup.gameRows) broadcastGameMessage(room.id, row);
   if (cleanup.musicChanged || options.forceMusic) broadcastMusic(room);
 }
-async function addMusicSong(room, member, input, songOverride = null) {
+async function addMusicSong(room, member, input, songOverride = null, user = null) {
   repairMusicSession(room);
   const songId = parseSaavnSongId(typeof input === 'string' ? input : (songOverride?.songId || ''));
   if (!songId) return { error: 'Search for a song or paste a valid JioSaavn link.' };
@@ -5412,7 +5460,8 @@ async function addMusicSong(room, member, input, songOverride = null) {
   if (!meta.ok) {
     return { error: meta.reason === 'not_found' ? 'That song was not found on JioSaavn.' : 'JioSaavn is temporarily unavailable. Please try again.' };
   }
-  if (!userStillExists(member.user_id) || !roomMember(room.id, member.user_id)) {
+  if (!userStillExists(member.user_id) || !roomMember(room.id, member.user_id)
+    || (user && !sessionStillExists(user))) {
     return { error: 'Sign in again.' };
   }
   if (musicQueueRows(room.id).length >= MUSIC_QUEUE_MAX) {
@@ -7032,6 +7081,10 @@ async function runR2OrphanCleanup() {
 // memory only. Transcripts join the same AI Coach conversation history.
 const COACH_VOICE_MAX_SECONDS = Math.max(0, Number(process.env.COACH_VOICE_MAX_SECONDS || 0));
 const coachVoiceSockets = new Map();
+const coachVoicePreAuthGate = new PreAuthGate(
+  Math.max(4, Number(process.env.COACH_VOICE_PREAUTH_GLOBAL_MAX || COACH_VOICE_PREAUTH_GLOBAL_MAX)),
+  Math.max(1, Number(process.env.COACH_VOICE_PREAUTH_IP_MAX || COACH_VOICE_PREAUTH_IP_MAX)),
+);
 function closeCoachVoiceSockets(userId, sessionHash = null) {
   for (const socket of [...(coachVoiceSockets.get(userId) || [])]) {
     if (!sessionHash || socket.oakawolSessionHash === sessionHash) {
@@ -7105,10 +7158,13 @@ function saveVoiceTranscript(userId, conversationId, role, content, clientMessag
 function handleCoachVoiceSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
+  const releasePreAuth = coachVoicePreAuthGate.tryAcquire(ip);
+  if (!releasePreAuth) { socket.destroy(); return; }
+  socket.once('close', releasePreAuth);
   const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
   socket.setNoDelay(true);
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   const sessionId = crypto.randomUUID();
   let user = null;
   let conversation = null;
@@ -7197,6 +7253,7 @@ function handleCoachVoiceSocket(req, socket) {
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
+    releasePreAuth();
     clearTimeout(authTimer);
     clearTimeout(pendingUserTimer);
     clearTimeout(maxTimer);
@@ -7463,7 +7520,7 @@ function handleCoachVoiceSocket(req, socket) {
   const handleEvent = event => {
     if (!user) {
       if (!memoryRateLimit(`coach-voice-auth-ip:${ip}`, 30, 60000)) { finish('rate_limited', 'Too many voice tries. Wait a minute and try again.'); return; }
-      if (event?.type !== 'auth' || typeof event.token !== 'string') { finish('auth_error', 'Sign in again to use voice chat.'); return; }
+      if (event?.type !== 'auth' || typeof event.token !== 'string' || event.token.length > 512) { finish('auth_error', 'Sign in again to use voice chat.'); return; }
       const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
       if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice chat.'); return; }
       if (!GEMINI_API_KEY) { finish('not_configured', 'Voice chat is not switched on on the server yet.'); return; }
@@ -7483,6 +7540,7 @@ function handleCoachVoiceSocket(req, socket) {
       reserveCoachVoiceSession(day, user.id);
       if (!coachVoiceSockets.has(user.id)) coachVoiceSockets.set(user.id, new Set());
       coachVoiceSockets.get(user.id).add(socket);
+      releasePreAuth();
       clearTimeout(authTimer);
       send({ type: 'connecting', conversationId: conversation.id });
       void startUpstream(
@@ -8115,7 +8173,7 @@ function handleTranscribeLiveSocket(req, socket) {
   };
   const handleEvent = event => {
     if (!user) {
-      if (event?.type !== 'auth' || typeof event.token !== 'string') { finish('auth_error', 'Sign in again to use voice logging.'); return; }
+      if (event?.type !== 'auth' || typeof event.token !== 'string' || event.token.length > 512) { finish('auth_error', 'Sign in again to use voice logging.'); return; }
       const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
       if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice logging.'); return; }
       if (!GEMINI_API_KEY) { finish('not_configured', 'Voice logging is not switched on on the server yet.'); return; }
@@ -8587,10 +8645,6 @@ async function completeVideoUploadInternal(row) {
 }
 
 let healthCache = null;
-function healthCacheKey() {
-  const stamp = file => { try { const stat = fs.statSync(file); return `${stat.mtimeMs}:${stat.size}`; } catch { return 'none'; } };
-  return [DB_PATH, `${DB_PATH}-wal`].map(stamp).join('|');
-}
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -8627,10 +8681,9 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Retry-After', '60');
         return json(res, 429, { error: 'Too many health checks. Wait a moment.', code: 'health_rate_limited' });
       }
-      const cacheKey = healthCacheKey();
-      if (healthCache && healthCache.key === cacheKey && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
+      if (healthCache && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
       const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
-      healthCache = { at: now(), key: cacheKey, payload: healthPayload };
+      healthCache = { at: now(), payload: healthPayload };
       return json(res, 200, healthPayload);
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
@@ -9634,7 +9687,8 @@ const server = http.createServer(async (req, res) => {
         if (musicSection === 'queue' && !musicQueueId && req.method === 'POST') {
           if (!rateLimit(`room-music-add:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many songs added. Please wait a moment.' });
           const body = await readBody(req);
-          const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null);
+          if (!sessionStillExists(user) || !roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null, user);
           if (added.error) return json(res, 400, { error: added.error });
           return json(res, 201, { music: broadcastMusic(room) });
         }
@@ -9659,12 +9713,13 @@ const server = http.createServer(async (req, res) => {
         if (musicSection === 'request' && req.method === 'POST') {
           if (!rateLimit(`room-music-request:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many requests. Please wait a moment.' });
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           let song = null;
           if (typeof body.queueId === 'string') {
             song = db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(body.queueId, musicRoomId) || null;
             if (!song) return json(res, 404, { error: 'That song was not found in the queue.' });
           } else {
-            const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null);
+            const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null, user);
             if (added.error) return json(res, 400, { error: added.error });
             song = added.item;
           }
@@ -9722,6 +9777,7 @@ const server = http.createServer(async (req, res) => {
           if (!rateLimit(`room-music-respond:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many music responses. Please wait a moment.' });
           repairMusicSession(room);
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const status = body.status === 'accepted' || body.status === 'declined' ? body.status : null;
           if (!status || typeof body.inviteId !== 'string') return json(res, 400, { error: 'Choose Accept or Decline.' });
           const invite = db.prepare('SELECT * FROM room_music_invites WHERE id = ? AND room_id = ? AND superseded = 0').get(body.inviteId, musicRoomId);
@@ -9746,6 +9802,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (musicSection === 'control' && req.method === 'POST') {
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           repairMusicSession(room);
           const state = musicStateShape(musicStateRow(musicRoomId));
           const type = typeof body.type === 'string' ? body.type : '';
@@ -9774,7 +9831,7 @@ const server = http.createServer(async (req, res) => {
         if (musicSection === 'react' && req.method === 'POST') {
           if (!rateLimit(`room-music-react:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many reactions too quickly. Please wait a moment.' });
           const body = await readBody(req);
-          if (!roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!sessionStillExists(user) || !roomMember(musicRoomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           if (emoji && !MUSIC_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           const state = musicStateShape(musicStateRow(musicRoomId));
@@ -9837,6 +9894,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
+        if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
         return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
           if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.wallpaper_kind !== 'photo' || !freshRoom.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
@@ -9900,6 +9958,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
+        if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
         return roomAssetLock.run(`icon:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
           if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.icon_kind !== 'photo' || !freshRoom.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
@@ -10066,6 +10125,7 @@ const server = http.createServer(async (req, res) => {
         }
         seq = Math.max(member?.last_read_seq || 0, seq);
         at = Math.max(member?.last_read_at || 0, at);
+        const readChanged = seq !== (member?.last_read_seq || 0) || at !== (member?.last_read_at || 0);
         db.prepare(`UPDATE room_members
           SET last_read_at = ?, last_read_seq = ?,
               last_delivered_at = MAX(last_delivered_at, ?),
@@ -10073,7 +10133,9 @@ const server = http.createServer(async (req, res) => {
               last_seen_at = ?
           WHERE room_id = ? AND user_id = ?`)
           .run(at, seq, at, seq, now(), roomId, user.id);
-        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, seq, receipts: roomReceipts(roomId) }, user.id);
+        if (readChanged) {
+          broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, seq, receipts: roomReceipts(roomId) }, user.id);
+        }
         return json(res, 200, { ok: true, at, seq, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'games' && !messageId && req.method === 'POST') {
@@ -10100,6 +10162,7 @@ const server = http.createServer(async (req, res) => {
           game_json: JSON.stringify(game),
         };
         if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, client_message_id, game_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.client_message_id, row.game_json);
         markSenderRead(roomId, user.id, row.id, row.created_at);
@@ -10350,6 +10413,7 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind !== 'game') return json(res, 400, { error: 'This message is not a game.' });
           if (!rateLimit(`room-game-move:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many game moves too quickly. Please wait a minute.' });
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const freshRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
           if (!freshRow || freshRow.deleted || freshRow.kind !== 'game') return json(res, 404, { error: 'Message not found.' });
           const before = parseJsonColumn(freshRow.game_json);
@@ -10741,16 +10805,23 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
           if (!rateLimit(`room-pin-message:${user.id}`, 180, 3600000)) return json(res, 429, { error: 'Too many pin changes. Please wait a moment.' });
           const body = await readBody(req);
-          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          const freshPinRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+          if (!freshPinRow || freshPinRow.deleted || freshPinRow.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
           if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
           if (body.pinned) {
+            const alreadyPinned = Boolean(db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId));
+            const pinCount = db.prepare('SELECT COUNT(*) AS count FROM room_pins WHERE room_id = ?').get(roomId).count;
+            if (!pinInsertAllowed(pinCount, alreadyPinned)) {
+              return json(res, 409, { error: 'This room already has 200 pinned messages. Unpin one first.', code: 'room_pin_limit' });
+            }
             db.prepare('INSERT OR IGNORE INTO room_pins (room_id, message_id, pinned_by, created_at) VALUES (?, ?, ?, ?)')
               .run(roomId, messageId, user.id, now());
           } else {
             db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           }
           const pins = pinnedMessageIds(roomId, user.id);
-          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
+          const message = serializeRoomMessage(freshPinRow, roomMembers(roomId), user.id);
           broadcastPins(roomId);
           return json(res, 200, { ok: true, pinned: body.pinned, pinnedMessageIds: pins, message });
         }
@@ -10758,13 +10829,16 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot receive reactions.' });
           if (!rateLimit(`room-react:${user.id}`, 180, 60000)) return json(res, 429, { error: 'Too many reactions too quickly. Please wait a moment.' });
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          const freshReactRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+          if (!freshReactRow || freshReactRow.deleted || freshReactRow.kind === 'system') return json(res, 400, { error: 'This message cannot receive reactions.' });
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           const burst = Boolean(body.burst) && Boolean(emoji);
           if (emoji && !isSingleEmoji(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
-          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
-          if (row.kind === 'game') broadcastGameMessage(roomId, row);
+          const message = serializeRoomMessage(freshReactRow, roomMembers(roomId), user.id);
+          if (freshReactRow.kind === 'game') broadcastGameMessage(roomId, freshReactRow);
           else broadcastToRoom(roomId, {
             type: 'message_update',
             roomId,
@@ -10809,7 +10883,9 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'PUT' && !action) {
           if (row.kind !== 'text' || row.deleted) return json(res, 400, { error: 'Only text messages can be edited.' });
           const body = await readBody(req);
-          if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          const freshEditRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+          if (!freshEditRow || freshEditRow.user_id !== user.id || freshEditRow.kind !== 'text' || freshEditRow.deleted) return json(res, 400, { error: 'Only text messages can be edited.' });
           const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
           if (!text) return json(res, 400, { error: 'Write a message first.' });
           const editedAt = now();
@@ -10817,9 +10893,9 @@ const server = http.createServer(async (req, res) => {
           const linkPreviewState = initialLinkPreview(text, user.id);
           const linkPreviewJson = linkPreviewState ? JSON.stringify(linkPreviewState.preview) : null;
           const linkPreviewUrlHash = linkPreviewState?.urlHash || null;
-          db.prepare('UPDATE room_messages SET text = ?, edited_at = ?, mentions_json = ?, link_preview_json = ?, link_preview_url_hash = ? WHERE id = ?')
+          db.prepare('UPDATE room_messages SET text = ?, edited_at = ?, mentions_json = ?, link_preview_json = ?, link_preview_url_hash = ? WHERE id = ? AND deleted = 0')
             .run(text, editedAt, mentionsJson, linkPreviewJson, linkPreviewUrlHash, messageId);
-          const message = serializeRoomMessage({ ...row, text, edited_at: editedAt, mentions_json: mentionsJson, link_preview_json: linkPreviewJson, link_preview_url_hash: linkPreviewUrlHash }, roomMembers(roomId));
+          const message = serializeRoomMessage({ ...freshEditRow, text, edited_at: editedAt, mentions_json: mentionsJson, link_preview_json: linkPreviewJson, link_preview_url_hash: linkPreviewUrlHash }, roomMembers(roomId));
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
           return json(res, 200, { message });
@@ -11476,7 +11552,7 @@ const server = http.createServer(async (req, res) => {
         }
         const row = meta ? db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id) : null;
         res.setHeader('ETag', diaryEtag(row?.updated_at, row?.json ? Buffer.byteLength(row.json) : 0));
-        return json(res, 200, { data: row ? JSON.parse(row.json) : null, updatedAt: row?.updated_at ?? null });
+        return jsonText(res, 200, diaryPayloadText(row?.json, row?.updated_at));
       }
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
       let body;

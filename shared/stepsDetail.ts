@@ -187,8 +187,14 @@ export function mergeBucketValues(
 }
 
 export function sumNullable(values: (number | null)[]): number | null {
-  const present = values.filter((v): v is number => v !== null && Number.isFinite(v));
-  return present.length ? present.reduce((a, b) => a + b, 0) : null;
+  let total = 0;
+  let present = 0;
+  for (const value of values) {
+    if (value === null || !Number.isFinite(value)) continue;
+    total += value;
+    present += 1;
+  }
+  return present ? total : null;
 }
 
 export function paceMinPerKm(durationMinutes: number, distanceMeters: number | null): number | null {
@@ -507,7 +513,14 @@ export function deriveWalkingSessions(
   const candidates: DerivedCandidate[] = [];
   for (const [, records] of bySource) {
     const source = records[0]?.source ?? null;
-    const sorted = records.sort((a, b) => a.start - b.start);
+    let recordsOrdered = true;
+    for (let index = 1; index < records.length; index += 1) {
+      if (records[index]!.start < records[index - 1]!.start) {
+        recordsOrdered = false;
+        break;
+      }
+    }
+    const sorted = recordsOrdered ? records : records.sort((a, b) => a.start - b.start);
     let current: DerivedCandidate | null = null;
     let coveredUntil = 0;
     const flush = () => { if (current) candidates.push(current); current = null; };
@@ -569,7 +582,7 @@ export function deriveWalkingSessions(
 
   // The same walk recorded by two sources: keep the richer one only.
   const kept: DerivedCandidate[] = [];
-  for (const candidate of [...walks].sort((a, b) => b.steps - a.steps)) {
+  for (const candidate of walks.sort((a, b) => b.steps - a.steps)) {
     if (kept.some(k => overlapFraction(candidate.start, candidate.end, k.start, k.end) >= 0.5)) continue;
     kept.push(candidate);
   }
