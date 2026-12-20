@@ -5259,6 +5259,7 @@ export default function RoomChatScreen() {
           if (atBottomRef.current) setNewBelowCount(current => current === 0 ? current : 0);
         }}
         keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => setChatScrolling(true)}
         onScrollEndDrag={() => setChatScrolling(false)}
         onMomentumScrollEnd={() => setChatScrolling(false)}

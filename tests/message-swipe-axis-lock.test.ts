@@ -36,4 +36,8 @@ describe('message swipe horizontal lock', () => {
   it('stops the chat list scrolling only while the swipe is locked', () => {
     expect(roomChat).toContain('onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }}');
   });
+
+  it('lets swipe reach messages while the keyboard is open', () => {
+    expect(roomChat).toContain('keyboardShouldPersistTaps="handled"');
+  });
 });
