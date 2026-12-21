@@ -107,7 +107,7 @@ function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSyst
       </View>}
     </View>
     <Text style={[s.sub, { fontSize: 12 }]}>
-      {dayLabel(session.start)} · {timeLabel(session.start)} – {timeLabel(session.end)}
+      {dayLabel(session.start)} · {timeLabel(session.start)} to {timeLabel(session.end)}
       {session.source ? ` · ${friendlySourceName(session.source)}` : ''}
     </Text>
     <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{parts.join(' · ')}</Text>

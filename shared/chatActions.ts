@@ -618,6 +618,8 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
       sugar: per100.sugar === undefined ? undefined : Math.round(per100.sugar * factor * 10) / 10,
       sodiumMg: per100.sodiumMg === undefined ? undefined : Math.round(per100.sodiumMg * factor),
       saturatedFat: per100.saturatedFat === undefined ? undefined : Math.round(per100.saturatedFat * factor * 10) / 10,
+      transFat: per100.transFat === undefined ? undefined : Math.round(per100.transFat * factor * 10) / 10,
+      addedSugar: per100.addedSugar === undefined ? undefined : Math.round(per100.addedSugar * factor * 10) / 10,
       micronutrients: undefined,
       waterMl: undefined,
     };
@@ -641,6 +643,8 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ...(food.sugar !== undefined ? { sugar: Math.round(food.sugar * multiplier * 10) / 10 } : {}),
     ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
     ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
+    ...(food.transFat !== undefined ? { transFat: Math.round(food.transFat * multiplier * 10) / 10 } : {}),
+    ...(food.addedSugar !== undefined ? { addedSugar: Math.round(food.addedSugar * multiplier * 10) / 10 } : {}),
     ...(food.micronutrients ? { micronutrients: Object.fromEntries(Object.entries(food.micronutrients).filter(([, value]) => Number.isFinite(value) && value >= 0).map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000])) } : {}),
     ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
   };

@@ -178,7 +178,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           pill={<StatusPill label={health?.enabled ? 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? 'good' : 'neutral'} />}
         />
         <Text style={s.sub}>Steps, active energy, weight, recovery and nutrition.</Text>
-        {!health?.available && health && <Text style={s.sub}>{Platform.OS === 'android' ? 'Install or update Health Connect, then try again.' : 'Available in the iOS app with Apple Health enabled.'}</Text>}
+        {!health?.available && health && <Text style={s.sub}>{Platform.OS === 'android' ? 'Install or update Health Connect, then try again.' : Platform.OS === 'ios' ? 'Available in the iOS app with Apple Health enabled.' : 'Available in the iOS and Android app.'}</Text>}
         <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
           <Button
             style={{ flex: 1, minWidth: 0 }}
@@ -268,17 +268,23 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           <Text style={s.label}>Health source priority</Text>
           <Text style={s.sub}>The higher source wins for matching weight and sleep readings. Steps use the connected health source when phone steps are unavailable.</Text>
         </View>
-        {priority.map((source, index) => (
+        {priority.map((source, index) => {
+          // Stored priority keeps the canonical provider name so it
+          // still matches on the phone. Web only changes the label
+          // it shows, never the saved value.
+          const sourceLabel = Platform.OS === 'web' && source !== 'Phone' ? HEALTH_PROVIDER_NAME : source;
+          return (
           <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
-            <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {source}</Text>
-            <FeedbackPressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {sourceLabel}</Text>
+            <FeedbackPressable accessibilityLabel={`Move ${sourceLabel} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowUp color={C.muted} size={18} />
             </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
+            <FeedbackPressable accessibilityLabel={`Move ${sourceLabel} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowDown color={C.muted} size={18} />
             </FeedbackPressable>
           </View>
-        ))}
+          );
+        })}
         <FeedbackPressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => n.syncHealth()).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>

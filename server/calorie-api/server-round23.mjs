@@ -1,5 +1,6 @@
 // Round 23 server helpers. Pure functions so the rules can be
 // tested without booting the server. server.mjs wires them in.
+import { canonicalPacketClaim } from './packet-search.mjs';
 
 // ------------------------------------------------------------------
 // Typed and voice packet search health, from the same source list
@@ -53,8 +54,10 @@ export function identityRescueKey(identity = {}) {
     return Number.isFinite(parsed) && parsed > 0
       ? String(Math.round(parsed * 10) / 10) : '';
   };
-  const claims = (Array.isArray(identity.claims) ? identity.claims : [])
-    .map(text).filter(Boolean).sort();
+  // Equivalent claim wordings are one identity: palm oil free
+  // beside no palm oil must not rescue search a second time.
+  const claims = [...new Set((Array.isArray(identity.claims) ? identity.claims : [])
+    .map(canonicalPacketClaim).filter(Boolean))].sort();
   return [
     text(identity.brand),
     text(identity.food_name),

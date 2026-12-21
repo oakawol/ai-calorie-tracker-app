@@ -58,7 +58,7 @@ describe('scanner key storage and transports',()=>{
     const request=vi.fn().mockResolvedValue(new Response(key,{status:403}));vi.stubGlobal('fetch',request);
     const scanner=await import('../src/services/aiMealScanner');
     await expect(scanner.scanMealPhoto('bad')).rejects.toThrow('valid');expect(request).not.toHaveBeenCalled();
-    await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Analyze meal again');expect(request).toHaveBeenCalledTimes(2);
+    await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Google could not authorize this scan');expect(request).toHaveBeenCalledTimes(1);
     await settings.saveScannerSettings('proxy');await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Sign in');
     state.oracle.mockResolvedValue(estimate);expect(await scanner.scanMealPhoto(image,'image/jpeg','  less oil ')).toEqual(estimate);
     expect(state.oracle).toHaveBeenCalledWith('/scanner/photo',{imageBase64:image,mimeType:'image/jpeg',hint:'less oil'},expect.any(AbortSignal));

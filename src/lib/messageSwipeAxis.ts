@@ -40,6 +40,7 @@ export interface MessageSwipeTouchGuard {
   setDisabled: (disabled: boolean) => void;
   cancelled: () => boolean;
   end: (remainingTouches: number) => void;
+  settle: () => void;
 }
 
 export function createMessageSwipeTouchGuard(): MessageSwipeTouchGuard {
@@ -69,6 +70,15 @@ export function createMessageSwipeTouchGuard(): MessageSwipeTouchGuard {
         cancelled = true;
         return;
       }
+      active = false;
+      cancelled = false;
+    },
+    // The finger released outside the row, so the row touch
+    // end never fired and the guard stayed active with its
+    // cancel latched: every later swipe on that row began
+    // inside a dead touch and could cancel itself. The pan
+    // release or terminate settles the guard outright.
+    settle() {
       active = false;
       cancelled = false;
     },

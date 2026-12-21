@@ -52,7 +52,7 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
+  canonicalPacketClaim, cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
@@ -1316,7 +1316,7 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   // An impossible optional value is dropped as unknown, never kept:
   // sugar and fiber cannot exceed carbs, saturated fat cannot
   // exceed total fat.
-  const optionalLimits = { fiber_g: value.carbs_g, sugar_g: value.carbs_g, saturated_fat_g: value.fat_g };
+  const optionalLimits = { fiber_g: value.carbs_g, sugar_g: value.carbs_g, saturated_fat_g: value.fat_g, trans_fat_g: value.fat_g, added_sugar_g: numberValue('sugar_g', caps.optional) ?? value.carbs_g };
   // Zero pack values are missing values, never printed proof:
   // price, pack weight, serving grams and printed per serve
   // calories all drop at zero. Nutrient zeros stay, they can
@@ -1347,6 +1347,8 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', caps.optional, round1),
     ...optionalNumber('sugar_g', caps.optional, round1), ...optionalNumber('sodium_mg', caps.sodiumMg, Math.round),
     ...optionalNumber('saturated_fat_g', caps.optional, round1),
+    ...optionalNumber('trans_fat_g', caps.optional, round1),
+    ...optionalNumber('added_sugar_g', caps.optional, round1),
     ...(ingredients ? { ingredients } : {}),
   }, options);
 }
@@ -1539,7 +1541,7 @@ function packetSearchCacheKey(estimate) {
     normalizePacketText(estimate.product_variant),
     estimate.price_inr === undefined ? '' : String(estimate.price_inr),
     estimate.pack_weight_grams ? String(Math.round(estimate.pack_weight_grams * 10) / 10) : '',
-    ...(Array.isArray(estimate.claims) ? estimate.claims.map(normalizePacketText).sort() : []),
+    ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(canonicalPacketClaim).filter(Boolean))].sort() : []),
   ].join('|');
   return crypto.createHash('sha256').update(`exact-pack-v4|${identity}`).digest('hex');
 }
@@ -1758,7 +1760,7 @@ function gateUnsearchedPacket(estimate, kind) {
     estimate.food_type === 'packet' ||
     /\bpack\b/i.test(estimate.serving_description || ''));
   if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
-  const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, source_name, source_url, source_confidence, ingredients, ...clean } = estimate;
+  const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, source_name, source_url, source_confidence, ingredients, ...clean } = estimate;
   return {
     ...clean,
     ...(kind === 'voice' && ingredients?.length
@@ -1844,7 +1846,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     return mixed ? preserveMixedPacketEstimate(estimate, kind) : estimate;
   }
   if (!mixed && (kind === 'photo' || kind === 'voice') && estimate.needs_pack_weight === true) {
-    const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, ...frontOnly } = estimate;
+    const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, ...frontOnly } = estimate;
     estimate = frontOnly;
   }
   // Search and cache by the packet component identity. The combined mixed
@@ -2094,7 +2096,7 @@ async function enrichVoiceEstimate(transcript, estimate) {
   const count = voicePackCountFromTranscript(transcript);
   if (count === 1) return enriched;
   const scaled = { ...enriched };
-  for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']) {
+  for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
     if (typeof scaled[field] === 'number') scaled[field] = field === 'estimated_calories' || field === 'sodium_mg'
       ? Math.round(scaled[field] * count)
       : Math.round(scaled[field] * count * 10) / 10;
@@ -2232,6 +2234,8 @@ function cleanPhotoEstimate(estimate, kind) {
       delete clean.sugar_g;
       delete clean.sodium_mg;
       delete clean.saturated_fat_g;
+      delete clean.trans_fat_g;
+      delete clean.added_sugar_g;
       if (clean.confidence === 'high') clean.confidence = 'medium';
     }
     clean.source_badges = [...badges];
@@ -2261,7 +2265,7 @@ function cleanPhotoEstimate(estimate, kind) {
     if (!estimate.ingredients?.length && !searchedPacket) throw new ScannerError(502, 'The ingredient breakdown was missing. Please try again.', 'scanner_bad_estimate');
     return estimate;
   }
-  const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, source_name, source_url, source_confidence, ingredients, unknown_nutrients, ...clean } = estimate;
+  const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, source_name, source_url, source_confidence, ingredients, unknown_nutrients, ...clean } = estimate;
   if (clean.needs_pack_weight) {
     clean.serving_description = '1 pack';
     delete clean.pack_weight_grams;

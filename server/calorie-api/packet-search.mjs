@@ -7,6 +7,8 @@ const NUTRIENTS = [
   ['sugar_g', 'sugar_g', 100, round1],
   ['sodium_mg', 'sodium_mg', 40000, Math.round],
   ['saturated_fat_g', 'saturated_fat_g', 100, round1],
+  ['trans_fat_g', 'trans_fat_g', 100, round1],
+  ['added_sugar_g', 'added_sugar_g', 100, round1],
 ];
 
 function round1(value) {
@@ -151,9 +153,17 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.exact_match !== true) return null;
   if (!['high', 'medium'].includes(value.confidence)) return null;
+  // Exact match means exactly one candidate weight. A list
+  // naming two weights, even a rounded 56 beside a precise
+  // 56.2, or an empty list is ambiguous and never exact. The
+  // field may only be absent on an internal candidate whose
+  // one weight is pack_weight_g itself, Open Food Facts.
+  if (value.candidate_weights_g !== undefined
+    && (!Array.isArray(value.candidate_weights_g) || value.candidate_weights_g.length !== 1)) return null;
   const candidateWeights = Array.isArray(value.candidate_weights_g)
-    ? [...new Set(value.candidate_weights_g.map(weight => cleanNumber(weight, 5000)).filter(weight => weight > 0))]
+    ? value.candidate_weights_g.map(weight => cleanNumber(weight, 5000)).filter(weight => weight > 0)
     : [];
+  if (value.candidate_weights_g !== undefined && candidateWeights.length !== 1) return null;
   const brand = cleanText(value.brand, 120);
   const productName = cleanText(value.product_name, 200) || cleanText(value.food_name, 200);
   const variant = cleanText(value.variant, 160);
@@ -165,7 +175,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   const sourceName = cleanText(value.source_name, 160);
   const sourceUrl = cleanText(value.source_url, 1000);
   if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
-  const distinctCandidateWeights = candidateWeights.filter(weight => Math.abs(weight - packWeight) > 0.25);
+  const distinctCandidateWeights = candidateWeights.filter(weight => Math.abs(weight - packWeight) > 0.11);
   if (distinctCandidateWeights.length) return null;
   const nutrition = {};
   const per100 = value.nutrition_per_100g && typeof value.nutrition_per_100g === 'object' ? value.nutrition_per_100g : {};
@@ -243,7 +253,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   for (const key of ['protein_g', 'carbs_g', 'fat_g']) {
     if (nutrition[key] > 102) return null;
   }
-  for (const key of ['fiber_g', 'sugar_g', 'saturated_fat_g']) {
+  for (const key of ['fiber_g', 'sugar_g', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
     if (nutrition[key] !== undefined && nutrition[key] > 102) {
       delete nutrition[key];
       delete exactPack[key];
@@ -271,7 +281,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   // survives an impossible sugar value. Only then does the
   // fiber plus sugar past total carbs check drop both, and the
   // exact core candidate still stands.
-  for (const [key, limit] of [['fiber_g', nutrition.carbs_g], ['sugar_g', nutrition.carbs_g], ['saturated_fat_g', nutrition.fat_g]]) {
+  for (const [key, limit] of [['fiber_g', nutrition.carbs_g], ['sugar_g', nutrition.carbs_g], ['saturated_fat_g', nutrition.fat_g], ['trans_fat_g', nutrition.fat_g], ['added_sugar_g', nutrition.sugar_g ?? nutrition.carbs_g]]) {
     if (nutrition[key] !== undefined && nutrition[key] > limit + 0.2) {
       delete nutrition[key];
       delete exactPack[key];
@@ -332,12 +342,31 @@ function nutrientEvidenceTolerance(key, value) {
 // filler made with in front of the printed claim is not part of
 // it, so Made with No Palm Oil and the Open Food Facts label
 // No palm oil are one claim. Flavour spelling folds too.
-function canonicalClaim(claim) {
-  return normalizePacketText(claim)
+// Equivalent wordings of one claim land on one form: palm oil
+// free, free from palm oil, without palm oil and zero palm oil
+// are all no palm oil. Sugar free is no sugar, never no added
+// sugar, and no added sugar stays its own claim: added sugar
+// free, without added sugar, zero added sugar and no sugar
+// added are that claim, not the stronger no sugar.
+// Subjects are in normalized form, so trans fat is tran
+// fat after the plural fold in normalizePacketText.
+const CLAIM_FREE_SUBJECTS = [
+  'added sugar', 'added salt', 'palm oil', 'tran fat',
+  'artificial flavor', 'artificial color', 'artificial preservative',
+  'sugar', 'gluten', 'preservative', 'cholesterol', 'lactose',
+  'dairy', 'caffeine', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
+];
+export function canonicalPacketClaim(claim) {
+  let text = normalizePacketText(claim)
     .replace(/^made with /, '')
     .replace(/\bflavours?\b/g, 'flavor')
     .replace(/\bcolours?\b/g, 'color')
     .replace(/\bfibres?\b/g, 'fiber')
+    .replace(/\bwholegrain\b/g, 'whole grain')
+    .replace(/\bbaked instead of fried\b/g, 'baked not fried')
+    .replace(/\b(?:high|rich) in (protein|fiber)\b/g, 'high $1')
+    .replace(/\blow in (fat|sugar|salt|sodium)\b/g, 'low $1')
+    .replace(/\bgood source of (protein|fiber)\b/g, 'source of $1')
     // Claim plurals fold, no preservatives beside no
     // preservative. This is claim text only, never variant.
     .split(' ')
@@ -345,6 +374,21 @@ function canonicalClaim(claim) {
       ? token.slice(0, -1)
       : token)
     .join(' ');
+  for (const subject of CLAIM_FREE_SUBJECTS) {
+    const escaped = subject.replace(/ /g, '\\s+');
+    text = text
+      .replace(new RegExp(`\\b${escaped} free\\b`, 'g'), `no ${subject}`)
+      .replace(new RegExp(`\\b(?:free from|without|zero|0|contains no|with no) ${escaped}\\b`, 'g'), `no ${subject}`);
+  }
+  // No sugar added is the no added sugar claim. The same word
+  // order for any subject is no added that subject, never the
+  // stronger no subject claim.
+  text = text.replace(/\bno (added sugar|sugar|added salt|salt|preservative|msg) added\b/g,
+    (match, subject) => subject.startsWith('added ') ? `no ${subject}` : `no added ${subject}`);
+  return text.replace(/\s+/g, ' ').trim();
+}
+function canonicalClaim(claim) {
+  return canonicalPacketClaim(claim);
 }
 
 const CLAIM_NEGATIONS = new Set(['not', 'never', 'no', 'without', 'non']);
@@ -629,6 +673,8 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
   };
   delete base.sodium_mg;
   delete base.saturated_fat_g;
+  delete base.trans_fat_g;
+  delete base.added_sugar_g;
   if (index < 0) {
     delete base.fiber_g;
     delete base.sugar_g;
@@ -755,6 +801,8 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
   // value alone can never prove the whole mixed meal total.
   delete base.sodium_mg;
   delete base.saturated_fat_g;
+  delete base.trans_fat_g;
+  delete base.added_sugar_g;
   const merged = withMixedIngredientTotals(base, ingredients);
   if (merged.fiber_g === undefined || merged.sugar_g === undefined ||
       merged.sodium_mg === undefined || merged.saturated_fat_g === undefined) badges.add('unknown');
@@ -776,7 +824,14 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
     || Boolean(estimate.source_badges?.includes('back_label'))
   );
-  if (printedCore && estimate.pack_weight_grams &&
+  // A known pack weight is identity in every flow, front
+  // photo included, not only a printed back label. A searched
+  // pack of another weight is another SKU: its whole pack
+  // nutrition must never land on the known front weight, and
+  // the known weight must never be silently replaced. A
+  // rounded front weight beside the precise searched weight
+  // of the same SKU stays inside the one percent room.
+  if (estimate.pack_weight_grams &&
       Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
   const merged = { ...estimate };
   const fields = merged;
@@ -947,8 +1002,14 @@ function openFoodFactsClaims(product) {
   }
   // The human labels string counts only when a whole comma
   // separated label is exactly a controlled claim phrase.
-  const knownPhrases = new Map([...OPEN_FOOD_FACTS_LABEL_CLAIMS.values()]
-    .map(claim => [canonicalClaim(claim), claim]));
+  // Equivalent labels share one canonical claim. The first
+  // printed form wins, so no palm oil never becomes palm oil
+  // free just because both tags exist in the vocabulary.
+  const knownPhrases = new Map();
+  for (const claim of OPEN_FOOD_FACTS_LABEL_CLAIMS.values()) {
+    const key = canonicalClaim(claim);
+    if (!knownPhrases.has(key)) knownPhrases.set(key, claim);
+  }
   for (const label of String(product.labels || '').split(',')) {
     add(knownPhrases.get(canonicalClaim(label)));
   }
@@ -978,6 +1039,7 @@ export function openFoodFactsCandidate(product) {
     // from the controlled label vocabulary above.
     claims: openFoodFactsClaims(product),
     pack_weight_g: packWeight,
+    candidate_weights_g: packWeight ? [packWeight] : [],
     serving_size_g: servingMatch ? Number(servingMatch[1]) : undefined,
     nutrition_per_100g: {
       calories_kcal: nutriments['energy-kcal_100g'],
@@ -1034,6 +1096,7 @@ export function pickOpenFoodFactsCandidate(candidates) {
     ['carbs_g', 0.5, 0.2], ['fat_g', 0.5, 0.2],
     ['fiber_g', 0.5, 0.3], ['sugar_g', 0.5, 0.3],
     ['sodium_mg', 20, 0.2], ['saturated_fat_g', 0.5, 0.3],
+    ['trans_fat_g', 0.5, 0.3], ['added_sugar_g', 0.5, 0.3],
   ];
   for (const [key, floor, ratio] of limits) {
     const values = list.map(item => item.nutrition_per_100g?.[key])

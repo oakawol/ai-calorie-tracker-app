@@ -263,7 +263,7 @@ function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar:
 
 function recalculatedPer100g(
   macros: Macros,
-  extras: { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number },
+  extras: { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number; transFat?: number; addedSugar?: number },
   grams: number | null | undefined,
 ): Food['nutritionPer100g'] {
   if (!grams || !Number.isFinite(grams) || grams <= 0) return undefined;
@@ -278,6 +278,8 @@ function recalculatedPer100g(
     ...(extras.sugar !== undefined ? { sugar: round1(extras.sugar) } : {}),
     ...(extras.sodiumMg !== undefined ? { sodiumMg: Math.round(extras.sodiumMg * factor) } : {}),
     ...(extras.saturatedFat !== undefined ? { saturatedFat: round1(extras.saturatedFat) } : {}),
+    ...(extras.transFat !== undefined ? { transFat: round1(extras.transFat) } : {}),
+    ...(extras.addedSugar !== undefined ? { addedSugar: round1(extras.addedSugar) } : {}),
   };
 }
 
@@ -1060,12 +1062,25 @@ export default function LogScreen() {
     const micronutrients = { ...(food.micronutrients ?? {}) };
     if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
     else micronutrients.saturated_fat_g = saturatedFat;
+    // Trans fat and added sugar stay only while they still fit
+    // the edited fat and sugar. Past that they are unknown.
+    const transFat = food.transFat !== undefined && food.transFat <= baseMacros.fat + 0.2
+      ? food.transFat : undefined;
+    const addedSugar = food.addedSugar !== undefined
+      && food.addedSugar <= (baseExtras.sugar ?? baseMacros.carbs) + 0.2
+      ? food.addedSugar : undefined;
+    if (transFat === undefined) delete micronutrients.trans_fat_g;
+    else micronutrients.trans_fat_g = transFat;
+    if (addedSugar === undefined) delete micronutrients.added_sugar_g;
+    else micronutrients.added_sugar_g = addedSugar;
     const per100 = food.servingGrams
       ? recalculatedPer100g(baseMacros, {
         fiber: baseExtras.fiber,
         sugar: baseExtras.sugar,
         sodiumMg: food.sodiumMg,
         saturatedFat,
+        transFat,
+        addedSugar,
       }, food.servingGrams)
       : nutritionChanged ? undefined : food.nutritionPer100g;
     return {
@@ -1075,6 +1090,8 @@ export default function LogScreen() {
       fiber: baseExtras.fiber,
       sugar: baseExtras.sugar,
       saturatedFat,
+      transFat,
+      addedSugar,
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
       missingNutrients: missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat),
       source: 'barcode',
@@ -1175,6 +1192,14 @@ export default function LogScreen() {
     const saturatedFat = saturatedFatForCookingStyle(saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat), effectiveCookingStyle);
     if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
     else micronutrients.saturated_fat_g = saturatedFat;
+    const transFat = food.transFat === undefined ? undefined
+      : exactUntouched ? food.transFat : Math.round(food.transFat * multiplier * 10) / 10;
+    const addedSugar = food.addedSugar === undefined ? undefined
+      : exactUntouched ? food.addedSugar : Math.round(food.addedSugar * multiplier * 10) / 10;
+    if (transFat === undefined) delete micronutrients.trans_fat_g;
+    else micronutrients.trans_fat_g = transFat;
+    if (addedSugar === undefined) delete micronutrients.added_sugar_g;
+    else micronutrients.added_sugar_g = addedSugar;
     const exactMacros = exactUntouched ? {
       calories: baseMacros.calories === food.macros.calories ? food.macros.calories : scaled.calories,
       protein: baseMacros.protein === food.macros.protein ? food.macros.protein : scaled.protein,
@@ -1191,7 +1216,7 @@ export default function LogScreen() {
     const per100 = exactUntouched && !nutritionChanged && food.nutritionPer100g
       ? food.nutritionPer100g
       : finalGrams
-      ? recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)
+      ? recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat, transFat, addedSugar }, finalGrams)
       : corrected
         ? corrected.nutritionPer100g
         : nutritionChanged ? undefined : food.nutritionPer100g;
@@ -1214,6 +1239,8 @@ export default function LogScreen() {
       sugar,
       sodiumMg,
       saturatedFat,
+      transFat,
+      addedSugar,
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
       missingNutrients,
       ...(food.waterMl !== undefined ? { waterMl: exactUntouched ? food.waterMl : Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),

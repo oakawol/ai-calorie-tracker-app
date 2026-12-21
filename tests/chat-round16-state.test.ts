@@ -100,11 +100,12 @@ describe('round16 offline queue flush from the bridge', () => {
     expect(bridge.match(/flushRoomOfflineQueue\(/g)?.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('headless flush dedupes by client id and never deletes queued files', () => {
+  it('headless flush dedupes by client id and deletes only deferred cancel files', () => {
     expect(roomChat).toContain('export function flushRoomOfflineQueue(ownerId: string): Promise<number>');
     expect(roomChat).toContain('clientMessageId: entry.clientId');
     const flush = roomChat.slice(roomChat.indexOf('export function flushRoomOfflineQueue'));
-    expect(flush).not.toContain('removeQueuedFile');
+    expect(flush).toContain('takeDeferredQueueFileCleanup(entry.clientId)');
+    expect(flush).not.toContain('removeQueuedFile(entry.fileUri)');
     expect(flush).toContain('await oracleSessionToken().catch(() => null) === token');
     expect(flush).toContain('ownerTokenCurrent()');
     expect(flush).toContain('queueRetryDelayMs(failures)');

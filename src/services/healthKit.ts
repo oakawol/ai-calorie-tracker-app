@@ -13,7 +13,11 @@ import {
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
 export type { StepsBucket, StepsDetail, StepsRange, WalkingSession } from '../../shared/stepsDetail';
-export const HEALTH_PROVIDER_NAME = Platform.OS === 'android' ? 'Health Connect' : 'Apple Health';
+// Web has no health provider of its own. Naming Apple Health there
+// told Android and desktop users to connect a service their device
+// does not have, so web uses the plain generic name and the status
+// message below points at the phone apps.
+export const HEALTH_PROVIDER_NAME = Platform.OS === 'android' ? 'Health Connect' : Platform.OS === 'ios' ? 'Apple Health' : 'Health app';
 export { openHealthConnectSettings };
 
 type HealthKit = typeof import('@kingstinct/react-native-healthkit');
@@ -83,7 +87,7 @@ async function connected(accountId?: string): Promise<HealthKit | null> {
 }
 function unavailableStatus(): HealthStatus {
   const ios = Platform.OS === 'ios';
-  return { available: false, enabled: false, requiresDevelopmentBuild: ios, message: ios ? 'Apple Health requires an iOS development build with HealthKit enabled.' : 'Apple Health is available on iOS.' };
+  return { available: false, enabled: false, requiresDevelopmentBuild: ios, message: ios ? 'Apple Health requires an iOS development build with HealthKit enabled.' : 'Health sync is available in the iOS and Android app.' };
 }
 /** Availability and app opt-in only. Apple deliberately hides read denials. */
 export function getHealthStatus(accountId?: string): Promise<HealthStatus> {

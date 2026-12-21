@@ -160,6 +160,74 @@ export function isQueueEntryClaimed(clientId: string, now: number = Date.now()):
   return queueClaimByClientId.has(clientId);
 }
 
+// Tap order reservations. Sending reserves its queue place at
+// the tap, before the async durable file copy: an album of 30
+// originals copies for a while, and a text tapped after it
+// used to finish copying first, enter the queue first and send
+// ahead of the album. The reservation stamps one sequence on
+// the whole album block and blocks later taps in that room
+// until the reserved entries land in the queue. Other rooms
+// never wait. Shared here so the headless flush honours the
+// same reservation the screen took.
+let lastQueueSeq = 0;
+const queueOrderReservations = new Map<string, { roomId: string; seq: number }>();
+let queueReservationCounter = 0;
+
+export function reserveQueueOrder(roomId: string): { seq: number; release: () => void } {
+  lastQueueSeq = Math.max(Date.now(), lastQueueSeq + 1);
+  const seq = lastQueueSeq;
+  queueReservationCounter = (queueReservationCounter + 1) % Number.MAX_SAFE_INTEGER;
+  const key = `${seq}:${queueReservationCounter}`;
+  queueOrderReservations.set(key, { roomId, seq });
+  let released = false;
+  return {
+    seq,
+    release: () => {
+      if (released) return;
+      released = true;
+      queueOrderReservations.delete(key);
+    },
+  };
+}
+
+export function isQueueEntryOrderBlocked(
+  entry: Pick<QueuedRoomEntry, 'roomId' | 'createdAt' | 'queueSeq'>,
+): boolean {
+  for (const reservation of queueOrderReservations.values()) {
+    if (reservation.roomId !== entry.roomId) continue;
+    const entrySeq = typeof entry.queueSeq === 'number' ? entry.queueSeq : entry.createdAt;
+    if (reservation.seq < entrySeq) return true;
+  }
+  return false;
+}
+
+// Cancelling an entry whose upload is already in flight must
+// not delete its file under the uploader: the send then failed
+// on a missing file and the failure path parked or errored a
+// message the user had cancelled. The cancel defers the file
+// cleanup here and whichever flusher settles the cancelled
+// entry, success or failure, removes the files then.
+const deferredQueueFileCleanup = new Map<string, string[]>();
+
+export function deferQueueFileCleanup(
+  entry: Pick<QueuedRoomEntry, 'clientId' | 'fileUri' | 'lensOverlayUri'>,
+): void {
+  const uris = [entry.fileUri, entry.lensOverlayUri].filter(Boolean) as string[];
+  if (!uris.length) return;
+  deferredQueueFileCleanup.set(entry.clientId, uris);
+  while (deferredQueueFileCleanup.size > 500) {
+    const oldest = deferredQueueFileCleanup.keys().next().value;
+    if (oldest === undefined) break;
+    deferredQueueFileCleanup.delete(oldest);
+  }
+}
+
+export function takeDeferredQueueFileCleanup(clientId: string): string[] {
+  const uris = deferredQueueFileCleanup.get(clientId) ?? [];
+  deferredQueueFileCleanup.delete(clientId);
+  return uris;
+}
+
 // Serialized merge save. Both flushers hold snapshots that go
 // stale while a send runs: the screen adds an entry while the
 // headless flush removes a sent one, or the headless flush
@@ -298,6 +366,78 @@ export function removeRoomQueueEntries(
   });
 }
 
+// Landed album photos a cancel could not unsend yet. The
+// delete used to be fire and forget with the landed record
+// dropped first, so one offline delete left the partial album
+// behind forever. Pending unsends persist per account and
+// retry on foreground, socket and flush until the server
+// confirms each one gone.
+export interface PendingMessageUnsend {
+  roomId: string;
+  messageId: string;
+}
+
+function pendingUnsendKey(userId: string): string {
+  return `reshape.pendingUnsends.${userId || 'guest'}`;
+}
+
+async function readPendingUnsends(userId: string): Promise<PendingMessageUnsend[]> {
+  try {
+    const parsed = JSON.parse(await AsyncStorage.getItem(pendingUnsendKey(userId)) ?? '[]') as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const items: PendingMessageUnsend[] = [];
+    for (const item of parsed) {
+      const row = item as Partial<PendingMessageUnsend> | null;
+      if (!row || typeof row.roomId !== 'string' || typeof row.messageId !== 'string') continue;
+      const key = `${row.roomId}|${row.messageId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ roomId: row.roomId, messageId: row.messageId });
+    }
+    return items.slice(-200);
+  } catch {
+    return [];
+  }
+}
+
+export function loadPendingMessageUnsends(userId: string): Promise<PendingMessageUnsend[]> {
+  return enqueueQueueOperation(() => readPendingUnsends(userId));
+}
+
+export function recordPendingMessageUnsends(
+  userId: string,
+  items: readonly PendingMessageUnsend[],
+): Promise<void> {
+  if (!items.length) return Promise.resolve();
+  return enqueueQueueOperation(async () => {
+    try {
+      const merged = await readPendingUnsends(userId);
+      const seen = new Set(merged.map(item => `${item.roomId}|${item.messageId}`));
+      for (const item of items) {
+        const key = `${item.roomId}|${item.messageId}`;
+        if (!seen.has(key)) { seen.add(key); merged.push(item); }
+      }
+      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(merged.slice(-200)));
+    } catch { /* best effort, the in memory retry still runs */ }
+  });
+}
+
+export function clearPendingMessageUnsends(
+  userId: string,
+  items: readonly PendingMessageUnsend[],
+): Promise<void> {
+  if (!items.length) return Promise.resolve();
+  const gone = new Set(items.map(item => `${item.roomId}|${item.messageId}`));
+  return enqueueQueueOperation(async () => {
+    try {
+      const kept = (await readPendingUnsends(userId))
+        .filter(item => !gone.has(`${item.roomId}|${item.messageId}`));
+      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(kept));
+    } catch { /* best effort */ }
+  });
+}
+
 // One failing entry backs off on its own. Later entries in other
 // rooms can pass it. Order inside one room stays strict so an album
 // and every later message in that room keep their place.
@@ -325,6 +465,13 @@ export function nextQueuedEntry(
     if (seenRooms.has(entry.roomId)) continue;
     seenRooms.add(entry.roomId);
     if ((retryAtByClientId.get(entry.clientId) ?? 0) > now) continue;
+    // A claimed room head is already uploading in the other
+    // flusher, and an order blocked head waits for an earlier
+    // tap still copying its files. Either blocks only its own
+    // room: later rows there keep their place, and other room
+    // heads still send instead of the whole flush stopping.
+    if (isQueueEntryClaimed(entry.clientId, now)) continue;
+    if (isQueueEntryOrderBlocked(entry)) continue;
     if (!best || compareQueuedEntries(entry, best) < 0) best = entry;
   }
   return best;

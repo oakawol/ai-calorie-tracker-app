@@ -27,7 +27,9 @@ import {
   evictPhotoBubbleByMessageId, evictPhotoBubbleForMessage,
 } from '../../shared/photoBubbleCache';
 import {
-  claimQueueEntryWithToken, clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue,
+  claimQueueEntryWithToken, clearPendingMessageUnsends, clearQueueEntryRetry,
+  isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
+  recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
   nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueEntryFailure, releaseQueueEntryClaim,
   removeRoomQueueEntries, saveRoomQueue, type QueuedRoomEntry,
@@ -2662,6 +2664,15 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   const job = (async (): Promise<number> => {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return 0;
+    // Persisted unsends from a cancelled landed album retry
+    // here too, so a cold start finishes what an offline
+    // cancel could not.
+    for (const pending of await loadPendingMessageUnsends(ownerId)) {
+      try {
+        await deleteRoomMessage(pending.roomId, pending.messageId);
+        await clearPendingMessageUnsends(ownerId, [pending]);
+      } catch { /* stays persisted for the next flush */ }
+    }
     // The owner token this flush started under. An account
     // switch mid send stops the flush before it records,
     // drops or removes anything: entries stay saved under the
@@ -2694,13 +2705,23 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         continue;
       }
       // Claim the entry so the screen flush does not upload the
-      // same file at the same time. A live claim means the
-      // screen owns this room head, so stop instead of spinning:
-      // the next foreground or socket flush picks it up, and an
-      // orphan claim is pruned past its window. Only this claim
-      // owner token releases the claim in the finally.
+      // same file at the same time. A live claim owns only that
+      // room head: the pick skips claimed heads and other rooms
+      // keep sending, and an orphan claim is pruned past its
+      // window. Only this claim owner token releases the claim
+      // in the finally.
       const claimToken = claimQueueEntryWithToken(entry.clientId, ownerId);
-      if (!claimToken) break;
+      if (!claimToken) {
+        // Claim race lost to the screen flush. That room head
+        // uploads there; park this pick briefly so the loop
+        // moves to other rooms instead of stopping or spinning.
+        recordQueueEntryFailure(
+          entry.clientId,
+          queueEntryRetry(entry.clientId)?.failures ?? 0,
+          Date.now() + 2000,
+        );
+        continue;
+      }
       try {
       if (!await ownerTokenCurrent()) break;
       let landedId: string;
@@ -2709,7 +2730,12 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       } catch (error) {
         if (!await ownerTokenCurrent()) break;
         if (isQueueEntryCancelled(entry)) {
+          // Cancelled in flight, then failed: the cancel
+          // settling, not a send failure. Deferred file
+          // cleanup the cancel held back runs now.
           clearQueueEntryRetry(entry.clientId);
+          takeDeferredQueueFileCleanup(entry.clientId)
+            .forEach(uri => void removeQueuedFile(uri));
           await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
           continue;
         }
@@ -2742,7 +2768,16 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         // Cancelled while this upload was in flight. The upload
         // cannot be recalled, so unsend the landed message
         // instead of letting a cancelled album photo appear.
-        await deleteRoomMessage(entry.roomId, landedId).catch(() => undefined);
+        // The unsend persists until confirmed, and deferred
+        // file cleanup runs at this settle.
+        const unsend = { roomId: entry.roomId, messageId: landedId };
+        await recordPendingMessageUnsends(ownerId, [unsend]);
+        try {
+          await deleteRoomMessage(entry.roomId, landedId);
+          await clearPendingMessageUnsends(ownerId, [unsend]);
+        } catch { /* persisted unsend retries on the next flush */ }
+        takeDeferredQueueFileCleanup(entry.clientId)
+          .forEach(uri => void removeQueuedFile(uri));
         await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
         continue;
       }

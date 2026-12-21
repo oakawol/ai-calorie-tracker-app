@@ -10,8 +10,12 @@ export const MESSAGE_SWIPE_TRIGGER = 18;
 export const MESSAGE_LONG_PRESS_DELAY = 350;
 export const MESSAGE_SWIPE_MAX = 44;
 
-export default function MessageSwipe({ disabled = false, onReply, onReact, onLockChange, iconColor, iconBackground, children }: {
+export default function MessageSwipe({ disabled = false, guardRef, onReply, onReact, onLockChange, iconColor, iconBackground, children }: {
   disabled?: boolean;
+  // Shared covered guard read through a ref, never a prop
+  // value: passing the covered boolean rerendered every chat
+  // row whenever a sheet, viewer or search opened or closed.
+  guardRef?: { current: boolean };
   onReply: () => void;
   onReact: () => void;
   onLockChange?: (locked: boolean) => void;
@@ -27,6 +31,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   const lockedRef = useRef(false);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const guardRefRef = useRef(guardRef);
+  guardRefRef.current = guardRef;
+  const isDisabled = () => disabledRef.current || !!guardRefRef.current?.current;
   const touchStartAtRef = useRef(0);
   const firstMoveAtRef = useRef(0);
   // Disable mid swipe, a touch that began disabled, and a
@@ -36,7 +43,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   // have Reply or Reactions fire behind it on release.
   const touchGuardRef = useRef(createMessageSwipeTouchGuard());
   const beginTouch = (activeTouches: number) => {
-    if (touchGuardRef.current.begin(disabledRef.current, activeTouches)) {
+    if (touchGuardRef.current.begin(isDisabled(), activeTouches)) {
       axis.current = 'none';
       touchStartAtRef.current = Date.now();
       firstMoveAtRef.current = 0;
@@ -60,6 +67,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   const noteTouchEnd = (event: TouchEventLike) => {
     const changed = event.nativeEvent.changedTouches ?? [];
     changed.forEach(touch => activeTouchIdsRef.current.delete(touch.identifier));
+    if (!event.nativeEvent.touches?.length) activeTouchIdsRef.current.clear();
     touchGuardRef.current.end(activeTouchIdsRef.current.size);
     if (axis.current === 'vertical') axis.current = 'none';
   };
@@ -85,13 +93,13 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
       touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
-      if (disabledRef.current || touchGuardRef.current.cancelled()) return false;
+      if (isDisabled() || touchGuardRef.current.cancelled()) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
     onMoveShouldSetPanResponder: (_event, gesture) => {
       touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
-      if (disabledRef.current || touchGuardRef.current.cancelled()) return false;
+      if (isDisabled() || touchGuardRef.current.cancelled()) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
@@ -99,7 +107,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: (_event, gesture) => {
       touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
-      if (disabledRef.current || touchGuardRef.current.cancelled()) return;
+      if (isDisabled() || touchGuardRef.current.cancelled()) return;
       axis.current = 'horizontal';
       // One lock per row. A second grant without a release must
       // not take a second counted lock the release never frees.
@@ -111,7 +119,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     },
     onPanResponderMove: (_event, gesture) => {
       touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
-      if (disabledRef.current || touchGuardRef.current.cancelled()) {
+      if (isDisabled() || touchGuardRef.current.cancelled()) {
         translateX.setValue(0);
         return;
       }
@@ -132,19 +140,28 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
         && touchStartAtRef.current > 0
         && firstMoveAtRef.current - touchStartAtRef.current >= MESSAGE_LONG_PRESS_DELAY;
       touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
-      if (!disabledRef.current && !touchGuardRef.current.cancelled()
+      if (!isDisabled() && !touchGuardRef.current.cancelled()
         && gesture.numberActiveTouches <= 1 && !heldBeforeDrag) {
         if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
         else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
       }
       triggered.current = false;
       axis.current = 'none';
+      // Release outside the row never delivers the row touch
+      // end, so settle the guard and its touch ids here or the
+      // next swipe starts inside this dead touch.
+      if (gesture.numberActiveTouches <= 1) {
+        activeTouchIdsRef.current.clear();
+        touchGuardRef.current.settle();
+      }
       releaseLock();
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
       triggered.current = false;
       axis.current = 'none';
+      activeTouchIdsRef.current.clear();
+      touchGuardRef.current.settle();
       releaseLock();
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },

@@ -6,6 +6,7 @@ import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEst
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { isBrandedPacketEstimate, isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
+import { geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
@@ -160,11 +161,12 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
       method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body,
     });
   } catch {
-    throw new Error(signal.aborted ? 'Voice meal estimation timed out. Please try again.' : 'Could not reach the meal estimator. Check your connection and try again.');
+    if (signal.aborted) throw new Error('Voice meal estimation timed out. Please try again.');
+    throw geminiStopError('connection', 'Could not reach the meal estimator. Check your connection and try again.');
   }
   if (!response.ok) {
-    if ([400, 401, 403].includes(response.status)) throw new Error('Google could not authorize this estimate. Check your AI Studio key in Profile.');
-    if (response.status === 429) throw new Error('Your Gemini quota is unavailable. Check your plan or try again later.');
+    if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this estimate. Check your AI Studio key in Profile.');
+    if (response.status === 429) throw geminiStopError('quota', 'Your Gemini quota is unavailable. Check your plan or try again later.');
     throw new Error('The meal estimator is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
@@ -201,11 +203,12 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
       method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body,
     });
   } catch {
-    throw new Error(signal.aborted ? 'Voice transcription timed out. Please try again.' : 'Could not reach voice transcription. Check your connection and try again.');
+    if (signal.aborted) throw new Error('Voice transcription timed out. Please try again.');
+    throw geminiStopError('connection', 'Could not reach voice transcription. Check your connection and try again.');
   }
   if (!response.ok) {
-    if ([400, 401, 403].includes(response.status)) throw new Error('Google could not authorize this transcription. Check your AI Studio key in Profile.');
-    if (response.status === 429) throw new Error('Your Gemini quota is unavailable. Check your plan or try again later.');
+    if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this transcription. Check your AI Studio key in Profile.');
+    if (response.status === 429) throw geminiStopError('quota', 'Your Gemini quota is unavailable. Check your plan or try again later.');
     throw new Error('Voice transcription is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
@@ -375,6 +378,11 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;
+      // A rejected key, empty quota or dead connection will not
+      // change on an instant retry, and each retry bills the user
+      // again. Show the exact reason at once, like the provider
+      // path already does.
+      if (isGeminiStopError(error)) throw error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please record again.');

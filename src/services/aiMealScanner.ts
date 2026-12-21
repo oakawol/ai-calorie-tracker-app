@@ -5,6 +5,7 @@ import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
+import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
 export type { ScannerIdentity };
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
@@ -234,6 +235,8 @@ export function validateEstimate(value: unknown, options: {
     ...optionalNumber('fiber_g', caps.optional, round1),
     ...optionalNumber('sugar_g', caps.optional, round1), ...optionalNumber('sodium_mg', caps.sodiumMg, Math.round),
     ...optionalNumber('saturated_fat_g', caps.optional, round1),
+    ...optionalNumber('trans_fat_g', caps.optional, round1),
+    ...optionalNumber('added_sugar_g', caps.optional, round1),
     ...(ingredients ? { ingredients } : {}),
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }), options);
 }
@@ -283,6 +286,8 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
     sugar_g: _sugar,
     sodium_mg: _sodium,
     saturated_fat_g: _saturatedFat,
+    trans_fat_g: _transFat,
+    added_sugar_g: _addedSugar,
     ingredients: _ingredients,
     unknown_nutrients: _unknown,
     source_name: _sourceName,
@@ -325,6 +330,8 @@ function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
     sugar_g: _sugar,
     sodium_mg: _sodium,
     saturated_fat_g: _saturatedFat,
+    trans_fat_g: _transFat,
+    added_sugar_g: _addedSugar,
     ingredients: _ingredients,
     unknown_nutrients: _unknown,
     source_name: _sourceName,
@@ -430,12 +437,13 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
       method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body,
     });
   } catch {
-    throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'Could not reach the meal scanner. Check your connection and try again.');
+    if (signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
+    throw geminiStopError('connection', 'Could not reach the meal scanner. Check your connection and try again.');
   }
   // Never echo the upstream error body: it may include user or credential data.
   if (!response.ok) {
-    if ([400, 401, 403].includes(response.status)) throw new Error('Google could not authorize this scan. Check your AI Studio key and its API permissions in Profile.');
-    if (response.status === 429) throw new Error('Your Gemini quota is unavailable. Check your plan or try again later.');
+    if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this scan. Check your AI Studio key and its API permissions in Profile.');
+    if (response.status === 429) throw geminiStopError('quota', 'Your Gemini quota is unavailable. Check your plan or try again later.');
     throw new Error('The meal scanner is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
@@ -480,6 +488,7 @@ export function gateUnsearchedPacket(estimate: ScannerEstimate, kind: string): S
   const {
     quantity: _quantity, serving_grams: _servingGrams, pack_weight_grams: _packWeight,
     fiber_g: _fiber, sugar_g: _sugar, sodium_mg: _sodium, saturated_fat_g: _saturatedFat,
+    trans_fat_g: _transFat, added_sugar_g: _addedSugar,
     source_name: _sourceName, source_url: _sourceUrl, source_confidence: _sourceConfidence,
     ingredients, ...clean
   } = estimate;
@@ -544,11 +553,21 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
         generationConfig: { temperature: 0, maxOutputTokens: 2000 },
       });
       if (body.length > MAX_BODY_BYTES) return gateUnsearchedPacket(estimate, kind);
-      const response = await fetch(geminiEndpoint(model), {
-        method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body,
-      });
+      let response: Response;
+      try {
+        response = await fetch(geminiEndpoint(model), {
+          method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body,
+        });
+      } catch {
+        if (signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
+        // A dead connection will not heal for the next model.
+        // Stop searching and keep the unknown values unknown.
+        break;
+      }
+      // A rejected key or empty quota is the same for every model.
+      if (geminiStatusStopsRetry(response.status)) break;
       if (!response.ok) continue;
       const payload: unknown = await response.json();
       const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
@@ -598,6 +617,10 @@ async function scanWithOwnKey(images: ScanPhotoInput[], apiKey: string, signal: 
     try { return await scanWithOwnKeyModel(images, apiKey, signal, prompt, model, requireIngredients); }
     catch (error) {
       if ((error as { code?: string })?.code === 'photo_not_food') throw error;
+      // Auth, quota and connection answers cannot change on the
+      // fallback model. Show the exact reason at once instead of
+      // billing a second scan and masking it as a generic failure.
+      if (isGeminiStopError(error)) throw error;
       lastError = error; if (signal.aborted) throw error;
     }
   }
@@ -739,8 +762,9 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
     }
     if (!apiKey) return null;
     for (const model of GEMINI_MODELS) {
+      let response: Response;
       try {
-        const response = await fetch(geminiEndpoint(model), {
+        response = await fetch(geminiEndpoint(model), {
           method: 'POST', signal: controller.signal,
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
@@ -748,6 +772,15 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
             generationConfig: { maxOutputTokens: 220, responseMimeType: 'application/json', responseJsonSchema: IDENTITY_SCHEMA },
           }),
         });
+      } catch {
+        // Identity is optional. A dead connection ends it here and
+        // the main scan surfaces the exact connection message.
+        return null;
+      }
+      // A rejected key or empty quota ends identity too. The main
+      // scan still runs and shows the exact auth or quota reason.
+      if (geminiStatusStopsRetry(response.status)) return null;
+      try {
         if (!response.ok) continue;
         const payload: unknown = await response.json().catch(() => null);
         const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];

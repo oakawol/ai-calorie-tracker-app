@@ -305,9 +305,37 @@ export function shouldCountNewBelow(options: {
   duplicate: boolean;
   stale: boolean;
   covered?: boolean;
+  // The arrival joined a row that is not actually viewable, an
+  // album above the viewport or a system stack already passed,
+  // or its album tile hides behind the overlay. At the bottom
+  // is not seen for those, so the pill counts them too.
+  unseenArrival?: boolean;
 }): boolean {
-  return (!options.atBottom || !!options.covered) && options.appActive && !options.searchOpen
+  return (!options.atBottom || !!options.covered || !!options.unseenArrival)
+    && options.appActive && !options.searchOpen
     && !options.own && !options.deleted && !options.duplicate && !options.stale;
+}
+
+// Seen means actually viewable, not merely at the bottom. A
+// new album photo joins its album row wherever that row sits,
+// and a system message joins its stack: both can land far
+// above the viewport while the list rests at the bottom, and
+// marking them seen cleared unread the user never saw. A
+// plain new row at the bottom follows into view, so it needs
+// no viewable row yet. Grouped arrivals need their row in the
+// actual viewable set, and an album tile past the shown grid
+// is never seen from the row alone.
+export function arrivalActuallySeen(options: {
+  grouped: boolean;
+  rowViewable: boolean;
+  tileShown: boolean;
+  atBottom: boolean;
+  covered: boolean;
+  appActive: boolean;
+}): boolean {
+  if (!options.appActive || options.covered || !options.tileShown) return false;
+  if (options.grouped) return options.rowViewable;
+  return options.atBottom;
 }
 
 // With no opening anchor, arrivals while scrolled up still raise the

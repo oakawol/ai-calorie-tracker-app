@@ -81,6 +81,8 @@ export function dropImpossibleOptionalNutrients<T extends {
   fiber_g?: number;
   sugar_g?: number;
   saturated_fat_g?: number;
+  trans_fat_g?: number;
+  added_sugar_g?: number;
   sodium_mg?: number;
   serving_grams?: number;
   pack_weight_grams?: number;
@@ -106,12 +108,22 @@ export function dropImpossibleOptionalNutrients<T extends {
   const dropSugar = issues.some(issue => issue.field === 'sugar');
   const dropSaturated = issues.some(issue => issue.field === 'saturatedFat');
   const dropSodium = issues.some(issue => issue.field === 'sodiumMg');
-  if (!dropFiber && !dropSugar && !dropSaturated && !dropSodium) return estimate;
+  // Trans fat is part of total fat and added sugar is part of
+  // sugar, or of carbs when total sugar itself is unknown. An
+  // impossible value stays unknown, never clamped.
+  const dropTransFat = estimate.trans_fat_g !== undefined
+    && estimate.trans_fat_g > estimate.fat_g + 0.2;
+  const dropAddedSugar = estimate.added_sugar_g !== undefined
+    && estimate.added_sugar_g > (estimate.sugar_g ?? estimate.carbs_g) + 0.2;
+  if (!dropFiber && !dropSugar && !dropSaturated && !dropSodium
+    && !dropTransFat && !dropAddedSugar) return estimate;
   const next = { ...estimate };
   if (dropFiber) delete next.fiber_g;
   if (dropSugar) delete next.sugar_g;
   if (dropSaturated) delete next.saturated_fat_g;
   if (dropSodium) delete next.sodium_mg;
+  if (dropTransFat) delete next.trans_fat_g;
+  if (dropAddedSugar) delete next.added_sugar_g;
   const unknown = new Set<UnknownNutrient>(next.unknown_nutrients ?? []);
   if (dropFiber) unknown.add('fiber');
   if (dropSugar) unknown.add('sugar');

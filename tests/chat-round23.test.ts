@@ -99,7 +99,7 @@ describe('round 23 finding 1 heavy anchor shared key and cap', () => {
   });
 
   it('screen pins, load older and show earlier use the shared key with fallback', () => {
-    expect(screen).toContain('setHeavyAnchorKey(chatDisplayItemKey(first));');
+    expect(screen).toContain('setHeavyAnchorKey(anchor.key);');
     expect(screen).toContain('setHeavyAnchorKey(chatDisplayKeyForMessage(firstOlder));');
     expect(screen).not.toContain('`album-${albumIdentity(firstOlder)');
     expect(screen).toContain('if (anchorIndex < 0) {');
@@ -109,7 +109,7 @@ describe('round 23 finding 1 heavy anchor shared key and cap', () => {
   });
 
   it('new below pill clears the anchor and the count', () => {
-    const pill = screen.slice(screen.indexOf('{newBelowCount > 0 && ('));
+    const pill = screen.slice(screen.indexOf('{(newBelowCount > 0 || hiddenBelowItems > 0) && ('));
     expect(pill).toContain('newBelowIdsRef.current.clear();');
     expect(pill).toContain('setNewBelowCount(0);');
     expect(pill).toContain('setHeavyAnchorKey(null);');

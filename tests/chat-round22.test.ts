@@ -307,6 +307,6 @@ describe('round 22 finding 7 heavy window anchor', () => {
 
   it('screen pins the anchor when leaving the bottom', () => {
     expect(screen).toContain('heavyWindowSlice(');
-    expect(screen).toContain('setHeavyAnchorKey(chatDisplayItemKey(first));');
+    expect(screen).toContain('setHeavyAnchorKey(anchor.key);');
   });
 });

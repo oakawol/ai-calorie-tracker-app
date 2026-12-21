@@ -48,7 +48,7 @@ describe('heavy chat media audit', () => {
 
   it('unsends an album photo cancelled while uploading', () => {
     expect(screen).toContain('isQueueEntryCancelled(entry)');
-    expect(screen).toContain('deleteRoomMessage(entry.roomId, message.id)');
+    expect(screen).toContain('unsendMessagesPersisted(owner, [{ roomId: entry.roomId, messageId: message.id }])');
   });
 
   it('keeps ten photos with original plus preview files', () => {

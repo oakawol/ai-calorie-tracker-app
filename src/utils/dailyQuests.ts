@@ -97,7 +97,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progress: balanceProg,
       stage: progressToStage(balanceProg, balanceDone),
       completed: balanceDone,
-      detail: `${Math.round(calories)} / ${Math.round(calorieGoal)} kcal (85–110%)`,
+      detail: `${Math.round(calories)} / ${Math.round(calorieGoal)} kcal (85 to 110%)`,
     },
   ];
 

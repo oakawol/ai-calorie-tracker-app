@@ -124,7 +124,8 @@ describe('round 25 finding 2 hidden album read socket overlay cover', () => {
     expect(screen).toContain('const chatCovered = !screenFocused || showAiChat || showRoomSearch');
     expect(screen).toContain('|| !!actionFor || !!reactionFor || !!fullImage || !!fullVideo');
     expect(screen).toContain('const arrivalShown = albumPhotoIsShown(event.message, heavyChatRef.current);');
-    expect(screen).toContain('&& AppState.currentState === \'active\' && !chatCoveredRef.current && arrivalShown;');
+    expect(screen).toContain('tileShown: arrivalShown,');
+    expect(screen).toContain('covered: chatCoveredRef.current,');
     expect(screen).toContain('viewedIdsRef.current.add(event.message.id);');
     expect(screen).toContain('applyViewedChangeRef.current(event.roomId, mergedMessages);');
     expect(screen).not.toContain('queuePendingRead(event.roomId, event.message.createdAt, event.message.seq);');
@@ -269,7 +270,7 @@ describe('round 25 finding 7 swipe disable mid swipe second finger long press', 
     expect(messageSwipe).toContain('touchGuardRef.current.setDisabled(disabled);');
     expect(messageSwipe).toContain('gesture.numberActiveTouches <= 1');
     expect(messageSwipe).toContain('onTouchStart={noteTouchStart}');
-    expect(screen).toContain('disabled={message.deleted || !!message.queued || chatCovered}');
+    expect(screen).toContain('disabled={message.deleted || !!message.queued} guardRef={chatCoveredRef}');
     // Finger right is Reply and finger left is Reactions, unchanged.
     expect(messageSwipe).toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
     expect(messageSwipe).toContain('else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');

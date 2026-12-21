@@ -115,6 +115,14 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
     ...(keepOptional && estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
     ...(keepOptional && estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
     ...(keepOptional && estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
+    ...(keepOptional && estimate.trans_fat_g !== undefined ? { transFat: estimate.trans_fat_g } : {}),
+    ...(keepOptional && estimate.added_sugar_g !== undefined ? { addedSugar: estimate.added_sugar_g } : {}),
+    ...(keepOptional && (estimate.trans_fat_g !== undefined || estimate.added_sugar_g !== undefined)
+      ? { micronutrients: {
+          ...(estimate.trans_fat_g !== undefined ? { trans_fat_g: estimate.trans_fat_g } : {}),
+          ...(estimate.added_sugar_g !== undefined ? { added_sugar_g: estimate.added_sugar_g } : {}),
+        } }
+      : {}),
     ...(options.packet
       ? { category: 'Packaged food', sourceName: searchedPacket && estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
       : options.readingLabel
@@ -149,6 +157,8 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
       ...(keepOptional && estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
       ...(keepOptional && estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
       ...(keepOptional && estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
+      ...(keepOptional && estimate.trans_fat_g !== undefined ? { transFat: round1(estimate.trans_fat_g * per100) } : {}),
+      ...(keepOptional && estimate.added_sugar_g !== undefined ? { addedSugar: round1(estimate.added_sugar_g * per100) } : {}),
     } } : {}),
     macros,
   };

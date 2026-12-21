@@ -151,7 +151,7 @@ describe('round seven scanner owner and confirm wiring', () => {
 
   it('edited macros recalc per100 and caps name the field and limit', () => {
     const logScreen = read('client/screens/LogScreen.tsx');
-    expect(logScreen).toContain('recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)');
+    expect(logScreen).toContain('recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat, transFat, addedSugar }, finalGrams)');
     expect(logScreen).toContain('nutritionChanged ? undefined : food.nutritionPer100g');
     expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat)');
     expect(logScreen).toContain('cannot be more than the food weight');

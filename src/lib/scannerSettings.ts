@@ -260,19 +260,33 @@ export async function clearScannerApiKey(): Promise<void> {
 }
 
 
+export const KEY_TEST_TIMEOUT_MS = 15000;
+
+/**
+ * A key test must always finish. Without a deadline a stalled
+ * connection left the settings screen busy forever with every
+ * control locked, so the test aborts and says so in plain words.
+ */
+async function fetchKeyTest(url: string, init: RequestInit, timeoutMessage: string, reachMessage: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch {
+    throw new Error(controller.signal.aborted ? timeoutMessage : reachMessage);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function testGeminiApiKey(apiKey?: string): Promise<void> {
   const candidate = apiKey?.trim() || (await getScannerCredentials()).apiKey;
   if (!candidate || !isApiKey(candidate)) throw new Error('Enter a valid Google AI Studio API key first.');
-  let response: Response;
-  try {
-    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 4 } }),
-    });
-  } catch {
-    throw new Error('Could not reach Google. Check your internet and try again.');
-  }
+  const response = await fetchKeyTest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
+    body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 4 } }),
+  }, 'Google test timed out. Check your internet and try again.', 'Could not reach Google. Check your internet and try again.');
   if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
   if (response.status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
   if (!response.ok) throw new Error('Gemini test failed. Please try again later.');
@@ -307,14 +321,11 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
   if (!base) throw new Error('Enter an https OpenAI compatible base URL.');
   if (!model) throw new Error('Enter a vision model name.');
-  let response: Response;
-  try {
-    response = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 4 }),
-    });
-  } catch { throw new Error('Could not reach that provider. Check the base URL and internet.'); }
+  const response = await fetchKeyTest(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 4 }),
+  }, 'Provider test timed out. Check the base URL and internet.', 'Could not reach that provider. Check the base URL and internet.');
   if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
   if (!response.ok) throw new Error('Provider test failed. Please try again later.');

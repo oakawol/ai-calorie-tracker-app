@@ -754,6 +754,10 @@ export interface QueuedRoomEntry {
   steps?: StepsSnapshot;
   createdAt: number;
   attempts: number;
+  // Tap order reservation. One sequence per send tap, shared
+  // by every photo of an album, stamped before any async file
+  // copy so a later tap can never jump an album still copying.
+  queueSeq?: number;
 }
 
 // Queue order is send order. Album photos carry baseAt plus
@@ -765,9 +769,17 @@ export interface QueuedRoomEntry {
 // client id breaks exact ties so the order never depends on
 // which snapshot a flusher happened to hold.
 export function compareQueuedEntries(
-  a: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>,
-  b: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>,
+  a: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex' | 'queueSeq'>,
+  b: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex' | 'queueSeq'>,
 ): number {
+  // Reserved tap order wins. An album shares one sequence for
+  // its whole block however many photos it holds, so the block
+  // total never spreads it across later taps in the same
+  // millisecond, and photos order by album index inside it.
+  if (typeof a.queueSeq === 'number' && typeof b.queueSeq === 'number'
+    && a.queueSeq !== b.queueSeq) {
+    return a.queueSeq - b.queueSeq;
+  }
   const baseAt = (entry: typeof a) => entry.albumId
     ? entry.createdAt - (entry.albumIndex ?? 0)
     : entry.createdAt;
@@ -776,12 +788,20 @@ export function compareQueuedEntries(
   if (a.albumId && a.albumId === b.albumId) {
     const indexDiff = (a.albumIndex ?? 0) - (b.albumIndex ?? 0);
     if (indexDiff !== 0) return indexDiff;
+  } else {
+    // Same base time, different blocks: one block key decides
+    // for the whole album. Comparing createdAt here interleaved
+    // two albums tapped in one millisecond photo by photo, and
+    // a text at the album base split the block.
+    const blockA = a.albumId ?? a.clientId;
+    const blockB = b.albumId ?? b.clientId;
+    if (blockA !== blockB) return blockA < blockB ? -1 : 1;
   }
   if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
   return a.clientId < b.clientId ? -1 : a.clientId > b.clientId ? 1 : 0;
 }
 
-export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>>(
+export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex' | 'queueSeq'>>(
   entries: readonly T[],
 ): T[] {
   return [...entries].sort(compareQueuedEntries);
@@ -867,6 +887,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         steps: cleanStepsSnapshot(entry.steps) ?? undefined,
         createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
         attempts: typeof entry.attempts === 'number' ? entry.attempts : 0,
+        queueSeq: typeof entry.queueSeq === 'number' && Number.isFinite(entry.queueSeq) ? entry.queueSeq : undefined,
       });
     }
     return sortQueuedEntries(entries);

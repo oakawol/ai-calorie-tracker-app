@@ -23,8 +23,8 @@ export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
   image?: string; photoId?: string; generatedSpriteKey?: string; generatedImagePending?: boolean; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
   category?: string; barcode?: string; quantity?: string; servingGrams?: number;
-  nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number };
-  fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;
+  nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number; transFat?: number; addedSugar?: number };
+  fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number; transFat?: number; addedSugar?: number;
   micronutrients?: Partial<Micronutrients>;
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
@@ -48,6 +48,8 @@ export interface Micronutrients {
   sugar_g: number;
   sodium_mg: number;
   saturated_fat_g: number;
+  trans_fat_g: number;
+  added_sugar_g: number;
   vitamin_a_mcg: number;
   vitamin_c_mg: number;
   vitamin_d_mcg: number;
@@ -86,7 +88,7 @@ export interface ScannerEstimate {
   printed_per_serve_calories?: number; label_serving_grams?: number;
   source_name?: string; source_url?: string; source_confidence?: 'high' | 'medium' | 'low';
   quantity?: string; serving_grams?: number;
-  fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; transcript?: string;
+  fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; trans_fat_g?: number; added_sugar_g?: number; transcript?: string;
   needs_pack_weight?: boolean; pack_weight_grams?: number;
   source_badges?: ScanSourceBadge[];
   ingredients?: IngredientEstimate[];

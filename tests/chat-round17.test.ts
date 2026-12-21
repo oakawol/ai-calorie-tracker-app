@@ -97,8 +97,8 @@ describe('round 17 pills, link preview and account switch', () => {
 
   it('secret, swipe and typing behaviour stays wired', () => {
     expect(screen).toContain('accessibilityLabel="Secret chat on"');
-    expect(screen).toContain('onReply={() => { if (!message.deleted && !message.queued)');
-    expect(screen).toContain('onReact={() => { if (!message.deleted && !message.queued) setReactionFor(reactionTarget); }}');
+    expect(screen).toContain('onReply={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current)');
+    expect(screen).toContain('onReact={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current) setReactionFor(reactionTarget); }}');
     expect(screen).toContain('socketRef.current?.sendTyping(typingRoomRef.current, true)');
   });
 });
