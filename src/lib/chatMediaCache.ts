@@ -552,6 +552,28 @@ export function removeCachedChatMedia(
   }
 }
 
+// Only the thumbnail copy goes. A shown thumbnail file that was
+// pruned or corrupted must refetch without dropping the saved
+// original and preview beside it.
+export function removeCachedChatMediaThumb(
+  roomId: string,
+  messageId: string,
+  kind: ChatMediaCacheKind,
+  accountId: string | null | undefined = activeAccountId,
+): void {
+  if (!accountId) return;
+  const key = memoryKey(accountId, roomId, kind, messageId, true);
+  if (pending.has(key)) {
+    removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
+  }
+  forgetMemory(key);
+  addMiss(key);
+  const identity = chatMediaCacheIdentity(messageId);
+  for (const file of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
+    if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+  }
+}
+
 export function clearChatMediaRoomCache(
   roomId: string,
   accountId: string | null | undefined = activeAccountId,

@@ -2,16 +2,46 @@ export type ChatReactionLike = { emoji: string; userId?: string };
 
 export interface AlbumMessageLike {
   id: string;
+  userId?: string;
+  albumId?: string;
   albumIndex?: number;
+  albumCanonicalId?: string;
+  albumCaption?: string;
+  text?: string;
   createdAt: number;
   reactions?: readonly ChatReactionLike[];
+}
+
+// Album identity is sender scoped. Two senders can carry the
+// same album id in one room and must never share a bubble,
+// reaction group or caption.
+export function sameAlbum(
+  a: { userId?: string; albumId?: string },
+  b: { userId?: string; albumId?: string },
+): boolean {
+  return Boolean(a.albumId)
+    && a.albumId === b.albumId
+    && (a.userId || 'unknown') === (b.userId || 'unknown');
+}
+
+// The caption rides on every album row from the server, so a
+// partial page that starts mid album still shows it. The head
+// photo text is the fallback for queued and older rows.
+export function albumCaptionFor<T extends AlbumMessageLike>(
+  messages: readonly T[],
+): string {
+  for (const message of messages) {
+    if (message.albumCaption) return message.albumCaption;
+  }
+  return messages.find(message => message.albumIndex === 0)?.text ?? '';
 }
 
 // An album is one bubble, so it needs one canonical message for swipe
 // reply, reactions, pin and the time tick: the lowest album index
 // present, which carries the caption. A partial page that starts mid
-// album still picks its lowest loaded index instead of the last photo
-// that happened to be grouped.
+// album still picks its lowest loaded index for display, while the
+// server canonical id on every row keeps the action target stable
+// when the head photo loads later.
 export function albumCanonicalMessage<T extends AlbumMessageLike>(messages: readonly T[]): T | undefined {
   let best: T | undefined;
   for (const message of messages) {
@@ -82,7 +112,6 @@ export function reactionChipSummary(reactions: readonly ChatReactionLike[]) {
 }
 
 export interface AlbumReactionTargetLike extends AlbumMessageLike {
-  albumId?: string;
   albumCount?: number;
   deleted?: boolean;
 }
@@ -97,9 +126,9 @@ export function resolveAlbumReaction<T extends AlbumReactionTargetLike>(
   me: string,
   emoji: string,
   burst: boolean,
-): { targetId: string; mine: boolean; previousReactions: readonly ChatReactionLike[]; existingEmoji: string | null } {
+): { targetId: string; displayTargetId: string; mine: boolean; previousReactions: readonly ChatReactionLike[]; existingEmoji: string | null } {
   const group = target.albumId && (target.albumCount ?? 0) > 1
-    ? messages.filter(message => message.albumId === target.albumId && !message.deleted)
+    ? messages.filter(message => sameAlbum(message, target) && !message.deleted)
     : messages.filter(message => message.id === target.id);
   const existing = group.find(message => message.reactions?.some(
     reaction => reaction.userId === me && reaction.emoji,
@@ -108,8 +137,16 @@ export function resolveAlbumReaction<T extends AlbumReactionTargetLike>(
     reaction => reaction.userId === me && reaction.emoji,
   )?.emoji ?? null;
   const actual = existing ?? albumCanonicalMessage(group) ?? target;
+  // No loaded copy holds my reaction. Target the stable server
+  // canonical photo even when the head is not loaded yet, so
+  // the reaction does not move to another photo when it loads.
+  const canonicalId = !existing
+    ? group.find(message => message.albumCanonicalId)?.albumCanonicalId
+      ?? target.albumCanonicalId
+    : undefined;
   return {
-    targetId: actual.id,
+    targetId: canonicalId ?? actual.id,
+    displayTargetId: actual.id,
     mine: Boolean(existing && !burst && existingEmoji === emoji),
     previousReactions: actual.reactions ?? [],
     existingEmoji,

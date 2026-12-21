@@ -128,8 +128,18 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   }
   const exactPack: Record<string, number> = {};
   const perPack = input.nutrition_per_pack && typeof input.nutrition_per_pack === 'object' ? input.nutrition_per_pack : {};
-  for (const [key, , max] of NUTRIENTS) {
-    const number = cleanNumber(perPack[key], max);
+  // Per pack caps are separate from per 100 g caps. A one kilogram pack
+  // can honestly hold more than one hundred grams of protein or two
+  // thousand kilocalories. Each per pack value is capped by the pack
+  // weight itself, then the converted per 100 g values are validated
+  // below with the usual per 100 g physical limits.
+  const perPackCap = (key: string) => key === 'calories_kcal'
+    ? Math.min(20000, packWeight * 9.5 + 10)
+    : key === 'sodium_mg'
+      ? packWeight * 1000
+      : packWeight + Math.max(0.5, packWeight * 0.02);
+  for (const [key] of NUTRIENTS) {
+    const number = cleanNumber(perPack[key], perPackCap(key));
     if (number !== undefined) exactPack[key] = number;
   }
   // Per-serve numbers copied into nutrition_per_pack must never become a
@@ -162,6 +172,12 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > (nutrition.fat_g ?? 0) + 0.2) return null;
   if ((nutrition.calories_kcal ?? 0) > 950) return null;
   if ((nutrition.protein_g ?? 0) + (nutrition.carbs_g ?? 0) + (nutrition.fat_g ?? 0) > 102) return null;
+  // Converted per 100 g values must fit one hundred grams on their own
+  // basis, with the same small rounding room as the physical check.
+  for (const key of ['protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'saturated_fat_g']) {
+    if ((nutrition[key] ?? 0) > 102) return null;
+  }
+  if ((nutrition.sodium_mg ?? 0) > 102000) return null;
   const atwater = (nutrition.protein_g ?? 0) * 4 + (nutrition.carbs_g ?? 0) * 4 + (nutrition.fat_g ?? 0) * 9;
   if (atwater > 50 && Math.abs(atwater - (nutrition.calories_kcal ?? 0)) / Math.max(atwater, nutrition.calories_kcal ?? 0) > 0.35) return null;
   if (servingSize && servingSize > packWeight + 0.5) return null;

@@ -137,6 +137,7 @@ import {
   identityRescueAllowed, keepBestUnknownEstimate, photoExactPackProof,
   scannerEstimateOutcome, visibleBadgeRecipientIds,
 } from './server-round21.mjs';
+import { secureInstallHeaders, sweepCredentialTemps } from './server-round22.mjs';
 import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
@@ -2043,8 +2044,18 @@ async function voiceTextEstimate(transcript, correction = false) {
     ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsTextEstimate(voiceParsePrompt(transcript, true)) }] : []),
   ];
   let lastError;
-  for (const attempt of attempts) {
-    throwIfScannerDeadline();
+  let bestUnknown = null;
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    const remaining = attempts.length - index - 1;
+    try {
+      throwIfScannerDeadline();
+    } catch (error) {
+      // Deadline spent: an honest unknown already landed beats a
+      // timeout, same as the photo scan.
+      if (bestUnknown) return { ...bestUnknown, transcript };
+      throw error;
+    }
     try {
       const estimate = await attempt.run();
       if (estimate === null) throw new ScannerError(422, 'No meal was understood. Try describing the foods and quantities again.', 'meal_not_understood');
@@ -2053,12 +2064,24 @@ async function voiceTextEstimate(transcript, correction = false) {
         throw new ScannerError(422, `AI answer did not match what you said. Transcript: ${transcript}`, 'voice_mismatch');
       }
       const enriched = await enrichVoiceEstimate(transcript, estimate);
+      if (scannerEstimateOutcome(enriched) === 'unknown_pack') {
+        // Exact pack fallback for typed and voice logs, same as
+        // photo: an unknown pack weight is kept as the best
+        // unknown and the next model tries for the exact pack.
+        // The first unknown wins. Exact, even low confidence,
+        // returns at once. The unknown returns only after every
+        // model, still unknown.
+        bestUnknown = keepBestUnknownEstimate(bestUnknown, enriched);
+        logScannerAttempt('voice parse', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', remaining ? 'exact_pack_fallback' : 'unknown_after_all_attempts');
+        continue;
+      }
       return { ...enriched, transcript };
     } catch (error) {
       lastError = error;
       if (!error?.scannerAttemptLogged) logScannerAttemptFailure('voice parse', attempt.provider, attempt.model, error);
     }
   }
+  if (bestUnknown) return { ...bestUnknown, transcript };
   throw lastError;
 }
 async function cloudflareVisionEstimate(prompt, images, options = {}) {
@@ -2478,50 +2501,69 @@ async function packetIdentityRescue(images, kind) {
     ...(GEMINI_API_KEY ? [{ provider: 'gemini', model: GEMINI_MODEL, run: () => geminiJson(parts, PACKET_IDENTITY_SCHEMA, GEMINI_MODEL) }] : []),
     ...(COHERE_API_KEY ? [{ provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionJson(PACKET_IDENTITY_PROMPT, images) }] : []),
   ];
-  let identity = null;
-  let identityAttempt = null;
+  // Next identity, search once. The first identity that reaches
+  // enrich claims the one packet search for this scan. If that
+  // identity does not validate, the next model identity still
+  // gets its turn: it can finish exact only from that same first
+  // search candidate on identity match, never a second search.
+  // A repeated identity is skipped, it would only recheck the
+  // same candidate. Deadline errors stop the rescue at once.
+  const seenIdentities = new Set();
+  let lastError = null;
   for (const attempt of attempts) {
     throwIfScannerDeadline();
+    let identity = null;
     try {
       identity = cleanPacketIdentity(await attempt.run());
-      if (identity) {
-        identityAttempt = attempt;
-        console.log(`meal scan identity provider=${attempt.provider} model=${attempt.model}`);
-        break;
-      }
-      logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_not_found', 'identity_not_found');
     } catch (error) {
+      if (scannerDeadline()?.expired()) throw error;
+      lastError = error;
+      logScannerAttemptFailure('meal scan identity', attempt.provider, attempt.model, error);
+      continue;
+    }
+    if (!identity) {
+      logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_not_found', 'identity_not_found');
+      continue;
+    }
+    const identityKey = [identity.brand, identity.food_name, identity.product_variant, identity.pack_weight_grams]
+      .map(value => String(value || '').trim().toLowerCase()).join('|');
+    if (seenIdentities.has(identityKey)) {
+      logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_duplicate', 'same_identity_as_earlier_model');
+      continue;
+    }
+    seenIdentities.add(identityKey);
+    console.log(`meal scan identity provider=${attempt.provider} model=${attempt.model}`);
+    const estimate = {
+      ...identity,
+      serving_description: '1 pack',
+      estimated_calories: 1,
+      protein_g: 0,
+      carbs_g: 0,
+      fat_g: 0,
+      needs_pack_weight: true,
+      confidence: 'medium',
+      source_badges: ['front', 'unknown'],
+    };
+    try {
+      const enriched = await enrichPacketEstimate(estimate, parts, kind);
+      if (!enriched || enriched.needs_pack_weight || !(enriched.estimated_calories > 1)) {
+        logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_unresolved', 'search_did_not_validate');
+        continue;
+      }
+      console.log('meal scan identity search rescued=true');
+      return cleanPhotoEstimate(enriched, kind);
+    } catch (error) {
+      if (scannerDeadline()?.expired()) throw error;
+      try {
+        error.scannerProvider = attempt.provider;
+        error.scannerModel = attempt.model;
+      } catch { /* error object may be frozen */ }
+      lastError = error;
       logScannerAttemptFailure('meal scan identity', attempt.provider, attempt.model, error);
     }
   }
-  if (!identity) return null;
-  const estimate = {
-    ...identity,
-    serving_description: '1 pack',
-    estimated_calories: 1,
-    protein_g: 0,
-    carbs_g: 0,
-    fat_g: 0,
-    needs_pack_weight: true,
-    confidence: 'medium',
-    source_badges: ['front', 'unknown'],
-  };
-  try {
-    const enriched = await enrichPacketEstimate(estimate, parts, kind);
-    if (!enriched || enriched.needs_pack_weight || !(enriched.estimated_calories > 1)) {
-      logScannerAttempt('meal scan identity', identityAttempt.provider, identityAttempt.model, 'rejected', 'packet_identity_unresolved', 'search_did_not_validate');
-      return null;
-    }
-    console.log('meal scan identity search rescued=true');
-    return cleanPhotoEstimate(enriched, kind);
-  } catch (error) {
-    try {
-      error.scannerProvider = identityAttempt.provider;
-      error.scannerModel = identityAttempt.model;
-    } catch { /* error object may be frozen */ }
-    logScannerAttemptFailure('meal scan identity', identityAttempt.provider, identityAttempt.model, error);
-    throw error;
-  }
+  if (lastError && seenIdentities.size === 0) throw lastError;
+  return null;
 }
 async function photoEstimate(prompt, rawImages, kind = 'photo') {
   // Meal photo, packet front, back label and barcode label all
@@ -3723,7 +3765,7 @@ async function handleFcmInstall(req, res, url) {
   const token = url.searchParams.get('token') || '';
   if (req.method === 'GET') {
     if (!fcmUploadTokenValid(token, FCM_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
-    return htmlPage(res, 200, 'Install Firebase key', `<h1>Firebase private key</h1><p>Firebase Console me project <b>Oakawol Calorie Tracker</b> kholo. Fir <b>Project settings</b> then <b>Service accounts</b> then <b>Generate new private key</b> dabao. Jo JSON file download ho wahi yahan upload karo.</p><p><b>Private key chat me mat bhejo.</b> Ye file seedha Oakawol server par jayegi. Link one time hai aur thodi der me expire ho jayega.</p><input type="file" id="keyFile" accept=".json,application/json" required><button id="upload" type="button">Upload to server</button><p id="status"></p><script>
+    return htmlPage(res, 200, 'Install Firebase key', `<h1>Firebase private key</h1><p>Firebase Console me project <b>Oakawol Calorie Tracker</b> kholo. Fir <b>Project settings</b> then <b>Service accounts</b> then <b>Generate new private key</b> dabao. Jo JSON file download ho wahi yahan upload karo.</p><p><b>Private key chat me mat bhejo.</b> Ye file seedha Oakawol server par jayegi. Link one time hai aur thodi der me expire ho jayega.</p><input type="file" id="keyFile" accept=".json,application/json" required><button id="upload" type="button">Upload to server</button><p id="status"></p><script nonce="__CSP_NONCE__">
 const statusEl = document.getElementById('status');
 document.getElementById('upload').addEventListener('click', async () => {
   const file = document.getElementById('keyFile').files[0];
@@ -3770,7 +3812,13 @@ async function handleR2Install(req, res, url) {
   setTimeout(() => process.exit(0), 500);
 }
 function htmlPage(res, status, title, body) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  // Secure install pages carry a one time token and take secrets.
+  // Strict policy on every response: nothing external loads, the
+  // form posts only to self, framing and base are denied, and
+  // the one inline upload script runs only with this nonce.
+  const nonce = crypto.randomBytes(16).toString('base64');
+  body = String(body).replaceAll('__CSP_NONCE__', nonce);
+  res.writeHead(status, secureInstallHeaders(nonce));
   res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui;background:#171310;color:#f5ead9;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#2a2118;border:3px solid #8a5a2b;border-radius:18px;padding:28px;max-width:420px;width:calc(100% - 48px)}input,button{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;font-size:16px}button{background:#c8502e;color:white;border:0;margin-top:12px;font-weight:700}</style></head><body><main>${body}</main></body></html>`);
 }
 let geminiInstallInFlight = false;
@@ -3799,9 +3847,14 @@ async function handleGeminiInstall(req, res, url) {
     const line = `GEMINI_API_KEY=${key}`;
     env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
     const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-    fs.writeFileSync(tempEnv, env, { mode: 0o600 });
-    fs.chmodSync(tempEnv, 0o600);
-    fs.renameSync(tempEnv, ENV_FILE);
+    try {
+      fs.writeFileSync(tempEnv, env, { mode: 0o600 });
+      fs.chmodSync(tempEnv, 0o600);
+      fs.renameSync(tempEnv, ENV_FILE);
+    } finally {
+      // The temp holds the key. Never leave it behind.
+      try { fs.unlinkSync(tempEnv); } catch {}
+    }
     htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -4900,6 +4953,81 @@ function cleanStepsSnapshot(value) {
 function stepsSnapshotText(snapshot) {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
+
+// Actual state of one sender album in one room. An album id is
+// only unique per sender, so every album read groups by sender
+// and album together. The count is the declared album total
+// minus deleted photos and photos this viewer hid, never below
+// the visible rows: a partial upload still reserves its full
+// grid, while a deleted or hidden photo stops counting at
+// once even when it was never loaded on the receiving phone.
+// The canonical head is the lowest visible album index and the
+// caption rides on every row, so a page that starts mid album
+// shows the caption and targets the same photo as the full
+// album instead of whichever photo loaded first.
+function albumStatesForRoom(roomId, albumIds, viewerId = null) {
+  const states = new Map();
+  const ids = [...new Set((albumIds || []).filter(Boolean))];
+  if (!ids.length) return states;
+  const placeholders = ids.map(() => '?').join(',');
+  const hiddenMain = viewerId
+    ? `EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`
+    : '0';
+  const hiddenHead = viewerId
+    ? `AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = head.room_id AND room_message_hidden.message_id = head.id AND room_message_hidden.user_id = ?)`
+    : '';
+  const headColumn = column => `(SELECT head.${column} FROM room_messages head
+      WHERE head.room_id = room_messages.room_id AND head.user_id = room_messages.user_id
+        AND head.album_id = room_messages.album_id AND head.kind = 'image' AND head.deleted = 0
+        ${hiddenHead}
+      ORDER BY head.album_index ASC, head.created_at ASC, head.rowid ASC LIMIT 1)`;
+  const params = [];
+  if (viewerId) params.push(viewerId, viewerId, viewerId, viewerId, viewerId);
+  params.push(roomId, ...ids);
+  for (const row of db.prepare(`SELECT user_id, album_id,
+      MAX(album_count) AS declared,
+      SUM(CASE WHEN deleted = 1 THEN 1 ELSE 0 END) AS deleted_count,
+      SUM(CASE WHEN deleted = 0 AND ${hiddenMain} THEN 1 ELSE 0 END) AS hidden_count,
+      SUM(CASE WHEN deleted = 0 AND NOT ${hiddenMain} THEN 1 ELSE 0 END) AS visible_count,
+      ${headColumn('id')} AS canonical_id,
+      ${headColumn('album_index')} AS canonical_index,
+      ${headColumn('text')} AS canonical_text
+    FROM room_messages
+    WHERE room_id = ? AND album_id IN (${placeholders}) AND kind = 'image'
+    GROUP BY user_id, album_id`).all(...params)) {
+    const declared = Number.isInteger(row.declared) ? row.declared : row.visible_count;
+    const count = Math.max(
+      row.visible_count || 0,
+      declared - (row.deleted_count || 0) - (row.hidden_count || 0),
+    );
+    states.set(`${row.user_id}|${row.album_id}`, {
+      userId: row.user_id,
+      albumId: row.album_id,
+      count,
+      canonicalId: row.canonical_id || undefined,
+      caption: row.canonical_index === 0 && row.canonical_text
+        ? row.canonical_text
+        : undefined,
+    });
+  }
+  return states;
+}
+function albumStateForRow(row, viewerId = null) {
+  if (!row?.album_id) return null;
+  return albumStatesForRoom(row.room_id, [row.album_id], viewerId)
+    .get(`${row.user_id}|${row.album_id}`) || null;
+}
+function albumActualUpdate(row, viewerId = null) {
+  if (!row?.album_id) return undefined;
+  const state = albumStateForRow(row, viewerId);
+  return {
+    userId: row.user_id,
+    albumId: row.album_id,
+    albumCount: state ? state.count : 0,
+    albumCanonicalId: state?.canonicalId ?? null,
+    albumCaption: state?.caption ?? null,
+  };
+}
 function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarMap = null) {
   const memberById = new Map(members.map(member => [member.user_id, member]));
   const reactionsByMessageId = new Map();
@@ -4948,18 +5076,9 @@ function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarM
       for (const [id, avatar] of avatarMapForUserIds(missing)) avatarsByUserId.set(id, avatar || undefined);
     }
   }
-  const albumCounts = new Map();
   const albumIds = [...new Set(rows.filter(row => row?.album_id).map(row => row.album_id))];
-  if (viewerId && albumIds.length) {
-    const placeholders = albumIds.map(() => '?').join(',');
-    for (const row of db.prepare(`SELECT album_id, COUNT(*) AS count FROM room_messages
-      WHERE room_id = ? AND album_id IN (${placeholders}) AND kind = 'image' AND deleted = 0
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-      GROUP BY album_id`).all(roomId, ...albumIds, viewerId)) {
-      albumCounts.set(row.album_id, row.count);
-    }
-  }
-  return { memberById, reactionsByMessageId, repliesById, avatarsByUserId, albumCounts };
+  const albumStates = albumStatesForRoom(roomId, albumIds, viewerId);
+  return { memberById, reactionsByMessageId, repliesById, avatarsByUserId, albumStates };
 }
 function messageSeq(row) {
   if (row._seq !== undefined && row._seq !== null) return row._seq;
@@ -4972,6 +5091,10 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
   const seq = messageSeq(row);
   const memberLookup = id => (ctx ? ctx.memberById.get(id) : members.find(member => member.user_id === id));
   const avatarLookup = id => (ctx ? ctx.avatarsByUserId.get(id) : profilePhotoRef(id));
+  const albumState = row.album_id
+    ? (ctx?.albumStates?.get(`${row.user_id}|${row.album_id}`)
+      ?? albumStateForRow(row, viewerId))
+    : null;
   if (row.deleted) {
     const sender = memberLookup(row.user_id);
     return {
@@ -4980,6 +5103,17 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
       senderAvatar: avatarLookup(row.user_id), kind: 'deleted', text: '', replyTo: null,
       bytes: 0, durationMs: 0, createdAt: row.created_at, seq, deleted: true,
       reactions: [], delivered: true, read: true, mediaStatus: 'ready', mentions: [],
+      // Album identity survives deletion so loaded siblings can
+      // refresh to the actual count, canonical and caption even
+      // when the deleted photo was never loaded. The caption is
+      // null when the head that carried it is gone, which clears
+      // the stale caption on siblings instead of keeping it.
+      albumId: row.album_id || undefined,
+      albumIndex: Number.isInteger(row.album_index) ? row.album_index : undefined,
+      albumCount: albumState ? albumState.count : undefined,
+      albumCanonicalId: row.album_id ? albumState?.canonicalId ?? null : undefined,
+      albumCaption: row.album_id ? albumState?.caption ?? null : undefined,
+      clientMessageId: row.client_message_id || undefined,
     };
   }
   const others = members.filter(member => member.user_id !== row.user_id && (member.joined_at || 0) <= row.created_at);
@@ -5043,7 +5177,9 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
     original: row.media_original === 1, forwarded: row.forwarded === 1,
     albumId: row.album_id || undefined,
     albumIndex: Number.isInteger(row.album_index) ? row.album_index : undefined,
-    albumCount: ctx?.albumCounts?.has(row.album_id) ? ctx.albumCounts.get(row.album_id) : Number.isInteger(row.album_count) ? row.album_count : undefined,
+    albumCount: albumState ? albumState.count : Number.isInteger(row.album_count) ? row.album_count : undefined,
+    albumCanonicalId: albumState?.canonicalId,
+    albumCaption: albumState?.caption,
     clientMessageId: row.client_message_id || undefined,
     mentions: parseJsonColumn(row.mentions_json) || [],
     linkPreview: publicLinkPreview(row),
@@ -5352,10 +5488,22 @@ function replyHiddenViewerIds(roomId, message) {
   if (!message?.replyTo?.id || message.replyTo.deleted) return new Set();
   return hiddenViewerIdsByMessage(roomId, [message.replyTo.id]).get(message.replyTo.id) || new Set();
 }
+// The album caption and canonical id ride on every album row.
+// A member who hid the album head for themselves must not get
+// its caption back through a sibling row broadcast.
+function scrubMessageAlbumHead(message) {
+  if (!message?.albumCaption && !message?.albumCanonicalId) return message;
+  return { ...message, albumCaption: undefined, albumCanonicalId: undefined };
+}
 function broadcastRoomMessage(roomId, message, senderId) {
   const reached = broadcastToRoom(roomId, { type: 'message', roomId, message }, senderId);
-  const ownBase = replyHiddenViewerIds(roomId, message).has(senderId)
+  let ownBase = replyHiddenViewerIds(roomId, message).has(senderId)
     ? scrubMessageReplyQuote(message) : message;
+  if (message?.albumCanonicalId
+    && hiddenViewerIdsByMessage(roomId, [message.albumCanonicalId])
+      .get(message.albumCanonicalId)?.has(senderId)) {
+    ownBase = scrubMessageAlbumHead(ownBase);
+  }
   const ownMessage = { ...ownBase, suppressNotification: true };
   const frame = wsEncodeFrame({ type: 'message', roomId, message: ownMessage });
   for (const socket of roomSockets.get(senderId) || []) wsSendRaw(socket, frame);
@@ -5378,10 +5526,14 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
     ? hiddenViewerIdsByMessage(roomId, [
       payload.message.id,
       payload.message.replyTo && !payload.message.replyTo.deleted ? payload.message.replyTo.id : null,
+      payload.message.albumCanonicalId || null,
     ])
     : new Map();
   const hiddenViewers = payload?.message?.replyTo?.id
     ? hiddenByMessage.get(payload.message.replyTo.id) || new Set()
+    : new Set();
+  const albumHiddenViewers = payload?.message?.albumCanonicalId
+    ? hiddenByMessage.get(payload.message.albumCanonicalId) || new Set()
     : new Set();
   // A member who deleted this message for themselves never gets
   // it back through a later update broadcast. The undo event is
@@ -5393,11 +5545,28 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
   const scrubbedFrame = hiddenViewers.size
     ? wsEncodeFrame({ ...payload, message: scrubMessageReplyQuote(payload.message) })
     : null;
+  const albumScrubbedFrame = albumHiddenViewers.size
+    ? wsEncodeFrame({ ...payload, message: scrubMessageAlbumHead(payload.message) })
+    : null;
+  const bothScrubbedFrame = hiddenViewers.size && albumHiddenViewers.size
+    ? wsEncodeFrame({
+      ...payload,
+      message: scrubMessageAlbumHead(scrubMessageReplyQuote(payload.message)),
+    })
+    : null;
   const reached = [];
   for (const member of members) {
     if (member.user_id === exceptUserId) continue;
     if (hiddenSelfViewers.has(member.user_id)) continue;
-    const memberFrame = scrubbedFrame && hiddenViewers.has(member.user_id) ? scrubbedFrame : frame;
+    const replyHidden = hiddenViewers.has(member.user_id);
+    const albumHidden = albumHiddenViewers.has(member.user_id);
+    const memberFrame = replyHidden && albumHidden && bothScrubbedFrame
+      ? bothScrubbedFrame
+      : replyHidden && scrubbedFrame
+        ? scrubbedFrame
+        : albumHidden && albumScrubbedFrame
+          ? albumScrubbedFrame
+          : frame;
     let sent = false;
     for (const socket of roomSockets.get(member.user_id) || []) sent = wsSendRaw(socket, memberFrame) || sent;
     if (sent) reached.push(member.user_id);
@@ -11483,7 +11652,7 @@ const server = http.createServer(async (req, res) => {
           const hasMoreAfter = afterRows.length > 50;
           let rows = [...beforeRows.slice(0, 50).reverse(), ...afterRows.slice(0, 50)];
           if (target.album_id) {
-            const albumRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND album_id = ? AND kind = 'image' AND deleted = 0 AND ${hiddenClause} ORDER BY album_index ASC, created_at ASC, rowid ASC LIMIT ?`).all(roomId, target.album_id, user.id, ROOM_ALBUM_MAX);
+            const albumRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND user_id = ? AND album_id = ? AND kind = 'image' AND deleted = 0 AND ${hiddenClause} ORDER BY album_index ASC, created_at ASC, rowid ASC LIMIT ?`).all(roomId, target.user_id, target.album_id, user.id, ROOM_ALBUM_MAX);
             const seen = new Set(rows.map(row => row.id));
             rows = [...rows, ...albumRows.filter(row => !seen.has(row.id))].sort((a, b) => a.created_at - b.created_at || a._seq - b._seq);
           }
@@ -12197,13 +12366,13 @@ const server = http.createServer(async (req, res) => {
               FROM room_messages
               JOIN room_reactions ON room_reactions.message_id = room_messages.id
                 AND room_reactions.user_id = ?
-              WHERE room_messages.room_id = ? AND room_messages.album_id = ?
+              WHERE room_messages.room_id = ? AND room_messages.user_id = ? AND room_messages.album_id = ?
                 AND room_messages.id != ? AND room_messages.deleted = 0
               ORDER BY room_messages.album_index ASC, room_messages.created_at ASC, room_messages.rowid ASC`)
-              .all(user.id, roomId, freshReactRow.album_id, messageId);
+              .all(user.id, roomId, freshReactRow.user_id, freshReactRow.album_id, messageId);
             db.prepare(`DELETE FROM room_reactions WHERE user_id = ? AND message_id IN (
-              SELECT id FROM room_messages WHERE room_id = ? AND album_id = ?
-            )`).run(user.id, roomId, freshReactRow.album_id);
+              SELECT id FROM room_messages WHERE room_id = ? AND user_id = ? AND album_id = ?
+            )`).run(user.id, roomId, freshReactRow.user_id, freshReactRow.album_id);
           } else if (!emoji) {
             db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           }
@@ -12235,10 +12404,14 @@ const server = http.createServer(async (req, res) => {
           }
           const hidden = action === 'delete-for-me';
           const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
+          // Album actual state for this viewer after the hide or
+          // undo, so siblings refresh even when the hidden photo
+          // was never loaded on the receiving device.
+          const album = albumActualUpdate(row, user.id);
           for (const socket of roomSockets.get(user.id) || []) {
-            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message });
+            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message, album });
           }
-          return json(res, 200, { ok: true, hidden, message: hidden ? undefined : message });
+          return json(res, 200, { ok: true, hidden, message: hidden ? undefined : message, album });
         }
         if (row.user_id !== user.id) return json(res, 403, { error: 'You can only edit your own message.' });
         if (req.method === 'DELETE' && !action) {
@@ -12247,7 +12420,11 @@ const server = http.createServer(async (req, res) => {
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           db.prepare('DELETE FROM room_reactions WHERE message_id = ?').run(messageId);
           db.prepare('DELETE FROM room_message_hidden WHERE message_id = ?').run(messageId);
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL, waveform_json = NULL, media_name = NULL, client_message_id = NULL, album_id = NULL, album_index = NULL, album_count = NULL WHERE id = ?').run('', messageId);
+          // Client and album identity stay on the deleted row. They
+          // carry no content and let every client refresh album
+          // siblings to the actual count and match the queued
+          // local copy this message replaced.
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL, waveform_json = NULL, media_name = NULL WHERE id = ?').run('', messageId);
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
           if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);
@@ -13213,10 +13390,22 @@ const server = http.createServer(async (req, res) => {
         UNION SELECT room_id FROM room_messages WHERE kind = 'game' AND game_json LIKE ?
       )`).all(user.id, user.id, user.id, user.id, user.id, `%"${user.id}"%`);
       const deletedMessageIdsByRoom = new Map();
-      for (const row of db.prepare('SELECT id, room_id FROM room_messages WHERE user_id = ?').all(user.id)) {
+      const deletedAlbumsByRoom = new Map();
+      for (const row of db.prepare('SELECT id, room_id, album_id FROM room_messages WHERE user_id = ?').all(user.id)) {
         const ids = deletedMessageIdsByRoom.get(row.room_id) || [];
         ids.push(row.id);
         deletedMessageIdsByRoom.set(row.room_id, ids);
+        if (row.album_id) {
+          const albums = deletedAlbumsByRoom.get(row.room_id) || new Map();
+          albums.set(row.album_id, {
+            userId: user.id,
+            albumId: row.album_id,
+            albumCount: 0,
+            albumCanonicalId: null,
+            albumCaption: null,
+          });
+          deletedAlbumsByRoom.set(row.room_id, albums);
+        }
       }
       let exitCleanups = [];
       const deletedNtfyCredentials = ntfyCredentialsForRow(ntfyCompanionRow(user.id));
@@ -13273,6 +13462,7 @@ const server = http.createServer(async (req, res) => {
             roomId: room.id,
             userId: user.id,
             messageIds: deletedIds.slice(index, index + 500),
+            albums: [...(deletedAlbumsByRoom.get(room.id)?.values() || [])],
           });
         }
         broadcastPins(room.id);
@@ -13336,6 +13526,16 @@ setInterval(() => { void runMediaMetadataJobs().catch(() => {}); }, 15000).unref
 setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unref?.();
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 sweepRestartLensFiles();
+// Boot sweep for credential temps a crash left beside the env
+// file and the service account file. No install runs yet in
+// this process, so exact temp shapes are safe to remove.
+try {
+  sweepCredentialTemps(path.dirname(path.resolve(ENV_FILE)), { envBase: path.basename(ENV_FILE) });
+  sweepCredentialTemps(path.dirname(path.resolve(FCM_SERVICE_ACCOUNT_TARGET)), {
+    envBase: path.basename(ENV_FILE),
+    targetBase: path.basename(FCM_SERVICE_ACCOUNT_TARGET),
+  });
+} catch {}
 try { sweepStaleTempFiles(CHAT_MEDIA_DIR); } catch {}
 try { sweepStaleTempFiles(PHOTO_DIR); } catch {}
 try { sweepStaleTempFiles(FOOD_SPRITE_DIR); } catch {}

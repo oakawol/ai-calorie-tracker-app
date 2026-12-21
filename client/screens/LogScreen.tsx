@@ -40,7 +40,7 @@ import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberExceedsCarbs, fiberGoalG, mealForNow, physicalNutritionError, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
+import { fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -48,7 +48,7 @@ import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarc
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutritionPick } from '../../src/store';
-import { applyCookingStyle, cookingStyleForTypedMacro, cookingStyleServingGrams, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
+import { applyCookingStyle, cookingStyleFatDeltaG, cookingStyleForTypedMacro, cookingStyleServingGrams, saturatedFatForCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
@@ -256,7 +256,7 @@ function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar:
   if (sugar !== undefined) missing.delete('sugar');
   if (food.sodiumMg === undefined && (packaged || missing.has('sodium'))) missing.add('sodium');
   if (food.sodiumMg !== undefined) missing.delete('sodium');
-  if (saturatedFat === undefined && (packaged || food.saturatedFat !== undefined || missing.has('saturated fat'))) missing.add('saturated fat');
+  if (saturatedFat === undefined && (packaged || food.saturatedFat !== undefined || food.micronutrients?.saturated_fat_g !== undefined || missing.has('saturated fat'))) missing.add('saturated fat');
   if (saturatedFat !== undefined) missing.delete('saturated fat');
   return missing.size ? [...missing] : undefined;
 }
@@ -857,10 +857,10 @@ export default function LogScreen() {
   const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, n.selectedDate), [dayWaterLogs, entries, n.selectedDate]);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, n.baseGoals), [n.baseGoals, n.profile]);
   const selectedGoals = n.goalsForDate(n.selectedDate);
-  const fiberGoal = useMemo(() => {
-    if (selectedGoals.fiber) return selectedGoals.fiber;
-    try { return fiberGoalG(n.profile); } catch { return 30; }
-  }, [selectedGoals.fiber, n.profile]);
+  const fiberGoal = useMemo(
+    () => resolveFiberGoalG(n.profile, selectedGoals),
+    [selectedGoals, n.profile],
+  );
   const entriesByMeal = useMemo(() => {
     const grouped = new Map<MealType, typeof entries>();
     for (const mealOption of MEALS) grouped.set(mealOption.id, []);
@@ -985,7 +985,12 @@ export default function LogScreen() {
       return;
     }
     const option = COOKING_STYLE_OPTIONS.find(o => o.id === effectiveCookingStyle);
-    const delta = (key === 'calories' ? option?.calorieDelta ?? 0 : key === 'fat' ? option?.fatDeltaG ?? 0 : 0) * Math.max(0.01, multiplier);
+    // Less Oil is capped at the fat in the food, so a typed calorie
+    // total backs out only the capped cut and stays exact.
+    const fatDelta = cookingStyleFatDeltaG(effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier));
+    const delta = key === 'fat' ? fatDelta
+      : key === 'calories' && option?.fatDeltaG ? option.calorieDelta * (fatDelta / option.fatDeltaG)
+      : 0;
     setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.01, multiplier)) }));
   };
   const editExtra = (key: 'fiber' | 'sugar', text: string) => {
@@ -1092,7 +1097,7 @@ export default function LogScreen() {
       macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
   const extraCapsError = (): string | null => {
     const finalGrams = baseQuantity.grams
-      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier)
+      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier))
       : null;
     for (const key of ['fiber', 'sugar'] as const) {
       if (!macroInputs[key].trim()) continue;
@@ -1127,7 +1132,7 @@ export default function LogScreen() {
       fat: scaled.fat,
       fiber: fiberValue,
       sugar: sugarValue,
-      saturatedFat: saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat),
+      saturatedFat: saturatedFatForCookingStyle(saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat), effectiveCookingStyle),
       sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
       servingGrams: finalGrams ?? undefined,
     }, { saturatedFatToleranceG: 0.2 });
@@ -1156,13 +1161,13 @@ export default function LogScreen() {
     const finalGrams = baseGrams
       ? exactUntouched && food.servingGrams !== undefined
         ? food.servingGrams
-        : cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier)
+        : cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier))
       : undefined;
     const sodiumMg = food.sodiumMg !== undefined ? exactUntouched ? food.sodiumMg : Math.round(food.sodiumMg * multiplier) : undefined;
     const rawSaturatedFat = food.saturatedFat !== undefined
       ? exactUntouched ? food.saturatedFat : Math.round(food.saturatedFat * multiplier * 10) / 10
       : micronutrients.saturated_fat_g;
-    const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat);
+    const saturatedFat = saturatedFatForCookingStyle(saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat), effectiveCookingStyle);
     if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
     else micronutrients.saturated_fat_g = saturatedFat;
     const exactMacros = exactUntouched ? {
@@ -2032,16 +2037,18 @@ export default function LogScreen() {
     : unit === 'piece'
       ? { min: Math.min(1, baseQuantity.pieces ?? 1), max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
       : { min: 0.25, max: Math.max(4, baseQuantity.plates * 2), step: 0.25 };
-  const approxGrams = approxQuantityGrams(multiplier, baseQuantity);
+  const approxBaseGrams = approxQuantityGrams(multiplier, baseQuantity);
+  const approxGrams = approxBaseGrams === null ? null
+    : cookingStyleServingGrams(approxBaseGrams, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier));
   const lockedScanTarget = food && scanTarget?.foodId === food.id ? scanTarget : null;
   const confirmMeal = lockedScanTarget?.meal ?? meal;
   const confirmDate = lockedScanTarget?.date ?? n.selectedDate;
   const previewSaturatedFat = food && scaled
-    ? saturatedFatAfterFatEdit(
+    ? saturatedFatForCookingStyle(saturatedFatAfterFatEdit(
       food.saturatedFat === undefined ? undefined : Math.round(food.saturatedFat * multiplier * 10) / 10,
       scaled.fat,
       baseMacros.fat !== food.macros.fat,
-    )
+    ), effectiveCookingStyle)
     : undefined;
   const displayMissingNutrients = food
     ? missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, previewSaturatedFat)
@@ -2053,7 +2060,7 @@ export default function LogScreen() {
         sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
         sodiumMg: food.sodiumMg === undefined ? undefined : Math.round(food.sodiumMg * multiplier),
         saturatedFat: previewSaturatedFat,
-      }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier))
+      }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier)))
       : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
           && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
           && baseExtras.fiber === food.fiber && baseExtras.sugar === food.sugar
@@ -2306,9 +2313,9 @@ export default function LogScreen() {
                   <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'piece' ? (qty === 1 ? 'piece' : 'pieces') : baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's')}</Text></Text>
                   <Text style={[s.sub, { fontSize: 12 }]}>
                     {unit === 'gram'
-                      ? `${Math.round(multiplier * 100) / 100} ${baseQuantity.plateLabel.toLowerCase()}${multiplier === 1 ? '' : 's'}`
+                      ? `${Math.round(multiplier * 100) / 100} ${baseQuantity.plateLabel.toLowerCase()}${multiplier === 1 ? '' : 's'}${effectiveCookingStyle !== 'normal' && approxGrams ? ` · ${approxGrams} g with cooking style` : ''}`
                       : approxGrams
-                        ? `approx ${approxGrams} g`
+                        ? `approx ${approxGrams} g${effectiveCookingStyle !== 'normal' ? ' with cooking style' : ''}`
                         : 'Approx gram weight unknown'}
                   </Text>
                 </View>

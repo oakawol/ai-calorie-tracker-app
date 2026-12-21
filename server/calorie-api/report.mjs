@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isValidDateString } from './server-guards.mjs';
 import { APP_LOGO_PDF } from './app-logo.mjs';
+import { reportFiberGoalG, signedJourneyPercent } from './server-round22.mjs';
 
 let MICRO_CATALOGUE = { keys: [], foods: {} };
 try {
@@ -168,7 +169,10 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const goals = {
     ...rawGoals,
     calories: pos(rawGoals.calories), protein: pos(rawGoals.protein),
-    carbs: pos(rawGoals.carbs), fat: pos(rawGoals.fat), fiber: pos(rawGoals.fiber),
+    carbs: pos(rawGoals.carbs), fat: pos(rawGoals.fat),
+    // Profile fiber goal wins over a stale saved default, then
+    // the age and basis formula. Never a flat invented 30.
+    fiber: reportFiberGoalG(rawProfile, rawGoals),
     waterMl: pos(rawGoals.waterMl) || undefined,
   };
   const logs = objectRows(diary.logs).filter(l => inRange(l.date, range));
@@ -236,7 +240,8 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const deficitKcal = maintenance && logged.length ? Math.round(maintenance * logged.length - totals.calories) : null;
   const microRows = MICRO_TARGETS.map(t => {
     const value = Math.round((micros[t.key] || 0) * 10) / 10;
-    const weeklyTarget = Math.round(t.rda * 7 * 10) / 10;
+    const dailyTarget = t.key === 'fiber_g' ? goals.fiber : t.rda;
+    const weeklyTarget = Math.round(dailyTarget * 7 * 10) / 10;
     const coveragePct = logs.length ? Math.round((microCoverageTotals[t.key] || 0) / logs.length * 100) : 0;
     return { ...t, value, weeklyTarget, coveragePct, known: coveragePct > 0, pct: coveragePct > 0 ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0 };
   });
@@ -319,7 +324,7 @@ const C = {
   track: [0.91, 0.85, 0.72], white: [1, 1, 1], red: [0.75, 0.16, 0.12],
 };
 const esc = text => String(text ?? '')
-  .replace(/[×]/g, 'x').replace(/[·•]/g, '-').replace(/[–—]/g, '-')
+  .replace(/[×]/g, 'x').replace(/[·•]/g, ' ').replace(/[–—]/g, ' ')
   .replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
   .replace(/[^\x20-\x7E]/g, '');
 const fmt = (v, digits = 0) => Number(v || 0).toLocaleString('en-IN', {
@@ -442,7 +447,7 @@ function pageShell(report, title, pageNo, totalPages) {
   p.rrect(34, 780, 48, 48, 10, C.cream, C.woodDark, 2);
   p.logo(37, 783, 42);
   p.text('Oakawol Calorie Tracker', 96, 808, 19, true, C.white);
-  p.text(`Weekly Report  |  ${prettyDate(report.range.start)} - ${prettyDate(report.range.end)}`, 96, 786, 11, false, C.cream);
+  p.text(`Weekly Report  |  ${prettyDate(report.range.start)} to ${prettyDate(report.range.end)}`, 96, 786, 11, false, C.cream);
   p.text(title.toUpperCase(), 561, 800, 13, true, C.cream, 'right');
   p.text(`Page ${pageNo} of ${totalPages}`, 561, 34, 9, false, C.muted, 'right');
   p.text('Made from your synced diary. Estimates are labelled.', 34, 34, 9, false, C.muted);
@@ -497,10 +502,10 @@ function summaryPage(report, pageNo, total) {
   const stats = [
     ['Weight', report.weight ? `${fmt(report.weight, 1)} kg` : 'Not recorded'],
     ['Height', report.height ? `${fmt(report.height)} cm` : 'Not recorded'],
-    ['Age', profile.age ? `${profile.age}` : '-'],
-    ['BMR', report.bmr ? `${fmt(report.bmr)} kcal` : '-'],
-    ['BMI', report.bmi ? `${report.bmi}` : '-'],
-    ['Maintenance', report.maintenance ? `${fmt(report.maintenance)} kcal` : '-'],
+    ['Age', profile.age ? `${profile.age}` : 'Unknown'],
+    ['BMR', report.bmr ? `${fmt(report.bmr)} kcal` : 'Unknown'],
+    ['BMI', report.bmi ? `${report.bmi}` : 'Unknown'],
+    ['Maintenance', report.maintenance ? `${fmt(report.maintenance)} kcal` : 'Unknown'],
   ];
   stats.forEach(([label, value], i) => {
     const x = 330 + (i % 3) * 78, y = 714 - Math.floor(i / 3) * 38;
@@ -511,15 +516,16 @@ function summaryPage(report, pageNo, total) {
   card(p, 34, 548, 527, 76);
   p.text('Weight journey', 54, 598, 12.5, true);
   const start = report.startWeight, latest = report.latestWeight, goal = report.goalWeight;
-  p.text(`First recorded: ${start ? fmt(start, 1) + ' kg' : '-'}`, 54, 578, 10.5, false, C.muted);
-  p.text(`Latest: ${latest ? fmt(latest, 1) + ' kg' : '-'}`, 297, 578, 10.5, true, C.coral, 'center');
-  p.text(`Goal: ${goal ? fmt(goal, 1) + ' kg' : '-'}`, 541, 578, 10.5, false, C.muted, 'right');
-  let ratio = 0;
-  if (start && latest && goal && Math.abs(start - goal) > 0) {
-    ratio = Math.max(0, Math.min(1, Math.abs(start - latest) / Math.abs(start - goal)));
-  }
+  p.text(`First recorded: ${start ? fmt(start, 1) + ' kg' : 'Unknown'}`, 54, 578, 10.5, false, C.muted);
+  p.text(`Latest: ${latest ? fmt(latest, 1) + ' kg' : 'Unknown'}`, 297, 578, 10.5, true, C.coral, 'center');
+  p.text(`Goal: ${goal ? fmt(goal, 1) + ' kg' : 'Unknown'}`, 541, 578, 10.5, false, C.muted, 'right');
+  // Signed percent: moving away from the goal reads negative,
+  // overshoot reads over 100, missing numbers read Unknown.
+  // Only the bar is clamped to its track.
+  const journeyPercent = signedJourneyPercent(start, latest, goal);
+  const ratio = journeyPercent === null ? 0 : Math.max(0, Math.min(1, journeyPercent / 100));
   p.bar(54, 556, 487, 10, ratio, C.coral);
-  p.text(`${Math.round(ratio * 100)}% of the way`, 541, 598, 10.5, true, C.coral, 'right');
+  p.text(journeyPercent === null ? 'Unknown' : `${journeyPercent}% of the way`, 541, 598, 10.5, true, C.coral, 'right');
 
   sectionTitle(p, 'SUMMARY', 512);
   const summary = report.loggedDays === 0
@@ -535,7 +541,7 @@ function summaryPage(report, pageNo, total) {
   const cards = [
     ['Calories', `${fmt((report.goals.calories || 0) * 7)} kcal`, 'Weekly goal', `${fmt(report.totals.calories)} kcal`, 'Logged', C.coral],
     ['Protein', `${fmt((report.goals.protein || 0) * 7)} g`, 'Weekly goal', `${fmt(report.totals.protein)} g`, 'Logged', C.yellow],
-    ['Fiber', `${fmt((report.goals.fiber || 30) * 7)} g`, 'Weekly goal', `${fmt(report.totals.fiber, 1)} g`, 'Estimated', C.green],
+    ['Fiber', `${fmt(report.goals.fiber * 7)} g`, 'Weekly goal', `${fmt(report.totals.fiber, 1)} g`, 'Estimated', C.green],
   ];
   cards.forEach(([title, goalV, goalL, loggedV, loggedL, color], i) => {
     const x = 34 + i * 179;
@@ -573,7 +579,7 @@ function nutritionPage(report, pageNo, total) {
   const charts = [
     [34, 520, 'Calories', `Total: ${fmt(report.totals.calories)} kcal`, report.days.map(d => Math.round(d.calories)), report.goals.calories, C.coral, ''],
     [304, 520, 'Protein', `Total: ${fmt(report.totals.protein)} g`, report.days.map(d => Math.round(d.protein)), report.goals.protein, C.yellow, 'g'],
-    [34, 330, 'Fiber (est.)', `Total: ${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber || 30, C.green, 'g'],
+    [34, 330, 'Fiber (est.)', `Total: ${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
     [304, 330, 'Water logged', `Total: ${fmt(report.totals.waterMl / 1000, 1)} L`, report.days.map(d => Math.round(d.waterMl / 100) / 10), waterGoalL, C.blue, 'L'],
   ];
   for (const [x, y, title, totalText, values, goal, color, unit] of charts) {
@@ -683,7 +689,7 @@ function progressPage(report, pageNo, total) {
   p.text('Weight', 54, 668, 14, true);
   p.text(report.weightChangeKg !== null
     ? `Change this week: ${report.weightChangeKg > 0 ? '+' : ''}${fmt(report.weightChangeKg, 1)} kg`
-    : 'Change this week: needs 2 weigh-ins', 541, 668, 11, true, C.coral, 'right');
+    : 'Change this week: needs 2 weigh ins', 541, 668, 11, true, C.coral, 'right');
   const weights = report.allWeights.slice(-14);
   if (weights.length >= 2) {
     const values = weights.map(w => w.weight);
@@ -758,9 +764,9 @@ function nextWeekPage(report, pageNo, total) {
   const proteinGap = Math.max(0, (report.goals.protein || 0) - report.average.protein);
   const actions = [
     ['NUTRITION', C.green, report.loggedDays < 5
-      ? `Log every meal on at least 5 days, even roughly. ${proteinGap ? `Add about ${Math.max(10, proteinGap)} g protein a day with paneer, soya, dal, curd or eggs, and keep fiber near ${report.goals.fiber || 30} g.` : 'Keep protein where it is and push fiber with fruit, salad and beans.'}`
-      : `Keep the logging streak. ${proteinGap ? `Close the ${proteinGap} g protein gap with one protein-first meal a day.` : 'Protein is on goal, so focus on fiber, colour and water.'}`],
-    ['ACTIVITY', C.blue, `Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps a day. Short post-meal walks are the easiest win, and they help digestion too.`],
+      ? `Log every meal on at least 5 days, even roughly. ${proteinGap ? `Add about ${Math.max(10, proteinGap)} g protein a day with paneer, soya, dal, curd or eggs, and keep fiber near ${report.goals.fiber} g.` : 'Keep protein where it is and push fiber with fruit, salad and beans.'}`
+      : `Keep the logging streak. ${proteinGap ? `Close the ${proteinGap} g protein gap with one protein first meal a day.` : 'Protein is on goal, so focus on fiber, colour and water.'}`],
+    ['ACTIVITY', C.blue, `Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps a day. Short post meal walks are the easiest win, and they help digestion too.`],
     ['WATER', C.coral, `Keep water near ${fmt((report.profile.waterGoalMl || report.goals.waterMl || 2500) / 1000, 1)} litres a day, counting water in food too.`],
     ['CONSISTENCY', C.wood, report.loggedDays >= 5
       ? `Logging stayed strong on ${report.loggedDays} of 7 days. Keep the same simple rhythm next week.`
@@ -779,7 +785,7 @@ function nextWeekPage(report, pageNo, total) {
   const targets = [
     ['Calories', `${fmt(report.goals.calories)} kcal`], ['Protein', `${fmt(report.goals.protein)} g`],
     ['Carbs', `${fmt(report.goals.carbs)} g`], ['Fat', `${fmt(report.goals.fat)} g`],
-    ['Fiber', `${fmt(report.goals.fiber || 30)} g`],
+    ['Fiber', `${fmt(report.goals.fiber)} g`],
     ['Water', `${fmt((report.profile.waterGoalMl || report.goals.waterMl || 2500) / 1000, 1)} L`],
   ];
   targets.forEach(([label, value], i) => {

@@ -522,6 +522,94 @@ test('per pack caps scale with pack weight', () => {
   }), null);
 });
 
+test('packet per pack caps are separate and per 100 g values validate', () => {
+  const big = cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: 'Test',
+    product_name: 'Family Pack',
+    pack_weight_g: 1000,
+    serving_size_g: 1000,
+    nutrition_per_100g: {
+      calories_kcal: 450, protein_g: 15, carbs_g: 60, fat_g: 18,
+      fiber_g: 5, sugar_g: 10, sodium_mg: 5000, saturated_fat_g: 6,
+    },
+    nutrition_per_pack: {
+      calories_kcal: 4500, protein_g: 150, carbs_g: 600, fat_g: 180,
+      fiber_g: 50, sugar_g: 100, sodium_mg: 50000, saturated_fat_g: 60,
+    },
+    source_name: 'Example',
+    source_url: 'https://blinkit.com/family-pack',
+    confidence: 'high',
+  }, [{ title: 'blinkit.com' }]);
+  assert.ok(big);
+  assert.equal(big.nutrition_per_pack.calories_kcal, 4500);
+  assert.equal(big.nutrition_per_pack.protein_g, 150);
+  assert.equal(big.nutrition_per_pack.carbs_g, 600);
+  assert.equal(big.nutrition_per_pack.fat_g, 180);
+  assert.equal(big.nutrition_per_pack.sodium_mg, 50000);
+  assert.equal(big.nutrition_per_100g.calories_kcal, 450);
+  assert.equal(big.nutrition_per_100g.protein_g, 15);
+  assert.equal(big.nutrition_per_100g.sodium_mg, 5000);
+
+  // Per pack protein past the pack weight cannot become a per 100 g
+  // value past one hundred grams. The exact per pack block is
+  // rejected and the sound printed per 100 g values are used.
+  const impossible = cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: 'Test',
+    product_name: 'Impossible Pack',
+    pack_weight_g: 100,
+    serving_size_g: 100,
+    nutrition_per_100g: { calories_kcal: 450, protein_g: 15, carbs_g: 60, fat_g: 18 },
+    nutrition_per_pack: { calories_kcal: 450, protein_g: 150, carbs_g: 60, fat_g: 18 },
+    source_name: 'Example',
+    source_url: 'https://blinkit.com/impossible-pack',
+    confidence: 'high',
+  }, [{ title: 'blinkit.com' }]);
+  assert.ok(impossible);
+  assert.equal(impossible.nutrition_per_pack, undefined);
+  assert.equal(impossible.nutrition_per_100g.protein_g, 15);
+
+  // Per pack calories are capped by pack weight too, not by the
+  // per 100 g table cap scaled up.
+  const impossibleCalories = cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: 'Test',
+    product_name: 'Impossible Calories Pack',
+    pack_weight_g: 100,
+    serving_size_g: 100,
+    nutrition_per_100g: { calories_kcal: 450, protein_g: 15, carbs_g: 60, fat_g: 18 },
+    nutrition_per_pack: { calories_kcal: 1500, protein_g: 15, carbs_g: 60, fat_g: 18 },
+    source_name: 'Example',
+    source_url: 'https://blinkit.com/impossible-calories-pack',
+    confidence: 'high',
+  }, [{ title: 'blinkit.com' }]);
+  assert.ok(impossibleCalories);
+  assert.equal(impossibleCalories.nutrition_per_pack, undefined);
+  assert.equal(impossibleCalories.nutrition_per_100g.calories_kcal, 450);
+
+  // An optional nutrient whose converted per 100 g value cannot fit
+  // one hundred grams stays unknown. The exact core is retained.
+  const optionalImpossible = cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: 'Test',
+    product_name: 'Small Pack',
+    pack_weight_g: 10,
+    serving_size_g: 10,
+    nutrition_per_100g: {},
+    nutrition_per_pack: {
+      calories_kcal: 45, protein_g: 1.5, carbs_g: 6, fat_g: 1.8, fiber_g: 10.4,
+    },
+    source_name: 'Example',
+    source_url: 'https://blinkit.com/small-pack',
+    confidence: 'high',
+  }, [{ title: 'blinkit.com' }]);
+  assert.ok(optionalImpossible);
+  assert.equal(optionalImpossible.nutrition_per_pack.protein_g, 1.5);
+  assert.equal(optionalImpossible.nutrition_per_pack.fiber_g, undefined);
+  assert.equal(optionalImpossible.nutrition_per_100g.fiber_g, undefined);
+});
+
 test('printed back label wins over search and search only fills', () => {
   const candidate = cleanPacketSearchCandidate(kurkure);
   const printed = {

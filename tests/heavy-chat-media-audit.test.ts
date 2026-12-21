@@ -13,9 +13,9 @@ describe('heavy chat media audit', () => {
   });
 
   it('groups an album by id even when a message lands between uploads', () => {
-    expect(screen).toContain('albumItems.get(message.albumId)');
-    expect(screen).toContain('albumCursor.get(item.albumId)');
-    expect(screen).toContain('entry.albumIndex === 0');
+    expect(screen).toContain('albumItems.get(identity)');
+    expect(screen).toContain('albumCursor.get(identity)');
+    expect(screen).toContain('albumCaptionFor(albumMessages)');
   });
 
   it('widens a partial album in the viewer', () => {

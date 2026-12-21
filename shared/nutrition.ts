@@ -1,5 +1,5 @@
 import { localDate, weekDates } from './dates';
-import type { FoodLog, Goals, Macros, MealType, Profile, WeeklySummary } from './types';
+import type { Food, FoodLog, Goals, Macros, MealType, Profile, WeeklySummary } from './types';
 import { BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG, effectivePacePlan } from './pace';
 import { bmrConstant, calculationBasis, calorieFloor } from './gender';
 export function mealForHour(hour: number): MealType {
@@ -450,6 +450,78 @@ export function physicalNutritionError(
 }
 
 /**
+ * Last physical check before a food enters the diary, a saved routine or
+ * an edited log, including direct adds and voice cards that never pass
+ * the confirm preview. Impossible core macros throw so nothing false is
+ * saved. Impossible optional nutrients become unknown in every copy
+ * (direct field, micronutrients and per 100 g) and are named missing.
+ * A blank optional nutrient stays blank. Unknown is never zero.
+ */
+export function checkedFoodNutrition<T extends Food>(food: T): T {
+  const servingGrams = food.servingGrams !== undefined
+    && Number.isFinite(food.servingGrams) && food.servingGrams > 0
+    ? food.servingGrams : undefined;
+  const optional = {
+    fiber: food.fiber ?? food.micronutrients?.fiber_g,
+    sugar: food.sugar ?? food.micronutrients?.sugar_g,
+    saturatedFat: food.saturatedFat ?? food.micronutrients?.saturated_fat_g,
+    sodiumMg: food.sodiumMg ?? food.micronutrients?.sodium_mg,
+  };
+  const issues = physicalNutritionIssues({
+    calories: food.macros.calories,
+    protein: food.macros.protein,
+    carbs: food.macros.carbs,
+    fat: food.macros.fat,
+    ...optional,
+    servingGrams,
+  });
+  const optionalFields = new Set(['fiber', 'sugar', 'saturatedFat', 'sodiumMg']);
+  const core = issues.find(issue => !optionalFields.has(issue.field));
+  if (core) throw new Error(core.message);
+  const dropped = new Set(issues.map(issue => issue.field));
+  const ingredients = food.ingredients?.map(item => {
+    const dropFiber = item.fiber_g !== undefined
+      && (!Number.isFinite(item.fiber_g) || item.fiber_g < 0 || item.fiber_g > item.carbs_g + CARB_PART_TOLERANCE_G);
+    const dropSugar = item.sugar_g !== undefined
+      && (!Number.isFinite(item.sugar_g) || item.sugar_g < 0 || item.sugar_g > item.carbs_g + CARB_PART_TOLERANCE_G);
+    const dropBoth = item.fiber_g !== undefined && item.sugar_g !== undefined
+      && item.fiber_g + item.sugar_g > item.carbs_g + CARB_PART_TOLERANCE_G;
+    if (!dropFiber && !dropSugar && !dropBoth) return item;
+    const next = { ...item };
+    if (dropFiber || dropBoth) delete next.fiber_g;
+    if (dropSugar || dropBoth) delete next.sugar_g;
+    return next;
+  });
+  const ingredientsChanged = ingredients?.some((item, index) => item !== food.ingredients?.[index]);
+  if (!dropped.size && !ingredientsChanged && servingGrams === food.servingGrams) return food;
+  const micronutrients = { ...(food.micronutrients ?? {}) };
+  const per100 = food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined;
+  const missing = new Set(food.missingNutrients ?? []);
+  const clear = (field: string, microKey: string, per100Key: string, missingName: string) => {
+    if (!dropped.has(field as PhysicalNutritionField)) return;
+    delete (micronutrients as Record<string, number | undefined>)[microKey];
+    if (per100) delete (per100 as Record<string, number | undefined>)[per100Key];
+    missing.add(missingName);
+  };
+  clear('fiber', 'fiber_g', 'fiber', 'fiber');
+  clear('sugar', 'sugar_g', 'sugar', 'sugar');
+  clear('saturatedFat', 'saturated_fat_g', 'saturatedFat', 'saturated fat');
+  clear('sodiumMg', 'sodium_mg', 'sodiumMg', 'sodium');
+  return {
+    ...food,
+    ...(servingGrams === undefined ? { servingGrams: undefined } : {}),
+    ...(dropped.has('fiber') ? { fiber: undefined } : {}),
+    ...(dropped.has('sugar') ? { sugar: undefined } : {}),
+    ...(dropped.has('saturatedFat') ? { saturatedFat: undefined } : {}),
+    ...(dropped.has('sodiumMg') ? { sodiumMg: undefined } : {}),
+    ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
+    ...(per100 ? { nutritionPer100g: per100 } : {}),
+    ...(missing.size ? { missingNutrients: [...missing] } : {}),
+    ...(ingredientsChanged ? { ingredients } : {}),
+  };
+}
+
+/**
  * Weekly goal check wording by goal type. Plain English with no dashes.
  * At or under goal is good news only for weight loss. Maintenance wants
  * close to goal and weight gain wants at or above goal.
@@ -490,6 +562,42 @@ export function weeklyGoalMessage(
       + ' kcal goal. That supports steady weight loss.'
     : 'Average logged calories ' + average + ' kcal sit above your ' + target
       + ' kcal goal by ' + difference + ' kcal. Small trims beat big bans.';
+}
+/**
+ * Honest wording for the confirmed complete days estimate. Days the user
+ * already confirmed are never described as missing. A zero estimate says
+ * why, and maintenance is judged from the same confirmed days.
+ */
+export function weeklyCompletedMessage(input: {
+  goal: Profile['goal'];
+  completedDays: number;
+  estimatedKg: number | null;
+  completedAverageCalories: number | null;
+  maintenanceCalories: number | null;
+  formatWeight: (kg: number) => string;
+}): string {
+  const { goal, completedDays, estimatedKg, completedAverageCalories, maintenanceCalories } = input;
+  const noun = goal === 'gain' ? 'weight gain' : goal === 'maintain' ? 'maintenance' : 'fat loss';
+  if (!completedDays || completedAverageCalories === null || !maintenanceCalories) {
+    return ' Confirm complete days to estimate ' + noun + ' from full diary days only.';
+  }
+  const daysText = completedDays + ' confirmed complete ' + (completedDays === 1 ? 'day' : 'days');
+  if (goal === 'maintain') {
+    const difference = Math.round(completedAverageCalories - maintenanceCalories);
+    const closeBand = Math.max(100, Math.round(maintenanceCalories * 0.05));
+    if (Math.abs(difference) <= closeBand) {
+      return ' Confirmed complete days average close to maintenance, so weight should hold steady from ' + daysText + '.';
+    }
+    return difference < 0
+      ? ' Confirmed complete days average below maintenance by ' + Math.abs(difference) + ' kcal a day from ' + daysText + ', so weight may drift down.'
+      : ' Confirmed complete days average above maintenance by ' + difference + ' kcal a day from ' + daysText + ', so weight may drift up.';
+  }
+  if (estimatedKg !== null && estimatedKg > 0) {
+    return ' Estimated ' + noun + ' this week about ' + input.formatWeight(estimatedKg) + ' from ' + daysText + '.';
+  }
+  return goal === 'gain'
+    ? ' No estimated weight gain yet from ' + daysText + ' because confirmed complete days average at or below maintenance.'
+    : ' No estimated fat loss yet from ' + daysText + ' because confirmed complete days average at or above maintenance.';
 }
 function adherence(actual: number, goal: number): number {
   return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : 0;

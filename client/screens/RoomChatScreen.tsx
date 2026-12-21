@@ -47,19 +47,19 @@ import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
 import { pendingChatRoomForAccount } from '../../shared/pendingChatRoom';
 import { createPendingReadBatch } from '../../shared/pendingRead';
-import { cachedPhotoBubbleUri, clearPhotoBubbleCache, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri } from '../../shared/photoBubbleCache';
+import { cachedPhotoBubbleUri, clearPhotoBubbleCache, evictPhotoBubble, evictPhotoBubbleRoom, forgetPhotoBubbleUri, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri } from '../../shared/photoBubbleCache';
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
-import { aggregateAlbumReactions, albumCanonicalMessage, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction } from '../../shared/chatReactions';
+import { aggregateAlbumReactions, albumCanonicalMessage, albumCaptionFor, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
 import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, formatFileSize, isHdRoomImage, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, formatFileSize, heavyWindowSlice, isHdRoomImage, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
@@ -117,7 +117,7 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
@@ -243,6 +243,15 @@ type ChatDisplayItem =
   | ({ kind: 'stack'; key: string; messages: RoomMessage[] } & ChatRowFlags)
   | ({ kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } & ChatRowFlags)
   | { kind: 'unread'; key: string; count: number };
+// One stable sender scoped key per display row. A client id or
+// album id alone collides across senders, which recycled rows
+// into each other in the list.
+function chatDisplayItemKey(item: ChatDisplayItem): string {
+  if (item.kind === 'message') {
+    return `message-${item.message.userId}|${item.message.clientMessageId ?? item.message.id}`;
+  }
+  return item.key;
+}
 interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; mimeType: string; fileName: string; size?: number; width: number; height: number }
 interface FullImageState {
   message: RoomMessage;
@@ -278,13 +287,19 @@ function dayLabel(at: number): string {
 function withReceiptState(current: RoomMessage[], merged: RoomMessage[]): RoomMessage[] {
   if (merged === current) return current;
   const byId = new Map(current.map(message => [message.id, message]));
+  // Client ids are sender scoped. Another sender message with
+  // the same client id must never donate its receipt state.
   const byClientId = new Map(
-    current.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
+    current.flatMap(message => {
+      const identity = clientMessageIdentity(message);
+      return identity ? [[identity, message] as const] : [];
+    }),
   );
   let changed = false;
   const next = merged.map(item => {
+    const identity = clientMessageIdentity(item);
     const withReceipt = mergeRoomMessageReceiptState(
-      byId.get(item.id) ?? (item.clientMessageId ? byClientId.get(item.clientMessageId) : undefined),
+      byId.get(item.id) ?? (identity ? byClientId.get(identity) : undefined),
       item,
     );
     if (withReceipt !== item) changed = true;
@@ -1404,6 +1419,24 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
     : initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation);
   const [failedState, setFailedState] = useState<{ identity: string; failed: boolean }>({ identity, failed: false });
   const failed = failedState.identity === identity && failedState.failed;
+  const [retryState, setRetryState] = useState<{ identity: string; attempt: number }>({ identity, attempt: 0 });
+  const retryAttempt = retryState.identity === identity ? retryState.attempt : 0;
+  // A shown uri whose file was pruned or cleared errors here.
+  // Evict the stale thumbnail and bubble uri and refetch once
+  // or twice instead of leaving a blank bubble forever. A
+  // local queued file that is gone falls back to tap to view.
+  const handleImageError = () => {
+    if (message.localUri || retryAttempt >= 2) {
+      forgetPhotoBubbleUri(roomId, identity);
+      setShown({ identity, uri: null });
+      setFailedState({ identity, failed: true });
+      return;
+    }
+    evictCachedRoomThumb(roomId, message);
+    forgetPhotoBubbleUri(roomId, identity);
+    setShown({ identity, uri: null });
+    setRetryState({ identity, attempt: retryAttempt + 1 });
+  };
   const [probed, setProbed] = useState<{ identity: string; size: { width: number; height: number } | null }>(() => ({
     identity,
     size: peekPhotoBubbleSize(roomId, identity),
@@ -1483,11 +1516,11 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
       .then(value => { if (value) show(value); else fail(); })
       .catch(fail);
     return () => { alive = false; };
-  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, safeMode]);
+  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, safeMode, retryAttempt]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
-      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" />}
+      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
@@ -1507,7 +1540,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   );
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
-      <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" />
+      <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1552,7 +1585,7 @@ function ImageBubbleWithCaption({ roomId, message, own, memberNames, chatFontSiz
             : { identity, size }
         ))}
       />
-      {!!message.text && <View style={{ marginTop: 6, maxWidth: captionWidth, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+      {!!(message.text || message.albumCaption) && <View style={{ marginTop: 6, maxWidth: captionWidth, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text || message.albumCaption || ''} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
     </View>
   );
 }
@@ -1574,6 +1607,20 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
     : initialPhotoBubbleUri(roomId, message, identity, localNeedsPreview, localNeedsOrientation);
   const [failedState, setFailedState] = useState<{ identity: string; failed: boolean }>({ identity, failed: false });
   const failed = failedState.identity === identity && failedState.failed;
+  const [retryState, setRetryState] = useState<{ identity: string; attempt: number }>({ identity, attempt: 0 });
+  const retryAttempt = retryState.identity === identity ? retryState.attempt : 0;
+  const handleImageError = () => {
+    if (message.localUri || retryAttempt >= 2) {
+      forgetPhotoBubbleUri(roomId, identity);
+      setShown({ identity, uri: null });
+      setFailedState({ identity, failed: true });
+      return;
+    }
+    evictCachedRoomThumb(roomId, message);
+    forgetPhotoBubbleUri(roomId, identity);
+    setShown({ identity, uri: null });
+    setRetryState({ identity, attempt: retryAttempt + 1 });
+  };
   useEffect(() => {
     let alive = true;
     const show = (value: string | null, remember = true) => {
@@ -1614,10 +1661,10 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
       .then(value => { if (value) show(value); else fail(); })
       .catch(fail);
     return () => { alive = false; };
-  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation]);
+  }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, retryAttempt]);
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           {(failed && !uri) || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) ? (
@@ -1669,7 +1716,7 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
     }
     return (
       <AlbumTile
-        key={message.id}
+        key={photoBubbleIdentity(message)}
         roomId={roomId}
         message={message}
         overlay={index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined}
@@ -1719,13 +1766,14 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
 function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors']; onOpen: (message: RoomMessage) => void; onLongPress?: (message: RoomMessage) => void }) {
   const dm = dmChatTheme(useColorScheme());
   const [thumb, setThumb] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message));
+  const [thumbRetry, setThumbRetry] = useState(0);
   useEffect(() => {
     let alive = true;
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setThumb(saved); return () => { alive = false; }; }
     roomVideoThumbDataUri(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [roomId, message.id, message.mediaStatus]);
+  }, [roomId, message.id, message.mediaStatus, thumbRetry]);
   if (message.mediaStatus === 'processing') {
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -1741,7 +1789,12 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open video full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={onLongPress ? () => onLongPress(message) : undefined} delayLongPress={350} style={styles.imageBox}>
       {thumb
-        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
+        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" onError={() => {
+            if (thumbRetry >= 2) { setThumb(null); return; }
+            evictCachedRoomThumb(roomId, message);
+            setThumb(null);
+            setThumbRetry(current => current + 1);
+          }} />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
@@ -2177,6 +2230,10 @@ export default function RoomChatScreen() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [heavyDisplayLimit, setHeavyDisplayLimit] = useState(25);
+  // Window start pinned while scrolled up in a heavy chat, so
+  // arrivals grow below the viewport instead of dropping the
+  // oldest visible row and jumping the scroll position.
+  const [heavyAnchorKey, setHeavyAnchorKey] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const draftRef = useRef('');
   const draftsByRoomRef = useRef(new Map<string, string>());
@@ -2467,6 +2524,9 @@ export default function RoomChatScreen() {
   // every reply or action target pointing at it.
   const handleDeletedMessage = useCallback((roomId: string, messageId: string) => {
     void removeRoomDownloadsForMessage(roomId, messageId);
+    // Saved media, thumbnail fallback and photo bubble entries
+    // go with the deleted or hidden message, on every path.
+    removeCachedRoomMediaById(roomId, messageId);
     setReplyTo(current => current?.id === messageId ? null : current);
     setEditing(current => current?.id === messageId ? null : current);
     setActionFor(current => current?.id === messageId ? null : current);
@@ -2533,7 +2593,12 @@ export default function RoomChatScreen() {
   const pendingReadBatchRef = useRef(createPendingReadBatch({
     send: mark => markRoomRead(mark.roomId, mark.at, mark.seq),
     onRollback: mark => {
-      if (activeRoomRef.current === mark.roomId && lastMarkedReadRef.current === mark.at) {
+      // Hole clears and send failures both land here. Roll back
+      // only the exact optimistic mark, time and sequence, so a
+      // newer mark at the same time is never clobbered.
+      if (activeRoomRef.current === mark.roomId
+        && lastMarkedReadRef.current === mark.at
+        && (mark.seq === undefined || lastMarkedReadSeqRef.current === mark.seq)) {
         lastMarkedReadRef.current = mark.prevReadAt;
         lastMarkedReadSeqRef.current = mark.prevReadSeq;
       }
@@ -3212,6 +3277,7 @@ export default function RoomChatScreen() {
     }
     setDraft(draftsByRoomRef.current.get(room.id) ?? '');
     setHeavyDisplayLimit(25);
+    setHeavyAnchorKey(null);
     setReplyTo(null);
     setEditing(null);
     setPinnedIds(room.pinnedMessageIds ?? []);
@@ -3276,8 +3342,13 @@ export default function RoomChatScreen() {
     if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
     if (cached?.messages.length) {
       cachedMessages = cached.messages;
-      const cachedClientIds = new Set(cached.messages.map(old => old.clientMessageId).filter(Boolean));
-      setMessages([...cached.messages, ...queuedHere().filter(item => !cachedClientIds.has(item.clientMessageId))].sort(compareMessageOrder));
+      const cachedClientIds = new Set(
+        cached.messages.map(old => clientMessageIdentity(old)).filter(Boolean),
+      );
+      setMessages([...cached.messages, ...queuedHere().filter(item => {
+        const identity = clientMessageIdentity(item);
+        return !identity || !cachedClientIds.has(identity);
+      })].sort(compareMessageOrder));
       if (anchorRef.current?.roomId === room.id) {
         anchorRef.current = { ...recomputeUnreadUnloaded(anchorRef.current, cached.messages, meRef.current), roomId: room.id };
         setUnreadAnchor(anchorRef.current);
@@ -3393,6 +3464,7 @@ export default function RoomChatScreen() {
       activeRoomRef.current = null;
       setChatListReadyRoomId(null);
       setHeavyDisplayLimit(25);
+      setHeavyAnchorKey(null);
       setHasMore(false);
       setDraft('');
       setSearch('');
@@ -3659,7 +3731,9 @@ export default function RoomChatScreen() {
         if (!duplicateSocket && !staleSocket && !event.message.deleted && !isHeavyRoom(roomsRef.current.find(room => room.id === event.roomId))) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           const isNewArrival = !messagesRef.current.some(item => item.id === event.message.id)
-            && !(event.message.clientMessageId && messagesRef.current.some(item => item.queued && item.clientMessageId === event.message.clientMessageId));
+            && !(event.message.clientMessageId && messagesRef.current.some(item => item.queued
+              && item.clientMessageId === event.message.clientMessageId
+              && item.userId === event.message.userId));
           setMessages(current => {
             const existingIndex = current.findIndex(item => item.id === event.message.id);
             if (existingIndex >= 0) {
@@ -3676,7 +3750,9 @@ export default function RoomChatScreen() {
               return next;
             }
             const localIndex = event.message.clientMessageId
-              ? current.findIndex(item => item.queued && item.clientMessageId === event.message.clientMessageId)
+              ? current.findIndex(item => item.queued
+                && item.clientMessageId === event.message.clientMessageId
+                && item.userId === event.message.userId)
               : -1;
             if (localIndex >= 0) {
               const next = [...current];
@@ -3768,14 +3844,16 @@ export default function RoomChatScreen() {
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             const index = current.findIndex(item => item.id === event.message.id);
-            if (index < 0) return current;
-            const mergedMessage = mergeRoomMessageReceiptState(current[index], event.message);
             // A deleted album photo refreshes its siblings to the
-            // actual remaining count, so the grid stops reserving
-            // height and overlay for the deleted photo.
+            // server actual count, canonical and caption, so the
+            // grid stops reserving height and overlay for the
+            // deleted photo. This runs even when the deleted
+            // photo itself was never loaded on this phone.
             const base = event.message.deleted
-              ? refreshAlbumCountsAfterRemoval(current, [event.message.id])
+              ? refreshAlbumCountsAfterRemoval(current, [event.message.id], [event.message])
               : current;
+            if (index < 0) return base;
+            const mergedMessage = mergeRoomMessageReceiptState(current[index], event.message);
             if (plainValuesEqual(current[index], mergedMessage) && base === current) return current;
             const next = [...base];
             next[index] = mergedMessage;
@@ -3795,13 +3873,20 @@ export default function RoomChatScreen() {
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (event.hidden) {
-              return current.some(item => item.id === event.messageId)
-                ? refreshAlbumCountsAfterRemoval(current, [event.messageId])
-                  .filter(item => item.id !== event.messageId)
-                : current;
+              // Album actual state rides on the event, so loaded
+              // siblings refresh even when the hidden photo was
+              // never loaded here.
+              return refreshAlbumCountsAfterRemoval(
+                current,
+                [event.messageId],
+                event.album ? [event.album] : [],
+              ).filter(item => item.id !== event.messageId);
             }
             if (!event.message) return current;
-            return insertMessageInOrder(current, event.message);
+            return refreshAlbumCountsAfterRestore(
+              insertMessageInOrder(current, event.message),
+              event.message,
+            );
           });
           if (event.hidden) {
             setPinnedIds(current => (current.includes(event.messageId)
@@ -3831,10 +3916,11 @@ export default function RoomChatScreen() {
           handleDeletedMessage(event.roomId, messageId);
         }
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => (current.some(item => gone.has(item.id))
-            ? refreshAlbumCountsAfterRemoval(current, gone)
-              .filter(item => !gone.has(item.id))
-            : current));
+          setMessages(current => refreshAlbumCountsAfterRemoval(
+            current,
+            gone,
+            event.albums ?? [],
+          ).filter(item => !gone.has(item.id)));
           setPinnedIds(current => (current.some(id => gone.has(id))
             ? current.filter(id => !gone.has(id))
             : current));
@@ -4457,7 +4543,7 @@ export default function RoomChatScreen() {
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
           void removeQueuedFile(entry.fileUri);
           void removeQueuedFile(entry.lensOverlayUri);
-          setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId)));
+          setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId && item.userId === meRef.current)));
           continue;
         }
         try {
@@ -4557,7 +4643,7 @@ export default function RoomChatScreen() {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
-            setMessages(current => current.filter(item => item.id !== message.id && !(item.queued && item.clientMessageId === entry.clientId)));
+            setMessages(current => current.filter(item => item.id !== message.id && !(item.queued && item.clientMessageId === entry.clientId && item.userId === message.userId)));
             continue;
           }
           uploadedAny = true;
@@ -4572,11 +4658,11 @@ export default function RoomChatScreen() {
           void removeQueuedFile(entry.fileUri);
           void removeQueuedFile(entry.lensOverlayUri);
           setMessages(current => {
-            const localIndex = current.findIndex(item => item.queued && item.clientMessageId === entry.clientId);
+            const localIndex = current.findIndex(item => item.queued && item.clientMessageId === entry.clientId && item.userId === message.userId);
             if (localIndex < 0) return current;
             if (current.some(item => item.id === message.id)) {
               return current
-                .filter(item => item.clientMessageId !== entry.clientId || !item.queued)
+                .filter(item => item.clientMessageId !== entry.clientId || item.userId !== message.userId || !item.queued)
                 .map(item => item.id === message.id ? mergeRoomMessageReceiptState(item, message) : item);
             }
             const next = [...current];
@@ -4601,7 +4687,7 @@ export default function RoomChatScreen() {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
-            setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId)));
+            setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId && item.userId === meRef.current)));
             setError(text || 'Message did not send 🐣');
             continue;
           }
@@ -4646,7 +4732,8 @@ export default function RoomChatScreen() {
     }
     persistQueue([...queueRef.current.filter(item => item.clientId !== next.clientId), next]);
     if (activeRoomRef.current === next.roomId) {
-      setMessages(current => current.some(item => item.clientMessageId === next.clientId)
+      setMessages(current => current.some(item => item.clientMessageId === next.clientId
+        && (item.queued || item.userId === meRef.current))
         ? current
         : [...current, queuedToMessage(next)]);
     }
@@ -4679,7 +4766,9 @@ export default function RoomChatScreen() {
     persistQueue([...queueRef.current.filter(item => !persistedClientIds.has(item.clientId)), ...persisted]);
     if (persisted[0] && activeRoomRef.current === persisted[0].roomId) {
       setMessages(current => {
-        const knownClientIds = new Set(current.map(item => item.clientMessageId).filter(Boolean));
+        const knownClientIds = new Set(current
+          .filter(item => item.queued || item.userId === meRef.current)
+          .map(item => item.clientMessageId).filter(Boolean));
         const missing = persisted.filter(entry => !knownClientIds.has(entry.clientId));
         return missing.length ? [...current, ...missing.map(entry => queuedToMessage(entry))] : current;
       });
@@ -4712,7 +4801,9 @@ export default function RoomChatScreen() {
       void saveRoomQueue(owner, mergedQueue);
       if (activeRoomRef.current) {
         setMessages(current => {
-          const knownClientIds = new Set(current.map(item => item.clientMessageId).filter(Boolean));
+          const knownClientIds = new Set(current
+            .filter(item => item.queued || item.userId === meRef.current)
+            .map(item => item.clientMessageId).filter(Boolean));
           const missing = saved
             .filter(entry => entry.roomId === activeRoomRef.current && !knownClientIds.has(entry.clientId))
             .map(entry => queuedToMessage(entry));
@@ -5147,7 +5238,7 @@ export default function RoomChatScreen() {
 
   const unsendLandedAlbum = useCallback((albumId: string) => {
     const landed = landedAlbumRef.current.get(albumId);
-    const visible = messagesRef.current.filter(message => message.albumId === albumId && !message.queued && !message.deleted);
+    const visible = messagesRef.current.filter(message => message.albumId === albumId && message.userId === meRef.current && !message.queued && !message.deleted);
     const roomId = landed?.roomId ?? visible[0]?.roomId ?? activeRoomRef.current;
     const ids = new Set<string>([...(landed?.ids ?? []), ...visible.map(message => message.id)]);
     landedAlbumRef.current.delete(albumId);
@@ -5172,8 +5263,14 @@ export default function RoomChatScreen() {
     }
     const removed = queueRef.current.filter(entry => entry.albumId === albumId);
     persistQueue(queueRef.current.filter(entry => entry.albumId !== albumId));
-    removed.forEach(entry => { void removeQueuedFile(entry.fileUri); void removeQueuedFile(entry.lensOverlayUri); });
-    setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId)));
+    removed.forEach(entry => {
+      void removeQueuedFile(entry.fileUri);
+      void removeQueuedFile(entry.lensOverlayUri);
+      evictPhotoBubble(entry.roomId, photoBubbleIdentity({
+        id: `local-${entry.clientId}`, userId: meRef.current, clientMessageId: entry.clientId,
+      }));
+    });
+    setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId && message.userId === meRef.current)));
     unsendLandedAlbum(albumId);
     setUploadFailedAlbumId(current => current === albumId ? null : current);
     setActiveAlbumUpload(null);
@@ -5205,8 +5302,11 @@ export default function RoomChatScreen() {
       removed.forEach(entry => {
         void removeQueuedFile(entry.fileUri);
         void removeQueuedFile(entry.lensOverlayUri);
+        evictPhotoBubble(entry.roomId, photoBubbleIdentity({
+          id: `local-${entry.clientId}`, userId: meRef.current, clientMessageId: entry.clientId,
+        }));
       });
-      setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId)));
+      setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId && message.userId === meRef.current)));
       unsendLandedAlbum(albumId);
       setUploadFailedAlbumId(current => current === albumId ? null : current);
       setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
@@ -5227,7 +5327,8 @@ export default function RoomChatScreen() {
       void removeQueuedFile(entry.fileUri);
       void removeQueuedFile(entry.lensOverlayUri);
     });
-    setMessages(current => current.filter(message => !(message.queued && message.clientMessageId === clientId)));
+    evictPhotoBubble(target.roomId, photoBubbleIdentity(target));
+    setMessages(current => current.filter(message => !(message.queued && message.clientMessageId === clientId && message.userId === target.userId)));
     showToast('Sending cancelled');
   };
 
@@ -5258,6 +5359,10 @@ export default function RoomChatScreen() {
         && all.findIndex(item => item.clientMessageId === record.clientMessageId) === index);
     await Promise.all(records.map(record => cancelVideoUpload(record).catch(() => undefined)));
     clearChatMediaRoomCache(roomId, captured.accountId);
+    // Photo bubble sizes, shown uris and thumbnail fallback
+    // entries for the left room go too. Other rooms stay warm.
+    evictPhotoBubbleRoom(roomId);
+    evictRoomThumbCache(roomId);
     if (captured.accountId) await removeCachedRoom(captured.accountId, roomId);
     if (isCapturedAccountCurrent(captured)) await refreshRooms();
   };
@@ -5274,7 +5379,7 @@ export default function RoomChatScreen() {
     if (!target || !roomId || target.queued || target.deleted || !latestLiveMessage(target.id)) return;
     const captured = captureAccount();
     if (burst) triggerReactionBurst(emoji);
-    const { targetId, mine, previousReactions } = resolveReactionAction(target, emoji, burst);
+    const { targetId, displayTargetId, mine, previousReactions } = resolveReactionAction(target, emoji, burst);
     const previous = previousReactions as RoomMessage['reactions'];
     const seq = (reactionSeqRef.current.get(targetId) ?? 0) + 1;
     reactionSeqRef.current.set(targetId, seq);
@@ -5288,14 +5393,17 @@ export default function RoomChatScreen() {
     const previousAlbumReactions = new Map<string, RoomMessage['reactions']>();
     if (albumId) {
       for (const item of messagesRef.current) {
-        if (item.albumId === albumId && item.id !== targetId && item.reactions.some(r => r.userId === me)) {
+        if (sameAlbum(item, target) && item.id !== displayTargetId && item.reactions.some(r => r.userId === me)) {
           previousAlbumReactions.set(item.id, item.reactions);
         }
       }
     }
     setMessages(current => current.map(item => {
-      if (item.id === targetId) return { ...item, reactions: optimisticReactions };
-      if (albumId && item.albumId === albumId && item.reactions.some(r => r.userId === me)) {
+      // Optimistic chip lands on the loaded display photo. The
+      // API targets the stable canonical photo, which may not
+      // be loaded yet on a partial album page.
+      if (item.id === displayTargetId) return { ...item, reactions: optimisticReactions };
+      if (albumId && sameAlbum(item, target) && item.reactions.some(r => r.userId === me)) {
         return { ...item, reactions: item.reactions.filter(r => r.userId !== me) };
       }
       return item;
@@ -5304,12 +5412,24 @@ export default function RoomChatScreen() {
     void reactToMessage(roomId, targetId, mine ? '' : emoji, burst)
       .then(updated => {
         if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
-        setMessages(current => current.map(item => item.id === updated.id ? mergeRoomMessageReceiptState(item, updated) : item));
+        setMessages(current => {
+          if (current.some(item => item.id === updated.id)) {
+            return current.map(item => item.id === updated.id ? mergeRoomMessageReceiptState(item, updated) : item);
+          }
+          // Canonical head is not loaded. Keep the chip on the
+          // display photo and refresh album actual state.
+          return applyAlbumActualUpdates(
+            current.map(item => item.id === displayTargetId
+              ? { ...item, reactions: updated.reactions }
+              : item),
+            [updated],
+          );
+        });
       })
       .catch(e => {
         if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
         setMessages(current => current.map(item => {
-          if (item.id === targetId && JSON.stringify(item.reactions) === JSON.stringify(optimisticReactions)) {
+          if (item.id === displayTargetId && JSON.stringify(item.reactions) === JSON.stringify(optimisticReactions)) {
             return { ...item, reactions: previous };
           }
           const siblingPrevious = previousAlbumReactions.get(item.id);
@@ -5626,11 +5746,12 @@ export default function RoomChatScreen() {
         }
         inStack = false;
         if (item.kind === 'image' && item.albumId && !item.deleted && (item.albumCount ?? 0) > 1) {
-          if (!albumCursor.has(item.albumId)) {
+          const identity = albumIdentity(item) ?? item.albumId;
+          if (!albumCursor.has(identity)) {
             cursor += 1;
-            albumCursor.set(item.albumId, cursor);
+            albumCursor.set(identity, cursor);
           }
-          if (item.id === messageId) { displayIndex = albumCursor.get(item.albumId)!; break; }
+          if (item.id === messageId) { displayIndex = albumCursor.get(identity)!; break; }
           i += 1;
           continue;
         }
@@ -5664,7 +5785,10 @@ export default function RoomChatScreen() {
     };
     if (roomSearch) { setRoomSearch(''); setShowRoomSearch(false); }
     const targetIndex = messages.findIndex(item => item.id === messageId);
-    if (targetIndex >= 0) setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
+    if (targetIndex >= 0) {
+      setHeavyAnchorKey(null);
+      setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
+    }
     if (scrollTo(messages)) return;
     const roomId = activeRoomRef.current;
     if (!roomId) return;
@@ -5682,7 +5806,10 @@ export default function RoomChatScreen() {
       setMessages(merged);
       setHasMore(result.hasMore);
       const mergedIndex = merged.findIndex(item => item.id === messageId);
-      if (mergedIndex >= 0) setHeavyDisplayLimit(current => Math.max(current, merged.length - mergedIndex + 30));
+      if (mergedIndex >= 0) {
+        setHeavyAnchorKey(null);
+        setHeavyDisplayLimit(current => Math.max(current, merged.length - mergedIndex + 30));
+      }
       setTimeout(() => scrollTo(merged), 120);
     }).catch(() => setError('That message has not loaded yet.'));
   }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent]);
@@ -5973,7 +6100,7 @@ export default function RoomChatScreen() {
         const merged = mergeMissingMessages(messagesRef.current, result.messages);
         setMessages(merged);
         const fullAlbum = merged
-          .filter(item => item.albumId === albumId && item.kind === 'image' && !item.deleted)
+          .filter(item => sameAlbum(item, message) && item.kind === 'image' && !item.deleted)
           .sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
         if (fullAlbum.length <= sortedAlbum.length) return;
         markMessagesViewed(fullAlbum.map(item => item.id));
@@ -5990,7 +6117,7 @@ export default function RoomChatScreen() {
     const openFrom = (list: RoomMessage[]) => {
       const found = list.find(item => item.id === target.id);
       if (!found || found.deleted) return false;
-      const album = found.albumId ? list.filter(item => item.albumId === found.albumId && item.kind === 'image' && !item.deleted) : undefined;
+      const album = found.albumId ? list.filter(item => sameAlbum(item, found) && item.kind === 'image' && !item.deleted) : undefined;
       openFullImage(found, album && album.length > 1 ? album : undefined);
       return true;
     };
@@ -6361,7 +6488,10 @@ export default function RoomChatScreen() {
         // Group by album id, not only consecutive rows. A reply landing
         // between two uploads of a 30 photo album split it into partial
         // grids with wrong counts and a partial viewer album.
-        const existing = albumItems.get(message.albumId);
+        // Album identity is sender scoped. Two senders with the
+        // same album id get two bubbles, never one mixed grid.
+        const identity = albumIdentity(message) ?? message.albumId;
+        const existing = albumItems.get(identity);
         if (existing) {
           existing.messages.push(message);
           // Canonical album message is the lowest album index, not
@@ -6369,14 +6499,14 @@ export default function RoomChatScreen() {
           // all target that one message.
           existing.message = albumCanonicalMessage([existing.message, message]) ?? message;
         } else {
-          const item = { kind: 'album', key: `album-${message.albumId}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
-          albumItems.set(message.albumId, item);
+          const item = { kind: 'album', key: `album-${identity}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
+          albumItems.set(identity, item);
           items.push(item);
         }
       } else if (message.kind === 'system') {
         const last = items[items.length - 1];
         if (last?.kind === 'stack') last.messages.push(message);
-        else items.push({ kind: 'stack', key: `stack-${message.clientMessageId ?? message.id}`, messages: [message] } as ChatDisplayItem);
+        else items.push({ kind: 'stack', key: `stack-${message.userId}|${message.clientMessageId ?? message.id}`, messages: [message] } as ChatDisplayItem);
       } else items.push({ kind: 'message', message } as ChatDisplayItem);
     }
     let lastDay = '';
@@ -6421,11 +6551,19 @@ export default function RoomChatScreen() {
     }
     return false;
   }, [messages, roomImageCount, roomLargeAlbum]);
-  const visibleDisplayItems = useMemo(
-    () => (heavyChat ? displayItems.slice(-heavyDisplayLimit) : displayItems),
-    [displayItems, heavyChat, heavyDisplayLimit],
+  const heavyWindow = useMemo(
+    () => (heavyChat
+      ? heavyWindowSlice(
+        displayItems,
+        heavyDisplayLimit,
+        roomSearch.trim() ? null : heavyAnchorKey,
+        chatDisplayItemKey,
+      )
+      : { visible: displayItems, hidden: 0, anchorIndex: -1 }),
+    [displayItems, heavyChat, heavyDisplayLimit, heavyAnchorKey, roomSearch],
   );
-  const hiddenHeavyItems = Math.max(0, displayItems.length - visibleDisplayItems.length);
+  const visibleDisplayItems = heavyWindow.visible;
+  const hiddenHeavyItems = heavyWindow.hidden;
   const pinnedIdSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   displayItemsRef.current = visibleDisplayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
@@ -6532,7 +6670,14 @@ export default function RoomChatScreen() {
           {message.senderName}
         </Text>
       )}
-      <MessageSwipe disabled={message.deleted || !!message.queued} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted && !message.queued) { setReplyTo(message); setEditing(null); composerRef.current?.focus(); } }} onReact={() => { if (!message.deleted && !message.queued) setReactionFor(reactionTarget); }}>
+      <MessageSwipe disabled={message.deleted || !!message.queued} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted && !message.queued) {
+        // Album swipe replies to the stable canonical photo,
+        // even when the head is not loaded on a partial page.
+        const replyTarget = albumMessages && message.albumCanonicalId && message.albumCanonicalId !== message.id
+          ? { ...message, id: message.albumCanonicalId, text: message.albumCaption ?? message.text }
+          : message;
+        setReplyTo(replyTarget); setEditing(null); composerRef.current?.focus();
+      } }} onReact={() => { if (!message.deleted && !message.queued) setReactionFor(reactionTarget); }}>
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
           <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
@@ -6582,7 +6727,7 @@ export default function RoomChatScreen() {
           ) : albumMessages ? (
             <View>
               <AlbumBubble safeMode={heavyChat} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
-              {!!albumMessages.find(entry => entry.albumIndex === 0)?.text && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages.find(entry => entry.albumIndex === 0)!.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+              {!!albumCaptionFor(albumMessages) && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumCaptionFor(albumMessages)} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
             </View>
           ) : message.kind === 'image' ? (
             <ImageBubbleWithCaption safeMode={heavyChat} roomId={room.id} message={message} own={own} memberNames={memberNames} chatFontSize={chatFontSize} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
@@ -6640,7 +6785,7 @@ export default function RoomChatScreen() {
           })()}
           </FeedbackPressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
-            {pinnedIdSet.has(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
+            {(pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId))) && <Text style={{ fontSize: 10 }}>📌</Text>}
             {!!message.editedAt && !message.deleted && <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10 }}>edited</Text>}
             <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
             {own && (() => {
@@ -7459,8 +7604,21 @@ export default function RoomChatScreen() {
           listOffsetYRef.current = contentOffset.y;
           listContentHeightRef.current = contentSize.height;
           listLayoutHeightRef.current = layoutMeasurement.height;
+          const wasAtBottom = atBottomRef.current;
           atBottomRef.current = Date.now() < openingSettleUntilRef.current
             || contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
+          // Heavy window anchor: leaving the bottom pins the
+          // window start to the first rendered row, so arrivals
+          // while scrolled up grow below instead of dropping
+          // that row and jumping. Back at the bottom the plain
+          // newest window takes over again.
+          if (wasAtBottom && !atBottomRef.current) {
+            const first = displayItemsRef.current[0];
+            if (first) setHeavyAnchorKey(chatDisplayItemKey(first));
+          } else if (!wasAtBottom && atBottomRef.current) {
+            setHeavyAnchorKey(null);
+            setHeavyDisplayLimit(25);
+          }
           setChatAtBottom(current => (current === atBottomRef.current ? current : atBottomRef.current));
           if (atBottomRef.current) {
             newBelowIdsRef.current.clear();
@@ -7501,7 +7659,7 @@ export default function RoomChatScreen() {
         removeClippedSubviews={false}
         ref={listRef}
         data={visibleDisplayItems}
-        keyExtractor={item => item.kind === 'message' ? (item.message.clientMessageId ?? item.message.id) : item.key}
+        keyExtractor={chatDisplayItemKey}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: chatTopClearance, paddingBottom: (!!activeAlbumUpload || uploadProgress !== null) ? 76 : 12 }}
         onScrollToIndexFailed={info => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
@@ -7519,7 +7677,16 @@ export default function RoomChatScreen() {
           });
         }}
         ListHeaderComponent={hiddenHeavyItems > 0 ? (
-          <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => setHeavyDisplayLimit(current => current + 25)} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
+          <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => {
+            if (heavyAnchorKey) {
+              const anchorIndex = displayItems.findIndex(item => chatDisplayItemKey(item) === heavyAnchorKey);
+              const earlier = displayItems[Math.max(0, anchorIndex - 25)];
+              if (earlier) setHeavyAnchorKey(chatDisplayItemKey(earlier));
+              else setHeavyDisplayLimit(current => current + 25);
+            } else {
+              setHeavyDisplayLimit(current => current + 25);
+            }
+          }} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Show earlier messages</Text>
           </FeedbackPressable>
         ) : hasMore && !roomSearch ? (
@@ -7545,7 +7712,14 @@ export default function RoomChatScreen() {
             setHasMore(result.hasMore);
             // Heavy chat slices to the last heavyDisplayLimit items, so
             // a fetched older page stayed hidden behind Show earlier.
+            // Anchor the window at the first fetched row instead.
             setHeavyDisplayLimit(current => current + 50);
+            const firstOlder = older[0];
+            if (firstOlder) {
+              setHeavyAnchorKey(firstOlder.kind === 'image' && firstOlder.albumId && (firstOlder.albumCount ?? 0) > 1
+                ? `album-${albumIdentity(firstOlder) ?? firstOlder.albumId}`
+                : `message-${firstOlder.userId}|${firstOlder.clientMessageId ?? firstOlder.id}`);
+            }
           })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older messages'}</Text>
           </FeedbackPressable>
@@ -8089,7 +8263,7 @@ export default function RoomChatScreen() {
           const roomId = activeRoom.id;
           setActionFor(null);
           runDeleteGuarded(`delete:${roomId}:${target.id}`, async () => {
-            await deleteRoomMessageForMe(roomId, target.id);
+            const album = await deleteRoomMessageForMe(roomId, target.id);
             removeCachedRoomMedia(roomId, target);
             handleDeletedMessage(roomId, target.id);
             if (!isCapturedAccountCurrent(captured)) return;
@@ -8102,10 +8276,11 @@ export default function RoomChatScreen() {
             // The user may have switched rooms while this ran. Only
             // touch the open chat if it is still this room.
             if (activeRoomRef.current === roomId) {
-              setMessages(current => (current.some(item => item.id === target.id)
-                ? refreshAlbumCountsAfterRemoval(current, [target.id])
-                  .filter(item => item.id !== target.id)
-                : current));
+              setMessages(current => refreshAlbumCountsAfterRemoval(
+                current,
+                [target.id],
+                album ? [album] : [target],
+              ).filter(item => item.id !== target.id));
               setPinnedIds(current => (current.includes(target.id)
                 ? current.filter(id => id !== target.id)
                 : current));
@@ -8148,7 +8323,7 @@ export default function RoomChatScreen() {
             handleDeletedMessage(roomId, target.id);
             if (!isCapturedAccountCurrent(captured)) return;
             if (activeRoomRef.current === roomId) {
-              setMessages(current => refreshAlbumCountsAfterRemoval(current, [target.id])
+              setMessages(current => refreshAlbumCountsAfterRemoval(current, [target.id], [updated])
                 .map(item => item.id === updated.id ? updated : item));
             }
             showToast('Message unsent');

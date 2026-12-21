@@ -28,6 +28,7 @@ type ExpoImageComponent = React.ComponentType<{
   priority?: 'low' | 'normal' | 'high';
   accessibilityLabel?: string;
   onLoad?: () => void;
+  onError?: () => void;
 }>;
 
 let cachedExpoImage: ExpoImageComponent | null | undefined;
@@ -74,9 +75,13 @@ export interface FastImageProps {
   cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
   priority?: 'low' | 'normal' | 'high';
   onLoad?: () => void;
+  // A cached file can be pruned or cleared under a shown uri.
+  // Without an error signal the bubble stayed blank forever;
+  // callers evict the stale uri and refetch on this callback.
+  onError?: () => void;
 }
 
-function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabel, recyclingKey, cachePolicy = 'memory-disk', priority = 'normal', onLoad }: FastImageProps) {
+function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabel, recyclingKey, cachePolicy = 'memory-disk', priority = 'normal', onLoad, onError }: FastImageProps) {
   const ExpoImage = loadExpoImage();
   if (ExpoImage) {
     return (
@@ -92,6 +97,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
         priority={priority}
         accessibilityLabel={accessibilityLabel}
         onLoad={onLoad}
+        onError={onError}
       />
     );
   }
@@ -104,6 +110,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
       resizeMethod="resize"
       accessibilityLabel={accessibilityLabel}
       onLoad={onLoad}
+      onError={onError}
     />
   );
 }

@@ -124,7 +124,7 @@ test('round eight server wiring stays present', () => {
   assert.match(serverSource, /foodSpriteEvictions/);
   assert.match(serverSource, /refundTranscriptOnce/);
   assert.match(serverSource, /duplicateNow/);
-  assert.match(serverSource, /albumCounts/);
+  assert.match(serverSource, /albumStatesForRoom/);
   assert.match(serverSource, /avatarMapForMembers/);
   assert.match(serverSource, /new StatementCache/);
   assert.match(serverSource, /new MemoryRateLimiter/);

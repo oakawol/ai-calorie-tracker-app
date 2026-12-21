@@ -255,7 +255,7 @@ describe('AI chat action parser', () => {
     expect(store).toContain('const meal = options?.meal ?? routine.meal');
     expect(store).toContain('waitForSave: options?.waitForSave ?? true');
     expect(store).toContain('updateFoodLog(id: string, patch: FoodLogPatch | Food | FoodLog): Promise<FoodLog>');
-    expect(store).toContain('updated = mergeFoodLogUpdate(existing, patch)');
+    expect(store).toContain('merged = mergeFoodLogUpdate(existing, patch)');
     expect(store).toContain('foodHistory: updateFoodHistoryForEdit(current.foodHistory, existing, updated, logs)');
   });
 });

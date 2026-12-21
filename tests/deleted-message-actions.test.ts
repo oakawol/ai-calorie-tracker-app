@@ -12,7 +12,7 @@ describe('deleted room messages', () => {
   });
 
   it('does not open reply reactions or long press actions for deleted messages', () => {
-    expect(roomChat).toContain('if (!message.deleted && !message.queued) { setReplyTo(message); setEditing(null);');
+    expect(roomChat).toContain('onReply={() => { if (!message.deleted && !message.queued) {');
     expect(roomChat).toContain('if (!message.deleted && !message.queued) setReactionFor(reactionTarget);');
     expect(roomChat).toContain("onLongPress={message.deleted || (message.kind === 'game' && message.game?.status === 'active') ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}");
     expect(roomChat).toContain('message={reactionFor && !reactionFor.deleted ? reactionFor : null}');

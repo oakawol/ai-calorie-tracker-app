@@ -116,3 +116,49 @@ export function clearPhotoBubbleCache(): void {
   sizes.clear();
   shownUris.clear();
 }
+
+// One message left the room view for good: deleted, unsent or
+// cancelled while queued. Its shown uri and size must not stay
+// behind for a later message reusing the identity, and the
+// photo itself must not linger in memory after deletion.
+export function evictPhotoBubble(roomId: string, identity: string): void {
+  const key = cacheKey(roomId, identity);
+  sizes.delete(key);
+  shownUris.delete(key);
+}
+
+// The shown uri failed to load, for example its cached file
+// was pruned or cleared under it. Forget only the uri so the
+// bubble refetches the thumbnail; the probed size stays, so
+// the row height never jumps during recovery.
+export function forgetPhotoBubbleUri(roomId: string, identity: string): void {
+  shownUris.delete(cacheKey(roomId, identity));
+}
+
+// Leaving a room drops every photo bubble entry for it. Other
+// rooms keep their warm sizes and shown uris.
+export function evictPhotoBubbleRoom(roomId: string): void {
+  const prefix = `${roomId}|`;
+  for (const key of [...sizes.keys()]) {
+    if (key.startsWith(prefix)) sizes.delete(key);
+  }
+  for (const key of [...shownUris.keys()]) {
+    if (key.startsWith(prefix)) shownUris.delete(key);
+  }
+}
+
+// Delete and cleanup events sometimes carry only a message id.
+// Rows without a client message id key their bubble by that id,
+// so those entries can still be evicted by suffix. Rows with a
+// client id are evicted through evictPhotoBubble with the full
+// sender scoped identity from the loaded message.
+export function evictPhotoBubbleByMessageId(roomId: string, messageId: string): void {
+  const prefix = `${roomId}|`;
+  const suffix = `|${messageId}`;
+  for (const key of [...sizes.keys()]) {
+    if (key.startsWith(prefix) && key.endsWith(suffix)) sizes.delete(key);
+  }
+  for (const key of [...shownUris.keys()]) {
+    if (key.startsWith(prefix) && key.endsWith(suffix)) shownUris.delete(key);
+  }
+}

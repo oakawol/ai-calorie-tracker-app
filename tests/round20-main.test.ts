@@ -138,7 +138,7 @@ describe('round 20 main fixes', () => {
     expect(saturatedFatAfterFatEdit(undefined, 0, true)).toBeUndefined();
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, baseMacros.fat, baseMacros.fat !== food.macros.fat);');
-    expect(log).toContain('const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat);');
+    expect(log).toContain('const saturatedFat = saturatedFatForCookingStyle(saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat), effectiveCookingStyle);');
     expect(log).toContain('delete micronutrients.saturated_fat_g;');
     expect(log).toContain('missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat)');
     expect(log).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat)');
@@ -200,7 +200,7 @@ describe('round 20 main fixes', () => {
       headers: { get: () => null },
       json: async () => ({
         hits: [
-          offProduct('8901234567890', 'Biscuit', 999),
+          offProduct('8901234567890', 'Biscuit', 250),
           offProduct('8901234567891', 'Biscuit two', 160),
           offProduct('8901234567892', 'Biscuit three', 170),
           offProduct('8901234567893', 'Biscuit four', 180),
@@ -214,7 +214,7 @@ describe('round 20 main fixes', () => {
     expect(results.some(item => item.barcode === '8901234567899')).toBe(false);
 
     const otherAccount = await searchFoods('biscuit', undefined, 'account-b');
-    expect(otherAccount.find(item => item.barcode === '8901234567890')?.macros.calories).toBe(999);
+    expect(otherAccount.find(item => item.barcode === '8901234567890')?.macros.calories).toBe(250);
     expect(otherAccount.some(item => item.name === 'Zebra corrected')).toBe(false);
   });
 
@@ -233,7 +233,7 @@ describe('round 20 main fixes', () => {
       headers: { get: () => null },
       json: async () => url.includes('search.openfoodfacts.org')
         ? { hits: [offProduct('8901234567891', 'Biscuit two', 160)] }
-        : { products: [offProduct('0036000291452', 'Biscuit', 999)] },
+        : { products: [offProduct('0036000291452', 'Biscuit', 250)] },
     }));
     vi.stubGlobal('fetch', fetchMock);
     const results = await searchFoods('biscuit', undefined, 'account-a');

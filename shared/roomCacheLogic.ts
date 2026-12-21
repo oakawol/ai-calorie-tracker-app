@@ -33,6 +33,21 @@ export interface CacheMessageLike {
   game?: { version?: number } | null;
 }
 
+// A client message id is only unique per sender. The server
+// dedupes room sends by room, sender and client id, so two
+// senders can carry the same client id in one room. Every
+// client side match on a client id must scope it by sender,
+// or one sender message replaces, hides or inherits the
+// receipts of another sender message with the same id.
+export function clientMessageIdentity(message: {
+  userId?: string;
+  clientMessageId?: string;
+}): string | null {
+  return message.clientMessageId
+    ? `${message.userId || 'unknown'}|${message.clientMessageId}`
+    : null;
+}
+
 export const ROOM_CACHE_FIRST_PAGE = 30;
 export const ROOM_CACHE_MAX_MESSAGES = 60;
 export const ROOM_CACHE_PREFETCH_ROOMS = 3;
@@ -218,18 +233,25 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
 ): T[] {
   const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
   const snapshotByClientId = new Map(
-    atFetchStart.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
+    atFetchStart.flatMap(message => {
+      const identity = clientMessageIdentity(message);
+      return identity ? [[identity, message] as const] : [];
+    }),
   );
   const oldestFresh = oldestFreshMessage(fetched);
   const currentById = new Map(current.map(message => [message.id, message]));
   const currentByClientId = new Map(
-    current.filter(message => message.clientMessageId).map(message => [message.clientMessageId as string, message]),
+    current.flatMap(message => {
+      const identity = clientMessageIdentity(message);
+      return identity ? [[identity, message] as const] : [];
+    }),
   );
   const merged: T[] = [];
   const usedCurrentIds = new Set<string>();
   for (const message of fetched) {
+    const identity = clientMessageIdentity(message);
     const local = currentById.get(message.id)
-      ?? (message.clientMessageId ? currentByClientId.get(message.clientMessageId) : undefined);
+      ?? (identity ? currentByClientId.get(identity) : undefined);
     if (!local) {
       // Hidden or deleted for me while the fetch was in flight.
       if (snapshotById.has(message.id)) continue;
@@ -237,8 +259,9 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
       continue;
     }
     usedCurrentIds.add(local.id);
+    const localIdentity = clientMessageIdentity(local);
     const snapshot = snapshotById.get(local.id)
-      ?? (local.clientMessageId ? snapshotByClientId.get(local.clientMessageId) : undefined);
+      ?? (localIdentity ? snapshotByClientId.get(localIdentity) : undefined);
     // Changed locally during the fetch: the local copy is newer.
     // A queued local copy the server just confirmed is the exception:
     // the fetched server copy replaces it.
@@ -270,7 +293,9 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   options?: { freshComplete?: boolean },
 ): MergeResult<T> {
   const cachedIds = new Set(cached.map(message => message.id));
-  const freshClientIds = new Set(fresh.map(message => message.clientMessageId).filter(Boolean));
+  const freshClientIds = new Set(
+    fresh.map(message => clientMessageIdentity(message)).filter(Boolean),
+  );
   const freshIds = fresh.filter(message => !cachedIds.has(message.id)).map(message => message.id);
   const cachedById = new Map(cached.map(message => [message.id, message]));
   const freshById = new Map(fresh.map(message => [message.id, message]));
@@ -280,7 +305,10 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
     const local = cachedById.get(message.id);
     return local ? fresherMessage(local, message) : message;
   });
-  const keptQueued = queued.filter(message => !freshClientIds.has(message.clientMessageId));
+  const keptQueued = queued.filter(message => {
+    const identity = clientMessageIdentity(message);
+    return !identity || !freshClientIds.has(identity);
+  });
   const messages = [...keptCached, ...mergedFresh, ...keptQueued]
     .sort(compareMessageOrder);
   if (messages.length === cached.length && messages.every((message, index) => message === cached[index])) {

@@ -5,8 +5,8 @@ const room = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 
 describe('chat list stability', () => {
   it('keeps a stable key from queued message to server message', () => {
-    expect(room).toContain('item.message.clientMessageId ?? item.message.id');
-    expect(room).toContain('key: `album-${message.albumId}`');
+    expect(room).toContain('item.message.userId}|${item.message.clientMessageId ?? item.message.id}');
+    expect(room).toContain('key: `album-${identity}`');
   });
 
   it('renders enough cells to avoid blank overlapping rows while scrolling', () => {

@@ -99,7 +99,7 @@ describe('round 19 main fixes', () => {
       status: 200,
       json: async () => ({
         hits: [
-          product('8901234567890', 'Biscuit', 999),
+          product('8901234567890', 'Biscuit', 250),
           product('8901234567891', 'Biscuit two', 160),
           product('8901234567892', 'Biscuit three', 170),
           product('8901234567893', 'Biscuit four', 180),
@@ -114,7 +114,7 @@ describe('round 19 main fixes', () => {
 
     // The same search without a correction keeps the more complete record.
     const uncorrected = await searchFoods('biscuit', undefined, 'account-b');
-    expect(uncorrected.find(item => item.barcode === '8901234567890')?.macros.calories).toBe(999);
+    expect(uncorrected.find(item => item.barcode === '8901234567890')?.macros.calories).toBe(250);
   });
 
   it('AI Coach and WidgetSync refresh fiber when the food catalogue loads', () => {

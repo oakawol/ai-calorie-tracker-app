@@ -6,7 +6,7 @@ import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, F
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
-import { fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
+import { checkedFoodNutrition, fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
@@ -1495,8 +1495,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async refreshData() { await refreshDataInternal(); },
     recentFoods: data.foodHistory, frequentFoods: frequent, streak,
     setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null), mealAddStatus, dismissMealAddStatus: () => setMealAddStatus(null),
-    async addFood(food, meal, date = selectedDate, options) {
+    async addFood(rawFood, meal, date = selectedDate, options) {
       parseLocalDate(date);
+      // Direct adds and voice cards bypass the confirm preview, so the
+      // store runs the same physical check. Impossible optional
+      // nutrients become unknown and impossible core macros throw.
+      const food = checkedFoodNutrition(rawFood);
       if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 || !Object.values(food.macros).every(v => Number.isFinite(v) && v >= 0) || food.macros.calories > 20000 || Math.max(food.macros.protein,food.macros.carbs,food.macros.fat) > 3000 ||
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
       const now = Date.now();
@@ -1645,8 +1649,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         void healthWrite(() => removeMealFromHealth(logId, owner), owner);
       }
     },
-    async saveRoutine(name, foods, meal) {
-      if (foods.length > 30 || !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal and include up to 30 foods.');
+    async saveRoutine(name, rawFoods, meal) {
+      if (rawFoods.length > 30 || !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal and include up to 30 foods.');
+      const foods = rawFoods.map(food => checkedFoodNutrition(food));
       combineFoods(name, foods);
       const stamp = new Date().toISOString();
       const snapshots = foods.map(foodSnapshot);
@@ -1681,14 +1686,30 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (routine.foods.some(food => food.needsPackWeight)) throw new Error('Check the pack weight from the back label before adding this routine.');
       const meal = options?.meal ?? routine.meal;
       if (!['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal for this saved food.');
-      return rawValue.addFood(combineFoods(routine.name, routine.foods), meal, date, { waitForSave: options?.waitForSave ?? true });
+      return rawValue.addFood(combineFoods(routine.name, routine.foods.map(food => checkedFoodNutrition(food))), meal, date, { waitForSave: options?.waitForSave ?? true });
     },
     async updateFoodLog(logId, patch) {
       let updated: FoodLog | undefined;
       const result = await mutate(current => {
         const existing = current.logs.find(log => log.id === logId);
         if (!existing) throw new Error('This food entry is no longer in your diary.');
-        updated = mergeFoodLogUpdate(existing, patch);
+        const merged = mergeFoodLogUpdate(existing, patch);
+        // An edit that changes nutrition runs the physical check. A
+        // photo or name only edit of an older entry is not blocked by
+        // numbers it did not touch.
+        const nutritionChanged = merged.macros.calories !== existing.macros.calories
+          || merged.macros.protein !== existing.macros.protein
+          || merged.macros.carbs !== existing.macros.carbs
+          || merged.macros.fat !== existing.macros.fat
+          || merged.fiber !== existing.fiber || merged.sugar !== existing.sugar
+          || merged.saturatedFat !== existing.saturatedFat
+          || merged.sodiumMg !== existing.sodiumMg
+          || merged.servingGrams !== existing.servingGrams
+          || merged.micronutrients?.fiber_g !== existing.micronutrients?.fiber_g
+          || merged.micronutrients?.sugar_g !== existing.micronutrients?.sugar_g
+          || merged.micronutrients?.saturated_fat_g !== existing.micronutrients?.saturated_fat_g
+          || merged.micronutrients?.sodium_mg !== existing.micronutrients?.sodium_mg;
+        updated = nutritionChanged ? checkedFoodNutrition(merged) : merged;
         if (diaryValuesEqual(updated, existing) && !current.completedDays.includes(existing.date)) return current;
         const logs = current.logs.map(log => log.id === logId ? updated! : log);
         return {

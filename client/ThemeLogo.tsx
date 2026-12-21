@@ -12,7 +12,10 @@ export function themeLogoSource(_mode?: ThemeId): number {
 
 export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode?: ThemeId; iconSlug?: AppIconSlug }) {
   const source = iconSlug ? APP_ICON_SOURCES[iconSlug] : PRIMARY_LOGO;
-  const [failed, setFailed] = useState(false);
+  // Failure is tied to the source that failed. A new icon slug
+  // gets a fresh try instead of staying on the fallback forever.
+  const [failedSource, setFailedSource] = useState<number | null>(null);
+  const failed = failedSource === source;
   const radius = Math.max(6, size * 0.18);
   return (
     <View
@@ -38,7 +41,7 @@ export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode
           defaultSource={source}
           accessibilityLabel="Oakawol app icon logo"
           accessibilityRole="image"
-          onError={() => setFailed(true)}
+          onError={() => setFailedSource(source)}
           style={{ width: size, height: size, flexShrink: 0 }}
           resizeMode="cover"
           resizeMethod="resize"

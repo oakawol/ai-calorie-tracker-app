@@ -25,7 +25,7 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveWaterGoalMl } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { effectivePacePlan, snapPace } from '../../shared/pace';
 import { calorieFloor } from '../../shared/gender';
@@ -64,7 +64,7 @@ export default function ProfileScreen() {
     // Show the actual goal in use. A custom request can be capped by the
     // calorie budget or the bulk range, and the field must not lie.
     proteinGoal: String(n.goals.protein),
-    fiberGoal: String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30),
+    fiberGoal: String(resolveFiberGoalG(n.profile, n.baseGoals)),
     stepsGoal: String(n.profile.dailyStepsGoal ?? 8000),
     waterGoal: String(waterUnit === 'floz' ? Number(waterValueMl(resolveWaterGoalMl(n.profile, n.baseGoals), waterUnit).toFixed(1)) : Number((resolveWaterGoalMl(n.profile, n.baseGoals) / 1000).toFixed(2))),
     weightGoal: String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))),
@@ -292,7 +292,7 @@ export default function ProfileScreen() {
     protein: n.baseGoals.protein,
     carbs: n.baseGoals.carbs,
     fat: n.baseGoals.fat,
-    fiber: n.baseGoals.fiber ?? n.profile.fiberGoalG ?? 30,
+    fiber: resolveFiberGoalG(n.profile, n.baseGoals),
     waterMl: resolveWaterGoalMl(n.profile, n.baseGoals),
   };
   const displayTargets = goalDirty ? finalTargets : savedTargets;
@@ -455,7 +455,7 @@ export default function ProfileScreen() {
         <NativeIntegrationsCard embedded />
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${journeySource.stepsGoal} · water ${journeySource.waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -491,7 +491,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       <ProfileSection id="daily-target" title="Your daily target" summary={displayTargets ? `${goalDirty ? 'Preview ' : 'Saved '}${displayTargets.calories.toLocaleString()} kcal · protein ${displayTargets.protein} g · carbs ${displayTargets.carbs} g · fat ${displayTargets.fat} g${!goalDirty && n.dynamicExtraCalories > 0 ? ` · dynamic plus ${n.dynamicExtraCalories.toLocaleString()} kcal today` : ''}` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
-        {displayTargets ? <View style={{ gap: 4 }}><Text style={s.sub}>{goalDirty ? 'Formula preview only. Save to use this target.' : n.dynamicExtraCalories > 0 ? `Saved base target. Dynamic Calories adds ${n.dynamicExtraCalories.toLocaleString()} kcal today for a today target of ${n.goals.calories.toLocaleString()} kcal.` : 'Saved base target.'}</Text><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{displayTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {displayTargets.protein} g · Carbs {displayTargets.carbs} g · Fat {displayTargets.fat} g · Fiber {displayTargets.fiber ?? 30} g · Water {formatWaterMl(displayTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {((goalDirty ? p.dailyStepsGoal : n.profile.dailyStepsGoal) ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
+        {displayTargets ? <View style={{ gap: 4 }}><Text style={s.sub}>{goalDirty ? 'Formula preview only. Save to use this target.' : n.dynamicExtraCalories > 0 ? `Saved base target. Dynamic Calories adds ${n.dynamicExtraCalories.toLocaleString()} kcal today for a today target of ${n.goals.calories.toLocaleString()} kcal.` : 'Saved base target.'}</Text><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{displayTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {displayTargets.protein} g · Carbs {displayTargets.carbs} g · Fat {displayTargets.fat} g · Fiber {displayTargets.fiber ?? resolveFiberGoalG(n.profile, n.baseGoals)} g · Water {formatWaterMl(displayTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {((goalDirty ? p.dailyStepsGoal : n.profile.dailyStepsGoal) ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         {p.goal === 'gain'
           ? <Text style={s.sub}>{previewPace.bulkTier} · About +{previewPace.surplusKcal.toLocaleString()} kcal surplus · Effective pace {previewPace.effectiveRateKg.toFixed(2)} kg a week · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>
           : p.goal === 'lose'

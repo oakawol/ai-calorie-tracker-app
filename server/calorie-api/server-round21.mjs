@@ -14,7 +14,7 @@ export const UNSUBSCRIBE_PAGE_HEADERS = Object.freeze({
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'none'; img-src https:; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; img-src https://oakawol.online/email-logo.png; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 });
 
 // ------------------------------------------------------------------
@@ -50,13 +50,22 @@ export function healthModelChains({
   geminiTranscribeModel = '',
 } = {}) {
   const named = (key, model) => (key && model ? model : null);
-  const scannerChain = [
-    named(pollinationsKey, pollinationsModel),
-    named(aiGatewayKey, aiGatewayModel),
-    named(geminiKey, geminiModel),
-    named(cohereKey, cohereVisionModel),
-  ].filter(Boolean);
-  const extractionChain = scannerChain.slice(0, scannerChain.length - (cohereKey && cohereVisionModel ? 1 : 0));
+  // One aligned entry per attempt that can actually run. Model
+  // chain, provider chain and every fallback field read from this
+  // array, so a missing first provider can never make the
+  // fallback provider name the primary, and a key without a model
+  // can never claim a slot or slice a real model off extraction.
+  const scannerEntries = [
+    { provider: 'pollinations', model: named(pollinationsKey, pollinationsModel) },
+    { provider: 'vercel-ai-gateway', model: named(aiGatewayKey, aiGatewayModel) },
+    { provider: 'gemini', model: named(geminiKey, geminiModel) },
+    { provider: 'cohere', model: named(cohereKey, cohereVisionModel) },
+  ].filter(entry => entry.model);
+  const scannerChain = scannerEntries.map(entry => entry.model);
+  const scannerProviders = scannerEntries.map(entry => entry.provider);
+  const extractionEntries = scannerEntries.filter(entry => entry.provider !== 'cohere');
+  const extractionChain = extractionEntries.map(entry => entry.model);
+  const extractionProviders = extractionEntries.map(entry => entry.provider);
   return {
     scannerConfigured: scannerChain.length > 0,
     scannerChain,
@@ -64,14 +73,15 @@ export function healthModelChains({
     scannerFallbackModel: scannerChain[1] || null,
     scannerSecondFallbackModel: scannerChain[2] || null,
     scannerThirdFallbackModel: scannerChain[3] || null,
-    scannerProvider: pollinationsKey ? 'pollinations'
-      : aiGatewayKey ? 'vercel-ai-gateway'
-        : geminiKey ? 'gemini' : cohereKey ? 'cohere' : null,
-    scannerFallbackProvider: aiGatewayKey ? 'vercel-ai-gateway'
-      : geminiKey ? 'gemini' : cohereKey ? 'cohere' : null,
+    scannerProviders,
+    scannerProvider: scannerProviders[0] || null,
+    scannerFallbackProvider: scannerProviders[1] || null,
+    scannerSecondFallbackProvider: scannerProviders[2] || null,
+    scannerThirdFallbackProvider: scannerProviders[3] || null,
     pollinationsConfigured: Boolean(pollinationsKey),
     pollinationsModel: named(pollinationsKey, pollinationsModel),
     scannerExtractionChain: extractionChain,
+    scannerExtractionProviders: extractionProviders,
     scannerExtractionModel: extractionChain[0] || null,
     scannerExtractionFallbackModel: extractionChain[1] || null,
     scannerExtractionSecondFallbackModel: extractionChain[2] || null,
@@ -82,10 +92,12 @@ export function healthModelChains({
     vercelGatewayConfigured: Boolean(aiGatewayKey),
     vercelGatewayModel: named(aiGatewayKey, aiGatewayModel),
     typedLoggingChain: extractionChain,
+    typedLoggingProviders: extractionProviders,
     typedLoggingModel: extractionChain[0] || null,
     typedLoggingFallbackModel: extractionChain[1] || null,
     typedLoggingSecondFallbackModel: extractionChain[2] || null,
     voiceLoggingParserChain: extractionChain,
+    voiceLoggingParserProviders: extractionProviders,
     voiceLoggingParserModel: extractionChain[0] || null,
     voiceLoggingParserFallbackModel: extractionChain[1] || null,
     voiceLoggingParserSecondFallbackModel: extractionChain[2] || null,

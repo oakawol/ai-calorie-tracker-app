@@ -11,7 +11,7 @@ import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
 import { routineWeekScore } from '../../shared/routines';
-import { calculateTdee, resolveFiberGoalG, resolveWaterGoalMl, sumMacros, weeklyGoalMessage } from '../../shared/nutrition';
+import { calculateTdee, resolveFiberGoalG, resolveWaterGoalMl, sumMacros, weeklyCompletedMessage, weeklyGoalMessage } from '../../shared/nutrition';
 import { getLoadedBundledFoods } from '../../src/services/indianFoods';
 import { useFoodCatalogueReady } from '../MicronutrientsCard';
 import { microSummary } from '../../shared/microSummary';
@@ -317,15 +317,14 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>
               {weeklyGoalMessage(n.profile.goal, avgCalories, loggedGoalCalories, loggedDays.length)}
             </Text>
-            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{n.profile.goal === 'gain'
-              ? estimatedGainKg !== null && estimatedGainKg > 0
-                ? ` Estimated weight gain this week about ${formatWeightKg(estimatedGainKg, unitSystem)} from ${completedWeekDays.length} confirmed complete days.`
-                : ' Confirm complete days to estimate weight gain from full diary days only.'
-              : n.profile.goal === 'maintain'
-                ? ' Confirm complete days to judge maintenance from full diary days only.'
-                : estimatedFatLossKg !== null && estimatedFatLossKg > 0
-                  ? ` Estimated fat loss this week about ${formatWeightKg(estimatedFatLossKg, unitSystem)} from ${completedWeekDays.length} confirmed complete days.`
-                  : ' Confirm complete days to estimate fat loss from full diary days only.'}</Text>}
+            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{weeklyCompletedMessage({
+              goal: n.profile.goal,
+              completedDays: completedWeekDays.length,
+              estimatedKg: n.profile.goal === 'gain' ? estimatedGainKg : estimatedFatLossKg,
+              completedAverageCalories: completedAvgCalories,
+              maintenanceCalories: maintenance,
+              formatWeight: (kg) => formatWeightKg(kg, unitSystem),
+            })}</Text>}
             <Text style={s.sub}>Highest leverage next: {nextActions[0]}</Text>
           </Card>
           <Card>

@@ -62,8 +62,14 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
   fs.mkdirSync(path.dirname(absoluteTarget), { recursive: true, mode: 0o700 });
   try { fs.chmodSync(path.dirname(absoluteTarget), 0o700); } catch {}
   const temporary = `${absoluteTarget}.tmp-${crypto.randomBytes(6).toString('hex')}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(checked.account, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, absoluteTarget);
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(checked.account, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temporary, absoluteTarget);
+  } finally {
+    // The temp holds the private key. It must never survive a
+    // failed write or rename. After a good rename this is a no op.
+    try { fs.unlinkSync(temporary); } catch {}
+  }
   fs.chmodSync(absoluteTarget, 0o600);
   let env = '';
   try { env = fs.readFileSync(envFile, 'utf8'); } catch { env = ''; }
@@ -82,9 +88,8 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
     fs.writeFileSync(tempEnv, env, { mode: 0o600 });
     fs.chmodSync(tempEnv, 0o600);
     fs.renameSync(tempEnv, envFile);
-  } catch (error) {
+  } finally {
     try { fs.unlinkSync(tempEnv); } catch {}
-    throw error;
   }
   fs.chmodSync(envFile, 0o600);
   return { ok: true, targetFile: absoluteTarget };

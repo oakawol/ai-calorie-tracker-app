@@ -316,10 +316,26 @@ export function createPendingReadBatch(options: {
       generation += 1;
     },
     clearIfRoom(roomId) {
-      if (pending?.roomId !== roomId) return;
-      clearTimer();
-      pending = null;
+      // Clearing a pending mark for an unseen hole must roll the
+      // caller optimistic mark back to the prev point. Dropping
+      // it silently left the in memory mark ahead of the hole,
+      // so nothing at or below it was ever queued again after
+      // the hole loaded. The chain failed state is consumed by
+      // this one rollback so it cannot roll back twice.
       const chain = unconfirmed.get(roomId);
+      if (pending?.roomId === roomId) {
+        clearTimer();
+        const cleared = pending;
+        pending = null;
+        if (chain) {
+          chain.failedAt = undefined;
+          chain.failedSeq = undefined;
+        }
+        options.onRollback(cleared);
+        return;
+      }
+      // No pending mark for this room. A failed chain for it
+      // still settles, even while another room mark is pending.
       if (chain) settleChain(roomId, chain);
     },
     peek() {

@@ -294,45 +294,139 @@ export function albumGridLayout(albumTotal: number, safeMode = false): {
   };
 }
 
+// An album id is only unique per sender, like a client message
+// id. Two senders can upload albums with the same album id in
+// one room. Grouping, reactions and counts must scope the
+// album id by sender or the two albums merge into one bubble
+// with mixed photos, reactions and counts.
+export function albumIdentity(message: {
+  userId?: string;
+  albumId?: string;
+}): string | null {
+  return message.albumId
+    ? `${message.userId || 'unknown'}|${message.albumId}`
+    : null;
+}
+
 export interface AlbumCountMessage {
   id: string;
+  userId?: string;
+  albumId?: string;
+  albumIndex?: number;
+  albumCount?: number;
+  albumCanonicalId?: string;
+  albumCaption?: string;
+  deleted?: boolean;
+}
+
+// Server actual album state for one sender album, carried on a
+// deleted, hidden or cleanup event. It lets loaded siblings
+// refresh even when the removed photo itself was never loaded
+// on this phone, where a local decrement has nothing to count.
+export interface AlbumActualUpdate {
+  userId?: string;
   albumId?: string;
   albumCount?: number;
-  deleted?: boolean;
+  // Null clears a stale canonical or caption, for example when
+  // the album head that carried the caption was deleted. A
+  // missing field keeps the loaded value.
+  albumCanonicalId?: string | null;
+  albumCaption?: string | null;
+}
+
+export function applyAlbumActualUpdates<T extends AlbumCountMessage>(
+  messages: T[],
+  updates: readonly AlbumActualUpdate[],
+): T[] {
+  const byAlbum = new Map<string, AlbumActualUpdate>();
+  for (const update of updates) {
+    const identity = albumIdentity(update);
+    if (identity) byAlbum.set(identity, update);
+  }
+  if (!byAlbum.size) return messages;
+  let changed = false;
+  const next = messages.map(message => {
+    if (message.deleted) return message;
+    const identity = albumIdentity(message);
+    const update = identity ? byAlbum.get(identity) : undefined;
+    if (!update) return message;
+    const albumCount = typeof update.albumCount === 'number'
+      ? update.albumCount
+      : message.albumCount;
+    const albumCanonicalId = 'albumCanonicalId' in update
+      ? update.albumCanonicalId ?? undefined
+      : message.albumCanonicalId;
+    const albumCaption = 'albumCaption' in update
+      ? update.albumCaption ?? undefined
+      : message.albumCaption;
+    if (albumCount === message.albumCount
+      && albumCanonicalId === message.albumCanonicalId
+      && albumCaption === message.albumCaption) return message;
+    changed = true;
+    return { ...message, albumCount, albumCanonicalId, albumCaption };
+  });
+  return changed ? next : messages;
 }
 
 // A deleted or hidden album photo leaves its siblings carrying
 // the old album count, so the grid kept reserving height and an
 // overlay for a photo that is gone. Refresh the siblings to the
 // actual remaining count: the known count minus the removed
-// photos of that album, never below the siblings still loaded.
-// Removed ids that are not in the list change nothing, because
-// their album is not known here.
+// photos of that sender album, never below the siblings still
+// loaded. Removed photos that were never loaded refresh their
+// siblings from the album state the event carries.
 export function refreshAlbumCountsAfterRemoval<T extends AlbumCountMessage>(
   messages: T[],
   removedIds: Iterable<string>,
+  removedInfo: readonly AlbumActualUpdate[] = [],
 ): T[] {
   const removed = new Set(removedIds);
-  if (!removed.size) return messages;
+  if (!removed.size && !removedInfo.length) return messages;
+  // A server actual count wins exactly. It already accounts for
+  // the removed photo, so decrementing again would undercount.
+  const actualAlbums = new Set(
+    removedInfo
+      .filter(info => typeof info.albumCount === 'number')
+      .map(info => albumIdentity(info))
+      .filter(Boolean),
+  );
+  const withActual = applyAlbumActualUpdates(messages, removedInfo);
   const removedByAlbum = new Map<string, number>();
-  for (const message of messages) {
-    if (removed.has(message.id) && message.albumId && !message.deleted) {
-      removedByAlbum.set(message.albumId, (removedByAlbum.get(message.albumId) ?? 0) + 1);
+  for (const message of withActual) {
+    if (!removed.has(message.id) || message.deleted) continue;
+    const identity = albumIdentity(message);
+    if (identity && !actualAlbums.has(identity)) {
+      removedByAlbum.set(identity, (removedByAlbum.get(identity) ?? 0) + 1);
     }
   }
-  if (!removedByAlbum.size) return messages;
+  // Removed photos that were never loaded still decrement their
+  // loaded siblings when the event names their album. Without
+  // this an unloaded deleted or hidden photo kept reserving
+  // grid height and overlay count on the siblings on screen.
+  const loadedRemovedIds = new Set(
+    withActual.filter(message => removed.has(message.id)).map(message => message.id),
+  );
+  for (const info of removedInfo) {
+    const identity = albumIdentity(info);
+    if (!identity || actualAlbums.has(identity)) continue;
+    const infoId = (info as AlbumCountMessage).id;
+    if (infoId && loadedRemovedIds.has(infoId)) continue;
+    removedByAlbum.set(identity, (removedByAlbum.get(identity) ?? 0) + 1);
+  }
+  if (!removedByAlbum.size) return withActual;
   const loadedByAlbum = new Map<string, number>();
-  for (const message of messages) {
-    if (!removed.has(message.id) && message.albumId && !message.deleted) {
-      loadedByAlbum.set(message.albumId, (loadedByAlbum.get(message.albumId) ?? 0) + 1);
-    }
+  for (const message of withActual) {
+    if (removed.has(message.id) || message.deleted) continue;
+    const identity = albumIdentity(message);
+    if (identity) loadedByAlbum.set(identity, (loadedByAlbum.get(identity) ?? 0) + 1);
   }
-  let changed = false;
-  const next = messages.map(message => {
-    if (removed.has(message.id) || !message.albumId || message.deleted) return message;
-    const gone = removedByAlbum.get(message.albumId);
+  let changed = withActual !== messages;
+  const next = withActual.map(message => {
+    if (removed.has(message.id) || message.deleted) return message;
+    const identity = albumIdentity(message);
+    const gone = identity ? removedByAlbum.get(identity) : undefined;
     if (!gone) return message;
-    const loaded = loadedByAlbum.get(message.albumId) ?? 0;
+    const loaded = loadedByAlbum.get(identity!) ?? 0;
     const known = typeof message.albumCount === 'number' && message.albumCount > 0
       ? message.albumCount
       : loaded + gone;
@@ -345,24 +439,66 @@ export function refreshAlbumCountsAfterRemoval<T extends AlbumCountMessage>(
 }
 
 // Undo of a delete for me restores one photo with the server
-// actual count on it. Siblings decremented at delete time take
-// that actual count back, forward only.
+// actual count on it. Siblings of that sender album take the
+// actual count, canonical and caption back exactly.
 export function refreshAlbumCountsAfterRestore<T extends AlbumCountMessage>(
   messages: T[],
   restored: AlbumCountMessage,
 ): T[] {
-  if (!restored.albumId || typeof restored.albumCount !== 'number') return messages;
+  const identity = albumIdentity(restored);
+  if (!identity || typeof restored.albumCount !== 'number') return messages;
   let changed = false;
   const next = messages.map(message => {
-    if (message.id === restored.id || message.albumId !== restored.albumId || message.deleted) {
+    if (message.id === restored.id || message.deleted
+      || albumIdentity(message) !== identity) {
       return message;
     }
-    const actual = Math.max(message.albumCount ?? 0, restored.albumCount!);
-    if (actual === message.albumCount) return message;
+    // The restored row carries the server actual count for this
+    // sender album. It wins exactly, not forward only: a sibling
+    // decremented for a different removal must not keep the
+    // album overcounted after the undo.
+    const albumCanonicalId = restored.albumCanonicalId ?? message.albumCanonicalId;
+    const albumCaption = restored.albumCaption ?? message.albumCaption;
+    if (restored.albumCount === message.albumCount
+      && albumCanonicalId === message.albumCanonicalId
+      && albumCaption === message.albumCaption) return message;
     changed = true;
-    return { ...message, albumCount: actual };
+    return {
+      ...message,
+      albumCount: restored.albumCount,
+      albumCanonicalId,
+      albumCaption,
+    };
   });
   return changed ? next : messages;
+}
+
+// Heavy chat renders a window of the newest items. Slicing by
+// count from the end dropped the oldest visible item on every
+// arrival while scrolled up, so the row under the finger moved.
+// An anchor key pins the window start to one item: arrivals
+// grow the window below the viewport instead of shifting it.
+// No anchor, or an anchor that left the list, keeps the plain
+// newest window.
+export function heavyWindowSlice<T>(
+  items: readonly T[],
+  limit: number,
+  anchorKey: string | null,
+  keyOf: (item: T) => string,
+): { visible: T[]; hidden: number; anchorIndex: number } {
+  const safeLimit = Math.max(1, Math.floor(limit) || 1);
+  if (anchorKey) {
+    const anchorIndex = items.findIndex(item => keyOf(item) === anchorKey);
+    if (anchorIndex >= 0) {
+      return {
+        visible: items.slice(anchorIndex),
+        hidden: anchorIndex,
+        anchorIndex,
+      };
+    }
+  }
+  const start = Math.max(0, items.length - safeLimit);
+  return { visible: items.slice(start), hidden: start, anchorIndex: -1 };
 }
 
 export interface QueuedRoomEntry {

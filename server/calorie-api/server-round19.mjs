@@ -305,7 +305,7 @@ export const ROOM_SUMMARY_AGGREGATE_SQL = `WITH image_totals AS MATERIALIZED (
       ELSE EXISTS (SELECT 1 FROM room_messages
         WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-        GROUP BY album_id
+        GROUP BY user_id, album_id
         HAVING COUNT(*) >= 10
         LIMIT 1)
     END AS large_album,

@@ -292,10 +292,10 @@ describe('round 21 finding 3 album grid height stable from album total', () => {
 
   it('every delete path refreshes the album count', () => {
     expect(screen.match(/refreshAlbumCountsAfterRemoval\(/g)?.length).toBeGreaterThanOrEqual(5);
-    expect(screen).toContain('refreshAlbumCountsAfterRemoval(current, [event.message.id])');
-    expect(screen).toContain('refreshAlbumCountsAfterRemoval(current, [event.messageId])');
-    expect(screen).toContain('refreshAlbumCountsAfterRemoval(current, gone)');
-    expect(screen).toContain('refreshAlbumCountsAfterRemoval(current, [target.id])');
+    expect(screen).toContain('refreshAlbumCountsAfterRemoval(current, [event.message.id], [event.message])');
+    expect(screen).toContain('event.album ? [event.album] : []');
+    expect(screen).toContain('event.albums ?? []');
+    expect(screen).toContain('album ? [album] : [target]');
     expect(screen).toContain('refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored)');
   });
 });

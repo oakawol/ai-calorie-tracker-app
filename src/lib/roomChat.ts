@@ -12,6 +12,7 @@ import {
   loadCachedChatMediaThumb,
   registerChatMemoryCacheClear,
   removeCachedChatMedia,
+  removeCachedChatMediaThumb,
 } from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import { sha256 } from '../../shared/sha256';
@@ -20,6 +21,8 @@ import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus
 import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
 import { secretUnreadCount, socialUnreadTotal } from '../../shared/secretChat';
+import type { AlbumActualUpdate } from '../../shared/roomChatLogic';
+import { evictPhotoBubble, evictPhotoBubbleByMessageId, photoBubbleIdentity } from '../../shared/photoBubbleCache';
 import {
   loadRoomQueue, nextQueuedEntry, queueRetryDelayMs, queuedFileBase64, saveRoomQueue,
   type QueuedRoomEntry,
@@ -103,6 +106,11 @@ export interface RoomMessage {
   albumId?: string;
   albumIndex?: number;
   albumCount?: number;
+  // Stable album head and caption on every album row, so a
+  // partial page that starts mid album shows the caption and
+  // targets the same canonical photo as the full album.
+  albumCanonicalId?: string;
+  albumCaption?: string;
   forwarded?: boolean;
   clientMessageId?: string;
   mentions?: string[];
@@ -212,8 +220,8 @@ export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
   | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string } }
-  | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage }
-  | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[] }
+  | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage; album?: AlbumActualUpdate }
+  | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[]; albums?: AlbumActualUpdate[] }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
@@ -883,8 +891,12 @@ export async function deleteRoomMessage(roomId: string, messageId: string): Prom
   return body.message as RoomMessage;
 }
 
-export async function deleteRoomMessageForMe(roomId: string, messageId: string): Promise<void> {
-  await post(`/rooms/${roomId}/messages/${messageId}/delete-for-me`, {});
+export async function deleteRoomMessageForMe(
+  roomId: string,
+  messageId: string,
+): Promise<AlbumActualUpdate | undefined> {
+  const body = await post(`/rooms/${roomId}/messages/${messageId}/delete-for-me`, {});
+  return body.album as AlbumActualUpdate | undefined;
 }
 
 export async function undoDeleteRoomMessageForMe(roomId: string, messageId: string): Promise<RoomMessage | null> {
@@ -1274,6 +1286,15 @@ export function clearRoomThumbCache(): void {
   thumbCache.clear();
 }
 
+// Leaving a room drops its thumbnail data uri fallback entries.
+// The key is account, room, message, so only that room entries
+// go and other rooms keep their warm thumbnails.
+export function evictRoomThumbCache(roomId: string): void {
+  for (const key of [...thumbCache.keys()]) {
+    if (key.includes(`:${roomId}:`)) thumbCache.delete(key);
+  }
+}
+
 // The thumbnail data uri fallback entries live in thumbCache.
 // Register with the central chat media clear so Settings clear,
 // sign out, delete account and account switch drop them with
@@ -1298,6 +1319,9 @@ export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage
 }
 
 export function removeCachedRoomMedia(roomId: string, message: RoomMessage): void {
+  // Deleted or unsent photo: the bubble shown uri and size go
+  // with the saved files and thumbnail fallback.
+  evictPhotoBubble(roomId, photoBubbleIdentity(message));
   const kind = chatMediaCacheKind(message.kind);
   if (kind) {
     removeCachedChatMedia(roomId, message.id, kind);
@@ -1308,7 +1332,19 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
   }
 }
 
+// A shown thumbnail failed to load. Drop the thumbnail copies
+// and the bubble shown uri so the next mount refetches it,
+// while the saved original stays for the full view.
+export function evictCachedRoomThumb(roomId: string, message: RoomMessage): void {
+  const kind = chatMediaCacheKind(message.kind);
+  if (kind) removeCachedChatMediaThumb(roomId, message.id, kind);
+  for (const key of [...thumbCache.keys()]) {
+    if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
+  }
+}
+
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
+  evictPhotoBubbleByMessageId(roomId, messageId);
   removeCachedChatMedia(roomId, messageId, 'photo');
   removeCachedChatMedia(roomId, `${messageId}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');

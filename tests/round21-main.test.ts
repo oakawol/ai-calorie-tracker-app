@@ -60,7 +60,7 @@ describe('round 21 main fixes', () => {
     expect(cookingStyleServingGrams(200, 'less_oil')).toBe(195);
     expect(cookingStyleServingGrams(200, 'normal')).toBe(200);
     const log = read('client/screens/LogScreen.tsx');
-    expect(log).toContain('cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier)');
+    expect(log).toContain('cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat');
   });
 
   it('shared physical check covers fiber plus sugar, macro serving and calories per gram', () => {
@@ -226,8 +226,8 @@ describe('round 21 main fixes', () => {
 
     const weekly = read('client/screens/WeeklyReportScreen.tsx');
     expect(weekly).toContain('weeklyGoalMessage(n.profile.goal, avgCalories, loggedGoalCalories, loggedDays.length)');
-    expect(weekly).toContain("n.profile.goal === 'gain'");
-    expect(weekly).toContain('Estimated weight gain this week');
+    expect(weekly).toContain("estimatedKg: n.profile.goal === 'gain' ? estimatedGainKg : estimatedFatLossKg");
+    expect(weekly).toContain('weeklyCompletedMessage({');
   });
 
   it('profile protein field and summary show the real capped goal after save', () => {

@@ -1,3 +1,4 @@
+import { physicalNutritionIssues } from './nutrition';
 import type { Food, Macros } from './types';
 
 type ProductRecord = Record<string, unknown>;
@@ -50,9 +51,39 @@ function extraFor(nutrients: ProductRecord, basis: '100g' | 'serving') {
     ...(fiber !== null && fiber <= cap ? { fiber: round1(fiber) } : {}),
     ...(sugar !== null && sugar <= cap ? { sugar: round1(sugar) } : {}),
     ...(saturatedFat !== null && saturatedFat <= cap ? { saturatedFat: round1(saturatedFat) } : {}),
-    ...(sodiumMg !== null && sodiumMg <= 40000 ? { sodiumMg: Math.round(sodiumMg) } : {}),
+    ...(sodiumMg !== null && sodiumMg <= (basis === '100g' ? 100000 : 1000000) ? { sodiumMg: Math.round(sodiumMg) } : {}),
   };
 }
+type ExtraNutrients = ReturnType<typeof extraFor>;
+const OPTIONAL_FIELDS = new Set(['fiber', 'sugar', 'saturatedFat', 'sodiumMg']);
+
+/** Core macros must fit the serving weight and the energy limit. */
+function coreIsPhysical(macros: Macros, servingGrams: number | undefined): boolean {
+  return physicalNutritionIssues({ ...macros, servingGrams })
+    .every(issue => OPTIONAL_FIELDS.has(issue.field));
+}
+
+/**
+ * Impossible optional nutrients become unknown, never zero and never a
+ * clamped guess. The dropped names are reported so the caller can warn.
+ */
+function cleanExtra(
+  macros: Macros,
+  extra: ExtraNutrients,
+  servingGrams: number | undefined,
+  dropped: Set<string>,
+): ExtraNutrients {
+  const issues = physicalNutritionIssues({ ...macros, ...extra, servingGrams });
+  const bad = new Set(issues.map(issue => issue.field));
+  if (!bad.size) return extra;
+  const next = { ...extra };
+  if (bad.has('fiber')) { delete next.fiber; dropped.add('fiber'); }
+  if (bad.has('sugar')) { delete next.sugar; dropped.add('sugar'); }
+  if (bad.has('saturatedFat')) { delete next.saturatedFat; dropped.add('saturated fat'); }
+  if (bad.has('sodiumMg')) { delete next.sodiumMg; dropped.add('sodium'); }
+  return next;
+}
+
 /**
  * Normalizes an Open Food Facts product.
  * Missing nutrition stays missing. It is never invented as zero.
@@ -99,12 +130,21 @@ export function normalizeProduct(value: unknown): Food | null {
   const knownServingGrams = servingQuantityGrams ?? servingTextGrams;
   // Per-serve macros with unknown serving grams must not be paired with the
   // pack quantity as their gram base. The per-100g basis keeps grams exact.
-  const useServing = Boolean(servingMacros && (knownServingGrams || !per100));
-  const macros = useServing ? servingMacros : per100;
+  // Physical check on both bases. A basis whose core macros cannot fit
+  // its own weight is rejected. The other basis may still be sound, and
+  // a product with no sound core basis is not returned at all.
+  const per100Sound = per100 && coreIsPhysical(per100, 100) ? per100 : null;
+  const servingSound = servingMacros && coreIsPhysical(servingMacros, knownServingGrams)
+    ? servingMacros : null;
+  const useServing = Boolean(servingSound && (knownServingGrams || !per100Sound));
+  const macros = useServing ? servingSound : per100Sound;
   if (!macros) return null;
   const basis = useServing ? 'serving' : '100g';
-  const per100Extra = extraFor(nutrients, '100g');
-  const extra = (() => {
+  const droppedOptional = new Set<string>();
+  const per100Extra = per100Sound
+    ? cleanExtra(per100Sound, extraFor(nutrients, '100g'), 100, droppedOptional)
+    : {};
+  const extra = cleanExtra(macros, (() => {
     const direct = extraFor(nutrients, basis);
     if (!useServing || !knownServingGrams) return direct;
     const scale = knownServingGrams / 100;
@@ -115,7 +155,10 @@ export function normalizeProduct(value: unknown): Food | null {
       ...(per100Extra.sodiumMg !== undefined ? { sodiumMg: Math.round(per100Extra.sodiumMg * scale) } : {}),
       ...direct,
     };
-  })();
+  })(), useServing ? knownServingGrams : 100, droppedOptional);
+  if (droppedOptional.size) {
+    warnings.push(`Label data for ${[...droppedOptional].join(', ')} did not fit the label totals, so it is unknown. Check the label.`);
+  }
   const missingNutrients = (['fiber', 'sugar', 'sodiumMg', 'saturatedFat'] as const)
     .filter(key => extra[key] === undefined)
     .map(key => key === 'sodiumMg' ? 'sodium' : key === 'saturatedFat' ? 'saturated fat' : key);
@@ -140,7 +183,7 @@ export function normalizeProduct(value: unknown): Food | null {
     serving: useServing ? servingText || `${servingQuantity} ${servingUnit}` : '100 g',
     macros,
     ...extra,
-    ...(per100 ? { nutritionPer100g: { ...per100, ...per100Extra } } : {}),
+    ...(per100Sound ? { nutritionPer100g: { ...per100Sound, ...per100Extra } } : {}),
     sourceName: 'Open Food Facts',
     ...(rawCode ? { sourceUrl: `https://world.openfoodfacts.org/product/${rawCode}` } : {}),
     ...(completeness !== null ? { completeness: Math.min(1, completeness) } : {}),

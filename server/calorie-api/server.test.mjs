@@ -1625,8 +1625,9 @@ test('packet search once per scan: identity rescue differing identity does not r
   assert.equal(response.status, 200);
   const result = await response.json();
   // Rescue read Beta after Alpha already spent the one search.
-  // It must not research Beta; the best unknown returns instead.
-  assert.equal(identityCalls, 1);
+  // Next identity model may read too, but it must not research
+  // Beta again; the best unknown returns instead.
+  assert.equal(identityCalls, 2);
   assert.equal(result.food_name, 'Alpha Salted Chips');
   assert.equal(result.needs_pack_weight, true);
   assert.equal(exaCalls, 1);

@@ -81,8 +81,13 @@ function saveEnvValues(envFile, values) {
   const directory = path.dirname(path.resolve(envFile));
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = path.join(directory, `.env.tmp-${crypto.randomBytes(6).toString('hex')}`);
-  fs.writeFileSync(temporary, env, { mode: 0o600 });
-  fs.renameSync(temporary, envFile);
+  try {
+    fs.writeFileSync(temporary, env, { mode: 0o600 });
+    fs.renameSync(temporary, envFile);
+  } finally {
+    // The temp holds secret values. Never leave it behind.
+    try { fs.unlinkSync(temporary); } catch {}
+  }
   fs.chmodSync(envFile, 0o600);
 }
 

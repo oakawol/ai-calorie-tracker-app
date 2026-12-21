@@ -34,7 +34,7 @@ import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
 import { stepsDistanceKm } from '../../shared/insights';
 import { firstNameFrom } from '../../shared/name';
-import { calculateMinBurnToday, fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
+import { calculateMinBurnToday, resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
@@ -282,10 +282,9 @@ export default function TodayScreen() {
   const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, today), [dayWaterLogs, entries, today]);
   const waterFloor = waterIsFloor(entries);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, goal), [goal, n.profile]);
-  const fiberGoal = useMemo(() => {
-    if (goal.fiber) return goal.fiber;
-    try { return fiberGoalG(n.profile); } catch { return 30; }
-  }, [goal.fiber, n.profile]);
+  // One fiber goal source: a custom profile goal wins over a stale
+  // saved default, then the saved manual goal, then the formula.
+  const fiberGoal = useMemo(() => resolveFiberGoalG(n.profile, goal), [goal, n.profile]);
   const catalogueReady = useFoodCatalogueReady();
   // catalogueReady is a real dependency: microSummary reads the lazily
   // loaded food catalogue, so totals must recompute once it arrives.

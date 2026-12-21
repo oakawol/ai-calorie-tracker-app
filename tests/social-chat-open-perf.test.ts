@@ -64,7 +64,7 @@ describe('Social and chat open performance guards', () => {
 
   it('keeps heavy chat limits and swipe behaviour unchanged', () => {
     expect(roomChat).toContain('setHeavyDisplayLimit(25)');
-    expect(roomChat).toContain('displayItems.slice(-heavyDisplayLimit)');
+    expect(roomChat).toContain('heavyWindowSlice(');
     expect(roomChat).toContain('<MessageSwipe');
     expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 8}");
     expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");

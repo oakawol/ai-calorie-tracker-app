@@ -68,7 +68,7 @@ describe('instant meal add', () => {
 
   it('applies food before phone storage and keeps failure rollback explicit', () => {
     const store = readFileSync('src/store.tsx', 'utf8');
-    const addStart = store.indexOf('async addFood(food, meal');
+    const addStart = store.indexOf('async addFood(rawFood, meal');
     const addEnd = store.indexOf('async deleteFood', addStart);
     const addFood = store.slice(addStart, addEnd);
     const mutateStart = store.indexOf('async function mutate');

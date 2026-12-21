@@ -123,21 +123,33 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   }
   const exactPack = {};
   const perPack = value.nutrition_per_pack && typeof value.nutrition_per_pack === 'object' ? value.nutrition_per_pack : {};
-  // Per pack caps scale with pack weight. The table caps are per
-  // 100 g, so a 500 g pack may honestly carry 150 g protein while a
-  // 40 g pack may not carry 90 g.
-  const packScale = packWeight / 100;
-  for (const [key, , max] of NUTRIENTS) {
-    const raw = cleanNumber(perPack[key], Number.POSITIVE_INFINITY);
-    if (raw === undefined) continue;
-    if (raw > max * packScale) {
-      // A core value that cannot fit in this pack means the source
-      // mixed bases. Reject the candidate. An optional value over
-      // its cap is simply dropped as unknown.
-      if (['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].includes(key)) return null;
-      continue;
-    }
-    exactPack[key] = raw;
+  // Per pack caps are separate from per 100 g caps. A one kilogram pack
+  // can honestly hold more than one hundred grams of protein or two
+  // thousand kilocalories. Each per pack value is capped by the pack
+  // weight itself, then the converted per 100 g values are validated
+  // below with the usual per 100 g physical limits. A value over its
+  // cap is dropped: an optional nutrient stays unknown, and a core
+  // value over its cap means the exact per pack block cannot be
+  // trusted, so sound printed per 100 g values are used instead.
+  const perPackCap = key => key === 'calories_kcal'
+    ? Math.min(20000, packWeight * 9.5 + 10)
+    : key === 'sodium_mg'
+      ? packWeight * 1000
+      : packWeight + Math.max(0.5, packWeight * 0.02);
+  // The same core numbers cannot be both per 100 g and per pack when
+  // one of them cannot fit in this pack. That copy proves the source
+  // mixed bases, so the whole candidate is rejected instead of
+  // trusting either basis.
+  const coreKeys = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'];
+  const perPackCopiesPer100 = coreKeys.every(key => {
+    const rawPack = cleanNumber(perPack[key], Number.POSITIVE_INFINITY);
+    const rawPer100 = cleanNumber(per100[key], Number.POSITIVE_INFINITY);
+    return rawPack !== undefined && rawPer100 !== undefined && Math.abs(rawPack - rawPer100) <= 0.001;
+  }) && coreKeys.some(key => cleanNumber(perPack[key], Number.POSITIVE_INFINITY) > perPackCap(key));
+  if (perPackCopiesPer100) return null;
+  for (const [key] of NUTRIENTS) {
+    const number = cleanNumber(perPack[key], perPackCap(key));
+    if (number !== undefined) exactPack[key] = number;
   }
   let hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
   // Per-serve numbers copied into nutrition_per_pack must never become a
@@ -157,6 +169,24 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
   if (nutrition.calories_kcal > 950) return null;
   if (nutrition.protein_g + nutrition.carbs_g + nutrition.fat_g > 102) return null;
+  // Converted per 100 g values must fit one hundred grams on their own
+  // basis, with the same small rounding room as the physical check.
+  // An impossible core value rejects the candidate. An impossible
+  // optional value is dropped as unknown and never rejects an
+  // otherwise exact core candidate.
+  for (const key of ['protein_g', 'carbs_g', 'fat_g']) {
+    if (nutrition[key] > 102) return null;
+  }
+  for (const key of ['fiber_g', 'sugar_g', 'saturated_fat_g']) {
+    if (nutrition[key] !== undefined && nutrition[key] > 102) {
+      delete nutrition[key];
+      delete exactPack[key];
+    }
+  }
+  if (nutrition.sodium_mg !== undefined && nutrition.sodium_mg > 102000) {
+    delete nutrition.sodium_mg;
+    delete exactPack.sodium_mg;
+  }
   const atwater = nutrition.protein_g * 4 + nutrition.carbs_g * 4 + nutrition.fat_g * 9;
   if (atwater > 50 && Math.abs(atwater - nutrition.calories_kcal) / Math.max(atwater, nutrition.calories_kcal) > 0.35) return null;
   if (servingSize && servingSize > packWeight + 0.5) return null;

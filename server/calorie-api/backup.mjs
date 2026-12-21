@@ -11,6 +11,7 @@ import {
 } from './server-round12.mjs';
 import { backupEntryCounted, backupRetentionAllowed } from './server-round14.mjs';
 import { SQLITE_BUSY_TIMEOUT_PRAGMA } from './server-round17.mjs';
+import { sweepBackupCrashLeftovers } from './server-round22.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -73,6 +74,10 @@ if (!releaseLock) {
   console.log('backup skipped another backup is running');
   process.exit(0);
 }
+// Under the lock no live backup can own a staging folder or a
+// partial archive, so crash leftovers from a killed backup are
+// swept here before this backup makes its own.
+sweepBackupCrashLeftovers(BACKUP_DIR);
 let name;
 try {
   name = backupArchiveName(`calorie-api-${stamp()}`, entry => fs.existsSync(path.join(BACKUP_DIR, entry)));
