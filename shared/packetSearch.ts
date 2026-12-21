@@ -1,6 +1,6 @@
 import type { ScanSourceBadge, ScannerEstimate } from './types';
 import { parseScannerNumber, type ScannerNumberUnit } from './ingredientEstimate';
-import { perPieceGrams, servingTextGrams } from './quantityUnits';
+import { isServingCountUnit, perPieceGrams, servingTextGrams } from './quantityUnits';
 
 export interface PacketSearchCandidate {
   exact_match: true;
@@ -1809,7 +1809,7 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
               || Math.abs(servingQuantity * perPiece - textGrams) < 0.01))
             ? servingQuantity : undefined;
   const countGrams = servingQuantity > 0 && perPiece !== null
-    && ['piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs', 'sachet', 'sachets', 'serving', 'servings'].includes(servingUnitKey)
+    && isServingCountUnit(servingUnitKey)
     ? Math.round(servingQuantity * perPiece * 100) / 100 : undefined;
   const servingGrams = structuredGrams ?? countGrams ?? textGrams;
   const sodiumFromSodium = typeof nutriments.sodium_100g === 'number'

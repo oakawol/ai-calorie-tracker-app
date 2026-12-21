@@ -1,4 +1,5 @@
 import { scaleIngredientEstimates } from './ingredientEstimate';
+import { quantityBase } from './quantityUnits';
 import type { Food, Macros } from './types';
 
 export interface RefinementPreviewState {
@@ -11,6 +12,21 @@ export interface RefinementPreviewState {
   transFat?: number;
   addedSugar?: number;
   cookingStyle: string;
+}
+
+/**
+ * Numeric state lags a cleared, malformed or partially typed input.
+ * Compare with the same strings used to populate the form, including
+ * its rounded quantity, so a late result cannot erase those edits.
+ */
+export function refinementDraftEdited(
+  inputs: Record<string, string>,
+  expected: Record<string, string>,
+  qtyText: string,
+  qty: number,
+): boolean {
+  return qtyText !== String(Math.round(qty * 10000) / 10000)
+    || Object.keys(expected).some(key => inputs[key] !== expected[key]);
 }
 
 const sameNumber = (a: number | undefined, b: number | undefined) =>
@@ -42,6 +58,9 @@ export function refinementNutritionEdited(original: Food, current: RefinementPre
 export function loggedMealUnchanged(snapshot: Food, current: Food): boolean {
   return current.name === snapshot.name
     && current.serving === snapshot.serving
+    && current.quantity === snapshot.quantity
+    && sameNumber(current.servingGrams, snapshot.servingGrams)
+    && sameNumber(current.waterMl, snapshot.waterMl)
     && sameNumber(current.macros.calories, snapshot.macros.calories)
     && sameNumber(current.macros.protein, snapshot.macros.protein)
     && sameNumber(current.macros.carbs, snapshot.macros.carbs)
@@ -66,6 +85,7 @@ export function scaledRefinedFood(snapshot: Food, refined: Food, multiplier: num
   const mult = Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
   const round1 = (n: number) => Math.round(n * 10) / 10;
   const round3 = (n: number) => Math.round(n * 1000) / 1000;
+  const refinedGrams = quantityBase(refined).grams;
   const fiber = scaleOptional(refined.fiber, mult, round1);
   const sugar = scaleOptional(refined.sugar, mult, round1);
   const sodiumMg = scaleOptional(refined.sodiumMg, mult, Math.round);
@@ -99,9 +119,11 @@ export function scaledRefinedFood(snapshot: Food, refined: Food, multiplier: num
     generatedSpriteKey: snapshot.generatedSpriteKey,
     generatedImagePending: snapshot.generatedImagePending,
     favorite: snapshot.favorite,
-    ...(refined.servingGrams !== undefined
-      ? { servingGrams: round3(refined.servingGrams * mult) }
-      : { servingGrams: undefined }),
+    // The store merges this patch into the previous estimate. Explicitly
+    // clear old nutrient metadata when the new estimate omits it.
+    missingNutrients: refined.missingNutrients,
+    nutritionPer100g: refined.nutritionPer100g,
+    servingGrams: refinedGrams === null ? snapshot.servingGrams : round3(refinedGrams * mult),
     macros: {
       calories: Math.round(refined.macros.calories * mult),
       protein: round1(refined.macros.protein * mult),
@@ -127,9 +149,9 @@ export function scaledRefinedFood(snapshot: Food, refined: Food, multiplier: num
  */
 export function refinedMultiplier(original: Food, refined: Food, multiplier: number): number {
   const mult = Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
-  if (original.servingGrams && refined.servingGrams
-    && original.servingGrams > 0 && refined.servingGrams > 0) {
-    return mult * original.servingGrams / refined.servingGrams;
-  }
-  return mult;
+  // Match the preview, which also derives grams from serving labels
+  // and complete ingredient lists when structured grams are missing.
+  const originalGrams = quantityBase(original).grams;
+  const refinedGrams = quantityBase(refined).grams;
+  return originalGrams && refinedGrams ? mult * originalGrams / refinedGrams : mult;
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { openFoodFactsCandidate } from '../shared/packetSearch';
+import { normalizeProduct } from '../shared/normalizeFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier } from '../shared/quantityUnits';
 import type { Food } from '../shared/types';
 
@@ -26,5 +28,77 @@ describe('quantity units', () => {
     expect(base.pieces).toBe(8);
     expect(quantityMultiplier('piece', 4, base)).toBe(0.5);
     expect(quantityForMultiplier('piece', 0.5, base)).toBe(4);
+  });
+});
+
+describe('label quantities in the diary preview', () => {
+  const servingBase = (serving: string) => quantityBase({ ...momos, ingredients: undefined, serving });
+
+  it('counts all packs when the count per pack is in parentheses', () => {
+    const base = servingBase('2 packs (6 pieces each)');
+    expect(base.pieces).toBe(12);
+    expect(quantityMultiplier('piece', 6, base)).toBe(0.5);
+    expect(servingBase('2 packs (6 pieces)').pieces).toBe(6);
+  });
+
+  it('distinguishes a piece weight from a whole serving weight', () => {
+    expect(servingBase('2 eggs (50 g per egg)')).toMatchObject({ grams: 100, pieces: 2 });
+    expect(servingBase('3 slices (25 g/slice)').grams).toBe(75);
+    expect(servingBase('2 cookies (30 g per serving)').grams).toBe(30);
+    expect(servingBase('2 cookies (30 g/serving)').grams).toBe(30);
+    expect(servingBase('6-pack, 30 g per serving').grams).toBe(30);
+    expect(servingBase('2 servings (30 g per serving)').grams).toBe(60);
+    expect(servingBase('2 x 1 cookie (15 g each)').grams).toBe(30);
+    expect(servingBase('2 x 1 cookie (30 g)').grams).toBe(30);
+  });
+
+  it('does not use the upper end of a count range as the piece count', () => {
+    expect(servingBase('2–3 cookies (15 g each)')).toMatchObject({ grams: null, pieces: null });
+    expect(servingBase('2–3 cookies (40 g)')).toMatchObject({ grams: 40, pieces: null });
+    expect(servingBase('2–3 × 15 g').grams).toBeNull();
+    expect(servingBase('2–3 packs (6 pieces each)').pieces).toBeNull();
+  });
+
+  it('agrees on structured piece counts in barcode and packet search results', () => {
+    const product = {
+      code: '00938669', product_name: 'Oat Bread', brands: 'Example', quantity: '200 g',
+      serving_quantity: 2, serving_quantity_unit: 'slices', serving_size: '25 g per slice',
+      nutriments: {
+        'energy-kcal_100g': 250, proteins_100g: 8, carbohydrates_100g: 45, fat_100g: 4,
+        'energy-kcal_serving': 125, proteins_serving: 4, carbohydrates_serving: 22.5, fat_serving: 2,
+      },
+    };
+    expect(normalizeProduct(product)?.servingGrams).toBe(50);
+    expect(openFoodFactsCandidate(product)?.serving_size_g).toBe(50);
+  });
+
+  it('uses the per-100 g barcode basis when a structured count lacks an exact piece weight', () => {
+    const cookies = (serving_size: string) => normalizeProduct({
+      product_name: 'Cookies', serving_quantity: 2, serving_quantity_unit: 'cookies', serving_size,
+      nutriments: {
+        'energy-kcal_100g': 500, proteins_100g: 6.7, carbohydrates_100g: 66.7, fat_100g: 23.3,
+        'energy-kcal_serving': 150, proteins_serving: 2, carbohydrates_serving: 20, fat_serving: 7,
+      },
+    });
+    expect(cookies('15–20 g each')).toMatchObject({ servingGrams: 100, macros: { calories: 500 } });
+    expect(cookies('about 15 g per piece')?.servingGrams).toBe(100);
+    expect(cookies('15 g each')?.servingGrams).toBe(30);
+    expect(cookies('30 g per serving')?.servingGrams).toBe(30);
+  });
+
+  it.each(['25 g - 30 g', '25g to 30g', '½–¾ kg', '2 × 25–30 g', '2 × approx 50 g',
+    '2 × 1 plate (about 100 g)', '2 cookies (15–20 g each)'])(
+    'keeps ambiguous weights unknown even for scaled labels (%s)', serving => {
+      expect(servingBase(serving).grams).toBeNull();
+      expect(quantityBase({ ...momos, serving, servingGrams: 48 }).grams).toBe(48);
+    },
+  );
+
+  it('sums each ingredient at its total weight', () => {
+    const ingredients = momos.ingredients!.map((item, i) => ({
+      ...item, quantity: i === 0 ? '2 cookies (15 g each)' : '100 g',
+    }));
+    expect(quantityBase({ ...momos, ingredients }).grams).toBe(130);
+    expect(quantityBase({ ...momos, ingredients: [...ingredients, { ...ingredients[0]!, quantity: '10-20 g' }] }).grams).toBeNull();
   });
 });

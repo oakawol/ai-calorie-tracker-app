@@ -1,4 +1,4 @@
-import { localDate } from './dates';
+import { diaryDateFor, normalizeDayCutoffHour } from './appSettingsLogic';
 import { resolveFiberGoalG, sumMacros } from './nutrition';
 import type { FoodLog, Goals, Profile } from './types';
 
@@ -41,7 +41,9 @@ export function buildWidgetSnapshot(input: {
   fiberKnown?: boolean;
   dayCutoffHour?: number;
 }): WidgetSnapshot {
-  const date = input.date ?? localDate(input.now);
+  const now = input.now ?? new Date();
+  const dayCutoffHour = normalizeDayCutoffHour(input.dayCutoffHour ?? 0);
+  const date = input.date ?? diaryDateFor(now, dayCutoffHour);
   const entries = input.logs.filter(log => log.date === date);
   const total = sumMacros(entries);
   // Same fiber goal source as Today, Nutrition and Profile, so a
@@ -81,9 +83,7 @@ export function buildWidgetSnapshot(input: {
     fiberEaten,
     fiberOver: fiberKnown && fiberEaten > fiberGoal,
     fiberKnown,
-    dayCutoffHour: Number.isFinite(input.dayCutoffHour)
-      ? Math.max(0, Math.min(6, Math.round(input.dayCutoffHour!)))
-      : 0,
+    dayCutoffHour,
     // Exact goal is done, not zero left. Protein and fiber above goal
     // are extra, not over. Calories above goal stay over.
     caloriesState: caloriesEaten > caloriesGoal ? 'OVER' : caloriesEaten === caloriesGoal ? 'DONE' : 'LEFT',
@@ -93,7 +93,7 @@ export function buildWidgetSnapshot(input: {
     avatarId: /^(male|female)-\d{2}$/.test(input.profile.avatarId ?? '')
       ? input.profile.avatarId!
       : 'male-01',
-    updatedAt: (input.now ?? new Date()).toISOString(),
+    updatedAt: now.toISOString(),
   };
 }
 

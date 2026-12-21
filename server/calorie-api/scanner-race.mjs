@@ -6,48 +6,77 @@
 // asks for the next settlement.
 export function startAttemptRace(attempts, runWithSignal) {
   const startedAt = Date.now();
-  const entries = attempts.map(attempt => {
+  const pending = new Set();
+  const ready = [];
+  const readers = [];
+
+  // Record completion when the provider settles, even if the caller
+  // is still validating an earlier result. Keep unread results pending.
+  function drain() {
+    while (readers.length && ready.length) {
+      const entry = ready.shift();
+      if (pending.delete(entry)) readers.shift()(entry.result);
+    }
+    if (!pending.size) {
+      for (const resolve of readers.splice(0)) resolve(null);
+    }
+  }
+
+  function settle(entry, estimate, error) {
+    if (!pending.has(entry)) return;
+    entry.result = { attempt: entry.attempt, estimate, error, ms: Date.now() - startedAt };
+    ready.push(entry);
+    drain();
+  }
+
+  for (const attempt of attempts) {
     const controller = new AbortController();
-    const promise = Promise.resolve()
-      .then(() => runWithSignal(attempt, controller.signal))
+    const entry = { attempt, controller };
+    pending.add(entry);
+    Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return runWithSignal(attempt, controller.signal);
+      })
       .then(
-        estimate => ({ attempt, estimate, error: null, ms: Date.now() - startedAt }),
-        error => ({ attempt, estimate: null, error, ms: Date.now() - startedAt }),
+        estimate => settle(entry, estimate, null),
+        error => settle(entry, null, error),
       );
-    return { attempt, controller, promise, done: false };
-  });
+  }
+
   return {
     get pendingCount() {
-      return entries.filter(entry => !entry.done).length;
+      return pending.size;
     },
     pendingAttempts() {
-      return entries.filter(entry => !entry.done).map(entry => entry.attempt);
+      return Array.from(pending, entry => entry.attempt);
     },
     abortAttempt(attempt) {
-      const entry = entries.find(item => item.attempt === attempt && !item.done);
+      const entry = Array.from(pending).find(item => item.attempt === attempt);
       if (!entry) return false;
-      entry.done = true;
-      entry.controller.abort(new Error('scanner refinement timeout'));
+      const error = new Error('scanner refinement timeout');
+      // A provider may ignore abort. Deliver the timeout to an existing
+      // reader ourselves and discard any later provider settlement.
+      if (readers.length) settle(entry, null, error);
+      else pending.delete(entry);
+      entry.controller.abort(error);
       return true;
     },
-    async next() {
-      const pending = entries.filter(entry => !entry.done);
-      if (!pending.length) return null;
-      const settlement = await Promise.race(pending.map(entry => entry.promise));
-      const entry = entries.find(item => item.attempt === settlement.attempt);
-      if (entry) entry.done = true;
-      return settlement;
+    next() {
+      return new Promise(resolve => {
+        readers.push(resolve);
+        drain();
+      });
     },
-    // Abort every attempt still running except the winner.
-    // Returns the aborted attempts so the caller can log them.
     abortOthers(winnerAttempt) {
       const aborted = [];
-      for (const entry of entries) {
-        if (entry.done || entry.attempt === winnerAttempt) continue;
-        entry.done = true;
+      for (const entry of pending) {
+        if (entry.attempt === winnerAttempt) continue;
+        pending.delete(entry);
         entry.controller.abort(new Error('scanner race loser'));
         aborted.push(entry.attempt);
       }
+      drain();
       return aborted;
     },
     abortAll() {

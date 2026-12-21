@@ -44,7 +44,7 @@ import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMulti
 import { changedExtraExceedsParent, estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, pollMealPhotoRefinement, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
-import { loggedMealUnchanged, refinedMultiplier, refinementNutritionEdited, scaledRefinedFood } from '../../shared/scannerRefinement';
+import { loggedMealUnchanged, refinedMultiplier, refinementDraftEdited, refinementNutritionEdited, scaledRefinedFood } from '../../shared/scannerRefinement';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarcodeForLookup, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -771,7 +771,7 @@ export default function LogScreen() {
   const previewStateRef = useRef<{
     food: Food | null; editName: string; baseMacros: Macros; baseExtras: PreviewExtras;
     multiplier: number; unit: Unit; cookingStyle: CookingStyle; favorite: boolean;
-    macroInputs: typeof macroInputs; correction: string;
+    macroInputs: typeof macroInputs; correction: string; qty: number; qtyText: string;
   } | null>(null);
   const logsRef = useRef<FoodLog[]>([]);
   const updateFoodLogRef = useRef(n.updateFoodLog);
@@ -980,17 +980,17 @@ export default function LogScreen() {
   });
   previewStateRef.current = {
     food, editName, baseMacros, baseExtras, multiplier, unit,
-    cookingStyle: effectiveCookingStyle, favorite, macroInputs, correction,
+    cookingStyle: effectiveCookingStyle, favorite, macroInputs, correction, qty, qtyText,
   };
   logsRef.current = n.logs;
   updateFoodLogRef.current = n.updateFoodLog;
 
-  const syncInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras = baseExtras, packaged = isPackagedFood(food)) => {
+  const formatInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras, packaged: boolean) => {
     const values = applyCookingStyle(scaleMacros(base, Math.max(0.000001, mult)), packaged ? 'normal' : style, Math.max(0.000001, mult));
     const extraText = (value: number | undefined) => value === undefined
       ? ''
       : String(Math.round(value * Math.max(0.000001, mult) * 1000) / 1000);
-    setMacroInputs({
+    return {
       calories: String(Math.round(values.calories)),
       protein: String(Math.round(values.protein * 10) / 10),
       carbs: String(Math.round(values.carbs * 10) / 10),
@@ -1001,7 +1001,10 @@ export default function LogScreen() {
       saturated: extraText(extras.saturatedFat),
       trans: extraText(extras.transFat),
       added: extraText(extras.addedSugar),
-    });
+    };
+  };
+  const syncInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras = baseExtras, packaged = isPackagedFood(food)) => {
+    setMacroInputs(formatInputs(base, mult, style, extras, packaged));
   };
   const captureScanTarget = () => ({ date: n.selectedDate, meal });
   const currentScanTarget = (item: Food | null) => scanTarget && item && scanTarget.foodId === item.id
@@ -1792,28 +1795,11 @@ export default function LogScreen() {
             cookingStyle: state.cookingStyle,
           });
           if (edited) return;
-          // A half typed macro box is an edit in progress even
-          // when the base number has not changed yet.
-          const expectedInput = (value: number | undefined) => value === undefined
-            ? '' : String(Math.round(value * state.multiplier * 1000) / 1000);
-          const inputEdited = ([
-            ['calories', String(Math.round(item.macros.calories * state.multiplier))],
-            ['protein', String(Math.round(item.macros.protein * state.multiplier * 10) / 10)],
-            ['carbs', String(Math.round(item.macros.carbs * state.multiplier * 10) / 10)],
-            ['fat', String(Math.round(item.macros.fat * state.multiplier * 10) / 10)],
-            ['fiber', expectedInput(item.fiber)],
-            ['sugar', expectedInput(item.sugar)],
-            ['sodium', expectedInput(item.sodiumMg)],
-            ['saturated', expectedInput(item.saturatedFat)],
-            ['trans', expectedInput(item.transFat)],
-            ['added', expectedInput(item.addedSugar)],
-          ] as const).some(([key, expected]) => {
-            const typed = state.macroInputs[key].trim();
-            if (!typed && !expected) return false;
-            if (!typed || !expected) return true;
-            return Math.abs(Number(typed) - Number(expected)) > 0.11;
-          });
-          if (inputEdited) return;
+          // Reopening the form also changes its session, which would
+          // invalidate an in-flight correction or bookmark.
+          if (busySessionRef.current === previewSessionRef.current) return;
+          const expected = formatInputs(state.baseMacros, state.multiplier, state.cookingStyle, state.baseExtras, isPackagedFood(state.food));
+          if (refinementDraftEdited(state.macroInputs, expected, state.qtyText, state.qty)) return;
           const refinedItem = { ...refinedBase, id: item.id, favorite: state.favorite };
           setPendingPhoto(photo);
           pendingPhotoOwnerRef.current = refinedItem.id;

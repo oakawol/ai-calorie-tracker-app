@@ -4,9 +4,11 @@ import path from 'node:path';
 import {
   loggedMealUnchanged,
   refinedMultiplier,
+  refinementDraftEdited,
   refinementNutritionEdited,
   scaledRefinedFood,
 } from '../shared/scannerRefinement';
+import { mergeFoodLogUpdate } from '../shared/chatActions';
 import type { Food } from '../shared/types';
 
 const fast: Food = {
@@ -38,6 +40,22 @@ describe('background Luna refinement', () => {
     })).toBe(false);
   });
 
+  it('protects incomplete numeric drafts while the last valid numbers remain unchanged', () => {
+    const expected = { protein: '14', fiber: '8', sugar: '' };
+    for (const protein of ['', '.', '14.', '14.0', '14..5']) {
+      expect(refinementDraftEdited({ ...expected, protein }, expected, '350', 350)).toBe(true);
+    }
+    expect(refinementDraftEdited({ ...expected, fiber: '.' }, expected, '350', 350)).toBe(true);
+    for (const draft of ['', '.', '350.', '350,', '5001']) {
+      expect(refinementDraftEdited(expected, expected, draft, 350)).toBe(true);
+    }
+  });
+
+  it('accepts a completed quantity change including a rounded unit conversion', () => {
+    const expected = { protein: '4.7', fiber: '2.667', sugar: '' };
+    expect(refinementDraftEdited({ ...expected }, expected, '0.3333', 1 / 3)).toBe(false);
+  });
+
   it('typed macro name or cooking style blocks refinement', () => {
     const base = { name: fast.name, baseMacros: fast.macros, fiber: fast.fiber, cookingStyle: 'normal' };
     expect(refinementNutritionEdited(fast, { ...base, baseMacros: { ...fast.macros, calories: 500 } })).toBe(true);
@@ -65,6 +83,35 @@ describe('background Luna refinement', () => {
     expect(loggedMealUnchanged(fast, { ...fast })).toBe(true);
     expect(loggedMealUnchanged(fast, { ...fast, macros: { ...fast.macros, calories: 999 } })).toBe(false);
     expect(loggedMealUnchanged(fast, { ...fast, name: 'Edited' })).toBe(false);
+  });
+
+  it('keeps the selected grams when a scanner only provides serving text', () => {
+    const first = { ...fast, servingGrams: undefined };
+    const next = { ...luna, servingGrams: undefined };
+    const mult = refinedMultiplier(first, next, 0.5);
+    expect(mult).toBeCloseTo(175 / 400);
+    expect(scaledRefinedFood(first, next, mult).servingGrams).toBe(175);
+    expect(scaledRefinedFood(fast, { ...next, serving: '1 plate' }, 1).servingGrams).toBe(350);
+  });
+
+  it('does not overwrite later changes to portion or water', () => {
+    expect(loggedMealUnchanged(fast, { ...fast, servingGrams: 300 })).toBe(false);
+    expect(loggedMealUnchanged(fast, { ...fast, quantity: 'half' })).toBe(false);
+    expect(loggedMealUnchanged(fast, { ...fast, waterMl: 80 })).toBe(false);
+    expect(loggedMealUnchanged(fast, { ...fast, favorite: true, photoId: 'uploaded' })).toBe(true);
+  });
+
+  it('clears obsolete nutrition metadata when the diary merges a refined estimate', () => {
+    const log = {
+      ...fast, date: '2026-01-01', meal: 'lunch' as const, createdAt: '2026-01-01T12:00:00Z',
+      missingNutrients: ['sugar'], nutritionPer100g: fast.macros,
+    };
+    const patch = scaledRefinedFood(log, { ...luna, sugar: 4 }, 0.875);
+    const saved = mergeFoodLogUpdate(log, patch);
+    expect(saved.missingNutrients).toBeUndefined();
+    expect(saved.nutritionPer100g).toBeUndefined();
+    expect(saved.sugar).toBe(3.5);
+    expect(saved.id).toBe(log.id);
   });
 
   it('client polls refinement and server keeps Luna alive', () => {

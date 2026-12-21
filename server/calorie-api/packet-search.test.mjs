@@ -637,3 +637,52 @@ test('printed back label wins over search and search only fills', () => {
   assert.equal(merged.sodium_mg, 362);
   assert.equal(merged.sugar_g, 1.9);
 });
+
+function portionCandidate(serving_size, fields = {}) {
+  return openFoodFactsCandidate({
+    code: '00938669',
+    brands: 'Example',
+    product_name: 'Oat Cookies',
+    quantity: '200 g',
+    serving_size,
+    nutriments: {
+      'energy-kcal_100g': 400, proteins_100g: 10, carbohydrates_100g: 45, fat_100g: 20,
+    },
+    ...fields,
+  });
+}
+
+test('Open Food Facts distinguishes piece weights from serving weights', () => {
+  for (const [label, grams] of [
+    ['2 eggs, 50 g each', 100],
+    ['2 slices, 25 g per slice', 50],
+    ['2 slices, per slice 25 g', 50],
+    ['2 eggs, 50 g/egg', 100],
+    ['2 cookies, each serving 30 g', 30],
+    ['2 cookies, 30 g each serving', 30],
+    ['2 cookies, 30 g per serving', 30],
+    ['25 g/slice', undefined],
+  ]) assert.equal(portionCandidate(label).serving_size_g, grams, label);
+  assert.equal(portionCandidate('50 g/egg', {
+    serving_quantity: 2, serving_quantity_unit: 'eggs',
+  }).serving_size_g, 100);
+  assert.equal(portionCandidate('30 g per serving', {
+    serving_quantity: 2, serving_quantity_unit: 'cookies',
+  }).serving_size_g, 30);
+});
+
+test('Open Food Facts never uses a range endpoint as the serving weight', () => {
+  for (const label of [
+    '2 cookies, 15 g to 20 g each', '2 slices to 3 slices, 20 g each',
+    '15 g – 20 g', '2 eggs, 45–50 g each', '15 g se 20 g',
+  ]) assert.equal(portionCandidate(label).serving_size_g, undefined, label);
+});
+
+test('Open Food Facts scales per-serving nutrition using the full portion', () => {
+  const candidate = portionCandidate('2 slices, 25 g per slice', {
+    nutriments: {
+      'energy-kcal_serving': 200, proteins_serving: 5, carbohydrates_serving: 22.5, fat_serving: 10,
+    },
+  });
+  assert.equal(candidate.nutrition_per_100g.calories_kcal, 400);
+});

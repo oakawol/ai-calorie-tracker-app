@@ -1,5 +1,5 @@
 import { physicalNutritionIssues } from './nutrition';
-import { multipackGrams, perPieceGrams, servingTextGrams } from './quantityUnits';
+import { isServingCountUnit, multipackGrams, perPieceGrams, servingTextGrams } from './quantityUnits';
 import type { Food, Macros } from './types';
 
 type ProductRecord = Record<string, unknown>;
@@ -158,12 +158,6 @@ export function normalizeProduct(value: unknown): Food | null {
   // or the per piece weight is that count or per piece
   // weight, never the serving total; any other bare value
   // keeps the Open Food Facts gram meaning.
-  const countUnits = new Set([
-    'piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'item', 'items', 'each',
-    'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs',
-    'sachet', 'sachets', 'pouch', 'pouches', 'can', 'cans', 'bottle', 'bottles',
-    'serving', 'servings', 'slice', 'slices',
-  ]);
   const perPiece = perPieceGrams(servingText);
   const textGrams = servingTextGrams(servingText) ?? undefined;
   const servingQuantityGrams = gramsForUnit(servingQuantity, servingUnit)
@@ -172,7 +166,7 @@ export function normalizeProduct(value: unknown): Food | null {
         && (servingQuantity === perPiece
           || Math.abs(servingQuantity * perPiece - textGrams) < 0.01))
       ? servingQuantity : undefined);
-  const countServingGrams = servingQuantity && countUnits.has(unitKey(servingUnit)) && perPiece !== null
+  const countServingGrams = servingQuantity && isServingCountUnit(servingUnit) && perPiece !== null
     ? Math.round(servingQuantity * perPiece * 100) / 100 : undefined;
   const knownServingGrams = servingQuantityGrams ?? countServingGrams ?? textGrams;
   const packGrams = multipack?.totalGrams ?? gramsForUnit(productQuantity, productUnit);

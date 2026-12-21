@@ -4225,7 +4225,11 @@ export function openFoodFactsCandidate(product) {
     && Math.abs(splitPackWeight - statedPackWeight) > Math.max(0.6, statedPackWeight * 0.02)) return null;
   const packWeight = statedPackWeight ?? splitPackWeight;
   const servingText = normalizeGroupedNumbersInText(String(product.serving_size || '').slice(0, 300));
-  const servingAmbiguous = /(?:~|≈|±|\+\/-|\bapprox|\babout\b|\broughly\b|\bnear\b|\bdrained\b|\d\s*(?:-|\u2013|\u2014|to)\s*\d)/i.test(servingText);
+  const pieceUnit = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
+  // A range can repeat the unit on both sides (15 g to 20 g).
+  // Neither endpoint can be used for per-serving nutrition.
+  const servingRange = new RegExp(`\\d\\s*(?:(?:${offUnit}|${pieceUnit}|servings?)\\s*)?(?:-|–|—|to|se)\\s*\\d`, 'i').test(servingText);
+  const servingAmbiguous = servingRange || /(?:~|≈|±|\+\/-|\bapprox|\babout\b|\baround\b|\broughly\b|\bnear(?:ly)?\b|\balmost\b|\bdrained\b)/i.test(servingText);
   const servingWeightPattern = /(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?|किलोग्राम|किलो|ग्राम|ग्रा|मिलीलीटर|मिली|लीटर)(?![a-z])/gi;
   const servingCandidates = [...servingText.matchAll(servingWeightPattern)].map(match => {
     const before = servingText.slice(Math.max(0, match.index - 48), match.index).toLowerCase().split(/[,;|/]/).at(-1);
@@ -4241,7 +4245,7 @@ export function openFoodFactsCandidate(product) {
       || /^\s*(?:pack|packet|container|bottle|can|box)\b/.test(after);
     return { match, ambiguous, servingLabelled, packLabelled };
   }).filter(entry => !entry.ambiguous);
-  const servingMatch = servingCandidates.find(entry => entry.servingLabelled)?.match
+  const servingMatch = servingRange ? null : servingCandidates.find(entry => entry.servingLabelled)?.match
     || servingCandidates.find(entry => !entry.packLabelled)?.match
     || null;
   // A per piece weight counts only with its piece count:
@@ -4250,23 +4254,24 @@ export function openFoodFactsCandidate(product) {
   // precedence as a structured weight, and a count unit
   // multiplies the per piece weight instead of reading as
   // grams, so dense cookie macros keep their real basis.
-  const perPieceMatch = servingAmbiguous ? null : servingText.match(
-    /(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\s*(?:each\b|\/\s*(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b)/i,
-  ) || servingText.match(
-    /\b(?:each|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving))\b[^0-9]{0,16}(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/i,
-  );
-  const perPieceGrams = perPieceMatch
-    ? Number(perPieceMatch[1]) * unitGrams(perPieceMatch[2]) : null;
-  const pieceCountMatch = servingText.match(
-    /(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|biscuits?|cookies?|slices?)\b/i,
-  ) || servingText.match(/\b(?:pack|box|set) of\s*(\d+(?:\.\d+)?)\b/i)
-    || servingText.match(/(\d+(?:\.\d+)?)\s*[- ]pack\b/i);
-  const pieceCount = pieceCountMatch ? Number(pieceCountMatch[1]) : null;
+  const weight = `(\\d+(?:\\.\\d+)?)\\s*${offUnit}(?![a-z])`;
+  const servingUnit = '(?:serving|serve|portion)';
   const perServingMatch = servingAmbiguous ? null
-    : servingText.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${offUnit}\\s*(?:/\\s*(?:serving|serve|portion)|per\\s+(?:serving|serve|portion))\\b`, 'i'))
-      || servingText.match(new RegExp(`\\bper\\s+(?:serving|serve|portion)\\b[^0-9]{0,16}(\\d+(?:\\.\\d+)?)\\s*${offUnit}(?![a-z])`, 'i'));
+    : servingText.match(new RegExp(`${weight}\\s*(?:/\\s*|(?:per|each)\\s+)${servingUnit}\\b`, 'i'))
+      || servingText.match(new RegExp(`\\b(?:per|each)\\s+${servingUnit}\\b[^0-9]{0,16}${weight}`, 'i'));
   const perServingGrams = perServingMatch
     ? Number(perServingMatch[1]) * unitGrams(perServingMatch[2]) : undefined;
+  // A serving can contain several pieces. Never apply its total
+  // weight once per piece, even when a structured count is present.
+  const perPieceMatch = servingAmbiguous || perServingMatch ? null
+    : servingText.match(new RegExp(`${weight}\\s*(?:each|(?:/\\s*|per\\s+)${pieceUnit})\\b`, 'i'))
+      || servingText.match(new RegExp(`\\b(?:each|per\\s+${pieceUnit})\\b[^0-9]{0,16}${weight}`, 'i'));
+  const perPieceGrams = perPieceMatch
+    ? Number(perPieceMatch[1]) * unitGrams(perPieceMatch[2]) : null;
+  const pieceCountMatch = servingText.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceUnit}\\b`, 'i'))
+    || servingText.match(/\b(?:pack|box|set) of\s*(\d+(?:\.\d+)?)\b/i)
+    || servingText.match(/(\d+(?:\.\d+)?)\s*[- ]pack\b/i);
+  const pieceCount = pieceCountMatch ? Number(pieceCountMatch[1]) : null;
   const splitServingGrams = (() => {
     if (servingAmbiguous || !(packWeight > 0)) return undefined;
     const fraction = servingText.match(/(\d+)\s*\/\s*(\d+)\s*(?:of\s+(?:a\s+|the\s+)?)?(?:pack|packet|container|bottle|can|box)\b/i);
@@ -4305,7 +4310,7 @@ export function openFoodFactsCandidate(product) {
                 || Math.abs(servingQuantity * perPieceGrams - textServingGrams) < 0.01))
               ? servingQuantity : undefined;
   const countServingGrams = servingQuantity > 0 && perPieceGrams !== null
-    && ['piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'item', 'items', 'each', 'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs', 'sachet', 'sachets', 'pouch', 'pouches', 'can', 'cans', 'bottle', 'bottles', 'serving', 'servings', 'slice', 'slices'].includes(servingUnitKey)
+    && new RegExp(`^(?:${pieceUnit}|each)$`).test(servingUnitKey)
     ? Math.round(servingQuantity * perPieceGrams * 100) / 100 : undefined;
   const servingGrams = structuredServingGrams ?? countServingGrams ?? textServingGrams;
   // The source URL is Open Food Facts or it is nothing. A

@@ -183,9 +183,11 @@ export function createPendingReadBatch(options: {
     } catch {
       result = Promise.reject(new Error('read send failed'));
     }
+    // A covering success can retire this chain while older requests
+    // are still out. Their callbacks must never delete its replacement.
     void result.then(
       () => {
-        if (sentGeneration !== generation) return;
+        if (sentGeneration !== generation || unconfirmed.get(mark.roomId) !== chain) return;
         chain.inFlight = Math.max(0, chain.inFlight - 1);
         if (chain.holeBlocked) {
           if (chain.failedAt === undefined
@@ -238,7 +240,7 @@ export function createPendingReadBatch(options: {
         settleChain(mark.roomId, chain);
       },
       () => {
-        if (sentGeneration !== generation) return;
+        if (sentGeneration !== generation || unconfirmed.get(mark.roomId) !== chain) return;
         chain.inFlight = Math.max(0, chain.inFlight - 1);
         if (chain.holeBlocked) {
           if (chain.failedAt === undefined
@@ -384,6 +386,12 @@ export function createPendingReadBatch(options: {
       // the hole loaded. The chain failed state is consumed by
       // this one rollback so it cannot roll back twice.
       const chain = unconfirmed.get(roomId);
+      // The gap may surface after a failure has already rolled back.
+      // Discard that retry even if a later gated mark is below it.
+      if (chain) {
+        chain.retryAt = undefined;
+        chain.retrySeq = undefined;
+      }
       if (chain && chain.inFlight > 0) {
         // A send is already out and cannot be recalled. Block
         // the chain so its success settles as a rollback to
