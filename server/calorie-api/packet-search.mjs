@@ -796,6 +796,24 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
       }
     }
   }
+  // An exact optional value contradicting the printed
+  // basis past rounding proves a mixed basis for that
+  // nutrient alone. It drops to unknown and the exact
+  // core stands. An exact zero past rounding never
+  // erases the printed value and only the zero drops.
+  for (const key of optionalKeys) {
+    if (exactPack[key] === undefined) continue;
+    const printedPer100 = cleanNumber(per100[key], key === 'sodium_mg' ? 40000 : 100, nutrientUnit(key));
+    if (printedPer100 === undefined) continue;
+    const convertedPer100 = exactPack[key] * 100 / packWeight;
+    const tolerance = key === 'sodium_mg'
+      ? Math.max(30, Math.max(convertedPer100, printedPer100) * 0.2)
+      : Math.max(0.6, Math.max(convertedPer100, printedPer100) * 0.2);
+    if (Math.abs(printedPer100 - convertedPer100) <= tolerance) continue;
+    delete exactPack[key];
+    if (convertedPer100 === 0) nutrition[key] = printedPer100;
+    else delete nutrition[key];
+  }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
   // An all zero core is a placeholder block, not exact
   // nutrition, unless the exact pack itself is a true zero

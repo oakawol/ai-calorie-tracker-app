@@ -317,14 +317,34 @@ function parseSteps(text: string): ChatAction | null {
   if (!/\b(steps?|kadam)\b/.test(text)) return null;
   if (!/\b(goal|target|set|update|change|karo|kardo|kar do)\b/.test(text)) return null;
   if (ADVICE.test(text) && !/\b(set|karo|kardo|kar do)\b/.test(text)) return null;
+  // Every amount in the command with its place in the text.
+  // A from old to new command must take the new target value.
+  // Two amounts with no clear target ask instead of guessing.
+  const amounts: { value: number; index: number }[] = [];
+  const amountPattern = new RegExp(`${NUM}\\s*(k|hazaar|hazar|thousand)?\\b`, 'g');
+  for (const match of text.matchAll(amountPattern)) {
+    const base = numberValue(match[1]);
+    if (base === null) continue;
+    const value = match[2] ? base * 1000 : base;
+    if (!match[2] && (value < 100 || !Number.isInteger(value))) continue;
+    amounts.push({ value, index: match.index ?? 0 });
+  }
   let steps: number | null = null;
-  const thousand = text.match(new RegExp(`${NUM}\\s*(k|hazaar|hazar|thousand)\\b`));
-  if (thousand) {
-    const base = numberValue(thousand[1]);
-    steps = base === null ? null : base * 1000;
-  } else {
-    const plain = text.match(/\b(\d{3,6})\b/);
-    steps = plain ? Number(plain[1]) : null;
+  const distinct = [...new Set(amounts.map(amount => amount.value))];
+  if (distinct.length === 1) {
+    steps = distinct[0]!;
+  } else if (distinct.length > 1) {
+    const targetMatches = [...text.matchAll(/\b(?:to|tak)\b/g)];
+    const lastTargetAt = targetMatches.length ? targetMatches[targetMatches.length - 1]!.index ?? -1 : -1;
+    const afterTarget = lastTargetAt >= 0
+      ? amounts.filter(amount => amount.index > lastTargetAt)
+      : [];
+    const targetValues = [...new Set(afterTarget.map(amount => amount.value))];
+    if (targetValues.length === 1 && /\bfrom\b/.test(text.slice(0, lastTargetAt))) {
+      steps = targetValues[0]!;
+    } else {
+      return { kind: 'invalid_action', message: 'That steps goal has two amounts so I did not change anything. Tell me only the new goal. Try: set my steps goal to 10000.' };
+    }
   }
   if (steps === null || !Number.isFinite(steps)) {
     return { kind: 'invalid_action', message: 'I could not understand that steps goal, so I did not change anything. Try: set my steps goal to 10000.' };
@@ -496,6 +516,16 @@ function parseFood(text: string, hour: number): ChatAction | null {
   }
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100) {
     return { kind: 'invalid_action', message: 'I could not understand the food quantity, so I did not add anything. Keep the quantity between 1 and 100.' };
+  }
+  if (grams && quantity !== 1) {
+    // A times count beside a gram amount multiplies the amount.
+    // Two lots of 200 g paneer save as 400 g in one entry.
+    const totalGrams = Math.round(grams * quantity * 1000) / 1000;
+    if (totalGrams > 5000) {
+      return { kind: 'invalid_action', message: 'Keep the total food weight up to 5000 grams. I did not add anything.' };
+    }
+    grams = totalGrams;
+    quantity = 1;
   }
   return { kind: 'add_food', query: rest, quantity, ...(grams ? { grams } : {}), meal };
 }

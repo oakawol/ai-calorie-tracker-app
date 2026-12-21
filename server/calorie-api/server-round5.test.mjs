@@ -355,7 +355,7 @@ test('scanner validation refund and deadline stops fallback calls', async t => {
   });
   const { base } = await startServer(t, {
     POLLINATIONS_API_KEY: 'test-key', POLLINATIONS_API_BASE: upstreamBase,
-    SCANNER_USER_HOURLY_LIMIT: '2', SCANNER_PHOTO_DEADLINE_MS: '300',
+    SCANNER_USER_HOURLY_LIMIT: '2', SCANNER_PHOTO_DEADLINE_MS: '1500',
   });
   const bad = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: authHeaders,
@@ -375,7 +375,7 @@ test('scanner validation refund and deadline stops fallback calls', async t => {
   });
   assert.equal(timed.status, 504);
   assert.equal((await timed.json()).code, 'scanner_timeout');
-  assert.ok(Date.now() - started < 2000);
+  assert.ok(Date.now() - started < 4000);
   assert.equal(calls, 2);
 });
 

@@ -21,6 +21,21 @@ export function mealExportFingerprint(log: FoodLog): string {
   ])).slice(0, 24);
 }
 
+/**
+ * Apple Health meal fingerprint with the authorized write types.
+ * A partial export must never look complete.
+ * Granting more types changes the fingerprint and exports again.
+ */
+export function mealExportFingerprintForTypes(
+  log: FoodLog,
+  authorizedTypes: readonly string[],
+): string {
+  return sha256(JSON.stringify([
+    mealExportFingerprint(log),
+    [...new Set(authorizedTypes)].sort(),
+  ])).slice(0, 24);
+}
+
 export function weightExportFingerprint(log: WeightLog): string {
   return sha256(JSON.stringify([log.date, log.weight])).slice(0, 24);
 }

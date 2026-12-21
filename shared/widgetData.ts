@@ -6,6 +6,8 @@ export interface WidgetSnapshot {
   date: string;
   caloriesLeft: number;
   caloriesGoal: number;
+  /** Base goal without step extra. Native new day reset uses this. */
+  baseCaloriesGoal: number;
   caloriesEaten: number;
   proteinLeft: number;
   proteinGoal: number;
@@ -30,6 +32,7 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
 export function buildWidgetSnapshot(input: {
   logs: readonly FoodLog[];
   goals: Goals;
+  baseGoals?: Goals;
   profile: Profile;
   theme?: string;
   date?: string;
@@ -56,6 +59,7 @@ export function buildWidgetSnapshot(input: {
     return value !== undefined && Number.isFinite(value) && value >= 0;
   });
   const caloriesGoal = Math.max(1, Math.round(input.goals.calories || 2000));
+  const baseCaloriesGoal = Math.max(1, Math.round(input.baseGoals?.calories || caloriesGoal));
   const proteinGoal = Math.max(1, round1(input.goals.protein || 100));
   fiberGoal = Math.max(1, round1(fiberGoal));
   // State and left value use the same rounded eaten value that the
@@ -67,6 +71,7 @@ export function buildWidgetSnapshot(input: {
     date,
     caloriesLeft: Math.abs(caloriesGoal - caloriesEaten),
     caloriesGoal,
+    baseCaloriesGoal,
     caloriesEaten,
     proteinLeft: round1(Math.abs(proteinGoal - proteinEaten)),
     proteinGoal,
@@ -90,6 +95,16 @@ export function buildWidgetSnapshot(input: {
       : 'male-01',
     updatedAt: (input.now ?? new Date()).toISOString(),
   };
+}
+
+/**
+ * Dedupe key for widget sync.
+ * The updatedAt stamp changes on every build so it stays out.
+ * Equal nutrition must never rewrite the native snapshot.
+ */
+export function widgetSnapshotSyncKey(snapshot: WidgetSnapshot): string {
+  const { updatedAt: _updatedAt, ...rest } = snapshot;
+  return JSON.stringify(rest);
 }
 
 export function widgetRingFraction(eaten: number, goal: number): number {

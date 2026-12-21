@@ -15,9 +15,9 @@ First check whether any edible food, drink, packaged food or nutrition label is 
 Then classify the photo in food_type: packet for a branded packaged product front, back_label for a nutrition label, home_meal for unpackaged cooked or raw food, mixed when packaged and unpackaged food are both visible, unclear only when food is visible but classification is truly impossible. Yellow dal in a bowl is home_meal, never packet.
 Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown for food_type packet, set needs_pack_weight true, serving_description to "1 pack", and confidence to low or medium. Still give a nonzero typical single pack estimate. For mixed, serving_description must still describe the whole mixed meal. Never return zero calories for visible food except a true zero drink such as water, black coffee, unsweetened tea or a clearly named diet or zero sugar drink. The app will ask the user to confirm pack weight from the back label.
-For a home_meal and for the unpackaged part of a mixed meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg and saturated_fat_g unless they can be estimated reliably or a nutrition label is clearly visible.
-For a front pack photo with food_type packet and unknown pack weight, never invent fiber, sugar, sodium, saturated fat or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed. This omission rule never applies to mixed ingredients.
-For mixed, ingredients are mandatory and must contain at least two separate ingredient objects: one for the packaged component with the exact brand product and variant in its name and the visible amount eaten as its quantity such as 1 pack or 30 g, and one for every unpackaged food. Never combine packaged and unpackaged food into one ingredient and never return mixed without ingredients. food_name must name the whole mixed meal including the packaged product and the unpackaged foods. serving_description and the total calories, protein, carbs and fat must cover the whole mixed meal, never only the pack. Set brand, product_variant, price_inr and claims from the packaged component. If the pack weight or nutrition label is not visible, set needs_pack_weight true, omit fiber_g and sugar_g for the packaged ingredient, include total fiber_g or sugar_g only when every ingredient value is known, and omit sodium_mg and saturated_fat_g. If printed back label values are visible for the packaged component, use those printed values for that ingredient, set its source to printed label, set pack_weight_grams to the printed pack weight, and do not set needs_pack_weight. Printed label values win over search.
+For a home_meal and for the unpackaged part of a mixed meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g unless they can be estimated reliably or a nutrition label is clearly visible.
+For a front pack photo with food_type packet and unknown pack weight, never invent fiber, sugar, sodium, saturated fat, trans fat, added sugar or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed. This omission rule never applies to mixed ingredients.
+For mixed, ingredients are mandatory and must contain at least two separate ingredient objects: one for the packaged component with the exact brand product and variant in its name and the visible amount eaten as its quantity such as 1 pack or 30 g, and one for every unpackaged food. Never combine packaged and unpackaged food into one ingredient and never return mixed without ingredients. food_name must name the whole mixed meal including the packaged product and the unpackaged foods. serving_description and the total calories, protein, carbs and fat must cover the whole mixed meal, never only the pack. Set brand, product_variant, price_inr and claims from the packaged component. If the pack weight or nutrition label is not visible, set needs_pack_weight true, omit fiber_g and sugar_g for the packaged ingredient, include total fiber_g or sugar_g only when every ingredient value is known, and omit sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g. If printed back label values are visible for the packaged component, use those printed values for that ingredient, set its source to printed label, set pack_weight_grams to the printed pack weight, and do not set needs_pack_weight. Printed label values win over search.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
 {
   "food_type": "packet" | "back_label" | "home_meal" | "mixed" | "unclear" | "not_food",
@@ -36,6 +36,10 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
   "fat_g": number,
   "fiber_g": number,
   "sugar_g": number,
+  "sodium_mg": number,
+  "saturated_fat_g": number,
+  "trans_fat_g": number,
+  "added_sugar_g": number,
   "ingredients": [{"name": "string", "quantity": "string", "source": "string", "estimated_calories": number, "protein_g": number, "carbs_g": number, "fat_g": number, "fiber_g": number, "sugar_g": number}],
   "confidence": "high" | "medium" | "low"
 }
@@ -60,9 +64,11 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
   "sugar_g": number,
   "sodium_mg": number,
   "saturated_fat_g": number,
+  "trans_fat_g": number,
+  "added_sugar_g": number,
   "confidence": "high" | "medium" | "low"
 }
-Rules: nutrition values are for ONE serving. If the label only shows per 100 g and a serving size in grams, scale to one serving. If no serving size is printed, use 100 g as the serving. Copy numbers from the label, never estimate or invent. Omit fiber_g, sugar_g, sodium_mg and saturated_fat_g when the label does not print them. Convert sodium to milligrams and kilojoules to kilocalories when needed. Round calories to the nearest integer and grams to one decimal.`;
+Rules: nutrition values are for ONE serving. If the label only shows per 100 g and a serving size in grams, scale to one serving. If no serving size is printed, use 100 g as the serving. Copy numbers from the label, never estimate or invent. Omit fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g when the label does not print them. Convert sodium to milligrams and kilojoules to kilocalories when needed. Round calories to the nearest integer and grams to one decimal.`;
 
 export function buildLabelPrompt(barcode: string): string {
   const code = barcode.replace(/[^0-9]/g, '').slice(0, 14);
@@ -76,8 +82,8 @@ Image 1 is the front of the pack. Image 2 is the back nutrition label.
 Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name. Set product_variant, price_inr, claims and printed_per_serve_calories only from clearly printed front text.
 Use Image 2 for printed pack weight and printed nutrition only. If the two photos disagree, trust Image 1 for product identity and Image 2 for weight and nutrition.
 Return nutrition for one whole pack when the printed net pack weight is readable. Scale printed per 100 g or per serving values to the whole pack. Set serving_description to "1 pack (50 g)" using the printed weight, serving_grams and pack_weight_grams to that weight, and quantity to the printed pack quantity.
-Copy printed numbers accurately. When Image 2 prints fiber, sugar, sodium or saturated fat, include fiber_g, sugar_g, sodium_mg and saturated_fat_g scaled to one whole pack. Copy only printed values in this step. Exact product search may fill missing values later. Convert sodium to milligrams and kilojoules to kilocalories when needed.
-If pack weight or exact nutrition is still unavailable after checking both photos, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still provide a nonzero typical single-pack estimate for calories, protein, carbs and fat only. Omit fiber_g, sugar_g, sodium_mg and saturated_fat_g when not printed. Never return zero calories for visible food except a printed true zero drink such as a diet or zero sugar drink.
+Copy printed numbers accurately. When Image 2 prints fiber, sugar, sodium, saturated fat, trans fat or added sugar, include fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g scaled to one whole pack. Copy only printed values in this step. Exact product search may fill missing values later. Convert sodium to milligrams and kilojoules to kilocalories when needed.
+If pack weight or exact nutrition is still unavailable after checking both photos, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still provide a nonzero typical single-pack estimate for calories, protein, carbs and fat only. Omit fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g when not printed. Never return zero calories for visible food except a printed true zero drink such as a diet or zero sugar drink.
 Do not invent an ingredient breakdown for a packaged product. Unknown printed values stay unknown. Set source_badges to ["front", "back_label"] when both photos were used. Add "unknown" when pack weight, exact nutrition or any optional printed nutrient is unreadable or missing.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
 {
@@ -101,6 +107,8 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
   "sugar_g": number,
   "sodium_mg": number,
   "saturated_fat_g": number,
+  "trans_fat_g": number,
+  "added_sugar_g": number,
   "source_badges": ["front", "back_label"],
   "confidence": "high" | "medium" | "low"
 }
@@ -258,7 +266,8 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
     // front badge, and searched badges only when search really
     // filled a missing printed value.
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
-      estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
+      estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined ||
+      estimate.trans_fat_g === undefined || estimate.added_sugar_g === undefined;
     const badges = new Set<ScanSourceBadge>(['back_label',
       ...(estimate.source_badges ?? []).filter(badge => badge !== 'unknown' && badge !== 'front')]);
     if (missingOptional) badges.add('unknown');
@@ -322,7 +331,8 @@ function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
   // on an exact pack where search really filled a value, never
   // on an unknown pack.
   const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
-    estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
+    estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined ||
+    estimate.trans_fat_g === undefined || estimate.added_sugar_g === undefined;
   const badges = new Set<ScanSourceBadge>(['front', 'back_label',
     ...(estimate.needs_pack_weight ? [] : (estimate.source_badges ?? []).filter(badge => badge !== 'unknown'))]);
   if (estimate.needs_pack_weight || missingOptional) badges.add('unknown');
@@ -376,7 +386,7 @@ const RESPONSE_SCHEMA = {
     label_serving_grams: { type: 'number' }, quantity: { type: 'string' },
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
-    saturated_fat_g: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
+    saturated_fat_g: { type: 'number' }, trans_fat_g: { type: 'number' }, added_sugar_g: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
     source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'unknown'] } },
     ingredients: {
       type: 'array',
@@ -493,7 +503,7 @@ export function gateUnsearchedPacket(estimate: ScannerEstimate, kind: string): S
   const searched = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label');
   const packaged = Boolean(estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
     estimate.claims?.length || estimate.needs_pack_weight || estimate.pack_weight_grams ||
-    estimate.food_type === 'packet' ||
+    estimate.food_type === 'packet' || estimate.food_type === 'back_label' ||
     /\bpack\b/i.test(estimate.serving_description || ''));
   if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
   const {
@@ -530,7 +540,7 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
   if (mixed && ((estimate.ingredients?.length ?? 0) < 2 || !estimate.brand)) {
     return preserveMixedPacketEstimate(estimate, kind);
   }
-  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
     .some(field => estimate[field as keyof ScannerEstimate] === undefined);
   const packaged = kind !== 'photo' || mixed || isBrandedPacketEstimate(estimate) ||
     /\bpack\b/i.test(estimate.serving_description || '');

@@ -446,9 +446,13 @@ export function uniqueMentionNames(members: MentionMemberLike[]): string[] {
 export function mentionSuggestionNameIsUnique(
   members: MentionMemberLike[],
   displayName: string,
+  foldedUniqueNames?: ReadonlySet<string>,
 ): boolean {
   const folded = foldMentionText(displayName.replace(/\s+/g, ' ').trim());
   if (!folded || folded === 'everyone') return false;
+  // A caller scanning many members passes the folded set once.
+  // The set must come from uniqueMentionNames for those members.
+  if (foldedUniqueNames) return foldedUniqueNames.has(folded);
   return uniqueMentionNames(members).some(name => foldMentionText(name) === folded);
 }
 
@@ -460,11 +464,12 @@ export function mentionSuggestionNameIsUnique(
 export function mentionSuggestionName(
   members: MentionMemberLike[],
   member: MentionMemberLike,
+  foldedUniqueNames?: ReadonlySet<string>,
 ): string | null {
   const shown = member.nickname?.trim() || member.displayName.trim();
   const candidates = [shown, member.displayName.trim(), member.nickname?.trim() || ''];
   for (const candidate of candidates) {
-    if (candidate && mentionSuggestionNameIsUnique(members, candidate)) return candidate;
+    if (candidate && mentionSuggestionNameIsUnique(members, candidate, foldedUniqueNames)) return candidate;
   }
   return null;
 }

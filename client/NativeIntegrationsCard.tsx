@@ -234,7 +234,9 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           <Button title="Manage permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />
         )}
         {Platform.OS === 'ios' && health?.enabled && health.partial && (
-          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async (isCurrent) => { const nextHealth = await requestHealthAccess(account); if (!isCurrent()) return; setHealth(nextHealth); await refreshBackgroundSteps(account); })} />
+          // A clean review forces one full sync right away.
+          // Meals saved in part then gain their missing parts.
+          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async (isCurrent) => { const nextHealth = await requestHealthAccess(account); if (!isCurrent()) return; setHealth(nextHealth); await refreshBackgroundSteps(account); if (nextHealth.enabled && !nextHealth.partial && isCurrent()) await n.syncHealth(); })} />
         )}
       </InnerCard>
 

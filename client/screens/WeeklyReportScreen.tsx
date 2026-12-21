@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -50,7 +50,6 @@ export default function WeeklyReportScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const insets = useSafeAreaInsets();
   const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'completedDays', 'goals', 'goalsForDate', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
-  const pullRefresh = usePullRefresh();
   const today = n.todayDate;
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
@@ -180,39 +179,49 @@ export default function WeeklyReportScreen() {
     setReportOpen(false);
   }, [owner]);
 
-  useEffect(() => {
-    let active = true;
-    setStepsByDay({});
-    setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
-    void (async () => {
-      try {
-        const status = await getHealthStatus(owner);
-        if (!active) return;
-        if (!status.enabled) {
-          setStepsByDay({});
-          setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
-          return;
-        }
-        let failedDays = 0;
-        const summaries = await Promise.all(days.map((date) => readHealthSummary(date, owner).catch(() => { failedDays += 1; return null; })));
-        if (!active) return;
-        const map: Record<string, number | null> = {};
-        days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
-        setStepsByDay(map);
-        setStepsNote(failedDays === days.length
-          ? `${HEALTH_PROVIDER_NAME} steps could not load right now.`
-          : failedDays > 0
-            ? `Some weekly steps could not load. Shown steps use measured days only.`
-            : `Steps from ${HEALTH_PROVIDER_NAME}.`);
-      } catch {
-        if (active) {
-          setStepsByDay({});
-          setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
-        }
+  const stepsRequestRef = useRef(0);
+  const loadWeeklySteps = useCallback(async (fresh = false) => {
+    const request = stepsRequestRef.current + 1;
+    stepsRequestRef.current = request;
+    const isCurrent = () => stepsRequestRef.current === request && ownerRef.current === owner;
+    if (!fresh) {
+      setStepsByDay({});
+      setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
+    }
+    try {
+      const status = await getHealthStatus(owner);
+      if (!isCurrent()) return;
+      if (!status.enabled) {
+        setStepsByDay({});
+        setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
+        return;
       }
-    })();
-    return () => { active = false; };
+      let failedDays = 0;
+      const summaries = await Promise.all(days.map((date) => readHealthSummary(date, owner, fresh ? { fresh: true } : undefined).catch(() => { failedDays += 1; return null; })));
+      if (!isCurrent()) return;
+      const map: Record<string, number | null> = {};
+      days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
+      setStepsByDay(map);
+      setStepsNote(failedDays === days.length
+        ? `${HEALTH_PROVIDER_NAME} steps could not load right now.`
+        : failedDays > 0
+          ? `Some weekly steps could not load. Shown steps use measured days only.`
+          : `Steps from ${HEALTH_PROVIDER_NAME}.`);
+    } catch {
+      if (isCurrent()) {
+        setStepsByDay({});
+        setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
+      }
+    }
   }, [days, owner]);
+
+  useEffect(() => {
+    void loadWeeklySteps();
+    return () => { stepsRequestRef.current += 1; };
+  }, [loadWeeklySteps]);
+
+  // Pull refresh reloads weekly steps with a fresh health read.
+  const pullRefresh = usePullRefresh(useCallback(() => loadWeeklySteps(true), [loadWeeklySteps]));
 
   useEffect(() => {
     let active = true;

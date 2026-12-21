@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -114,7 +114,7 @@ import { silentChatCommand } from '../../shared/silentChat';
 import { chatToggleBlockedByQueue, chatToggleCommand } from '../../shared/chatCommands';
 import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -499,13 +499,15 @@ const MemoChatRow = React.memo(function MemoChatRow({ item, renderRowRef }: {
   jumpHighlighted: boolean;
   pinned: boolean;
   gameBusy: boolean;
+  gameNamesKey: string;
   renderRowRef: React.MutableRefObject<(item: ChatDisplayItem) => React.ReactNode>;
 }) {
   return <>{renderRowRef.current(item)}</>;
 }, (prev, next) => prev.contextKey === next.contextKey && prev.fresh === next.fresh
   && prev.highlighted === next.highlighted && prev.expanded === next.expanded
   && prev.jumpHighlighted === next.jumpHighlighted && prev.pinned === next.pinned
-  && prev.gameBusy === next.gameBusy && chatItemEqual(prev.item, next.item));
+  && prev.gameBusy === next.gameBusy && chatItemEqual(prev.item, next.item)
+  && prev.gameNamesKey === next.gameNamesKey);
 
 /**
  * Run non-critical work only after the current interaction and one painted
@@ -5843,9 +5845,11 @@ export default function RoomChatScreen() {
     const previous = roomsRef.current.find(room => room.id === roomId)?.[field];
     // Earlier queued sends in this room belong under the old
     // setting. The toggle waits until they have all sent.
+    // A send still copying holds its place through a reservation.
     const queuedRoomIds = [
       ...queueRef.current.map(entry => entry.roomId),
       ...videoUploads.filter(record => record.state !== 'done').map(record => record.roomId),
+      ...pendingQueueOrderReservationRoomIds(),
     ];
     if (chatToggleBlockedByQueue(command, previous, queuedRoomIds, roomId)) {
       throw new Error('Wait for queued messages in this room to send first.');
@@ -7424,17 +7428,29 @@ export default function RoomChatScreen() {
     if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }
     setFullImageReplySending(true);
     setFullImageReplySent(false);
-    void enqueueMessage({
-      clientId: newClientMessageId(), roomId, kind: 'text',
-      text, replyTo: messageId, createdAt: Date.now(), attempts: 0,
-    }, captured).then(() => {
+    void (async () => {
+      // A command runs first like camera text.
+      // It clears the reply and sends nothing.
+      // The viewer stays open either way.
+      if (await runChatToggleCommand(roomId, text, captured)) {
+        if (!isCapturedAccountCurrent(captured)) return;
+        setFullImageReply('');
+        setFullImageReplySent(false);
+        return;
+      }
+      await enqueueMessage({
+        clientId: newClientMessageId(), roomId, kind: 'text',
+        text, replyTo: messageId, createdAt: Date.now(), attempts: 0,
+      }, captured);
       if (!isCapturedAccountCurrent(captured)) return;
       if (!latestLiveMessage(messageId)) return;
       setFullImageReply('');
       setFullImageReplySent(true);
       void hapticStrongSelection();
-    }).catch(() => {
-      if (isCapturedAccountCurrent(captured)) setError('Reply could not be sent. Please try again.');
+    })().catch(error => {
+      if (isCapturedAccountCurrent(captured)) {
+        setError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
+      }
     }).finally(() => { if (isCapturedAccountCurrent(captured)) setFullImageReplySending(false); });
   };
 
@@ -7651,17 +7667,30 @@ export default function RoomChatScreen() {
     memberNamesRef.current = names;
     return names;
   }, [activeRoom?.members]);
+  // Fold the unique names once for every suggestion scan.
+  // Each keystroke then checks a set for each member.
+  const foldedUniqueMentionNames = useMemo(
+    () => new Set(memberNames.map(name => foldMentionText(name))),
+    [memberNames],
+  );
+  // Game cards read current roster names.
+  // A shared nickname sits outside the unique mention names.
+  // Its change must still refresh game rows only.
+  const gameRosterNameKey = useMemo(
+    () => JSON.stringify((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
+    [activeRoom?.members],
+  );
   const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
       .filter(member => member.userId !== me
         && mentionMemberMatchesQuery(member, mentionQuery))
-      .map((member, index) => ({ member, index, name: mentionSuggestionName(activeRoom.members, member) }))
+      .map((member, index) => ({ member, index, name: mentionSuggestionName(activeRoom.members, member, foldedUniqueMentionNames) }))
       .filter((entry): entry is { member: typeof entry.member; index: number; name: string } => Boolean(entry.name))
       .sort((a, b) => mentionSuggestionRank(a.member, a.name, mentionQuery)
         - mentionSuggestionRank(b.member, b.name, mentionQuery)
         || a.index - b.index)
-      .slice(0, 5), [activeRoom, me, mentionQuery]);
+      .slice(0, 5), [activeRoom, foldedUniqueMentionNames, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;
   const openFullVideoRef = useRef(openFullVideo);
@@ -8156,10 +8185,11 @@ export default function RoomChatScreen() {
               || (!!item.message.albumCanonicalId && pinnedIdSet.has(item.message.albumCanonicalId))
             : false}
         gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && gameBusyIds.has(item.message.id)}
+        gameNamesKey={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' ? gameRosterNameKey : ''}
         renderRowRef={renderChatRowRef}
       />
     ),
-    [chatRowContextKey, expandedStacks, freshIds, gameBusyIds, highlightId, pinnedIdSet, unreadHighlight],
+    [chatRowContextKey, expandedStacks, freshIds, gameBusyIds, gameRosterNameKey, highlightId, pinnedIdSet, unreadHighlight],
   );
   const socialRowRenderRef = useRef<SocialRowRender>(() => null);
   const renderSocialItem = useCallback(

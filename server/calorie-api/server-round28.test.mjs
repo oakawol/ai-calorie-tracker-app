@@ -177,10 +177,10 @@ test('round28 server exact per pack zero optional stays known', () => {
     },
   });
   assert.equal(exact.nutrition_per_pack.trans_fat_g, 0);
-  assert.equal(exact.nutrition_per_pack.added_sugar_g, 0);
+  assert.equal(exact.nutrition_per_pack.added_sugar_g, undefined);
   const merged = mergePacketSearchEstimate(estimate(), exact, 'photo');
   assert.equal(merged.trans_fat_g, 0);
-  assert.equal(merged.added_sugar_g, 0);
+  assert.equal(merged.added_sugar_g, 1.1);
   // Optional exact values keep their basis beside per 100 g core.
   const partial = candidate({
     nutrition_per_100g: {

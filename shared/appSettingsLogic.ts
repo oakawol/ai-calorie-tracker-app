@@ -57,6 +57,23 @@ export function formatLengthCm(cm: number, unit: UnitSystem): string {
 export function lengthCmFromInput(value: number, unit: UnitSystem): number {
   return heightCmFromInput(value, unit);
 }
+
+/**
+ * Convert one typed length draft when the unit system changes.
+ * Blank or invalid text stays as typed.
+ * Body fat percent never uses this helper.
+ */
+export function convertLengthDraft(
+  draft: string,
+  fromUnit: UnitSystem,
+  toUnit: UnitSystem,
+): string {
+  if (fromUnit === toUnit || !draft.trim()) return draft;
+  const value = Number(draft);
+  if (!Number.isFinite(value)) return draft;
+  const cm = lengthCmFromInput(value, fromUnit);
+  return trim(heightValueCm(cm, toUnit), 1);
+}
 export function formatDistanceKm(km: number, unit: UnitSystem): string {
   return unit === 'imperial' ? `${trim(finite(km) * 0.6213711922, 2)} mi` : `${trim(km, 2)} km`;
 }

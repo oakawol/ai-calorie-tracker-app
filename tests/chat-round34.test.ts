@@ -60,7 +60,7 @@ describe('round 34 duplicate display name no suggest highlight', () => {
     expect(mentionSuggestionNameIsUnique(members, 'Sam')).toBe(false);
     expect(mentionSuggestionNameIsUnique(members, 'Everyone')).toBe(false);
     expect(mentionSuggestionNameIsUnique(members, 'Aviral')).toBe(true);
-    expect(screen).toContain('mentionSuggestionName(activeRoom.members, member)');
+    expect(screen).toContain('mentionSuggestionName(activeRoom.members, member, foldedUniqueMentionNames)');
     expect(screen).toContain('uniqueMentionNames(activeRoom.members)');
   });
 });

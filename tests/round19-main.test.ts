@@ -125,7 +125,7 @@ describe('round 19 main fixes', () => {
     const widget = read('client/WidgetSync.tsx');
     expect(widget).toContain("import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';");
     expect(widget).toContain('const catalogueReady = useFoodCatalogueReady();');
-    expect(widget).toContain('}, [catalogueReady, mode, n.appSettings.dayCutoffHour, n.goals, n.logs, n.profile, n.ready, n.todayDate]);');
+    expect(widget).toContain('}, [catalogueReady, mode, n.appSettings.dayCutoffHour, n.baseGoals, n.goals, n.logs, n.profile, n.ready, n.todayDate]);');
   });
 
   it('two term food search matches direct scoring on the real catalogue', () => {

@@ -1,12 +1,12 @@
 import { Platform } from 'react-native';
-import type { WidgetSnapshot } from '../../shared/widgetData';
+import { widgetSnapshotSyncKey, type WidgetSnapshot } from '../../shared/widgetData';
 
 interface OakawolWidgetNative {
   setSnapshot(json: string): boolean;
 }
 
 let nativeModule: OakawolWidgetNative | null | undefined;
-let lastJson = '';
+let lastSyncKey: string | null = null;
 
 function loadNative(): OakawolWidgetNative | null {
   if (nativeModule !== undefined) return nativeModule;
@@ -31,11 +31,28 @@ function loadNative(): OakawolWidgetNative | null {
 }
 
 export function syncWidgetSnapshot(snapshot: WidgetSnapshot): boolean {
-  const json = JSON.stringify(snapshot);
-  if (json === lastJson) return true;
+  const syncKey = widgetSnapshotSyncKey(snapshot);
+  if (syncKey === lastSyncKey) return true;
   try {
-    const ok = loadNative()?.setSnapshot(json) ?? false;
-    if (ok) lastJson = json;
+    const ok = loadNative()?.setSnapshot(JSON.stringify(snapshot)) ?? false;
+    if (ok) lastSyncKey = syncKey;
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clear through the existing native setter with empty text.
+ * Android then has no dated snapshot and iOS decode falls back.
+ * Both widgets show the open app state with no nutrition numbers.
+ * This works on current binaries so it needs no native bucket.
+ */
+export function clearWidgetSnapshot(): boolean {
+  if (lastSyncKey === '') return true;
+  try {
+    const ok = loadNative()?.setSnapshot('') ?? false;
+    if (ok) lastSyncKey = '';
     return ok;
   } catch {
     return false;

@@ -352,6 +352,21 @@ export function saturatedFatAfterFatEdit(
 }
 
 /**
+ * Only a typed or changed extra can block a macro edit.
+ * An untouched extra that no longer fits becomes unknown at save.
+ * It is never clamped and never turned into zero.
+ */
+export function changedExtraExceedsParent(
+  changed: boolean,
+  value: number | undefined,
+  parent: number,
+  toleranceG: number,
+): boolean {
+  return changed && value !== undefined && Number.isFinite(value) && Number.isFinite(parent)
+    && value > parent + toleranceG;
+}
+
+/**
  * Large pack estimate caps scale with the known serving, pack or
  * ingredient weight, same formula as the server estimateCapsForGrams.
  * A flat 20000 kcal cap rejected an honest 5 kg pack: at 9.5 kcal per

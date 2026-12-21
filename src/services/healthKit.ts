@@ -6,7 +6,7 @@ import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { clearHealthConnectSyncCaches, flushHealthConnectDeletes, getHealthConnectStatus, healthConnectOptedIn, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectStepsWindow, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, healthConnectSyncCachesWarm, seedHealthConnectOptIn, seedHealthConnectPendingDeletes, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
-import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, pruneHealthExportMap, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
+import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, mealExportFingerprintForTypes, pruneHealthExportMap, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
   bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
@@ -738,8 +738,24 @@ export function clearHealthSyncCaches(accountId?: string): void {
   clearHealthConnectSyncCaches(accountId);
 }
 
-export function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
-  return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
+export async function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
+  if (Platform.OS === 'android') {
+    return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
+  }
+  // The fingerprint carries the authorized write types.
+  // A partial meal export can never pass as complete later.
+  const module = await connected(accountId);
+  const authorizedTypes = module
+    ? ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type))
+    : [];
+  return writeWithFingerprint(
+    'meal',
+    log.id,
+    mealExportFingerprintForTypes(log, authorizedTypes),
+    accountId,
+    options,
+    () => writeMealNow(log, accountId),
+  );
 }
 export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
   return exportOrdered(async () => {

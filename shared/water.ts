@@ -5,6 +5,20 @@ export function waterIsFloor(entries: readonly { waterMl?: number }[]): boolean 
   return entries.some(entry => !validWaterMl(entry.waterMl));
 }
 
+/**
+ * Known water evidence inside the given dates.
+ * A valid zero is known and never reads as unknown.
+ * Floor handling stays with weeklyWaterIsFloor.
+ */
+export function hasKnownWater(
+  waterLogs: readonly { date: string; amountMl: number }[],
+  entries: readonly { date: string; waterMl?: number }[],
+  dates: readonly string[],
+): boolean {
+  return waterLogs.some(log => dates.includes(log.date) && validWaterMl(log.amountMl))
+    || entries.some(entry => dates.includes(entry.date) && validWaterMl(entry.waterMl));
+}
+
 export function waterDayIsKnown(
   waterLogs: readonly { date: string; amountMl: number }[],
   entries: readonly { waterMl?: number }[],

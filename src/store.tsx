@@ -32,6 +32,7 @@ import { pickNutritionFields } from './lib/nutritionPick';
 import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, withoutFailedMeal, type DiarySectionEdits, type FailedMealRollback } from '../shared/diaryMerge';
 import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
+import { clearWidgetSnapshot } from './services/widgetSync';
 import { companionSeenKey } from '../shared/companionEvents';
 export { pickNutritionFields };
 
@@ -1920,6 +1921,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await loadOracleAccount(oracleUser);
     },
     async signOut() {
+      // Widget nutrition clears before the guest account loads.
+      clearWidgetSnapshot();
       const owner = userRef.current?.id;
       if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
       if (authKind.current === 'oracle') await oracleLogout();

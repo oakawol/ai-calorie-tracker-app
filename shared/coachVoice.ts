@@ -453,6 +453,26 @@ export function mergeTranscriptText(existing: string, next: string): string {
   return appendCaption(left, right);
 }
 
+/**
+ * Append one transcript line for the fallback history.
+ * Only a consecutive repeat merges into the last line.
+ * The same sentence later in the call stays a new line.
+ */
+export function appendCoachTranscriptEntry(
+  entries: readonly string[],
+  label: 'You' | 'Coach',
+  clean: string,
+): string[] {
+  const next = [...entries];
+  const last = next[next.length - 1] || '';
+  if (last.startsWith(`${label}: `)) {
+    next[next.length - 1] = `${label}: ${mergeTranscriptText(last.slice(label.length + 2), clean)}`;
+  } else if (clean) {
+    next.push(`${label}: ${clean}`);
+  }
+  return next;
+}
+
 export interface CaptionWordVisual {
   opacity: number;
   translateY: number;

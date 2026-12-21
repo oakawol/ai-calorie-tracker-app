@@ -92,7 +92,7 @@ describe('round eight main track', () => {
 
   it('water floor and weekly shared rule are wired', () => {
     const hydration = read('client/HydrationCard.tsx');
-    expect(hydration).toContain('export { waterIsFloor, weeklyWaterIsFloor }');
+    expect(hydration).toContain('export { hasKnownWater, waterIsFloor, weeklyWaterIsFloor }');
     expect(hydration).toContain('this total is a floor');
     const progress = read('client/screens/ProgressScreen.tsx');
     expect(progress).toContain('hasKnownWater(n.waterLogs, weekLogs, dates)');

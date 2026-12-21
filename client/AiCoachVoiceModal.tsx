@@ -19,8 +19,8 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import X from 'lucide-react-native/icons/x';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
-  mergeTranscriptText, nextAssistantPlaybackWindow, normalizeCaptionSpacing,
+  appendCaption, appendCoachTranscriptEntry, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
+  nextAssistantPlaybackWindow, normalizeCaptionSpacing,
   pcm16Level, shouldLocalBargeIn, subtractEchoReference,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
@@ -287,13 +287,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       if (transcriptCallbackRef.current?.(clean)) markHandledAction();
     }
     const label = role === 'user' ? 'You' : 'Coach';
-    const entries = transcriptRef.current;
-    const last = entries[entries.length - 1] || '';
-    if (last.startsWith(`${label}: `)) {
-      entries[entries.length - 1] = `${label}: ${mergeTranscriptText(last.slice(label.length + 2), clean)}`;
-    } else if (!entries.includes(`${label}: ${clean}`)) {
-      entries.push(`${label}: ${clean}`);
-    }
+    transcriptRef.current = appendCoachTranscriptEntry(transcriptRef.current, label, clean);
   }, [markHandledAction]);
 
   const releasePendingUserCaption = useCallback(() => {

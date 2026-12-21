@@ -41,7 +41,7 @@ import { combineFoods, findSavedFoodRoutine, foodHistoryKey, sameSavedFood, save
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
+import { changedExtraExceedsParent, estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -1364,13 +1364,18 @@ export default function LogScreen() {
     const saturatedValue = optionalValue('saturated');
     const transValue = optionalValue('trans');
     const addedValue = optionalValue('added');
-    if (scaled && saturatedValue !== undefined && saturatedValue > scaled.fat + 0.2) {
+    // Untouched extras never block a macro edit here.
+    // Final save drops them to unknown when they no longer fit.
+    const saturatedChanged = saturatedTyped || (food !== null && baseExtras.saturatedFat !== food.saturatedFat);
+    const transChanged = food !== null && baseExtras.transFat !== food.transFat;
+    const addedChanged = food !== null && baseExtras.addedSugar !== food.addedSugar;
+    if (scaled && changedExtraExceedsParent(saturatedChanged, saturatedValue, scaled.fat, 0.2)) {
       return 'Saturated fat cannot be more than total fat (' + Math.round(scaled.fat * 10) / 10 + ' g). Lower saturated fat or raise fat.';
     }
-    if (scaled && transValue !== undefined && transValue > scaled.fat + 0.2) {
+    if (scaled && changedExtraExceedsParent(transChanged, transValue, scaled.fat, 0.2)) {
       return 'Trans fat cannot be more than total fat (' + Math.round(scaled.fat * 10) / 10 + ' g). Lower trans fat or raise fat.';
     }
-    if (scaled && addedValue !== undefined && addedValue > (sugarValue ?? scaled.carbs) + 0.5) {
+    if (scaled && changedExtraExceedsParent(addedChanged, addedValue, sugarValue ?? scaled.carbs, 0.5)) {
       return 'Added sugar cannot be more than total sugar. Lower added sugar or raise sugar.';
     }
     if (sodiumValue !== undefined && sodiumValue > estimateCapsForGrams(finalGrams).sodiumMg) {

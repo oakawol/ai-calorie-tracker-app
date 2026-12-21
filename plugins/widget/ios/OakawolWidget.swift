@@ -8,6 +8,7 @@ struct OakawolSnapshot: Codable {
   var date: String
   var caloriesLeft: Double
   var caloriesGoal: Double
+  var baseCaloriesGoal: Double?
   var caloriesEaten: Double
   var proteinLeft: Double
   var proteinGoal: Double
@@ -27,7 +28,7 @@ struct OakawolSnapshot: Codable {
 
   // No fake nutrition numbers. Empty means open the app first.
   static let placeholder = OakawolSnapshot(
-    date: "", caloriesLeft: 0, caloriesGoal: 0, caloriesEaten: 0,
+    date: "", caloriesLeft: 0, caloriesGoal: 0, baseCaloriesGoal: nil, caloriesEaten: 0,
     proteinLeft: 0, proteinGoal: 0, proteinEaten: 0,
     fiberValue: 0, fiberGoal: 0, fiberEaten: 0, fiberOver: false, fiberKnown: false,
     dayCutoffHour: 0, caloriesState: "OPEN", proteinState: "OPEN", fiberState: "OPEN",
@@ -56,6 +57,9 @@ struct OakawolSnapshot: Codable {
   func resetForNewDay() -> OakawolSnapshot {
     var copy = self
     copy.caloriesEaten = 0
+    // New day reset uses the base goal without step extra.
+    // Older snapshots have no base goal and keep the old reset.
+    copy.caloriesGoal = copy.baseCaloriesGoal ?? copy.caloriesGoal
     copy.caloriesLeft = copy.caloriesGoal
     copy.proteinEaten = 0
     copy.proteinLeft = copy.proteinGoal

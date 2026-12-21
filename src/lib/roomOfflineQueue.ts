@@ -222,6 +222,13 @@ export function reserveQueueOrder(roomId: string): { seq: number; release: () =>
   };
 }
 
+// Rooms with a send still copying its files.
+// A toggle must wait for those sends too.
+// They hold a queue place before they hold a queue row.
+export function pendingQueueOrderReservationRoomIds(): string[] {
+  return [...queueOrderReservations.values()].map(reservation => reservation.roomId);
+}
+
 export function isQueueEntryOrderBlocked(
   entry: Pick<QueuedRoomEntry, 'roomId' | 'createdAt' | 'queueSeq'>,
 ): boolean {

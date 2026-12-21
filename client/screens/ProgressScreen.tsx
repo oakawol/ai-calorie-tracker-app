@@ -131,7 +131,7 @@ function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChar
   </>;
 }
 import PhaseOneAnimation from '../PhaseOneAnimation';
-import { formatLengthCm, formatWaterMl, formatWeightKg, isValidWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
+import { convertLengthDraft, formatLengthCm, formatWaterMl, formatWeightKg, isValidWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: string }) {
@@ -625,6 +625,18 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
   const [thigh, setThigh] = useState('');
   const [savingBody, setSavingBody] = useState(false);
   const savingBodyRef = useRef(false);
+  const draftUnitRef = useRef(unitSystem);
+  useEffect(() => {
+    const fromUnit = draftUnitRef.current;
+    if (fromUnit === unitSystem) return;
+    draftUnitRef.current = unitSystem;
+    // Length drafts convert with the unit switch.
+    // Body fat percent stays exactly as typed.
+    setWaist(value => convertLengthDraft(value, fromUnit, unitSystem));
+    setChest(value => convertLengthDraft(value, fromUnit, unitSystem));
+    setArm(value => convertLengthDraft(value, fromUnit, unitSystem));
+    setThigh(value => convertLengthDraft(value, fromUnit, unitSystem));
+  }, [unitSystem]);
   // Latest value for each field on its own. A newer waist only
   // log must not hide an older body fat value.
   const latestBody = useMemo(

@@ -14,7 +14,7 @@ import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
 import { waterIsFloor } from '../shared/water';
-export { waterIsFloor, weeklyWaterIsFloor } from '../shared/water';
+export { hasKnownWater, waterIsFloor, weeklyWaterIsFloor } from '../shared/water';
 
 const validWaterMl = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value) && value >= 0;
@@ -27,15 +27,6 @@ export function waterTotalMl(
   const fromFood = entries.reduce((sum, entry) => sum + (validWaterMl(entry.waterMl) ? entry.waterMl : 0), 0);
   return Math.round(logged + fromFood);
 }
-export function hasKnownWater(
-  waterLogs: readonly { date: string; amountMl: number }[],
-  entries: readonly { date: string; waterMl?: number }[],
-  dates: readonly string[],
-): boolean {
-  return waterLogs.some(log => dates.includes(log.date) && validWaterMl(log.amountMl) && log.amountMl > 0)
-    || entries.some(entry => dates.includes(entry.date) && validWaterMl(entry.waterMl) && entry.waterMl > 0);
-}
-
 // Memoised: Home rerenders for clock and health steps must not repaint
 // this card. Its own pick still rerenders it when water or food changes,
 // and useAppTheme keeps its colours correct across a theme flip.

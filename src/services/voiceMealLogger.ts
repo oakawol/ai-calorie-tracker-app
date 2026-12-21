@@ -328,28 +328,41 @@ async function estimateWithOpenAiCompatible(
 }
 
 
-// Stated pack amount from the transcript only. Hindi
-// fraction words are exact. Paune do is one and three
-// quarters. Sawa do is two and a quarter. Teen chauthai
-// is three quarters. Do tihai is two thirds. The same
-// eaten amount repeated counts with multiplicity.
-// Sharing a pack does not name the share eaten. A share
-// above the whole pack is out of bound. Those amounts
-// stay unknown and never fall back to one whole pack.
-function statedPacketCount(transcript: string): { count: number } | { ambiguous: true } | null {
-  const raw = transcript.toLowerCase();
+// Stated amount from the transcript only. Model serving
+// text never proves an amount. Pack counts and grams
+// and servings and percent and fraction forms all read
+// as one scale against the exact whole pack. Hindi
+// fraction words are exact. The same eaten amount
+// repeated counts with multiplicity. Sharing a pack
+// does not name the share eaten. A share above the
+// whole pack is out of bound. Those amounts stay
+// unknown and never fall back to one whole pack.
+export function statedPacketCount(
+  transcript: string,
+  packGrams?: number,
+  servingGrams?: number,
+): { scale: number; count?: number; grams?: number } | { ambiguous: true } | null {
+  if (!packGrams || !(packGrams > 0)) return null;
   const words: Record<string, number> = {
     ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4,
     paanch: 5, panch: 5, five: 5, chhe: 6, six: 6, saat: 7, seven: 7,
     aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10,
     aadha: 0.5, aadhi: 0.5, half: 0.5, quarter: 0.25, chauthai: 0.25,
+    'three quarters': 0.75, 'one quarter': 0.25, 'one third': 1 / 3,
+    'one-half': 0.5, 'one half': 0.5, 'two thirds': 2 / 3,
     tihai: 1 / 3, paune: 0.75, paun: 0.75, sawa: 1.25, dedh: 1.5, dhai: 2.5,
   };
   const whole = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
   const wholeValue = (token: string) => words[token] ?? Number(token);
+  const raw = transcript.toLowerCase().replace(/(\d),(\d)/g, '$1$2')
+    .replace(/\b(?:rs\.?|inr|mrp|₹)\s*\d+(?:\.\d+)?\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:rs\.?|rupees?|rupaye|rupya|inr|₹)\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s+(?:wala|wali)\b/g, ' ')
+    .replace(new RegExp(`\\b${whole}\\s+and\\s+(?:a\\s+)?half\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) + 0.5));
   const ownShare = /\b(?:mera|meri|mere|apna|apni|my)\s+(?:hissa|hisse|share)\b|\b(?:hissa|share)\s+(?:mera|meri|my)\b/.test(raw);
   if (/\b(?:share|shared|sharing|baanta|baant|bantwara|split|divided|divide)\b/.test(raw) && !ownShare) {
-    const separateEaten = /\b(?:share|shared|sharing|baanta|baant)\b[^,;]*[,;][^,;]*\b(?:khaya|khaye|khayi|ate|eaten|had)\b/.test(raw);
+    const separateEaten = /\b(?:share|shared|sharing|baanta|baant)\b[^;]*;[^;]*\b(?:khaya|khaye|khayi|ate|eaten|had)\b/.test(raw);
     if (!separateEaten) return { ambiguous: true };
   }
   if (/\b(?:share|hissa|hisse)\b/.test(raw)) {
@@ -361,42 +374,218 @@ function statedPacketCount(transcript: string): { count: number } | { ambiguous:
       if (Number(match[2]) > 0 && Number(match[1]) / Number(match[2]) > 1) return { ambiguous: true };
     }
   }
-  const counted = raw
-    .replace(new RegExp(`\\b(?:packs?|packets?|bars?)\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
-      (_match, token: string, part: string) => `${wholeValue(token) / (part === 'chauthai' ? 4 : 3)} pack`)
-    .replace(/\b(?:packs?|packets?|bars?)\s+(?:ka|ki|of)\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\b/g,
-      (_match, token: string) => `${words[token]} pack`)
-    .replace(new RegExp(`\\b(?:paune|paun)\\s+${whole}\\b`, 'g'),
-      (_match, token: string) => String(wholeValue(token) - 0.25))
-    .replace(new RegExp(`\\bsawa\\s+${whole}\\b`, 'g'),
-      (_match, token: string) => String(wholeValue(token) + 0.25))
-    .replace(new RegExp(`\\b${whole}\\s+chauthai\\b`, 'g'),
-      (_match, token: string) => String(wholeValue(token) / 4))
-    .replace(new RegExp(`\\b${whole}\\s+tihai\\b`, 'g'),
-      (_match, token: string) => String(wholeValue(token) / 3));
-  if (/\b(?:paune|paun|sawa)\b/.test(counted)
-    && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?)\b/.test(counted)) return { ambiguous: true };
-  const clauses = counted.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+/).filter(Boolean);
-  const eatenValues: number[] = [];
-  const neutralValues: number[] = [];
-  for (const clause of clauses) {
-    const values = [...clause.matchAll(/\b(\d+(?:\.\d+)?|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)\s*(?:packs?|packets?|bars?)\b/g)]
-      .map(match => words[match[1]!] ?? Number(match[1]));
-    if (!values.length) continue;
-    if (values.some(value => !Number.isFinite(value) || value <= 0 || value > 20)) return { ambiguous: true };
-    if (/\b(?:khaya|khaye|khayi|ate|eaten|had|finished|piya|piye|drank)\b/.test(clause)) eatenValues.push(...values);
-    else if (!/\b(?:liya|liye|bought|bacha|bache|remaining|left|diya|gave)\b/.test(clause)) neutralValues.push(...values);
+  const amountWord = '(?:\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)';
+  if (/(?:~|≈|±|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bnearly\b|\balmost\b|\blagbhag\b|\btakreeban\b|\bkareeb\b|\baas\s*paas\b|लगभग|करीब)/.test(raw)
+    || new RegExp(`\\b${amountWord}\\s*(?:-|\\u2013|\\u2014|\\bto\\b|\\bse\\b)\\s*${amountWord}\\s+(?:packs?|packets?|bars?|servings?|grams?|g)\\b`).test(raw)
+    || /\b(?:at least|at most|more than|less than|up to|or more|or less|kam se kam|zyada se zyada|se zyada|se kam)\b/.test(raw)) {
+    return { ambiguous: true };
   }
-  const values = eatenValues.length ? eatenValues : neutralValues;
+  const containerWord = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)';
+  const descriptor = '(?:of\\s+(?:a\\s+|the\\s+)?)?(?:a\\s+|the\\s+)?(?:\\d+(?:\\.\\d+)?\\s*(?:kg|grammes?|grams?|gms?|gm|g|ml)\\s+)?(?:whole\\s+)?';
+  const wordCount = '(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
+  const percentWords: Record<string, number> = { pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 };
+  const percentValue = (token: string) => percentWords[token] ?? Number(token);
+  const unicodeValue = (token: string) => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 } as Record<string, number>)[token]!;
+  type Found = { index: number; end: number; value: number };
+  const collect = (text: string, patterns: [RegExp, (match: RegExpMatchArray) => number][]): Found[] => {
+    const found: Found[] = [];
+    for (const [pattern, valueOf] of patterns) {
+      for (const match of text.matchAll(pattern)) {
+        const value = valueOf(match);
+        if (!Number.isFinite(value) || value <= 0 || value > 20) continue;
+        found.push({ index: match.index ?? 0, end: (match.index ?? 0) + match[0].length, value });
+      }
+    }
+    found.sort((a, b) => a.index - b.index || b.end - a.end);
+    const kept: Found[] = [];
+    for (const item of found) {
+      if (kept.some(other => item.index < other.end && other.index < item.end)) continue;
+      kept.push(item);
+    }
+    return kept;
+  };
+  const packPatterns: [RegExp, (match: RegExpMatchArray) => number][] = [
+    [new RegExp(`\\b(?:paune|paun)\\s+${whole}[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) - 0.25],
+    [new RegExp(`\\bsawa\\s+${whole}[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) + 0.25],
+    [new RegExp(`\\b${whole}\\s+chauthai[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) / 4],
+    [new RegExp(`\\b${whole}\\s+tihai[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) / 3],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
+      match => wholeValue(match[1]!) / (match[2] === 'chauthai' ? 4 : 3)],
+    [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => Number(match[1]) + Number(match[2]) / Number(match[3])],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
+      match => Number(match[1]) + unicodeValue(match[2]!)],
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => Number(match[1]) / Number(match[2])],
+    [new RegExp(`([½¼¾⅓⅔])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
+      match => unicodeValue(match[1]!)],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
+      match => words[match[1]!]!],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      match => Number(match[1]) / Number(match[2])],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      match => unicodeValue(match[1]!)],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      match => percentValue(match[1]!) / 100],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => percentValue(match[1]!) / 100],
+    [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
+      match => words[match[1]!] ?? Number(match[1])],
+  ];
+  const servingWord = '(?:servings?|serves?|portions?|scoops?|cups?)';
+  const servingPatterns: [RegExp, (match: RegExpMatchArray) => number][] = [
+    [new RegExp(`\\b(?:paune|paun)\\s+${whole}[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) - 0.25],
+    [new RegExp(`\\bsawa\\s+${whole}[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) + 0.25],
+    [new RegExp(`\\b${whole}\\s+chauthai[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) / 4],
+    [new RegExp(`\\b${whole}\\s+tihai[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => wholeValue(match[1]!) / 3],
+    [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => Number(match[1]) + Number(match[2]) / Number(match[3])],
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => Number(match[1]) / Number(match[2])],
+    [new RegExp(`([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => unicodeValue(match[1]!)],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => Number(match[1]) / 100],
+    [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => words[match[1]!] ?? Number(match[1])],
+  ];
+  const eatenWord = '(?:khaya|khaye|khayi|khaye|ate|eaten|had|finished|piya|piye|drank|consumed)';
+  type Amount = { scale: number; count?: number; grams?: number };
+  const eaten: Amount[] = [];
+  const neutral: Amount[] = [];
+  const clauses = raw.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+/).filter(Boolean);
+  for (const clause of clauses) {
+    const isEaten = new RegExp(`\\b${eatenWord}\\b`).test(clause);
+    const isIgnored = !isEaten
+      && /\b(?:liya|liye|bought|bacha|bache|remaining|left|diya|gave)\b/.test(clause);
+    if (isIgnored) continue;
+    const packCounts = collect(clause, packPatterns);
+    const servingCounts = collect(clause, servingPatterns)
+      .filter(item => !packCounts.some(pack => item.index < pack.end && pack.index < item.end));
+    const bare: Found[] = [];
+    if (isEaten || ownShare) {
+      bare.push(...collect(clause, [
+        [new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)(?![a-z])\\s+(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
+          match => Number(match[1]) / 100],
+        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+          match => Number(match[1]) / 100],
+        [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:${eatenWord})\\b`, 'g'),
+          match => Number(match[1]) / Number(match[2])],
+        [new RegExp(`([½¼¾⅓⅔])\\s*(?:${eatenWord})\\b`, 'g'),
+          match => unicodeValue(match[1]!)],
+        [new RegExp(`\\b(three quarters|two thirds|one quarter|one third|one half|half|aadha|aadhi|quarter|chauthai|tihai|dedh|dhai)\\s+(?:${eatenWord})\\b`, 'g'),
+          match => words[match[1]!]!],
+      ]).filter(item => !packCounts.some(pack => item.index < pack.end && pack.index < item.end)
+        && !servingCounts.some(serve => item.index < serve.end && serve.index < item.end)));
+    }
+    const gramUnitFactor = (unit: string) => unit === 'kg' || unit.startsWith('kilogram')
+      || unit === 'l' || unit.startsWith('lit') ? 1000
+      : unit === 'cl' || unit.startsWith('centilit') ? 10
+        : unit.startsWith('fluid') || unit.startsWith('fl') ? 29.5735295625
+          : unit === 'oz' || unit.startsWith('ounce') ? 28.349523125
+            : unit.startsWith('lb') || unit.startsWith('pound') ? 453.59237 : 1;
+    const gramValues = [...clause.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|ml|millilitres?|milliliters?|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/g)]
+      .filter(match => {
+        const before = clause.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
+        const after = clause.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 24);
+        return !/\b(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\s*[:\-]?\s*$/.test(before)
+          && !/^\s*(?:of\s+)?(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt)\b/.test(after);
+      })
+      .map(match => Number(match[1]) * gramUnitFactor(match[2]!.replace(/\s+/g, ' ')))
+      .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
+    const distinctGrams = [...new Set(gramValues.map(value => Math.round(value * 10) / 10))];
+    const amounts: Amount[] = [];
+    if (packCounts.length) {
+      if (!packCounts.every(item => item.value === packCounts[0]!.value)) return { ambiguous: true };
+      const count = isEaten
+        ? packCounts.reduce((sum, item) => sum + item.value, 0)
+        : packCounts[0]!.value;
+      amounts.push({ scale: count, count, grams: count * packGrams });
+    }
+    if (servingCounts.length) {
+      if (!servingCounts.every(item => item.value === servingCounts[0]!.value)) return { ambiguous: true };
+      const servingCount = isEaten
+        ? servingCounts.reduce((sum, item) => sum + item.value, 0)
+        : servingCounts[0]!.value;
+      if (servingGrams && servingGrams > 0) {
+        amounts.push({
+          scale: servingCount * servingGrams / packGrams,
+          grams: servingCount * servingGrams,
+        });
+      } else if (!distinctGrams.length) {
+        return { ambiguous: true };
+      }
+    }
+    if (bare.length) {
+      if (!bare.every(item => item.value === bare[0]!.value)) return { ambiguous: true };
+      const scale = isEaten ? bare.reduce((sum, item) => sum + item.value, 0) : bare[0]!.value;
+      amounts.push({ scale, count: scale, grams: scale * packGrams });
+    }
+    if (amounts.length > 1) {
+      const first = amounts[0]!.scale;
+      if (!amounts.every(amount => Math.abs(amount.scale - first) <= Math.max(0.02, first * 0.02))) {
+        return { ambiguous: true };
+      }
+      amounts.splice(1);
+    }
+    if (distinctGrams.length) {
+      const servingEach = servingCounts.length > 0
+        && distinctGrams.some(grams => servingGrams !== undefined
+          && Math.abs(grams - servingGrams) <= Math.max(0.6, servingGrams * 0.02));
+      const usable = distinctGrams.filter(grams => !(servingEach
+        && servingGrams !== undefined
+        && Math.abs(grams - servingGrams) <= Math.max(0.6, servingGrams * 0.02)));
+      if (amounts.length) {
+        const amountGrams = amounts[0]!.grams ?? amounts[0]!.scale * packGrams;
+        const other = usable.filter(grams =>
+          Math.abs(grams - amountGrams) > Math.max(0.6, amountGrams * 0.02)
+          && Math.abs(grams - packGrams) > Math.max(0.6, packGrams * 0.02));
+        if (other.length === 1 && other[0]! < packGrams && isEaten) {
+          amounts[0] = { scale: other[0]! / packGrams, grams: other[0]! };
+        } else if (other.length) {
+          return { ambiguous: true };
+        }
+      } else if (usable.length === 1) {
+        amounts.push({ scale: usable[0]! / packGrams, grams: usable[0]! });
+      } else if (usable.length > 1) {
+        const eatenGrams = usable.filter(grams =>
+          Math.abs(grams - packGrams) > Math.max(0.6, packGrams * 0.02));
+        if (isEaten && eatenGrams.length === 1) {
+          amounts.push({ scale: eatenGrams[0]! / packGrams, grams: eatenGrams[0]! });
+        } else {
+          return { ambiguous: true };
+        }
+      }
+    }
+    if (!amounts.length) continue;
+    const amount = amounts[0]!;
+    if (!(amount.scale > 0 && amount.scale <= 20)) return { ambiguous: true };
+    if (/\b(?:share|hissa|hisse)\b/.test(clause)
+      && /\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ka|ki|of)\b/.test(clause)
+      && amount.scale > 1) return { ambiguous: true };
+    (isEaten ? eaten : neutral).push(amount);
+  }
+  const values = eaten.length ? eaten : neutral;
   if (!values.length) return null;
-  if (!values.every(value => value === values[0])) return { ambiguous: true };
-  const count = eatenValues.length ? values.reduce((sum, value) => sum + value, 0) : values[0]!;
-  if (!(count > 0 && count <= 20)) return { ambiguous: true };
-  if (/\b(?:share|hissa|hisse)\b/.test(raw)
-    && /\b(?:packs?|packets?|bars?)\s+(?:ka|ki|of)\b/.test(raw) && count > 1) return { ambiguous: true };
-  return { count };
+  const first = values[0]!.scale;
+  if (!values.every(amount => Math.abs(amount.scale - first) <= Math.max(0.02, first * 0.02))) {
+    return { ambiguous: true };
+  }
+  if (!eaten.length) return values[0]!;
+  const scale = values.reduce((sum, amount) => sum + amount.scale, 0);
+  if (!(scale > 0 && scale <= 20)) return { ambiguous: true };
+  const count = values.every(amount => amount.count !== undefined)
+    ? values.reduce((sum, amount) => sum + amount.count!, 0) : undefined;
+  return { scale, ...(count !== undefined ? { count } : {}), grams: scale * packGrams };
 }
-
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
   if (!input.correction) {
@@ -440,7 +629,11 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
       // A mixed component merge already accounts for the amount eaten.
       // Scaling here would multiply the home food by the pack count as well.
       if (!gated.needs_pack_weight && !isMixedPacketEstimate(gated, 'voice')) {
-        const stated = statedPacketCount(transcript);
+        const packGrams = gated.pack_weight_grams ?? gated.serving_grams;
+        const servingGrams = gated.label_serving_grams
+          ?? (gated.serving_grams && packGrams && gated.serving_grams < packGrams
+            ? gated.serving_grams : undefined);
+        const stated = statedPacketCount(transcript, packGrams, servingGrams);
         if (stated && 'ambiguous' in stated) {
           const unknown = { ...gated } as unknown as Record<string, unknown>;
           for (const field of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g', 'source_name', 'source_url', 'source_confidence', 'quantity', 'serving_grams', 'pack_weight_grams', 'label_serving_grams']) delete unknown[field];
@@ -449,24 +642,23 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
           unknown.source_badges = ['unknown'];
           unknown.unknown_nutrients = ['fiber', 'sugar'];
           gated = unknown as unknown as ScannerEstimate;
-        }
-        const text = `${matched.serving_description} ${matched.ingredients?.[0]?.quantity ?? ''} ${transcript}`.toLowerCase();
-        const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
-        const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5 };
-        const count = stated && 'count' in stated ? stated.count
-          : countMatch ? (words[countMatch[1]!] ?? Number(countMatch[1])) : 1;
-        if (!gated.needs_pack_weight && Number.isFinite(count) && count > 0 && count <= 20 && count !== 1) {
+        } else if (stated && stated.scale !== 1) {
           const scaled = { ...gated } as unknown as Record<string, unknown>;
-          for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']) {
+          for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
             if (typeof scaled[field] === 'number') {
               scaled[field] = field === 'estimated_calories' || field === 'sodium_mg'
-                ? Math.round((scaled[field] as number) * count)
-                : Math.round((scaled[field] as number) * count * 10) / 10;
+                ? Math.round((scaled[field] as number) * stated.scale)
+                : Math.round((scaled[field] as number) * stated.scale * 10) / 10;
             }
           }
-          if (gated.serving_grams) scaled.serving_grams = Math.round(gated.serving_grams * count * 10) / 10;
-          scaled.quantity = `${count} packs`;
-          scaled.serving_description = scaled.serving_grams ? `${count} packs (${scaled.serving_grams} g)` : `${count} packs`;
+          const grams = stated.grams ?? (packGrams ? stated.scale * packGrams : undefined);
+          if (grams) scaled.serving_grams = Math.round(grams * 10) / 10;
+          const label = stated.count !== undefined
+            ? `${stated.count} ${stated.count === 1 ? 'pack' : 'packs'}`
+            : grams ? `${Math.round(grams * 10) / 10} g` : '1 pack';
+          scaled.quantity = label;
+          scaled.serving_description = grams && stated.count !== undefined
+            ? `${label} (${Math.round(grams * 10) / 10} g)` : label;
           gated = scaled as unknown as ScannerEstimate;
         }
       }

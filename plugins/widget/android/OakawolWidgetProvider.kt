@@ -65,12 +65,15 @@ class OakawolWidgetProvider : AppWidgetProvider() {
     val sameDay = hasSnapshot && json.optString("date") == today
     fun value(key: String, fallback: Double): Double = if (sameDay) json.optDouble(key, fallback) else fallback
     val caloriesGoal = json.optDouble("caloriesGoal", 1873.0)
+    // New day reset uses the base goal without step extra.
+    // Older snapshots have no base goal and keep the old reset.
+    val baseCaloriesGoal = if (json.has("baseCaloriesGoal")) json.optDouble("baseCaloriesGoal", caloriesGoal) else caloriesGoal
     val proteinGoal = json.optDouble("proteinGoal", 110.0)
     val fiberGoal = json.optDouble("fiberGoal", 30.0)
     // No snapshot means unknown. Never show sample nutrition numbers.
     // Shown zero always reads DONE, never 0 LEFT or 0 OVER, even
     // for an older snapshot saved before rounding was fixed.
-    val caloriesLeft = value("caloriesLeft", caloriesGoal)
+    val caloriesLeft = value("caloriesLeft", baseCaloriesGoal)
     val proteinLeft = value("proteinLeft", proteinGoal)
     val fiberLeft = value("fiberValue", fiberGoal)
     val fiberKnown = !sameDay || !json.has("fiberKnown") || json.optBoolean("fiberKnown", true)
