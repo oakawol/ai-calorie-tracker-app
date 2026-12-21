@@ -20,8 +20,8 @@ describe('press feedback on every button', () => {
   });
 
   it('shares one reduced motion subscription', () => {
-    const motion = readFileSync('client/Motion.tsx', 'utf8');
-    expect(motion).toContain('reducedMotionListeners');
+    const motion = readFileSync('client/motionEnvironment.ts', 'utf8');
+    expect(motion).toContain('motionListeners');
     expect(motion).toContain('useSyncExternalStore');
   });
 });

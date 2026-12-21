@@ -33,9 +33,9 @@ describe('Phase 1 animations', () => {
     const phase = read('client/PhaseOneAnimation.tsx');
     const player = read('client/LottiePlayer.tsx');
     expect(player).toContain("hasViewManagerConfig('LottieAnimationView')");
-    expect(player).toContain('isReduceMotionEnabled');
+    expect(player).toContain('useReducedMotion');
     expect(player).toContain('ExpoBattery');
-    expect(player).toContain('AppState');
+    expect(player).toContain('useMotionAppState');
     expect(phase).toContain('STILL_PROGRESS');
     expect(player).toContain('onLayout');
     expect(player).toContain('cancelledFinishes');

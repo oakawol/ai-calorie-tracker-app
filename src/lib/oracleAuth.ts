@@ -271,12 +271,20 @@ export async function oracleCurrentUser(): Promise<OracleUser | null> {
 }
 export async function oracleLoadDiary<T>(): Promise<{ data: T | null; updatedAt: number | null }> {
   const body = await call('/diary', {}, true);
-  return { data: (body.data as T | null) ?? null, updatedAt: typeof body.updatedAt === 'number' ? body.updatedAt : null };
+  if (body.data === null && body.updatedAt === null) return { data: null, updatedAt: null };
+  if (body.data === null || typeof body.data !== 'object' || Array.isArray(body.data) ||
+      typeof body.updatedAt !== 'number' || !Number.isSafeInteger(body.updatedAt) || body.updatedAt <= 0) {
+    throw new Error('The Oakawol server returned an invalid diary response. Please try again.');
+  }
+  return { data: body.data as T, updatedAt: body.updatedAt };
 }
 export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null, dataJson?: string): Promise<number | null> {
   const payload = dataJson ? `{"data":${dataJson},"baseUpdatedAt":${JSON.stringify(baseUpdatedAt ?? null)}}` : JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt ?? null });
   const body = await call('/diary', { method: 'PUT', body: payload }, true);
-  return typeof body.updatedAt === 'number' ? body.updatedAt : null;
+  if (typeof body.updatedAt !== 'number' || !Number.isSafeInteger(body.updatedAt) || body.updatedAt <= 0) {
+    throw new Error('The Oakawol server returned an invalid diary save response. Please try again.');
+  }
+  return body.updatedAt;
 }
 export async function oracleLogout(): Promise<void> {
   const usedToken = await getToken();

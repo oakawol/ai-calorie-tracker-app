@@ -32,8 +32,8 @@ describe('chat search Lottie icon', () => {
     expect(icon).toContain('progressValue={progress}');
     expect(icon).toContain('recoloredSearchAnimation(color)');
     expect(icon).toContain("record.ty === 'st'");
-    expect(icon).toContain('isReduceMotionEnabled');
-    expect(icon).toContain('reduceMotionChanged');
+    expect(icon).toContain('useReducedMotion');
+    expect(icon).toContain('useMotionAppState');
     expect(icon).toContain('<X size={size} color={color}');
     expect(icon).toContain('<Search size={size} color={color}');
     expect(player).toContain('progressValue?: number');

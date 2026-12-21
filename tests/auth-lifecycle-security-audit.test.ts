@@ -113,3 +113,26 @@ it('late unauthorized response for old session cannot clear a newer successful l
   expect(await auth.oracleSessionToken()).toBe('new-session');
   expect(handler).not.toHaveBeenCalled();
 });
+
+
+it('only accepts an explicit absent diary or a versioned record', async()=>{
+  const auth=await import('../src/lib/oracleAuth');
+  for(const body of [{},{data:null},{data:[] ,updatedAt:1},{data:{},updatedAt:null},{data:{},updatedAt:-1},{data:{},updatedAt:1.5},{data:null,updatedAt:5}]) {
+    vi.stubGlobal('fetch',vi.fn(async()=>success(body)));
+    await expect(auth.oracleLoadDiary()).rejects.toThrow('invalid diary');
+  }
+  vi.stubGlobal('fetch',vi.fn(async()=>success({data:null,updatedAt:null})));
+  await expect(auth.oracleLoadDiary()).resolves.toEqual({data:null,updatedAt:null});
+  vi.stubGlobal('fetch',vi.fn(async()=>success({data:{foods:[]},updatedAt:100})));
+  await expect(auth.oracleLoadDiary()).resolves.toEqual({data:{foods:[]},updatedAt:100});
+});
+
+it('rejects unversioned or invalid successful saves instead of losing sync base',async()=>{
+  const auth=await import('../src/lib/oracleAuth');
+  for(const body of [{},{updatedAt:null},{updatedAt:0},{updatedAt:1.5},{updatedAt:'1'}]) {
+    vi.stubGlobal('fetch',vi.fn(async()=>success(body)));
+    await expect(auth.oracleSaveDiary({})).rejects.toThrow('invalid diary save');
+  }
+  vi.stubGlobal('fetch',vi.fn(async()=>success({updatedAt:100})));
+  await expect(auth.oracleSaveDiary({})).resolves.toBe(100);
+});

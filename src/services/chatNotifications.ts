@@ -40,6 +40,7 @@ let activeRoomSecret = false;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let lastRegisteredKey: string | null = null;
+let lastRegisteredScope: string | null = null;
 let lastRegisteredAt = 0;
 // The same token is reposted on this cadence even when nothing
 // changed. The server can lose the row (prune, dead token cleanup,
@@ -435,6 +436,7 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
       lastRegisteredToken = token;
       lastRegisteredTokenType = tokenType;
       lastRegisteredKey = registrationKey;
+      lastRegisteredScope = pushTokenPersistKey(session);
       lastRegisteredAt = Date.now();
       await persistRegisteredPushToken(session, token, tokenType, lastRegisteredAt);
       if (!tokenListenerStarted) {
@@ -487,35 +489,47 @@ export function registerChatNotifications(options?: { ask?: boolean }): Promise<
     return result;
   });
   registerInFlight = job;
-  void job.catch(() => undefined).finally(() => {
-    if (registerInFlight === job) registerInFlight = null;
-  });
+  const clear = () => { if (registerInFlight === job) registerInFlight = null; };
+  void job.then(clear, clear);
   return job;
 }
 
 export function unregisterChatNotifications(knownSession?: string): Promise<void> {
-  registerGeneration += 1;
-  registerInFlight = null;
-  seenMusicInvites.clear();
-  seenChatBanners.clear();
-  seenGameBanners.clear();
   // Session expiry passes the expiring token in before it is
   // cleared. Capture the session now, at call time: reading it
   // when the queued job runs could find the next account.
   const sessionPromise = knownSession
     ? Promise.resolve<string | null>(knownSession)
     : oracleSessionToken().catch(() => null);
+  // An expiry callback can arrive after the same device registered a
+  // newer session. Never abort that fresh registration or delete it.
+  if (knownSession && lastRegisteredScope && lastRegisteredScope !== pushTokenPersistKey(knownSession)) {
+    return pushRegistrationChain.enqueue(async () => { await clearPendingDeliveredAcks(knownSession); });
+  }
+  registerGeneration += 1;
+  registerInFlight = null;
+  seenMusicInvites.clear();
+  seenChatBanners.clear();
+  seenGameBanners.clear();
   return pushRegistrationChain.enqueue(async () => {
     const session = await sessionPromise;
+    if (session) await clearPendingDeliveredAcks(session);
+    if (!session) return;
+    const scope = pushTokenPersistKey(session);
+    if (lastRegisteredScope && lastRegisteredScope !== scope) return;
+    // A cold process can also have the newer session's persisted
+    // registration, while the old callback still bears a valid token.
+    const currentSession = await oracleSessionToken().catch(() => null);
+    if (currentSession && currentSession !== session && await loadPersistedPushToken(currentSession)) return;
     seenMusicInvites.clear();
     seenChatBanners.clear();
     seenGameBanners.clear();
-    if (session) await clearPendingDeliveredAcks(session);
     let token = lastRegisteredToken;
     let tokenType = lastRegisteredTokenType;
     lastRegisteredToken = null;
     lastRegisteredTokenType = null;
     lastRegisteredKey = null;
+    lastRegisteredScope = null;
     lastRegisteredAt = 0;
     // Cold process: no in memory token. The persisted record
     // for this exact session carries it, with no permission

@@ -1,9 +1,10 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing } from 'react-native';
+import { Animated, Easing } from 'react-native';
 import Search from 'lucide-react-native/icons/search';
 import X from 'lucide-react-native/icons/x';
 import LottiePlayer from './LottiePlayer';
+import { useReducedMotion, useMotionAppState } from './motionEnvironment';
 
 const SOURCE = require('../assets/animations/search-to-x.json') as unknown;
 const recoloredSources = new Map<string, unknown>();
@@ -58,7 +59,8 @@ export default React.memo(function ChatSearchLottieIcon({
   const value = useStableAnimatedValue(target);
   const previousOpen = useRef(open);
   const [progress, setProgress] = useState(target);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const appActive = useMotionAppState() === 'active';
   const source = useMemo(() => recoloredSearchAnimation(color), [color]);
 
   useEffect(() => {
@@ -67,22 +69,12 @@ export default React.memo(function ChatSearchLottieIcon({
   }, [value]);
 
   useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then(enabled => { if (alive) setReducedMotion(enabled); })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    return () => {
-      alive = false;
-      subscription.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (previousOpen.current === open && !reducedMotion) return undefined;
+    if (previousOpen.current === open && !reducedMotion && appActive) return undefined;
     previousOpen.current = open;
+    let alive = true;
     value.stopAnimation(current => {
-      if (reducedMotion) {
+      if (!alive) return;
+      if (reducedMotion || !appActive) {
         value.setValue(target);
         setProgress(target);
         return;
@@ -94,11 +86,11 @@ export default React.memo(function ChatSearchLottieIcon({
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: false,
       }).start(({ finished }) => {
-        if (finished) setProgress(target);
+        if (alive && finished) setProgress(target);
       });
     });
-    return () => value.stopAnimation();
-  }, [open, reducedMotion, target, value]);
+    return () => { alive = false; value.stopAnimation(); };
+  }, [appActive, open, reducedMotion, target, value]);
 
   return (
     <LottiePlayer

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Easing, Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Bell from 'lucide-react-native/icons/bell';
 import CheckCircle2 from 'lucide-react-native/icons/check-circle-2';
 import Info from 'lucide-react-native/icons/info';
@@ -13,40 +13,8 @@ const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 export { useStableAnimatedValue } from './useStableAnimatedValue';
 
-/**
- * One shared reduced motion subscription for the whole app.
- * Every pressable and animation used to subscribe on its own.
- */
-let reducedMotionValue = false;
-const reducedMotionListeners = new Set<() => void>();
-let reducedMotionStarted = false;
-function startReducedMotion(): void {
-  if (reducedMotionStarted) return;
-  reducedMotionStarted = true;
-  void AccessibilityInfo.isReduceMotionEnabled()
-    .then(value => {
-      if (value === reducedMotionValue) return;
-      reducedMotionValue = value;
-      reducedMotionListeners.forEach(listener => listener());
-    })
-    .catch(() => undefined);
-  AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
-    if (value === reducedMotionValue) return;
-    reducedMotionValue = value;
-    reducedMotionListeners.forEach(listener => listener());
-  });
-}
-export function useReducedMotion(): boolean {
-  return React.useSyncExternalStore(
-    listener => {
-      startReducedMotion();
-      reducedMotionListeners.add(listener);
-      return () => { reducedMotionListeners.delete(listener); };
-    },
-    () => reducedMotionValue,
-    () => reducedMotionValue,
-  );
-}
+import { useReducedMotion, useMotionAppState } from './motionEnvironment';
+export { useReducedMotion } from './motionEnvironment';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -103,6 +71,13 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
       Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
   }, [opacity, reduced, scale]);
+  useEffect(() => {
+    if (disabled || reduced) {
+      scale.stopAnimation(); opacity.stopAnimation();
+      scale.setValue(1); opacity.setValue(1);
+    }
+    return () => { scale.stopAnimation(); opacity.stopAnimation(); };
+  }, [disabled, reduced, scale, opacity]);
   const animatedStyle = usePressableAnimatedStyle(style, scale, opacity);
   return (
     <AnimatedPressable
@@ -187,24 +162,19 @@ export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message:
 export function Equalizer({ playing, color }: { playing: boolean; color: string }) {
   const [bars] = useState(() => [0.35, 0.8, 0.55, 1].map(value => new Animated.Value(value)));
   const reduced = useReducedMotion();
+  const appActive = useMotionAppState() === 'active';
   useEffect(() => {
-    if (!playing || reduced) {
-      bars.forEach((bar, index) => Animated.timing(bar, { toValue: [0.35, 0.8, 0.55, 1][index] ?? 0.5, duration: 160, useNativeDriver: true }).start());
+    if (!playing || reduced || !appActive) {
+      bars.forEach((bar, index) => bar.setValue([0.35, 0.8, 0.55, 1][index] ?? 0.5));
       return undefined;
     }
-    let alive = true;
     const loops = bars.map((bar, index) => Animated.loop(Animated.sequence([
       Animated.timing(bar, { toValue: 1, duration: 260 + index * 55, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
       Animated.timing(bar, { toValue: 0.28, duration: 300 + index * 45, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
     ])));
-    const appSub = AppState.addEventListener('change', state => {
-      if (!alive) return;
-      if (state === 'active') loops.forEach(loop => loop.start());
-      else loops.forEach(loop => loop.stop());
-    });
     loops.forEach(loop => loop.start());
-    return () => { alive = false; appSub.remove(); loops.forEach(loop => loop.stop()); };
-  }, [bars, playing, reduced]);
+    return () => { loops.forEach(loop => loop.stop()); };
+  }, [appActive, bars, playing, reduced]);
   const barStyles = useMemo(
     () => bars.map(bar => ({ width: 3.5, height: 20, borderRadius: 3, backgroundColor: color, transform: [{ scaleY: bar }] })),
     [bars, color],
@@ -219,8 +189,9 @@ export function Equalizer({ playing, color }: { playing: boolean; color: string 
 export function AnimatedBell({ active, color, size = 21 }: { active: boolean; color: string; size?: number }) {
   const swing = useStableAnimatedValue(0);
   const reduced = useReducedMotion();
+  const appActive = useMotionAppState() === 'active';
   useEffect(() => {
-    if (!active || reduced) { swing.setValue(0); return undefined; }
+    if (!active || reduced || !appActive) { swing.setValue(0); return undefined; }
     let loop: Animated.CompositeAnimation | null = null;
     const startLoop = () => {
       if (loop) return;
@@ -233,13 +204,9 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
       loop.start();
     };
     const stopLoop = () => { loop?.stop(); loop = null; swing.setValue(0); };
-    if (AppState.currentState === 'active') startLoop();
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') startLoop();
-      else stopLoop();
-    });
-    return () => { sub.remove(); stopLoop(); };
-  }, [active, reduced, swing]);
+    startLoop();
+    return stopLoop;
+  }, [active, appActive, reduced, swing]);
   const animatedStyle = useMemo(() => ({
     transform: [{ rotate: swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) }],
   }), [swing]);
@@ -320,6 +287,13 @@ function AnimatedFeedbackPressable({ children, style, disabled, feedback: _feedb
       Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
   }, [opacity, reduced, scale]);
+  useEffect(() => {
+    if (disabled || reduced) {
+      scale.stopAnimation(); opacity.stopAnimation();
+      scale.setValue(1); opacity.setValue(1); setPressed(false);
+    }
+    return () => { scale.stopAnimation(); opacity.stopAnimation(); };
+  }, [disabled, reduced, scale, opacity]);
   const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
   const animatedStyle = usePressableAnimatedStyle(resolvedStyle, scale, opacity);
   return (
@@ -347,8 +321,9 @@ export const FeedbackPressable = React.memo(function FeedbackPressable(props: Fe
 export function ThinkingDots({ color }: { color: string }) {
   const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0.25)));
   const reduced = useReducedMotion();
+  const appActive = useMotionAppState() === 'active';
   useEffect(() => {
-    if (reduced) {
+    if (reduced || !appActive) {
       dots.forEach(dot => dot.setValue(0.7));
       return undefined;
     }
@@ -358,13 +333,9 @@ export function ThinkingDots({ color }: { color: string }) {
       Animated.timing(dot, { toValue: 0.25, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
       Animated.delay(480 - index * 160),
     ])));
-    const appSub = AppState.addEventListener('change', state => {
-      if (state === 'active') loops.forEach(loop => loop.start());
-      else loops.forEach(loop => loop.stop());
-    });
     loops.forEach(loop => loop.start());
-    return () => { appSub.remove(); loops.forEach(loop => loop.stop()); };
-  }, [dots, reduced]);
+    return () => { loops.forEach(loop => loop.stop()); };
+  }, [appActive, dots, reduced]);
   const dotStyles = useMemo(() => dots.map(dot => ({
     width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: dot,
     transform: [{ scale: dot.interpolate({ inputRange: [0.25, 1], outputRange: [0.8, 1.15] }) }],

@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import FastImage from '../FastImage';
@@ -32,7 +32,8 @@ import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
-import Reanimated, { Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useMotionAppState } from '../motionEnvironment';
+import Reanimated, { cancelAnimation, Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 
 // Built once. formatChartDate runs for every chart label per render
 // and the locale call it replaces built a fresh Intl formatter each time.
@@ -44,12 +45,8 @@ const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
 function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const focused = useIsFocused();
-  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const appActive = useMotionAppState() === 'active';
   const pulse = useStableAnimatedValue(0);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
-    return () => sub.remove();
-  }, []);
   useEffect(() => {
     if (reduced || !focused || !appActive) { pulse.setValue(0.4); return; }
     const loop = Animated.loop(
@@ -83,17 +80,21 @@ function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
 
 function StaggeredProgressBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
   const reduced = useReducedMotion();
+  const focused = useIsFocused();
+  const appActive = useMotionAppState() === 'active';
   const anim = useStableAnimatedValue(reduced || index >= 10 ? 1 : 0);
   useEffect(() => {
-    if (reduced || index >= 10) { anim.setValue(1); return; }
-    Animated.timing(anim, {
+    if (reduced || !focused || !appActive || index >= 10) { anim.setValue(1); return; }
+    const animation = Animated.timing(anim, {
       toValue: 1,
       duration: 260,
       delay: Math.min(index, 9) * 38,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start();
-  }, [anim, index, reduced]);
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [anim, appActive, focused, index, reduced]);
   return (
     <Animated.View
       style={[
@@ -112,14 +113,22 @@ function StaggeredProgressBlock({ index, style, children }: { index: number; sty
 function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChart> }) {
   const reduced = useReducedMotion();
   const progress = useSharedValue(0);
-  const length = chart.points.reduce((sum, point, index) => {
+  const focused = useIsFocused();
+  const appActive = useMotionAppState() === 'active';
+  const priorLine = useRef<string | null>(null);
+  const length = useMemo(() => chart.points.reduce((sum, point, index) => {
     const prev = chart.points[index - 1];
     return prev ? sum + Math.hypot(point.x - prev.x, point.y - prev.y) : sum;
-  }, 0);
+  }, 0), [chart.points]);
   useEffect(() => {
+    const changed = priorLine.current !== chart.line;
+    priorLine.current = chart.line;
+    if (reduced || !focused || !appActive) { cancelAnimation(progress); progress.value = 1; return; }
+    if (!changed) { progress.value = 1; return; }
     progress.value = 0;
-    progress.value = reduced ? 1 : withTiming(1, { duration: 950, easing: ReanimatedEasing.out(ReanimatedEasing.cubic) });
-  }, [chart.line, progress, reduced]);
+    progress.value = withTiming(1, { duration: 950, easing: ReanimatedEasing.out(ReanimatedEasing.cubic) });
+    return () => cancelAnimation(progress);
+  }, [appActive, chart.line, focused, progress, reduced]);
   const lineProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - progress.value) }));
   const areaProps = useAnimatedProps(() => ({ opacity: 0.16 * progress.value }));
   const lastProps = useAnimatedProps(() => ({ r: 3 + progress.value * 3, opacity: progress.value }));

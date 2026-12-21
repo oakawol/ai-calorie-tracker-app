@@ -51,9 +51,9 @@ describe('Indore compact weather', () => {
     expect(animated).toContain('speed={2.8}');
     expect(animated).not.toContain('motion=');
     expect(animated).not.toContain('Animated.View');
-    expect(player).toContain('isReduceMotionEnabled');
+    expect(player).toContain('useReducedMotion');
     expect(player).toContain('ExpoBattery');
-    expect(player).toContain('AppState');
+    expect(player).toContain('useMotionAppState');
     expect(notices).toContain('Bas Milius');
     expect(notices).toContain('MIT License');
     expect(today).toContain("replace(', ', ',\\n')");

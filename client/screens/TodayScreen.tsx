@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Alert, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
@@ -42,6 +42,7 @@ import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { AnimatedRing, FeedbackBanner, FeedbackPressable, PopValue } from '../Motion';
+import { useMotionAppState, useReducedMotion } from '../motionEnvironment';
 import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
 import { formatMacroPair } from '../../shared/macroFormat';
 import { playCelebrationChime } from '../../src/utils/sounds';
@@ -88,36 +89,23 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const fillAnim = useStableAnimatedValue(0);
   const shimmerAnim = useStableAnimatedValue(0);
   const [trackWidth, setTrackWidth] = React.useState(0);
+  const appActive = useMotionAppState() === 'active';
+  const reduced = useReducedMotion();
+  const shimmerActive = focused && appActive && fill > 0 && !reduced && Platform.OS !== 'android';
   React.useEffect(() => {
-    if (!focused || fill <= 0) { shimmerAnim.stopAnimation(); return undefined; }
-    let loop: Animated.CompositeAnimation | null = null;
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      if (!alive || reduced || Platform.OS === 'android') return;
-      shimmerAnim.setValue(0);
-      loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
-      loop.start();
-    }).catch(() => undefined);
-    return () => { alive = false; loop?.stop(); shimmerAnim.stopAnimation(); };
-  }, [fill, focused, shimmerAnim]);
+    if (!shimmerActive) { shimmerAnim.stopAnimation(); shimmerAnim.setValue(0); return; }
+    shimmerAnim.setValue(0);
+    const loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }));
+    loop.start();
+    return () => { loop.stop(); shimmerAnim.stopAnimation(); };
+  }, [shimmerActive, shimmerAnim]);
   React.useEffect(() => {
-    let alive = true;
-    if (!focused) {
-      fillAnim.stopAnimation();
-      return;
-    }
-    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      if (!alive) return;
-      fillAnim.stopAnimation();
-      if (reduced) {
-        fillAnim.setValue(fill);
-        return;
-      }
-      fillAnim.setValue(0);
-      Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-    }).catch(() => fillAnim.setValue(fill));
-    return () => { alive = false; fillAnim.stopAnimation(); };
-  }, [fill, fillAnim, focused]);
+    fillAnim.stopAnimation();
+    if (!focused || !appActive || reduced) { fillAnim.setValue(fill); return; }
+    const animation = Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [appActive, fill, fillAnim, focused, reduced]);
   const isDarkTheme = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
   const glassCardBg = Platform.OS === 'android' ? (isDarkTheme ? '#14141C' : '#FFFFFF') : isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
   const glassInnerBg = Platform.OS === 'android' ? (isDarkTheme ? '#1F2129' : '#F2F3F5') : isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
@@ -161,7 +149,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
       <View>
         <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder, overflow: 'hidden' }}>
           <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
-            <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />
+            {shimmerActive && <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />}
           </Animated.View>
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
