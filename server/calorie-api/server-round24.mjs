@@ -42,13 +42,27 @@ const PACK_COUNT_WORDS = {
   'one quarter': 0.25, 'one third': 1 / 3, 'two thirds': 2 / 3,
   dedh: 1.5, dhai: 2.5, paune: 0.75, paun: 0.75, sawa: 1.25, tihai: 1 / 3,
 };
-const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
+const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)';
 // A fraction pack is a fraction, never its denominator: 1/2
 // pack is half a pack, not two packs. Half a pack, a half
 // pack, quarter pack and one and a half packs read the same.
 // Two and a half packs is two and a half, never the half
 // alone, and 2 1/2 packs and 2½ packs read the same way.
-function packCountsFromText(text) {
+// A price figure names the pack and never counts packs.
+// Rs 20 pack is one pack and do Rs 20 pack is two packs.
+// The price words blank out with their length kept so every
+// count span still points at the spoken amount words.
+function blankPricePhrases(text) {
+  const blank = match => ' '.repeat(match.length);
+  return String(text || '')
+    .replace(/\b(?:rs\.?|inr|mrp|₹)\s*\d+(?:\.\d+)?\s*(?:wala|wali|ka|ki|ke)?\b/g, blank)
+    .replace(/\b\d+(?:\.\d+)?\s*(?:rs\.?|rupees?|rupaye|rupya|inr|₹)\s*(?:wala|wali|ka|ki|ke)?\b/g, blank)
+    .replace(/\b\d+(?:\.\d+)?\s+(?:wala|wali)\b/g, blank)
+    .replace(/\b(?:bees|pachaas|pachas|das|pandrah|tees|chaalis|chalis|sau)\s+(?:rupaye|rupya|rupees?)\s*(?:wala|wali|ka|ki|ke)?\b/g, blank);
+}
+
+function packCountsFromText(rawText) {
+  const text = blankPricePhrases(rawText);
   // A pack weight may sit between the count and the container:
   // aadha 56 gram pack, half of a 56 g pack, do 56 gram pack.
   // That weight names the pack, the count names the amount.
@@ -159,7 +173,7 @@ function clauseEatenGrams(clause) {
     // Pack identity grams: 56 gram pack, 56 gram wala pack,
     // 56 gram ke pack ka aadha, pack 56 gram ka tha, net
     // weight 56 gram.
-    if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
+    if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\b/.test(after)) continue;
     if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
     // Serving size grams name the serving, never the amount
     // eaten beside a serving count: serving size 28 gram,
@@ -175,12 +189,12 @@ function amountIsApproximate(clause) {
   // An approx or range amount is not exact: lagbhag aadha
   // pack, 30-40 gram khaya, ek ya do pack khaye. An approx
   // price far from the amount does not block the amount.
-  if (/\d\s*(?:-|–|—|to)\s*\d+\s*(?:kg|grams?|gms?|g|ml|packs?|packets?|bars?|bottles?|cans?)\b/.test(clause)) return true;
-  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(clause)) return true;
-  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\b/.test(clause)) return true;
+  if (/\d\s*(?:-|–|—|to)\s*\d+\s*(?:kg|grams?|gms?|g|ml|packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\b/.test(clause)) return true;
+  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\b/.test(clause)) return true;
+  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\b/.test(clause)) return true;
   const approx = /\b(?:lagbhag|approx\.?|approximately|about|around|karib|takreeban)\b|~/.exec(clause);
   if (!approx) return false;
-  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?|servings?|serves?|portions?|scoops?|cups?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
+  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?|servings?|serves?|portions?|scoops?|cups?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
   return amountAt >= 0 && Math.abs(amountAt - approx.index) <= 28;
 }
 
@@ -222,7 +236,7 @@ function shareAmountAmbiguous(clauses) {
       if (Number(match[2]) > 0 && Number(match[1]) / Number(match[2]) > 1
         && /\b(?:share|hissa|hisse)\b/.test(clause.text)) return true;
     }
-    if (/\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\b/.test(clause.text)
+    if (/\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ka|ki|of)\b/.test(clause.text)
       && clause.occurrences?.some(item => item.count !== null && item.count > 1)) return true;
     if (ownShare.test(clause.text)) {
       if (!hasAmount(clause) && !live.some(other => other !== clause && other.kind === 'eaten' && hasAmount(other))) return true;

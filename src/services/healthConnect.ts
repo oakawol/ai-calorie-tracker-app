@@ -58,6 +58,8 @@ const summaryInFlight = new Map<string, Promise<HealthConnectSummary>>();
 // returns inside the window reuse one native read instead of five.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthConnectSummary; at: number }>();
+const stepsWindowInFlight = new Map<string, Promise<number | null>>();
+const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
 type GrantedPermissions = Awaited<ReturnType<HealthConnect['getGrantedPermissions']>>;
 let grantedCache: { value: GrantedPermissions; at: number } | null = null;
 let grantedInFlight: Promise<GrantedPermissions> | null = null;
@@ -78,6 +80,8 @@ function invalidateHealthConnectCaches(accountId?: string): void {
   statusInFlight.clear();
   summaryInFlight.clear();
   summaryCache.clear();
+  stepsWindowInFlight.clear();
+  stepsWindowCache.clear();
   backgroundStatusInFlight = null;
 }
 async function optedIn(accountId?: string): Promise<boolean> {
@@ -109,6 +113,9 @@ export function clearHealthConnectSyncCaches(accountId?: string): void {
   pendingDeleteCache.delete(key);
   for (const cacheKey of [...summaryCache.keys()]) {
     if (cacheKey.startsWith(`${key}:`)) summaryCache.delete(cacheKey);
+  }
+  for (const cacheKey of [...stepsWindowCache.keys()]) {
+    if (cacheKey.startsWith(`${key}:`)) stepsWindowCache.delete(cacheKey);
   }
 }
 async function grantedPermissions(module: HealthConnect, force = false, maxAgeMs = 0): Promise<GrantedPermissions> {
@@ -305,6 +312,35 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
     sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, unstagedIntervals, start.getTime(), end.getTime()),
   };
+}
+export function readHealthConnectStepsWindow(
+  start: Date,
+  end: Date,
+  accountId?: string,
+  options?: { fresh?: boolean },
+): Promise<number | null> {
+  const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
+  if (options?.fresh) stepsWindowCache.delete(key);
+  const cached = stepsWindowCache.get(key);
+  if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  return dedupeHealth(stepsWindowInFlight, key, async () => {
+    const module = await connected(accountId);
+    if (!module) return null;
+    const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+    if (!hasPermission(granted, 'read', 'Steps')) return null;
+    const [steps, records] = await Promise.all([
+      module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null),
+      module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
+    ]);
+    const value = records && records.records.length ? nonnegative(steps?.COUNT_TOTAL) : null;
+    stepsWindowCache.set(key, { value, at: Date.now() });
+    while (stepsWindowCache.size > 32) {
+      const oldest = stepsWindowCache.keys().next().value;
+      if (oldest === undefined) break;
+      stepsWindowCache.delete(oldest);
+    }
+    return value;
+  });
 }
 export async function readHealthConnectWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Health Connect weights.');

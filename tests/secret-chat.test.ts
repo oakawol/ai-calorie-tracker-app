@@ -33,10 +33,12 @@ describe('secret chat command', () => {
 
   it('intercepts before sending, clears a reply, and never intercepts an edit', () => {
     expect(screen).toContain('const secretCommand = editing ? null : secretChatCommand(draftRef.current);');
-    const intercept = screen.slice(screen.indexOf('const secretCommand'), screen.indexOf('const silentCommand'));
-    expect(intercept.indexOf('setReplyTo(null);')).toBeLessThan(intercept.indexOf('await setChatSecret'));
-    expect(intercept).toContain("fieldRevision: 'pending'");
-    expect(intercept).toContain("fields: ['secret']");
+    const intercept = screen.slice(screen.indexOf('const secretCommand'), screen.indexOf('if (sentEditingId)'));
+    const runner = screen.slice(screen.indexOf('const runChatToggleCommand'), screen.indexOf('const sendText'));
+    expect(intercept.indexOf('setReplyTo(current')).toBeLessThan(intercept.indexOf('await runChatToggleCommand'));
+    expect(runner).toContain("fieldRevision: 'pending'");
+    expect(runner).toContain('fields: [field]');
+    expect(runner).toContain('await setChatSecret(roomId, command.value)');
     expect(intercept).not.toContain('enqueueMessage');
   });
 });

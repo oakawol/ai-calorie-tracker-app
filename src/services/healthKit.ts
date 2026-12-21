@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
-import { clearHealthConnectSyncCaches, flushHealthConnectDeletes, getHealthConnectStatus, healthConnectOptedIn, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, healthConnectSyncCachesWarm, seedHealthConnectOptIn, seedHealthConnectPendingDeletes, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
+import { clearHealthConnectSyncCaches, flushHealthConnectDeletes, getHealthConnectStatus, healthConnectOptedIn, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectStepsWindow, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, healthConnectSyncCachesWarm, seedHealthConnectOptIn, seedHealthConnectPendingDeletes, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, pruneHealthExportMap, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
@@ -62,6 +62,8 @@ const summaryInFlight = new Map<string, Promise<HealthSummary>>();
 // own cache in healthConnect so background steps share it too.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
+const stepsWindowInFlight = new Map<string, Promise<number | null>>();
+const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
 function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
   const existing = map.get(key);
   if (existing) return existing;
@@ -77,6 +79,8 @@ function invalidateHealthCaches(accountId?: string): void {
   statusInFlight.clear();
   summaryInFlight.clear();
   summaryCache.clear();
+  stepsWindowInFlight.clear();
+  stepsWindowCache.clear();
 }
 async function optedIn(accountId?: string): Promise<boolean> {
   if (Platform.OS === 'android') return healthConnectOptedIn(accountId);
@@ -206,6 +210,34 @@ async function readHealthSummaryOnce(date: string, accountId?: string): Promise<
   const stagedIntervals = asleep.filter(sample => Number(sample.value) >= 3).map(raw);
   const genericIntervals = asleep.filter(sample => Number(sample.value) === 1).map(raw);
   return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, genericIntervals, range.startDate.getTime(), range.endDate.getTime()) };
+}
+export function readHealthStepsWindow(
+  start: Date,
+  end: Date,
+  accountId?: string,
+  options?: { fresh?: boolean },
+): Promise<number | null> {
+  if (Platform.OS === 'android') return readHealthConnectStepsWindow(start, end, accountId, options);
+  const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
+  if (options?.fresh) stepsWindowCache.delete(key);
+  const cached = stepsWindowCache.get(key);
+  if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  return dedupeHealth(stepsWindowInFlight, key, async () => {
+    const module = await connected(accountId);
+    if (!module) return null;
+    const steps = await module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], {
+      unit: 'count',
+      filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } },
+    });
+    const value = nonnegative(steps.sumQuantity?.quantity);
+    stepsWindowCache.set(key, { value, at: Date.now() });
+    while (stepsWindowCache.size > 32) {
+      const oldest = stepsWindowCache.keys().next().value;
+      if (oldest === undefined) break;
+      stepsWindowCache.delete(oldest);
+    }
+    return value;
+  });
 }
 /** Latest external sample per local day; own exports are excluded to prevent loops. */
 async function readHealthWeightsRaw(days = 90, accountId?: string): Promise<WeightLog[]> {
@@ -698,6 +730,9 @@ export function clearHealthSyncCaches(accountId?: string): void {
   pendingDeleteCache.delete(account);
   for (const key of [...summaryCache.keys()]) {
     if (key.startsWith(`${account}:`)) summaryCache.delete(key);
+  }
+  for (const key of [...stepsWindowCache.keys()]) {
+    if (key.startsWith(`${account}:`)) stepsWindowCache.delete(key);
   }
   if (exportedCache?.account === account) exportedCache = null;
   clearHealthConnectSyncCaches(accountId);

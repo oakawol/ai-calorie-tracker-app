@@ -53,6 +53,8 @@ export default function ProfileScreen() {
   const [messageIsError, setMessageIsError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmResetDemo, setConfirmResetDemo] = useState(false);
+  useEffect(() => { setConfirmResetDemo(false); }, [n.user?.id]);
   const [deleteText, setDeleteText] = useState('');
   const [showCalculation, setShowCalculation] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
@@ -690,7 +692,15 @@ export default function ProfileScreen() {
         ) : (
           <>
             <Button title="Sign in with email code" onPress={() => router.push('/auth' as never)} />
-            <Button title="Reset demo data" secondary disabled={busy} onPress={() => void act(n.resetDemo, 'Demo restored.')} />
+            {!confirmResetDemo ? (
+              <Button title="Reset demo data" secondary disabled={busy} onPress={() => setConfirmResetDemo(true)} />
+            ) : (
+              <>
+                <Text style={[s.sub, { color: C.danger, fontWeight: '800' }]}>This replaces your guest diary on this device with sample data. Your real meals and progress will be removed. This cannot be undone.</Text>
+                <Button title="Confirm reset demo data" disabled={busy} onPress={() => void act(async () => { await n.resetDemo(); setConfirmResetDemo(false); }, 'Demo restored.')} />
+                <Button title="Keep my diary" secondary disabled={busy} onPress={() => setConfirmResetDemo(false)} />
+              </>
+            )}
           </>
         )}
       </ProfileSection>

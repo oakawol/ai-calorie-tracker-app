@@ -20,7 +20,7 @@ describe('round eight room field revisions', () => {
 
   it('merges snapshot fields only and rolls back fields only', () => {
     expect(screen).toContain("mergeRoomSnapshotFields(item, result.room, ['muted', 'mentionNotifications'])");
-    expect(screen).toContain("mergeRoomSnapshotFields(room, result.room, ['silentSend'])");
+    expect(screen).toContain("mergeRoomSnapshotFields(room, result.room, [field])");
     expect(screen).toContain("mergeRoomSnapshotFields(room, result.room, ['wallpaper'])");
     expect(screen).toContain("mergeRoomSnapshotFields(item, { ...room, members }, ['members', 'memberCount'])");
     expect(screen).not.toContain('applyRooms(previous, undefined, { captured })');

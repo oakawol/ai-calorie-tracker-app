@@ -598,7 +598,7 @@ export function buildChatContext(input: ChatContextInput): string {
   const dynamic = input.dynamicCalories;
   const dynamicText = dynamic
     ? dynamic.enabled
-      ? `Dynamic Calories: base target ${round(dynamic.baseCalories)} kcal, real calendar steps ${dynamic.steps === null ? 'not available' : dynamic.steps}, baseline ${dynamic.baselineSteps} steps, added ${round(dynamic.extraCalories)} kcal, effective target ${round(goals.calories)} kcal. Step calories are already included in the effective target. Do not add step calories again.`
+      ? `Dynamic Calories: base target ${round(dynamic.baseCalories)} kcal, real diary day steps ${dynamic.steps === null ? 'not available' : dynamic.steps}, baseline ${dynamic.baselineSteps} steps, added ${round(dynamic.extraCalories)} kcal, effective target ${round(goals.calories)} kcal. Step calories are already included in the effective target. Do not add step calories again.`
       : `Dynamic Calories: off. Base and effective target are both ${round(goals.calories)} kcal. Do not add step calories.`
     : null;
   const mealFit = fitWholeLines(mealLines, 1300);

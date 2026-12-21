@@ -11,7 +11,7 @@ import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
-import { clearHealthSyncCaches, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
+import { clearHealthSyncCaches, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthStepsWindow, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
@@ -23,7 +23,7 @@ import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
 import { clearRoomCache } from './lib/roomCache';
-import { ageToSyncFromDob, diaryDateFor, dynamicCalorieGoals, isValidWeightKg, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
+import { ageToSyncFromDob, diaryDateFor, diaryDayWindow, dynamicCalorieGoals, isValidWeightKg, mergeClaimedGuestPersonalInfo, mergeWeightsByHealthPriority, normalizeAppSettings, parsePersonalInfo, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
 import { shouldResetJourneyStart } from '../shared/journeyMode';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
@@ -141,6 +141,25 @@ const corruptBackupKey = (key: string) => `${key}/corruptBackup/v1`;
 const CORRUPT_DIARY_MESSAGE = 'Your saved diary on this device could not be read. It was not overwritten. The original copy was left untouched. Update the app and try again.';
 export const onboardingDraftKey = (owner: string) => `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
 const GUEST_DRAFT_KEY = onboardingDraftKey('guest');
+const personalInfoKey = (owner?: string) => `oakawol.settings.local.v2.${sha256(owner || 'guest').slice(0, 24)}`;
+async function migrateClaimedGuestPersonalInfo(owner: string): Promise<void> {
+  try {
+    const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+    if (claimedBy !== owner) return;
+    const guestRaw = await AsyncStorage.getItem(personalInfoKey()).catch(() => null);
+    if (!guestRaw) return;
+    const guest = parsePersonalInfo(guestRaw);
+    if (!guest) return;
+    const accountRaw = await AsyncStorage.getItem(personalInfoKey(owner)).catch(() => null);
+    const account = parsePersonalInfo(accountRaw);
+    if (accountRaw && !account) return;
+    const merged = mergeClaimedGuestPersonalInfo(account, guest);
+    if (!account || merged.phone !== account.phone || merged.dob !== account.dob) {
+      await AsyncStorage.setItem(personalInfoKey(owner), JSON.stringify(merged));
+    }
+    await AsyncStorage.removeItem(personalInfoKey());
+  } catch { /* The guest copy stays for a later retry. */ }
+}
 function isSessionExpiredError(error: unknown): boolean {
   const status = (error as { status?: number })?.status;
   return status === 401 || (error instanceof Error && error.message === 'Sign in again.');
@@ -292,7 +311,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
   const [healthStepsState, setHealthStepsState] = useState<{ owner: string | null; date: string; steps: number | null } | null>(null);
   const [calendarDate, setCalendarDate] = useState(localDate());
-  const healthSteps = healthStepsState && healthStepsState.owner === (user?.id ?? null) && healthStepsState.date === calendarDate
+  const healthSteps = healthStepsState && healthStepsState.owner === (user?.id ?? null) && healthStepsState.date === today
     ? healthStepsState.steps : null;
   const coachPending = useRef(false);
   const healthSyncing = useRef(false);
@@ -722,6 +741,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     diaryAncestorRef.current = null;
     const turn = ++revision.current;
     diaryBaseLoadTurnRef.current = turn;
+    if (!preserveLocal) await migrateClaimedGuestPersonalInfo(oracleUser.id);
+    if (turn !== revision.current) return;
     void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
     setAuthKind('oracle');
     sessionExpiredOwnerRef.current = null;
@@ -893,6 +914,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
             await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
             await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
+            await migrateClaimedGuestPersonalInfo(oracleUser.id);
             if (turn !== revision.current) return;
           }
           diaryLoadedRef.current = true;
@@ -1138,7 +1160,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const turn = revision.current;
     const currentAge = data.profile.age;
     let active = true;
-    void AsyncStorage.getItem(`oakawol.settings.local.v2.${sha256(owner || 'guest').slice(0, 24)}`)
+    void AsyncStorage.getItem(personalInfoKey(owner))
       .then(async raw => {
         if (!active || !raw || turn !== revision.current || userRef.current?.id !== owner) return;
         let dob = '';
@@ -1289,7 +1311,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!status?.available || !status.enabled) {
-        setHealthStepsState({ owner: owner ?? null, date: localDate(), steps: null });
+        setHealthStepsState({ owner: owner ?? null, date: diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour), steps: null });
         if (manual) throw new Error(status?.message ?? `${HEALTH_PROVIDER_NAME} is unavailable.`);
         return;
       }
@@ -1304,16 +1326,18 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         // part and still syncs every allowed part below.
         if (!status.partial) throw error;
       }
-      const stepsDate = localDate();
-      const [imported, summary] = await Promise.all([
+      const cutoffHour = dataRef.current.appSettings.dayCutoffHour;
+      const stepsDate = diaryDateFor(new Date(), cutoffHour);
+      const stepsWindow = diaryDayWindow(stepsDate, cutoffHour);
+      const [imported, diarySteps] = await Promise.all([
         readHealthWeights(90, owner),
-        readHealthSummary(stepsDate, owner, { fresh: manual }).catch(() => null),
+        readHealthStepsWindow(stepsWindow.start, stepsWindow.end, owner, { fresh: manual }).catch(() => null),
       ]);
       if (turn !== revision.current) {
         healthSyncQueued.current = Boolean(healthSyncQueued.current || manual);
         return;
       }
-      setHealthStepsState({ owner: owner ?? null, date: stepsDate, steps: summary?.steps ?? null });
+      setHealthStepsState({ owner: owner ?? null, date: stepsDate, steps: diarySteps });
       const mergedWeights = mergeWeightsByHealthPriority(dataRef.current.weights, imported, dataRef.current.appSettings.healthSourcePriority, Platform.OS);
       const prevWeights = dataRef.current.weights;
       const weightsChanged = mergedWeights.length !== prevWeights.length || mergedWeights.some((item, index) => {
@@ -1366,7 +1390,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (!ready || !dataRef.current.profile.onboardingCompleted) return;
     void syncHealthInternal(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, foregroundTick, user?.id, calendarDate]);
+  }, [ready, foregroundTick, user?.id, calendarDate, today, data.appSettings.dayCutoffHour]);
   const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
   const streak = useMemo(() => calculateStreak(data.logs, today, data.appSettings.dayCutoffHour), [data.logs, today, data.appSettings.dayCutoffHour]);
   const streakMemoRef = useRef<{ logs: AccountData['logs']; today: string; cutoff: number; current: number } | null>(null);
@@ -1502,14 +1526,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // carry the account id in a key prefix with one key per
       // day. Scan for that exact prefix so every day goes and
       // no other account day is touched.
+      const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+      const guestBelongsToOwner = claimedBy === owner;
       const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
       const dayKeys = storedKeys.filter(key =>
         key.startsWith(`oakawol.phase1.goalCelebrations.${owner}.`)
         || key.startsWith(`@oakawol/step-milestones/${owner}/`));
       await AsyncStorage.multiRemove([
-        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)), corruptBackupKey(GUEST_KEY), LAST_ORACLE_USER_KEY, GUEST_KEY,
-        onboardingDraftKey(owner), GUEST_DRAFT_KEY,
-        `oakawol.settings.local.v2.${scope}`,
+        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)), LAST_ORACLE_USER_KEY,
+        onboardingDraftKey(owner),
+        ...(guestBelongsToOwner ? [corruptBackupKey(GUEST_KEY), GUEST_KEY, GUEST_DRAFT_KEY, personalInfoKey()] : []),
+        personalInfoKey(owner),
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-connect/${scope}/v1`, `@reshape/health-connect/${scope}/pending-meal-deletes/v1`,
@@ -1521,9 +1548,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         `oakawol.coachVoice.v1.${scope}`, `reshape.chatWallpaper.${owner}`,
         ...dayKeys,
       ]).catch(() => undefined);
-      const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-      if (claimedBy === owner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
-      await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
+      if (guestBelongsToOwner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
       await loadGuestAccount();
     },
     healthSyncMessage, runWeeklyCoach,

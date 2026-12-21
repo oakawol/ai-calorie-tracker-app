@@ -184,7 +184,7 @@ describe('AI chat context', () => {
       steps: 14000, sleepHours: null, fiberG: 0,
     });
     expect(context).toContain('base target 2000 kcal');
-    expect(context).toContain('real calendar steps 14000');
+    expect(context).toContain('real diary day steps 14000');
     expect(context).toContain('baseline 4000 steps');
     expect(context).toContain('added 476 kcal');
     expect(context).toContain('effective target 2476 kcal');

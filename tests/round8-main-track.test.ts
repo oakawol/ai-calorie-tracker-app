@@ -83,7 +83,7 @@ describe('round eight main track', () => {
   it('health steps are keyed and queued', () => {
     const store = read('src/store.tsx');
     expect(store).toContain('healthStepsState.owner === (user?.id ?? null)');
-    expect(store).toContain('healthStepsState.date === calendarDate');
+    expect(store).toContain('healthStepsState.date === today');
     expect(store).toContain('healthSyncQueued.current = Boolean(healthSyncQueued.current || manual)');
     expect(store).toContain('setCalendarDate(current => current === localDate() ? current : localDate())');
     expect(store).toContain('ageToSyncFromDob(dob.trim(), currentAge)');

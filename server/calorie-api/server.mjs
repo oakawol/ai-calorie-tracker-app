@@ -12071,17 +12071,27 @@ const server = http.createServer(async (req, res) => {
             song = added.item;
           }
           const state = musicStateShape(musicStateRow(musicRoomId));
+          // Inviting for the current song keeps its place.
+          // Status and position and update time stay exact.
+          // Only a different song starts playing from zero.
+          const invitingCurrentSong = state.currentQueueId === song.id;
           state.hostUserId = user.id;
           state.currentQueueId = song.id;
-          state.status = 'playing';
-          state.positionMs = 0;
-          state.updatedAt = now();
-          state.durationMs = Number(song.duration_ms) > 0 ? Number(song.duration_ms) : 0;
+          if (!invitingCurrentSong) {
+            state.status = 'playing';
+            state.positionMs = 0;
+            state.updatedAt = now();
+            state.durationMs = Number(song.duration_ms) > 0 ? Number(song.duration_ms) : 0;
+          } else if (!(state.durationMs > 0)) {
+            state.durationMs = Number(song.duration_ms) > 0 ? Number(song.duration_ms) : 0;
+          }
           saveMusicState(musicRoomId, state);
           db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
           const recipientCount = musicRecipientCount(musicRoomId, user.id);
           if (recipientCount === 0) {
-            const notice = 'You are the only person in this room right now. The song is playing for you. Invite everyone again when a friend joins.';
+            const notice = state.status === 'playing'
+              ? 'You are the only person in this room right now. The song is playing for you. Invite everyone again when a friend joins.'
+              : 'You are the only person in this room right now. Invite everyone again when a friend joins.';
             // Old invites were superseded after the state save, so
             // bump again or clients keep the superseded invite.
             bumpMusicVersion(musicRoomId);

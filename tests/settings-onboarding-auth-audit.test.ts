@@ -59,7 +59,7 @@ describe('settings onboarding auth audit', () => {
     // Reviewing onboarding keeps custom goals and records today's weight.
     expect(store).toContain('explicitStart ? profile.weight : dataRef.current.profile.startWeight');
     // Account deletion removes device-only phone and date of birth.
-    expect(store).toContain('oakawol.settings.local.v2.${scope}');
+    expect(store).toContain('personalInfoKey(owner),');
     // Onboarding resets on account switch and restores a scoped draft.
     expect(onboarding).toContain('onboardingDraftKey(owner)');
     expect(store).toContain('oakawol.onboardingDraft.v1.');

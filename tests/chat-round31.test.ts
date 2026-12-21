@@ -39,9 +39,9 @@ describe('round 31 finding 2 draft delete and reply guards on send', () => {
 
   it('saved draft is deleted only when it still holds the sent value', () => {
     const guarded = 'if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);';
-    // Secret, silent, and the shared edit and normal send tail.
-    expect(send.split(guarded)).toHaveLength(4);
-    expect(send.match(/draftsByRoomRef\.current\.delete\(sentRoomId\)/g)).toHaveLength(3);
+    // Toggle command and the shared edit and normal send tail.
+    expect(send.split(guarded)).toHaveLength(3);
+    expect(send.match(/draftsByRoomRef\.current\.delete\(sentRoomId\)/g)).toHaveLength(2);
     expect(send).toContain(
       'if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft(\'\');',
     );
@@ -49,8 +49,8 @@ describe('round 31 finding 2 draft delete and reply guards on send', () => {
 
   it('reply clear is guarded on secret silent and normal send', () => {
     const guardedReply = 'setReplyTo(current => current?.id === sentReplyToId ? null : current);';
-    // Secret start and end, silent start and end, normal send.
-    expect(send.split(guardedReply)).toHaveLength(6);
+    // Toggle command start and end plus normal send.
+    expect(send.split(guardedReply)).toHaveLength(4);
     expect(send).not.toContain('setReplyTo(null)');
   });
 

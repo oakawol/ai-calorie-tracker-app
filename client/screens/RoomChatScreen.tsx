@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -111,6 +111,7 @@ import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
+import { chatToggleCommand } from '../../shared/chatCommands';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
@@ -2899,6 +2900,10 @@ export default function RoomChatScreen() {
   const listContentHeightRef = useRef(0);
   const listOffsetYRef = useRef(0);
   const atBottomRef = useRef(true);
+  // The truly end is tighter than the near bottom band.
+  // Follow scrolls use this so reading a little above the
+  // end never gets yanked down by a new arrival.
+  const trulyAtEndRef = useRef(true);
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
   const lastMarkedReadSeqRef = useRef<number | undefined>(undefined);
@@ -3760,6 +3765,7 @@ export default function RoomChatScreen() {
     positionedKeyRef.current = '';
     openingSettleUntilRef.current = Date.now() + 900;
     atBottomRef.current = true;
+    trulyAtEndRef.current = true;
     setChatAtBottom(true);
     setNewBelowCount(0);
     newBelowIdsRef.current = new Set();
@@ -3873,6 +3879,7 @@ export default function RoomChatScreen() {
         : 0);
       if (freshAnchor) {
         atBottomRef.current = true;
+        trulyAtEndRef.current = false;
         setNewBelowCount(0);
         setUnreadHighlight(new Set(freshUnreadIds));
         setTimeout(() => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) setUnreadHighlight(new Set()); }, 3200);
@@ -4308,12 +4315,12 @@ export default function RoomChatScreen() {
           const arrivalRowViewable = joinsAlbumRow
             ? viewableItems.some(item => item.kind === 'album'
                 && albumIdentity(item.message) === arrivalAlbumIdentity)
-              || (atBottomRef.current && lastDisplayItem?.kind === 'album'
+              || (trulyAtEndRef.current && !chatDraggingRef.current && lastDisplayItem?.kind === 'album'
                 && albumIdentity(lastDisplayItem.message) === arrivalAlbumIdentity)
             : joinsSystemStack
               ? viewableItems.some(item => item.kind === 'stack'
                   && item.messages.some(message => message.id === previousMessage?.id))
-                || (atBottomRef.current && lastDisplayItem?.kind === 'stack'
+                || (trulyAtEndRef.current && !chatDraggingRef.current && lastDisplayItem?.kind === 'stack'
                   && lastDisplayItem.messages.some(message => message.id === previousMessage?.id))
               : false;
           const seenAtBottom = !duplicateSocket && !staleSocket
@@ -4321,7 +4328,7 @@ export default function RoomChatScreen() {
               grouped: joinsAlbumRow || joinsSystemStack,
               rowViewable: arrivalRowViewable,
               tileShown: arrivalShown,
-              atBottom: atBottomRef.current,
+              atBottom: trulyAtEndRef.current && !chatDraggingRef.current,
               covered: chatCoveredRef.current,
               appActive: AppState.currentState === 'active',
             });
@@ -4809,6 +4816,7 @@ export default function RoomChatScreen() {
     );
     if (!shouldSnapChatToEndOnLayoutChange({
       atBottom: atBottomRef.current, distanceBefore, distanceAfter,
+      dragging: chatDraggingRef.current,
     })) return;
     listRef.current?.scrollToEnd({ animated });
   }, []);
@@ -4842,9 +4850,12 @@ export default function RoomChatScreen() {
     positionedKeyRef.current = key;
     openingSettleUntilRef.current = Date.now() + 900;
     atBottomRef.current = true;
+    trulyAtEndRef.current = true;
     const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {
       if (activeRoomRef.current !== activeRoomId || !openingSettleUntilRef.current) return;
+      if (chatDraggingRef.current) return;
       atBottomRef.current = true;
+      trulyAtEndRef.current = true;
       listRef.current?.scrollToEnd({ animated: false });
     }, delay));
     return () => timers.forEach(clearTimeout);
@@ -4857,11 +4868,14 @@ export default function RoomChatScreen() {
   useEffect(() => {
     const previous = prevFollowMessagesRef.current;
     const follow = previous.roomId === activeRoomId
-      && shouldFollowAppendedMessage(previous.messages, messages, meRef.current, atBottomRef.current);
+      && shouldFollowAppendedMessage(
+        previous.messages, messages, meRef.current,
+        trulyAtEndRef.current, chatDraggingRef.current,
+      );
     prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     const last = messages[messages.length - 1];
     if (!follow || !activeRoomId || !chatListReady) return;
-    if (atBottomRef.current || last?.userId === meRef.current) {
+    if (trulyAtEndRef.current || last?.userId === meRef.current) {
       if (last?.userId === meRef.current && heavyCappedRef.current) {
         // My own send past a capped anchored window is not
         // rendered yet. Clear the anchor and new below count
@@ -4871,9 +4885,17 @@ export default function RoomChatScreen() {
         newBelowIdsRef.current.clear();
         setNewBelowCount(0);
         atBottomRef.current = true;
+        trulyAtEndRef.current = true;
         setChatAtBottom(true);
       }
-      const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+      const ownLast = last?.userId === meRef.current;
+      const timer = setTimeout(() => {
+        // Recheck at scroll time. A drag that began after
+        // the arrival still wins over the follow scroll.
+        if (chatDraggingRef.current) return;
+        if (!ownLast && !trulyAtEndRef.current) return;
+        listRef.current?.scrollToEnd({ animated: true });
+      }, 80);
       return () => clearTimeout(timer);
     }
   }, [messages, activeRoomId, chatListReady]);
@@ -5066,10 +5088,11 @@ export default function RoomChatScreen() {
   }, [headerPresenceActionProgress, hideHeaderPresenceActions]);
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
-    const distance = listContentHeightRef.current - listLayoutHeightRef.current - listOffsetYRef.current;
-    if (listLayoutHeightRef.current > 0 && distance > 24) return;
-    if (!atBottomRef.current) return;
-    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+    if (chatDraggingRef.current || !trulyAtEndRef.current) return;
+    const timer = setTimeout(() => {
+      if (chatDraggingRef.current || !trulyAtEndRef.current) return;
+      listRef.current?.scrollToEnd({ animated: true });
+    }, 60);
     return () => clearTimeout(timer);
   }, [activeRecorderCount, activeTyperCount]);
   // Android only. The header pill can cut the full last seen label, so on
@@ -5790,6 +5813,55 @@ export default function RoomChatScreen() {
   }, [activeRoomId, roomSearch, captureAccount, isCapturedAccountCurrent]);
 
 
+  // One runner for secret and silent commands.
+  // Text sends and media captions share this path.
+  // The command text itself never reaches the room.
+  const runChatToggleCommand = async (
+    roomId: string,
+    text: string,
+    captured: CapturedAccount,
+  ): Promise<boolean> => {
+    const command = chatToggleCommand(text);
+    if (!command) return false;
+    const field = command.kind === 'secret' ? 'secret' : 'silentSend';
+    const previous = roomsRef.current.find(room => room.id === roomId)?.[field];
+    applyRooms(
+      roomsRef.current.map(room => room.id === roomId ? { ...room, [field]: command.value } : room),
+      undefined,
+      { captured, fieldRevision: 'pending' },
+    );
+    let result;
+    try {
+      result = command.kind === 'secret'
+        ? await setChatSecret(roomId, command.value)
+        : await setChatSilentSend(roomId, command.value);
+    } catch (e) {
+      if (isCapturedAccountCurrent(captured)) {
+        applyRooms(
+          roomsRef.current.map(room => room.id === roomId && room[field] === command.value
+            ? { ...room, [field]: previous }
+            : room),
+          undefined,
+          { captured, confirmRoomFields: { roomId, fields: [field] } },
+        );
+      }
+      throw e;
+    }
+    if (!isCapturedAccountCurrent(captured)) return true;
+    applyRooms(
+      roomsRef.current.map(room => room.id === roomId
+        ? mergeRoomSnapshotFields(room, result.room, [field])
+        : room),
+      undefined,
+      { captured, confirmRoomFields: { roomId, fields: [field] } },
+    );
+    void hapticStrongSelection();
+    showToast(command.kind === 'secret'
+      ? command.value ? 'Secret chat on.' : 'Secret chat off.'
+      : command.value ? 'Silent on. They will not get notifications.' : 'Silent off. Notifications are on again.');
+    return true;
+  };
+
   const sendText = () => act(async () => {
     if (!activeRoom || !draftRef.current.trim()) return;
     const captured = captureAccount();
@@ -5797,90 +5869,19 @@ export default function RoomChatScreen() {
     const sentRoomId = activeRoom.id;
     const sentReplyToId = replyTo?.id;
     const sentEditingId = editing?.id;
-    // Secret commands are never messages. Replying still runs the
-    // command and clears the reply. Editing a message is not a
-    // command, so the edited text stays exactly what was typed.
+    // Toggle commands are never messages.
+    // Replying still runs the command and clears the reply.
+    // Editing stays exact text and never runs a command.
     const secretCommand = editing ? null : secretChatCommand(draftRef.current);
-    if (secretCommand !== null) {
-      setReplyTo(current => current?.id === sentReplyToId ? null : current);
-      const previousSecret = roomsRef.current.find(room => room.id === sentRoomId)?.secret;
-      applyRooms(
-        roomsRef.current.map(room => room.id === sentRoomId ? { ...room, secret: secretCommand } : room),
-        undefined,
-        { captured, fieldRevision: 'pending' },
-      );
-      let result;
-      try {
-        result = await setChatSecret(sentRoomId, secretCommand);
-      } catch (e) {
-        if (isCapturedAccountCurrent(captured)) {
-          applyRooms(
-            roomsRef.current.map(room => room.id === sentRoomId && room.secret === secretCommand
-              ? { ...room, secret: previousSecret }
-              : room),
-            undefined,
-            { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['secret'] } },
-          );
-        }
-        throw e;
-      }
-      if (!isCapturedAccountCurrent(captured)) return;
-      applyRooms(
-        roomsRef.current.map(room => room.id === sentRoomId
-          ? mergeRoomSnapshotFields(room, result.room, ['secret'])
-          : room),
-        undefined,
-        { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['secret'] } },
-      );
-      // A reply or draft started while the command was in flight
-      // is new work. Clear only the exact reply and saved draft
-      // this send carried.
-      setReplyTo(current => current?.id === sentReplyToId ? null : current);
-      if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
-      if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
-      setShowEmoji(false);
-      void hapticStrongSelection();
-      showToast(secretCommand ? 'Secret chat on.' : 'Secret chat off.');
-      return;
-    }
     const silentCommand = editing ? null : silentChatCommand(draftRef.current);
-    if (silentCommand !== null) {
+    if (secretCommand !== null || silentCommand !== null) {
       setReplyTo(current => current?.id === sentReplyToId ? null : current);
-      const previousSilent = roomsRef.current.find(room => room.id === sentRoomId)?.silentSend;
-      applyRooms(
-        roomsRef.current.map(room => room.id === sentRoomId ? { ...room, silentSend: silentCommand } : room),
-        undefined,
-        { captured, fieldRevision: 'pending' },
-      );
-      let result;
-      try {
-        result = await setChatSilentSend(sentRoomId, silentCommand);
-      } catch (e) {
-        if (isCapturedAccountCurrent(captured)) {
-          applyRooms(
-            roomsRef.current.map(room => room.id === sentRoomId && room.silentSend === silentCommand
-              ? { ...room, silentSend: previousSilent }
-              : room),
-            undefined,
-            { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['silentSend'] } },
-          );
-        }
-        throw e;
-      }
+      await runChatToggleCommand(sentRoomId, sentDraft, captured);
       if (!isCapturedAccountCurrent(captured)) return;
-      applyRooms(
-        roomsRef.current.map(room => room.id === sentRoomId
-          ? mergeRoomSnapshotFields(room, result.room, ['silentSend'])
-          : room),
-        undefined,
-        { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['silentSend'] } },
-      );
       setReplyTo(current => current?.id === sentReplyToId ? null : current);
       if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
       if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
       setShowEmoji(false);
-      void hapticStrongSelection();
-      showToast(silentCommand ? 'Silent on. They will not get notifications.' : 'Silent off. Notifications are on again.');
       return;
     }
     if (sentEditingId) {
@@ -6119,6 +6120,9 @@ export default function RoomChatScreen() {
         const videoFormat = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
         if (!videoFormat || videoFormat.kind !== 'video') throw new Error('This video format is not supported. Use the file button to send it.');
         const mimeType = videoFormat.mimeType;
+        // A command caption runs first and sends no caption.
+        const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
+        if (!isCapturedAccountCurrent(captured)) return;
         await startVideoUpload({
           accountId: captured.accountId,
           roomId,
@@ -6127,7 +6131,7 @@ export default function RoomChatScreen() {
           fileSize: asset.fileSize ?? undefined,
           mimeType,
           fileName: asset.fileName || `video.${videoFormat.extension}`,
-          caption,
+          caption: mediaCaption,
           replyTo: replyToId,
           durationMs: asset.duration ?? 0,
         });
@@ -6140,9 +6144,11 @@ export default function RoomChatScreen() {
       const photos = assets.slice(0, ROOM_ALBUM_MAX_PHOTOS).map(toPickedPhoto);
       if (photos.length === 1) {
         const photo = photos[0]!;
+        const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
+        if (!isCapturedAccountCurrent(captured)) return;
         await enqueueMessage({
           clientId: newClientMessageId(), roomId, kind: 'image',
-          text: caption, replyTo: replyToId, mimeType: photo.mimeType, fileUri: photo.uri,
+          text: mediaCaption, replyTo: replyToId, mimeType: photo.mimeType, fileUri: photo.uri,
           fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
           original: true, createdAt: Date.now(), attempts: 0,
         }, captured);
@@ -6185,6 +6191,23 @@ export default function RoomChatScreen() {
     const roomId = albumDraft.roomId;
     const replyToId = albumDraft.replyToId;
     albumSendingRef.current = true;
+    // A command caption runs first and sends no caption.
+    // Failure keeps the album sheet open for a retry.
+    let mediaCaption = albumDraft.caption.trim();
+    try {
+      if (await runChatToggleCommand(roomId, mediaCaption, captured)) mediaCaption = '';
+    } catch (error) {
+      albumSendingRef.current = false;
+      if (isCapturedAccountCurrent(captured)) {
+        setError(error instanceof Error ? error.message : 'That command could not run. Please try again.');
+      }
+      return;
+    }
+    if (!isCapturedAccountCurrent(captured)) {
+      albumSendingRef.current = false;
+      setAlbumDraft(null);
+      return;
+    }
     const albumId = `album-${newClientMessageId()}`;
     const total = albumDraft.photos.length;
     const baseAt = Date.now();
@@ -6192,7 +6215,7 @@ export default function RoomChatScreen() {
       clientId: newClientMessageId(),
       roomId,
       kind: 'image',
-      text: index === 0 ? albumDraft.caption.trim() : '',
+      text: index === 0 ? mediaCaption : '',
       replyTo: index === 0 ? replyToId : undefined,
       mimeType: photo.mimeType,
       fileUri: photo.uri,
@@ -6688,6 +6711,8 @@ export default function RoomChatScreen() {
         const limit = Math.round(ROOM_MEDIA_LIMITS[format.kind] / 1024 / 1024);
         throw new Error(`This ${format.kind} file is larger than ${limit} MB. Please send a smaller file.`);
       }
+      const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
+      if (!isCapturedAccountCurrent(captured)) return;
       if (format.kind === 'video') {
         await startVideoUpload({
           accountId: captured.accountId,
@@ -6697,7 +6722,7 @@ export default function RoomChatScreen() {
           fileSize: size || undefined,
           mimeType: format.mimeType,
           fileName: asset.name,
-          caption,
+          caption: mediaCaption,
           replyTo: replyToId,
           durationMs: 0,
         });
@@ -6710,7 +6735,7 @@ export default function RoomChatScreen() {
       await enqueueMessage({
         clientId: newClientMessageId(), roomId,
         kind: format.kind === 'image' ? 'image' : format.kind === 'audio' ? 'voice' : 'document',
-        text: caption, replyTo: replyToId,
+        text: mediaCaption, replyTo: replyToId,
         mimeType: format.mimeType,
         fileUri: asset.uri, fileName: asset.name, size: size || undefined,
         original: format.kind === 'image' ? true : undefined,
@@ -6948,6 +6973,13 @@ export default function RoomChatScreen() {
     const context = takeCameraContext();
     if (!context || !text.trim()) return;
     void act(async () => {
+      // Camera text follows the same command rule as chat text.
+      if (await runChatToggleCommand(context.roomId, text, context)) {
+        if (!isCapturedAccountCurrent(context)) return;
+        if (activeRoomRef.current === context.roomId) setDraft('');
+        setReplyTo(current => current?.id === context.replyToId ? null : current);
+        return;
+      }
       await enqueueMessage({ clientId: newClientMessageId(), roomId: context.roomId, kind: 'text', text: text.trim(), replyTo: context.replyToId, createdAt: Date.now(), attempts: 0 }, context);
       if (!isCapturedAccountCurrent(context)) return;
       if (activeRoomRef.current === context.roomId) setDraft('');
@@ -6959,10 +6991,12 @@ export default function RoomChatScreen() {
     const context = takeCameraContext();
     if (!context) return;
     void act(async () => {
+      const mediaCaption = await runChatToggleCommand(context.roomId, result.caption, context) ? '' : result.caption;
+      if (!isCapturedAccountCurrent(context)) return;
       const clientId = newClientMessageId();
       const ext = classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'jpg';
       await enqueueMessage({
-        clientId, roomId: context.roomId, kind: 'image', text: result.caption,
+        clientId, roomId: context.roomId, kind: 'image', text: mediaCaption,
         replyTo: context.replyToId, mimeType: result.mimeType, fileUri: result.uri, fileName: result.fileName || `camera.${ext}`, width: result.width, height: result.height, size: result.fileSize, original: true,
         createdAt: Date.now(), attempts: 0,
       }, context);
@@ -6976,6 +7010,8 @@ export default function RoomChatScreen() {
     const context = takeCameraContext();
     if (!context) return;
     void act(async () => {
+      const mediaCaption = await runChatToggleCommand(context.roomId, result.caption, context) ? '' : result.caption;
+      if (!isCapturedAccountCurrent(context)) return;
       await startVideoUpload({
         accountId: context.accountId,
         roomId: context.roomId,
@@ -6983,7 +7019,7 @@ export default function RoomChatScreen() {
         fileUri: result.uri,
         mimeType: result.mimeType,
         fileName: `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`,
-        caption: result.caption,
+        caption: mediaCaption,
         replyTo: context.replyToId,
         durationMs: result.durationMs,
       });
@@ -8884,6 +8920,10 @@ export default function RoomChatScreen() {
               || chatDistanceFromEnd(
                 contentSize.height, layoutMeasurement.height, contentOffset.y,
               ) < CHAT_AT_BOTTOM_DISTANCE_PX);
+          trulyAtEndRef.current = !heavyCappedRef.current
+            && chatDistanceFromEnd(
+              contentSize.height, layoutMeasurement.height, contentOffset.y,
+            ) < CHAT_TRULY_AT_END_DISTANCE_PX;
           // Heavy window anchor: leaving the bottom pins the
           // window start to the first viewable row with the
           // shared display key, so arrivals while scrolled up
@@ -9317,6 +9357,7 @@ export default function RoomChatScreen() {
           onPress={() => {
             void hapticButtonPress();
             atBottomRef.current = true;
+            trulyAtEndRef.current = true;
             setChatAtBottom(true);
             newBelowIdsRef.current.clear();
             setNewBelowCount(0);

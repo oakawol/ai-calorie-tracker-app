@@ -128,7 +128,7 @@ describe('round 16 list and header', () => {
 describe('round 16 presence secret and commands', () => {
   it('typing resends on reconnect and presence scroll needs true bottom', () => {
     expect(screen).toContain('socketRef.current?.sendTyping(typingRoomRef.current, true)');
-    expect(screen).toContain('if (listLayoutHeightRef.current > 0 && distance > 24) return;');
+    expect(screen).toContain('dragging: chatDraggingRef.current,');
   });
 
   it('secret hides on background only and reveal resets filters', () => {

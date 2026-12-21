@@ -62,6 +62,11 @@ export function parseScannerNumber(value: unknown, unit: ScannerNumberUnit = 'pl
   if (/\b(?:approx\.?|approximately|about|around|roughly|nearly|almost|at least|at most|more than|less than|up to|not|never|lagbhag|or more|or less|onwards)\b|लगभग|करीब/.test(text)) return NaN;
   if (/^\d[\d.,]*\s*(?:-|\u2013|\u2014|\bto\b|\/)\s*\d/.test(text)) return NaN;
   text = text.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/, '');
+  // A printed price label names the rupee field only. Hindi
+  // MRP words and rupee words before the figure stay exact.
+  if (unit === 'rupee') {
+    text = text.replace(/^(?:mrp|एमआरपी|अधिकतम खुदरा मूल्य|लेबल कीमत|कीमत|मूल्य|दाम|label price|printed price)\s*[:\-]?\s*/, '');
+  }
   let prefixUnit = '';
   const prefix = /^(rs\.?|inr|₹|रुपये|रुपया|रु\.?)(?=\s|\d)\s*/.exec(text);
   if (prefix) {

@@ -331,7 +331,11 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
       .map(name => foldMentionText(name)),
   )].sort((a, b) => b.length - a.length);
   const { folded, sourceIndex, foldedIndex } = foldWithIndex(source);
-  const urlPattern = /https?:\/\/[^\s<>"']+/gi;
+  // A bare domain path is still a link span for mentions.
+  // The at sign inside it names a profile on that site and
+  // never highlights here or pings on the server. Only a
+  // full web address becomes a tappable link segment.
+  const urlPattern = /(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:[\p{L}\p{N}][\p{L}\p{N}-]*\.)+(?:\p{L}{2,}|xn--[\p{L}\p{N}-]+)(?::\d{1,5})?[/?#][^\s<>"']*)/giu;
   const segments: RichTextSegment[] = [];
   let offset = 0;
   while (offset < source.length) {
@@ -498,7 +502,9 @@ function mentionQueryMatch(
   ) + 1;
   const tokenBefore = head.slice(tokenStart, atIndex);
   if (/(?:https?:\/\/|www\.)[^\s]*$/i.test(tokenBefore)) return null;
-  if (/^[^\s]*\.[a-z]{2,}\/[^\s]*$/i.test(tokenBefore)) return null;
+  if (/^[^\s]*\.[a-z]{2,}(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
+  if (/^[^\s]*(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
+  if (/^[^\s]*localhost(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
   return { atIndex, query: (match[1] ?? '').trimStart().toLowerCase(), cursor: at };
 }
 
@@ -1070,8 +1076,11 @@ export function shouldSnapChatToEndOnLayoutChange(input: {
   atBottom: boolean;
   distanceBefore: number;
   distanceAfter: number;
+  dragging?: boolean;
 }): boolean {
-  return input.atBottom
+  // A finger or momentum scroll always wins over a snap.
+  return !input.dragging
+    && input.atBottom
     && input.distanceAfter >= CHAT_TRULY_AT_END_DISTANCE_PX
     && input.distanceBefore < CHAT_TRULY_AT_END_DISTANCE_PX;
 }
@@ -1109,8 +1118,12 @@ export function shouldFollowAppendedMessage(
   previous: readonly FollowMessageLike[],
   current: readonly FollowMessageLike[],
   me: string,
-  atBottom: boolean,
+  trulyAtEnd: boolean,
+  dragging = false,
 ): boolean {
+  // No follow scroll fights a finger or momentum scroll.
+  // The near bottom band alone is not the truly end.
+  if (dragging) return false;
   const last = current[current.length - 1];
   const previousLast = previous[previous.length - 1];
   if (!last || !previousLast) return false;
@@ -1121,8 +1134,8 @@ export function shouldFollowAppendedMessage(
   const confirmation = last.userId === me && !last.queued && !!last.clientMessageId
     && previous.some(message => message.queued && message.userId === me
       && message.clientMessageId === last.clientMessageId);
-  if (confirmation) return atBottom;
-  return atBottom || last.userId === me;
+  if (confirmation) return trulyAtEnd;
+  return trulyAtEnd || last.userId === me;
 }
 
 export interface QueuedRoomEntry {

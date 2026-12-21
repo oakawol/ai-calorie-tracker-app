@@ -42,6 +42,24 @@ function cleanText(value: unknown, max = 200) {
   return cleaned && cleaned.length <= max ? cleaned : undefined;
 }
 
+// A long candidate name truncates at a whole word when one
+// fits. Code points keep emoji whole and no lone surrogate
+// can survive. A single huge word cuts by code point only.
+function cleanCandidateName(value: unknown, max = 200) {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  if (cleaned.length <= max) return cleaned;
+  let cut = '';
+  for (const point of cleaned) {
+    if (cut.length + point.length > max) break;
+    cut += point;
+  }
+  const boundary = cut.lastIndexOf(' ');
+  const kept = boundary >= Math.floor(max * 0.4) ? cut.slice(0, boundary) : cut;
+  return kept.replace(/[\u200d\ufe0f\s]+$/u, '').trim() || undefined;
+}
+
 function cleanNumber(value: unknown, max: number, unit: ScannerNumberUnit = 'plain') {
   const number = parseScannerNumber(value, unit);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : undefined;
@@ -117,11 +135,15 @@ function foldTrailingS(token: string) {
     calories: 'calorie', smoothies: 'smoothie', veggies: 'veggie',
     aunties: 'auntie', foodies: 'foodie', rookies: 'rookie',
     genies: 'genie', pies: 'pie', ties: 'tie', lies: 'lie',
+    chillies: 'chilli', chilies: 'chili', fries: 'fry',
   };
   if (iePlurals[token]) return iePlurals[token]!;
   if (token.length >= 6 && token.endsWith('ies')
     && token !== 'series' && token !== 'species') {
     return `${token.slice(0, -3)}y`;
+  }
+  if (token.length >= 5 && /(?:ches|shes|xes|sses|zes)$/.test(token)) {
+    return token.slice(0, -2);
   }
   if (token.length >= 6 && token.endsWith('oes')) return token.slice(0, -2);
   return token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
@@ -255,7 +277,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     : [];
   if (input.candidate_weights_g !== undefined && candidateWeights.length !== 1) return null;
   const brand = cleanText(input.brand, 120);
-  const productName = cleanText(input.product_name, 200) || cleanText(input.food_name, 200);
+  const productName = cleanCandidateName(input.product_name, 200) || cleanCandidateName(input.food_name, 200);
   const variant = cleanText(input.variant, 160);
   const packWeight = cleanNumber(input.pack_weight_g, 5000, 'gram');
   const servingSize = cleanNumber(input.serving_size_g, 5000, 'gram');
@@ -533,6 +555,8 @@ const FLAVOUR_TOKENS = new Set([
   'paneer', 'tikka', 'aloo', 'bhujia', 'barbeque', 'vinegar',
   'butter', 'ghee', 'korean', 'mexican', 'hakka', 'punjabi',
   'tadka', 'biryani', 'fiery', 'hot',
+  'sriracha', 'teriyaki', 'chipotle', 'pesto', 'alfredo',
+  'makhani', 'korma', 'vindaloo',
 ]);
 const FLAVOUR_SYNONYMS = new Map(Object.entries({
   pudina: 'mint', imli: 'tamarind', chilli: 'chili', bbq: 'barbecue',
@@ -766,15 +790,36 @@ function printedPacketComponent(estimate: ScannerEstimate, ingredient: NonNullab
  */
 export function preserveMixedPacketEstimate(estimate: ScannerEstimate, kind = 'photo'): ScannerEstimate {
   const ingredients = (estimate.ingredients || []).map(item => ({ ...item }));
-  const proven = estimate.needs_pack_weight !== true && Boolean(estimate.source_badges?.some(badge =>
-    badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label'));
+  const componentIndex = packetComponentIndex(estimate);
+  // A printed component wins beside a needs flag. The flag
+  // asks for missing values and never deletes printed proof
+  // or the printed pack weight beside it.
+  const printedComponent = kind !== 'voice' && componentIndex >= 0
+    && printedPacketComponent(estimate, ingredients[componentIndex]!);
+  const searchedBadge = Boolean(estimate.source_badges?.some(badge =>
+    badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts'));
+  const proven = printedComponent || (estimate.needs_pack_weight !== true && Boolean(estimate.source_badges?.some(badge =>
+    badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label')));
   const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   if (kind === 'photo') badges.add('front');
+  if (printedComponent) badges.add('back_label');
   if (proven) {
-    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
       .some(field => (estimate as unknown as Record<string, unknown>)[field] === undefined);
     if (missingOptional || estimate.unknown_nutrients?.length) badges.add('unknown');
     const preserved: ScannerEstimate = { ...estimate, food_type: 'mixed', ingredients, source_badges: orderedBadges(badges) };
+    const component = printedComponent ? ingredients[componentIndex] : null;
+    if (printedComponent && estimate.pack_weight_grams && component?.fiber_g !== undefined
+      && component?.sugar_g !== undefined) delete preserved.needs_pack_weight;
+    if (printedComponent && !searchedBadge) {
+      delete preserved.source_name;
+      delete preserved.source_url;
+      delete preserved.source_confidence;
+      badges.delete('google_search');
+      badges.delete('web_search');
+      badges.delete('open_food_facts');
+      preserved.source_badges = orderedBadges(badges);
+    }
     const unknownTotals = [
       ...(ingredients.some(item => item.fiber_g === undefined) ? ['fiber' as const] : []),
       ...(ingredients.some(item => item.sugar_g === undefined) ? ['sugar' as const] : []),
@@ -785,6 +830,8 @@ export function preserveMixedPacketEstimate(estimate: ScannerEstimate, kind = 'p
       preserved.unknown_nutrients = unknownTotals;
       badges.add('unknown');
       preserved.source_badges = orderedBadges(badges);
+    } else if (preserved.fiber_g !== undefined && preserved.sugar_g !== undefined) {
+      delete preserved.unknown_nutrients;
     }
     return preserved;
   }
@@ -830,7 +877,13 @@ function ambiguousPacketAmount(raw: string) {
 }
 
 function packetComponentAmount(quantity: string, candidate: PacketSearchCandidate): { grams: number; count?: number } | null {
-  const raw = String(quantity || '').toLowerCase().replace(/,/g, '');
+  // A price figure names the pack and never counts packs.
+  // Rs 20 pack is one pack and two Rs 20 packs are two.
+  const raw = String(quantity || '').toLowerCase().replace(/,/g, '')
+    .replace(/\b(?:rs\.?|inr|mrp|₹)\s*\d+(?:\.\d+)?\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:rs\.?|rupees?|rupaye|rupya|inr|₹)\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s+(?:wala|wali)\b/g, ' ')
+    .replace(/\b(?:bees|pachaas|pachas|das|pandrah|tees|chaalis|chalis|sau)\s+(?:rupaye|rupya|rupees?)\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ');
   if (ambiguousPacketAmount(raw)) return null;
   // Sharing a pack does not name the share eaten. An own
   // share amount is exact. A share above the whole pack is
@@ -871,9 +924,9 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   const whole = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
   const wholeValue = (token: string) => countWords[token] ?? Number(token);
   const counted = raw
-    .replace(new RegExp(`\\b(?:packs?|packets?|bars?|bottles?|cans?)\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
+    .replace(new RegExp(`\\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
       (_match, token: string, part: string) => `${wholeValue(token) / (part === 'chauthai' ? 4 : 3)} pack`)
-    .replace(/\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\b/g,
+    .replace(/\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ka|ki|of)\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\b/g,
       (_match, token: string) => `${countWords[token]} pack`)
     .replace(new RegExp(`\\b(?:paune|paun)\\s+${whole}\\b`, 'g'),
       (_match, token: string) => String(wholeValue(token) - 0.25))
@@ -886,9 +939,9 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   // A Hindi fraction word left with no exact amount stays
   // unknown and never falls back to one whole pack.
   if (/\b(?:paune|paun|sawa)\b/.test(counted)
-    && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|servings?|serves?|portions?|scoops?|cups?)\b/.test(counted)) return null;
+    && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?|servings?|serves?|portions?|scoops?|cups?)\b/.test(counted)) return null;
   const countPattern = '(\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
-  const containers = [...counted.matchAll(new RegExp(`\\b${countPattern}\\s+(?:whole\\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\\b`, 'g'))]
+  const containers = [...counted.matchAll(new RegExp(`\\b${countPattern}\\s+(?:whole\\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\\b`, 'g'))]
     .map(match => countWords[match[1]!] ?? Number(match[1]));
   if (containers.length) {
     // The same amount repeated counts with multiplicity.
@@ -898,20 +951,25 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
     const count = containers.reduce((sum, value) => sum + value, 0);
     if (!Number.isFinite(count) || count <= 0 || count > 20) return null;
     if (/\b(?:share|hissa|hisse)\b/.test(raw)
-      && /\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\b/.test(raw)
+      && /\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ka|ki|of)\b/.test(raw)
       && count > 1) return null;
     const wholeGrams = count * packWeight;
     if (distinctGrams.length > 1) return null;
     if (distinctGrams.length === 1) {
       const grams = distinctGrams[0]!;
       if (Math.abs(grams - wholeGrams) <= Math.max(0.6, wholeGrams * 0.02)) return { grams: wholeGrams, count };
-      if (count < 1 && grams <= wholeGrams + Math.max(0.6, wholeGrams * 0.02)) return { grams, count };
+      // A gram figure equal to the pack weight names the pack
+      // itself and never caps the counted amount eaten.
+      if (Math.abs(grams - packWeight) <= Math.max(0.6, packWeight * 0.02)) {
+        return { grams: wholeGrams, count };
+      }
+      if (count < 1 && grams < packWeight) return { grams, count };
       if (grams < packWeight && /\b(eaten|consumed|had|ate)\b/.test(raw)) return { grams, count };
       return null;
     }
     return { grams: wholeGrams, count };
   }
-  if (/^\s*(?:1\s+|one\s+|ek\s+)?(?:pack|packet|bar|pouch|bottle|can)\s*$/.test(raw)) {
+  if (/^\s*(?:1\s+|one\s+|ek\s+)?(?:pack|packet|bar|pouch|bottle|can|sachet|box|tub|jar|carton)\s*$/.test(raw)) {
     return { grams: packWeight, count: 1 };
   }
   if (distinctGrams.length === 1) return { grams: distinctGrams[0]! };
@@ -958,8 +1016,9 @@ export function mergeMixedPacketComponentEstimate(
         : round2(searchedPack[field]! * scale);
     }
   }
-  const printedWins = printedPacketComponent(estimate, ingredient) &&
-    estimate.needs_pack_weight !== true && Boolean(estimate.pack_weight_grams);
+  // Printed values win beside a needs flag and search only
+  // fills a missing printed optional value once.
+  const printedWins = kind !== 'voice' && printedPacketComponent(estimate, ingredient);
   const exactName = [candidate.brand, candidate.product_name, candidate.variant].filter(Boolean).join(' ');
   const quantity = amount.count === 1 && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
     ? `1 pack (${candidate.pack_weight_g} g)`
@@ -988,8 +1047,19 @@ export function mergeMixedPacketComponentEstimate(
       };
   const ingredients = estimate.ingredients!.map((item, itemIndex) =>
     itemIndex === index ? nextIngredient : { ...item });
-  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
-  badges.add(candidate.source_kind);
+  const identityFilled = (!estimate.brand && Boolean(candidate.brand))
+    || (!estimate.product_variant && Boolean(candidate.variant))
+    || (estimate.price_inr === undefined && candidate.price_inr !== undefined)
+    || (!(estimate.claims?.length) && Boolean(candidate.claims?.length))
+    || (!estimate.pack_weight_grams && candidate.pack_weight_g > 0);
+  const searchFilled = !printedWins || identityFilled
+    || (ingredient.fiber_g === undefined && searched.fiber_g !== undefined)
+    || (ingredient.sugar_g === undefined && searched.sugar_g !== undefined);
+  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown'
+    && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))
+    && (searchFilled || !['google_search', 'web_search', 'open_food_facts'].includes(badge))));
+  if (searchFilled) badges.add(candidate.source_kind);
+  if (printedWins) badges.add('back_label');
   if (kind === 'photo') badges.add('front');
   const base: ScannerEstimate = {
     ...estimate,
@@ -998,13 +1068,20 @@ export function mergeMixedPacketComponentEstimate(
     product_variant: estimate.product_variant || candidate.variant,
     price_inr: estimate.price_inr ?? candidate.price_inr,
     claims: estimate.claims?.length ? estimate.claims : candidate.claims,
-    pack_weight_grams: candidate.pack_weight_g,
+    pack_weight_grams: estimate.pack_weight_grams ?? candidate.pack_weight_g,
     ...(candidate.serving_size_g ? { label_serving_grams: candidate.serving_size_g } : {}),
-    source_name: candidate.source_name,
-    source_url: candidate.source_url,
-    source_confidence: candidate.confidence,
+    ...(searchFilled ? {
+      source_name: candidate.source_name,
+      source_url: candidate.source_url,
+      source_confidence: candidate.confidence,
+    } : {}),
     confidence: 'medium',
   };
+  if (!searchFilled) {
+    delete base.source_name;
+    delete base.source_url;
+    delete base.source_confidence;
+  }
   delete base.needs_pack_weight;
   // Ingredient cards carry no sodium or saturated fat, so a searched packet
   // value alone can never prove the whole mixed meal total.
@@ -1014,7 +1091,8 @@ export function mergeMixedPacketComponentEstimate(
   delete base.added_sugar_g;
   const merged = withMixedIngredientTotals(base, ingredients);
   if (merged.fiber_g === undefined || merged.sugar_g === undefined ||
-      merged.sodium_mg === undefined || merged.saturated_fat_g === undefined) badges.add('unknown');
+      merged.sodium_mg === undefined || merged.saturated_fat_g === undefined ||
+      merged.trans_fat_g === undefined || merged.added_sugar_g === undefined) badges.add('unknown');
   merged.source_badges = orderedBadges(badges);
   return merged;
 }
@@ -1045,7 +1123,13 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   if (!packetIdentityMatches(estimate, candidate)) return null;
   const searched = searchedPacketNutrition(candidate);
   const rescuePlaceholder = isIdentityRescuePlaceholder(estimate);
-  const printedCore = !rescuePlaceholder && (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
+  // A needs flag beside printed values asks search to fill
+  // missing values only. Printed values and printed pack
+  // weight still win and voice words never print a label.
+  const printedCore = !rescuePlaceholder && kind !== 'voice' && (
+    kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
+    || Boolean(estimate.source_badges?.includes('back_label'))
+  );
   // A known pack weight is identity in every flow, front
   // photo included, not only a printed back label. A searched
   // pack of another weight is another SKU: its whole pack
@@ -1071,11 +1155,13 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   const printedWhole = printedCore && (close(estimate.estimated_calories, wholeCalories) ||
     (!perServeCalories && Boolean(estimate.pack_weight_grams)));
   const keepPrinted = printedPerServe || printedWhole;
+  const printedBasisGrams = printedPerServe && serveGrams ? serveGrams
+    : printedWhole ? candidate.pack_weight_g : null;
   // Per serve optional beside whole pack core, or per
   // pack optional beside per serve core, converts to the
   // core basis instead of standing unconverted.
-  if (keepPrinted) {
-    const basisGrams = printedPerServe && serveGrams ? serveGrams : candidate.pack_weight_g;
+  if (keepPrinted && printedBasisGrams !== null) {
+    const basisGrams = printedBasisGrams;
     for (const field of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
       const printed = fields[field];
       const whole = searched[field] ?? 0;
@@ -1084,7 +1170,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
         ? Math.max(20, expected * 0.1) : Math.max(0.3, expected * 0.15);
       const atBasis = whole * basisGrams / candidate.pack_weight_g;
       if (Math.abs(printed - atBasis) <= tolerance(atBasis)) continue;
-      for (const otherGrams of [100, candidate.pack_weight_g, serveGrams]) {
+      for (const otherGrams of [100, candidate.pack_weight_g, estimate.label_serving_grams, candidate.serving_size_g, estimate.serving_grams]) {
         if (!otherGrams || Math.abs(otherGrams - basisGrams) <= Math.max(0.11, basisGrams * 0.01)) continue;
         const atOther = whole * otherGrams / candidate.pack_weight_g;
         if (Math.abs(printed - atOther) <= tolerance(atOther)) {
@@ -1101,25 +1187,31 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
       if (typeof fields[field] === 'number') fields[field] = round((fields[field] as number) * ratio);
     }
   }
+  let nutritionFilled = false;
   for (const [, field, , round] of NUTRIENTS) {
     if (!keepPrinted) {
       if (searched[field] === undefined) delete fields[field];
       else fields[field] = searched[field];
-    } else if (fields[field] === undefined && searched[field] !== undefined) {
-      fields[field] = printedPerServe && kind === 'label' && serveGrams
+      nutritionFilled = true;
+    } else if (fields[field] === undefined && searched[field] !== undefined
+      && printedBasisGrams !== null) {
+      // Search fills a missing printed value on the printed
+      // basis only. A known printed optional never doubles.
+      fields[field] = printedPerServe && kind !== 'packet' && serveGrams
         ? round(searched[field]! * serveGrams / candidate.pack_weight_g)
         : searched[field];
+      nutritionFilled = true;
     }
   }
-  merged.pack_weight_grams = candidate.pack_weight_g;
-  if (printedPerServe && kind === 'label' && serveGrams) {
+  merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
+  if (printedPerServe && kind !== 'packet' && serveGrams) {
     merged.serving_grams = serveGrams;
-    merged.serving_description = `${serveGrams} g`;
-    merged.quantity = `${candidate.pack_weight_g} g`;
-  } else {
-    merged.serving_grams = candidate.pack_weight_g;
-    merged.quantity = `${candidate.pack_weight_g} g`;
-    merged.serving_description = `1 pack (${candidate.pack_weight_g} g)`;
+    merged.serving_description = kind === 'label' ? `${serveGrams} g` : `1 serving (${serveGrams} g)`;
+    merged.quantity = `${merged.pack_weight_grams} g`;
+  } else if (!keepPrinted || printedWhole || (printedPerServe && kind === 'packet')) {
+    merged.serving_grams = merged.pack_weight_grams;
+    merged.quantity = `${merged.pack_weight_grams} g`;
+    merged.serving_description = `1 pack (${merged.pack_weight_grams} g)`;
   }
   delete merged.needs_pack_weight;
   delete (merged as unknown as Record<string, unknown>).identity_rescue_placeholder;
@@ -1129,23 +1221,43 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   merged.product_variant = estimate.product_variant || candidate.variant;
   merged.price_inr = estimate.price_inr ?? candidate.price_inr;
   merged.claims = estimate.claims?.length ? estimate.claims : candidate.claims;
-  if (candidate.serving_size_g) merged.label_serving_grams = candidate.serving_size_g;
-  merged.source_name = candidate.source_name;
-  merged.source_url = candidate.source_url;
-  merged.source_confidence = candidate.confidence;
-  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
-  badges.add(candidate.source_kind);
-  if (kind === 'photo') badges.add('front');
+  if (estimate.label_serving_grams === undefined && candidate.serving_size_g) {
+    merged.label_serving_grams = candidate.serving_size_g;
+  }
+  const identityFilled = (!estimate.brand && Boolean(candidate.brand))
+    || (!estimate.product_variant && Boolean(candidate.variant))
+    || (estimate.price_inr === undefined && candidate.price_inr !== undefined)
+    || (!(estimate.claims?.length) && Boolean(candidate.claims?.length))
+    || (!estimate.pack_weight_grams && candidate.pack_weight_g > 0);
+  const searchFilled = nutritionFilled || identityFilled;
+  if (searchFilled) {
+    merged.source_name = candidate.source_name;
+    merged.source_url = candidate.source_url;
+    merged.source_confidence = candidate.confidence;
+  } else {
+    delete merged.source_name;
+    delete merged.source_url;
+    delete merged.source_confidence;
+  }
+  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown'
+    && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))
+    && (kind !== 'label' || badge !== 'front')
+    && (searchFilled || !['google_search', 'web_search', 'open_food_facts'].includes(badge))));
+  if (searchFilled) badges.add(candidate.source_kind);
+  if (kind === 'photo' && estimate.food_type === 'back_label') badges.add('back_label');
+  else if (kind === 'photo') badges.add('front');
   if (kind === 'packet') {
     badges.add('front');
     if (!rescuePlaceholder) badges.add('back_label');
   }
   if (kind === 'label' && !rescuePlaceholder) badges.add('back_label');
-  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => (merged as unknown as Record<string, unknown>)[field] === undefined);
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g'].some(field => (merged as unknown as Record<string, unknown>)[field] === undefined);
   if (missingOptional) badges.add('unknown');
   else badges.delete('unknown');
   merged.source_badges = (['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'] as ScanSourceBadge[]).filter(badge => badges.has(badge));
-  merged.confidence = candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium';
+  merged.confidence = searchFilled
+    ? (candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium')
+    : estimate.confidence;
   return merged;
 }
 
@@ -1163,7 +1275,7 @@ export function packetSearchPrompt(estimate: ScannerEstimate, kind = 'photo') {
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
 Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. If retailer pages confirm exact identity weight and price but do not print nutrition, use a reliable nutrition database page for the same exact brand product and variant. Open Food Facts is last choice only when no manufacturer retailer or nutrition database source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 For a mixed meal, food_name may also name unpackaged home food. Search only the packaged component identified by brand, product, variant, claims and printed price. Never search or return nutrition for the whole mixed meal.
-Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product.
+Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Distinct source pack sizes stay ambiguous unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen nutrition source. One source may prove exact identity weight and price while another source proves exact product nutrition. If no source prints core nutrition for the exact product and variant, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
@@ -1198,6 +1310,11 @@ const OPEN_FOOD_FACTS_LABEL_CLAIMS = new Map([
   ['vegan', 'Vegan'],
   ['vegetarian', 'Vegetarian'],
   ['organic', 'Organic'],
+  ['natural', 'Natural'],
+  ['all-natural', 'All natural'],
+  ['whole-wheat', 'Whole wheat'],
+  ['fat-free', 'Fat free'],
+  ['no-fat', 'No fat'],
   ['whole-grain', 'Whole grain'],
   ['wholegrain', 'Whole grain'],
   ['high-protein', 'High protein'],
@@ -1219,6 +1336,10 @@ const OPEN_FOOD_FACTS_LABEL_CLAIMS = new Map([
   ['stone-ground', 'Stone ground'],
   ['stoneground', 'Stoneground'],
   ['preservative-free', 'Preservative free'],
+  ['pure-veg', 'Pure veg'],
+  ['no-onion-no-garlic', 'No onion no garlic'],
+  ['no-onion-garlic', 'No onion garlic'],
+  ['onion-garlic-free', 'Onion garlic free'],
   ['no-maida', 'No maida'],
   ['maida-free', 'Maida free'],
   ['no-refined-sugar', 'No refined sugar'],
@@ -1265,15 +1386,26 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
   // weight printed first never becomes the pack weight.
   const countForms = [
     ...quantityText.matchAll(/\b(?:pack|box|set) of (\d+(?:\.\d+)?)\b/gi),
-    ...quantityText.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets)\b/gi),
+    ...quantityText.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets|boxes|tubs|jars|cartons)\b/gi),
   ];
   const timesForms = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg|grams?|gms?|gm|g|ml|l)?\s*[x×*]\s*(\d+(?:\.\d+)?)/gi)];
   if (countForms.some(match => Number(match[1]) !== 1)
     || timesForms.some(match => Number(match[1]) !== 1 && Number(match[2]) !== 1)) return null;
+  // Claim words in the quantity are identity and never a
+  // promo. Extra free weight still refuses the listing.
+  const promoQuantityText = quantityText.toLowerCase()
+    .replace(/\b100\s*(?:%|percent|per cent)\s+(?:whole\s*wheat|whole\s*grain|natural|organic)\b/g, ' ')
+    .replace(/\b(?:sugar|gluten|fat|palm oil|preservatives?|maida|egg|trans fat|refined sugar|refined oil|onion garlic)\s*free\b/g, ' ');
+  if (/\+|%|\bextra\b|\bfree\b|\bbonus\b|\bbogo\b|\bbuy\b[^.]*\bget\b/.test(promoQuantityText)) return null;
   const weightMatches = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|ml|millilitres?|milliliters?|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/gi)];
   const quantityMatch = weightMatches.find(match => {
-    const before = quantityText.slice(Math.max(0, match.index - 32), match.index).toLowerCase().split(/[,;]/).at(-1) || '';
-    const after = quantityText.slice(match.index + match[0].length, match.index + match[0].length + 28).toLowerCase();
+    // Claim words beside the weight are identity and never
+    // a nutrient amount or a promo amount.
+    const stripClaims = (text: string) => text
+      .replace(/\b100\s*(?:%|percent|per cent)\s+(?:whole\s*wheat|whole\s*grain|natural|organic)\b/g, ' ')
+      .replace(/\b(?:sugar|gluten|fat|palm oil|preservatives?|maida|egg|trans fat|refined sugar|refined oil|onion garlic)\s*free\b/g, ' ');
+    const before = stripClaims(quantityText.slice(Math.max(0, match.index - 32), match.index).toLowerCase().split(/[,;]/).at(-1) || '');
+    const after = stripClaims(quantityText.slice(match.index + match[0].length, match.index + match[0].length + 28).toLowerCase());
     if (/\bnet\s*(?:weight|quantity|wt)?\s*[:\-]?\s*$/.test(before)) return true;
     return !/\b(?:serving|serve|portion|scoop|cup|drained|gross|shipping|package|protein|carbs?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\b[^.]{0,18}$/.test(before)
       && !/^\s*(?:drained|gross|shipping|serving|serve|portion|scoop|cup|each)\b/.test(after)

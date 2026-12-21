@@ -186,7 +186,7 @@ describe('two photo packet scan', () => {
     expect(body.contents[0].parts.map((part: { text?: string }) => part.text).filter(Boolean)).toContain('Image 2 is the back nutrition label.');
     expect(result.serving_description).toBe('1 pack');
     expect(result.quantity).toBeUndefined();
-    expect(result.pack_weight_grams).toBeUndefined();
+    expect(result.pack_weight_grams).toBe(100);
     expect(result.sodium_mg).toBeUndefined();
     expect(result.saturated_fat_g).toBeUndefined();
     expect(result.source_badges).toEqual(['front', 'back_label', 'unknown']);

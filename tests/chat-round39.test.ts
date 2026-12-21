@@ -41,7 +41,7 @@ describe('round 39 secret grace open room becomes secret', () => {
     );
     expect(screen).toContain('}, [activeRoomId, activeRoom?.secret, clearSecretHideTimer]);');
     expect(screen).toContain("event.type === 'room_secret'");
-    expect(screen).toContain('secret: secretCommand');
+    expect(screen).toContain('runChatToggleCommand(sentRoomId, sentDraft, captured)');
   });
 });
 

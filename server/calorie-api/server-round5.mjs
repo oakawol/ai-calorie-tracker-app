@@ -206,12 +206,11 @@ export function mentionIds(text, members, senderId) {
   names.sort((a, b) => b.name.length - a.name.length);
   const ids = [];
   const add = id => { if (id && id !== senderId && !ids.includes(id)) ids.push(id); };
-  // An at sign inside a link is part of the link, never a ping.
-  // The client highlight already skips URL spans, so the server
-  // scan skips the same spans or a profile link like
-  // https://example.com/@Aviral pinged Aviral with no highlight.
+  // An at sign inside a link span never pings anyone.
+  // A bare domain path counts as a link span too.
+  // The client highlight skips the same spans.
   const urlSpans = [];
-  for (const match of folded.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+  for (const match of folded.matchAll(/(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:[\p{L}\p{N}][\p{L}\p{N}-]*\.)+(?:\p{L}{2,}|xn--[\p{L}\p{N}-]+)(?::\d{1,5})?[/?#][^\s<>"']*)/gu)) {
     let end = match.index + match[0].length;
     // Sentence punctuation and unbalanced closing brackets after
     // the link are not part of it, matching the client trim.

@@ -301,6 +301,10 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
   } = estimate;
   return {
     ...clean,
+    // A printed pack weight stays beside the needs flag.
+    // The flag still marks the missing values as unknown.
+    ...((estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'))
+      && estimate.pack_weight_grams ? { pack_weight_grams: estimate.pack_weight_grams } : {}),
     serving_description: '1 pack',
     confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
     // Unknown pack, unknown origin. No searched badge and no
@@ -345,6 +349,9 @@ function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
   } = estimate;
   return {
     ...clean,
+    // Two photos print the pack weight even when a value is
+    // missing. The needs flag never deletes that weight.
+    ...(estimate.pack_weight_grams ? { pack_weight_grams: estimate.pack_weight_grams } : {}),
     serving_description: '1 pack',
     confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
     source_badges: [...badges],

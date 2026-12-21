@@ -194,6 +194,34 @@ export function diaryDateFor(now: Date = new Date(), cutoffHour = 0): string {
   const shifted = new Date(now.getTime() - normalizeDayCutoffHour(cutoffHour) * 60 * 60 * 1000);
   return localDate(shifted);
 }
+export function diaryDayWindow(date: string, cutoffHour = 0): { start: Date; end: Date } {
+  const start = parseLocalDate(date);
+  start.setHours(normalizeDayCutoffHour(cutoffHour), 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+export interface PersonalInfo { phone: string; dob: string }
+export function parsePersonalInfo(raw: string | null): PersonalInfo | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as { phone?: unknown; dob?: unknown };
+    if (!value || typeof value !== 'object') return null;
+    return {
+      phone: typeof value.phone === 'string' ? value.phone : '',
+      dob: typeof value.dob === 'string' ? value.dob : '',
+    };
+  } catch { return null; }
+}
+export function mergeClaimedGuestPersonalInfo(
+  account: PersonalInfo | null,
+  guest: PersonalInfo,
+): PersonalInfo {
+  return {
+    phone: account?.phone.trim() ? account.phone : guest.phone,
+    dob: account?.dob.trim() ? account.dob : guest.dob,
+  };
+}
 export function healthExportTimestamp(log: Pick<FoodLog, 'date' | 'createdAt'>): Date {
   const created = new Date(log.createdAt);
   if (Number.isFinite(created.getTime())) {

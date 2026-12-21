@@ -21,6 +21,24 @@ function cleanText(value, max = 200) {
   return cleaned && cleaned.length <= max ? cleaned : undefined;
 }
 
+// A long candidate name truncates at a whole word when one
+// fits. Code points keep emoji whole and no lone surrogate
+// can survive. A single huge word cuts by code point only.
+function cleanCandidateName(value, max = 200) {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  if (cleaned.length <= max) return cleaned;
+  let cut = '';
+  for (const point of cleaned) {
+    if (cut.length + point.length > max) break;
+    cut += point;
+  }
+  const boundary = cut.lastIndexOf(' ');
+  const kept = boundary >= Math.floor(max * 0.4) ? cut.slice(0, boundary) : cut;
+  return kept.replace(/[\u200d\ufe0f\s]+$/u, '').trim() || undefined;
+}
+
 // One grouped number parser for the whole server. Indian and
 // western grouping, 1,250 and 1,00,000, are thousands. A comma
 // with one or two digits after it is a decimal comma, 56,2.
@@ -155,6 +173,11 @@ export function parsePacketNumericValue(value, max = Number.POSITIVE_INFINITY, u
   if (/^\d[\d.,]*\s*(?:-|\u2013|\u2014|\bto\b|\/)\s*\d/.test(text)) return NaN;
   if (/\b(?:approx|approximately|about|around|roughly|nearly|almost|or more|or less|and above|and below|onwards|lagbhag)\b|लगभग|करीब/.test(text)) return NaN;
   text = text.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/, '');
+  // A printed price label names the rupee field only. Hindi
+  // MRP words and rupee words before the figure stay exact.
+  if (unit === 'rupee') {
+    text = text.replace(/^(?:mrp|एमआरपी|अधिकतम खुदरा मूल्य|लेबल कीमत|कीमत|मूल्य|दाम|label price|printed price)\s*[:\-]?\s*/, '');
+  }
   let prefixUnit = '';
   const prefix = /^(rs\.?|inr|₹|रुपये|रुपया|रु\.?)(?=\s|\d)\s*/.exec(text);
   if (prefix) {
@@ -254,11 +277,15 @@ function foldTrailingS(token) {
     calories: 'calorie', smoothies: 'smoothie', veggies: 'veggie',
     aunties: 'auntie', foodies: 'foodie', rookies: 'rookie',
     genies: 'genie', pies: 'pie', ties: 'tie', lies: 'lie',
+    chillies: 'chilli', chilies: 'chili', fries: 'fry',
   };
   if (iePlurals[token]) return iePlurals[token];
   if (token.length >= 6 && token.endsWith('ies')
     && token !== 'series' && token !== 'species') {
     return `${token.slice(0, -3)}y`;
+  }
+  if (token.length >= 5 && /(?:ches|shes|xes|sses|zes)$/.test(token)) {
+    return token.slice(0, -2);
   }
   if (token.length >= 6 && token.endsWith('oes')) return token.slice(0, -2);
   return token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
@@ -649,7 +676,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     : [];
   if (value.candidate_weights_g !== undefined && candidateWeights.length !== 1) return null;
   const brand = cleanText(value.brand, 120);
-  const productName = cleanText(value.product_name, 200) || cleanText(value.food_name, 200);
+  const productName = cleanCandidateName(value.product_name, 200) || cleanCandidateName(value.food_name, 200);
   const variant = cleanText(value.variant, 160);
   const packWeight = cleanNumber(value.pack_weight_g, 5000, 'gram');
   const rawServingSize = cleanNumber(value.serving_size_g, 5000, 'gram');
@@ -995,7 +1022,7 @@ function clauseAround(text, start, end) {
 // pack stated in its own sentence still proves itself.
 function multipackClause(clause) {
   return /\b(?:pack|box|set|case)\s+of\s+(?:[2-9]|\d{2,}|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/.test(clause)
-    || /\b(?:[2-9]|\d{2,})\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets)\b/.test(clause)
+    || /\b(?:[2-9]|\d{2,})\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets|boxes|tubs|jars|cartons)\b/.test(clause)
     || /\bmulti\s*-?\s*pack\b|\bcombo\b|\b(?:twin|double)\s+pack\b/.test(clause)
     || /\b(?:promo|promotional|export)\s+(?:pack|edition|offer)?\b|\bbogo\b|\bbuy\b[^.]*\bget\b/.test(clause)
     || /\d+\s*%\s*extra\b|\bextra\s+\d+\s*(?:g|ml)\b[^.]*\bfree\b|\b\d+\s*(?:g|ml)\s+extra\s+free\b/.test(clause)
@@ -1727,7 +1754,7 @@ function labeledPriceEvidence(item, price, allowedFlavourText = null, packWeight
   const text = evidenceItemText(item, allowedFlavourText);
   const close = number => Math.abs(number - price) <= 0.01;
   const patterns = [
-    /(?:₹|rs\.?|inr|mrp|price|अधिकतम खुदरा मूल्य|कीमत|मूल्य|दाम|एमआरपी)\s*[:\-]?\s*(?:₹|rs\.?|inr|रु\.?)?\s*(\d+(?:\.\d+)?)/g,
+    /(?:₹|rs\.?|inr|mrp|price|अधिकतम खुदरा मूल्य|लेबल कीमत|कीमत|मूल्य|दाम|एमआरपी|रुपये|रुपया)\s*[:\-]?\s*(?:₹|rs\.?|inr|रुपये|रुपया|रु\.?)?\s*(\d+(?:\.\d+)?)/g,
     /(?<![\d.])(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|inr|rupees?|रुपये|रुपया|रु\.?|\/-)(?![a-z])/g,
   ];
   for (const pattern of patterns) {
@@ -2087,6 +2114,8 @@ const FLAVOUR_TOKENS = new Set([
   'paneer', 'tikka', 'aloo', 'bhujia', 'barbeque', 'vinegar',
   'butter', 'ghee', 'korean', 'mexican', 'hakka', 'punjabi',
   'tadka', 'biryani', 'fiery', 'hot',
+  'sriracha', 'teriyaki', 'chipotle', 'pesto', 'alfredo',
+  'makhani', 'korma', 'vindaloo',
 ]);
 // One flavour, two spellings. Pudina is mint, imli is
 // tamarind and choco is chocolate on either side of a match.
@@ -2135,7 +2164,7 @@ function flavourIdentityExact(estimateText, candidateText) {
 const GENERIC_PRODUCT_TOKENS = new Set([
   'chip', 'biscuit', 'cookie', 'noodle', 'snack', 'bar', 'drink',
   'juice', 'soda', 'food', 'product', 'pack', 'packet', 'pouch',
-  'bottle', 'can', 'box', 'flavour', 'flavor', 'flavoured',
+  'bottle', 'can', 'box', 'sachet', 'tub', 'jar', 'carton', 'flavour', 'flavor', 'flavoured',
   'flavored', 'taste', 'style', 'type', 'new', 'india', 'indian',
   'g', 'gm', 'gram', 'kg', 'ml', 'l', 'rs', 'mrp', 'price',
   'and', 'no', 'free', 'added', 'sugar', 'palm', 'oil', 'preservative',
@@ -2404,17 +2433,45 @@ export function rankPacketSearchItems(items, estimate) {
     } catch { /* an unparseable link ranks on text alone */ }
     const host = sourceHost(item?.link) || '';
     const titleKey = normalizePacketText(item?.title);
+    // Distinct sizes on one host with one title stay distinct
+    // rows. Title weights and labelled snippet weights name
+    // the size and a duplicate size still dedupes away.
+    const sizeFigures = new Set();
+    const sizeUnit = '(kg|grammes?|grams?|gms?|gm|g|ml|litres?|liters?|l|किलोग्राम|किलो|ग्राम|ग्रा|मिलीलीटर|मिली|लीटर)';
+    const addSize = (value, unit) => {
+      const grams = Number(value) * (PLAIN_UNIT_FACTORS.gram[unit] || 1);
+      if (Number.isFinite(grams) && grams > 0) sizeFigures.add(Math.round(grams * 10) / 10);
+    };
+    const titleText = normalizeGroupedNumbersInText(item?.title || '').toLowerCase();
+    for (const match of titleText.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${sizeUnit}(?![a-z])`, 'g'))) {
+      const before = titleText.slice(Math.max(0, match.index - 24), match.index);
+      if (/\b(?:per|serving|serve|portion|protein|carbs?|fat|sugar|sodium)\b[^.]{0,16}$/.test(before)) continue;
+      addSize(match[1], match[2]);
+    }
+    const snippetText = normalizeGroupedNumbersInText(item?.snippet || '').toLowerCase();
+    for (const match of snippetText.matchAll(new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${sizeUnit}(?![a-z])`, 'g'))) {
+      const before = snippetText.slice(Math.max(0, match.index - 36), match.index);
+      const after = snippetText.slice(match.index + match[0].length, match.index + match[0].length + 24);
+      const labelled = /\b(?:net|pack|packet|weight|quantity|size|available)\b[^.]{0,24}$/.test(before)
+        || /(?:शुद्ध|नेट|पैक|वजन|भार)[^.]{0,24}$/.test(before)
+        || /^\s*(?:pack|packet|box|sachet|tub|jar|carton|bottle|can|size|mrp|rs\.?|price)\b/.test(after)
+        || /^\s*(?:एमआरपी|कीमत|रुपये)/.test(after);
+      const basis = /\b(?:per|serving|serve|portion|protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|energy|calories)\b[^.]{0,18}$/.test(before)
+        && !/\b(?:net|pack|packet)\s+(?:weight|quantity)\b[^.]{0,12}$/.test(before);
+      if (labelled && !basis) addSize(match[1], match[2]);
+    }
+    const sizeKey = [...sizeFigures].sort((a, b) => a - b).join(' ');
     const coreNutrition = /(?:per\s*100\s*(?:g|ml|grammes?|grams?)|per\s+(?:pack|serving|serve|scoop|cup)|प्रति\s*100\s*(?:ग्राम|मिलीलीटर|मिली)|प्रति\s*(?:पैक|सर्विंग))/.test(groupedText)
       && ['energy|calories|ऊर्जा|कैलोरी', 'protein|प्रोटीन', 'carbohydrate|carbs|कार्बोहाइड्रेट', 'fat|वसा']
         .every(label => new RegExp(`(?:${label})[^0-9]{0,24}\\d`).test(groupedText));
     const manufacturer = Boolean(host) && packetManufacturerDomains(estimate?.brand)
       .some(domain => host === domain || host.endsWith(`.${domain}`));
-    return { item, index, score, host, titleKey, coreNutrition, manufacturer };
+    return { item, index, score, host, titleKey, sizeKey, coreNutrition, manufacturer };
   }).sort((a, b) => b.score - a.score || a.index - b.index);
   const seen = new Set();
   const deduped = rows.filter(row => {
-    const linkKey = row.item?.link ? `link ${String(row.item.link).toLowerCase().replace(/\/+$/, '')}` : '';
-    const pageKey = row.host && row.titleKey ? `page ${row.host} ${row.titleKey}` : '';
+    const linkKey = row.item?.link ? `link ${String(row.item.link).toLowerCase().replace(/\/+$/, '')} ${row.sizeKey}` : '';
+    const pageKey = row.host && row.titleKey ? `page ${row.host} ${row.titleKey} ${row.sizeKey}` : '';
     if ((linkKey && seen.has(linkKey)) || (pageKey && seen.has(pageKey))) return false;
     if (linkKey) seen.add(linkKey);
     if (pageKey) seen.add(pageKey);
@@ -3053,7 +3110,13 @@ function ambiguousPacketAmount(raw) {
 }
 
 function packetComponentAmount(quantity, candidate) {
-  const raw = normalizeGroupedNumbersInText(String(quantity || '').slice(0, 500)).toLowerCase();
+  // A price figure names the pack and never counts packs.
+  // Rs 20 pack is one pack and two Rs 20 packs are two.
+  const raw = normalizeGroupedNumbersInText(String(quantity || '').slice(0, 500)).toLowerCase()
+    .replace(/\b(?:rs\.?|inr|mrp|₹)\s*\d+(?:\.\d+)?\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:rs\.?|rupees?|rupaye|rupya|inr|₹)\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s+(?:wala|wali)\b/g, ' ')
+    .replace(/\b(?:bees|pachaas|pachas|das|pandrah|tees|chaalis|chalis|sau)\s+(?:rupaye|rupya|rupees?)\s*(?:wala|wali|ka|ki|ke)?\b/g, ' ');
   if (ambiguousPacketAmount(raw)) return null;
   // Sharing a pack does not name the share eaten. An own
   // share amount is exact. A share above the whole pack is
@@ -3097,7 +3160,7 @@ function packetComponentAmount(quantity, candidate) {
   // pack, quarter pack and one and a half packs read the same.
   // Two and a half packs is two and a half, never the half
   // alone, and 2 1/2 packs and 2½ packs read the same way.
-  const containerWord = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
+  const containerWord = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)';
   // A pack weight may sit between the count and the container:
   // half of a 56.2 g pack, half a 56.2 gm pack. That weight
   // names the pack, it is not the amount eaten.
@@ -3177,7 +3240,7 @@ function packetComponentAmount(quantity, candidate) {
   // A fraction of one pack above the whole pack beside a
   // share word is out of bound and stays unknown.
   if (/\b(?:share|hissa|hisse)\b/.test(raw)
-    && /\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\b/.test(raw)
+    && /\b(?:packs?|packets?|bars?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)\s+(?:ka|ki|of)\b/.test(raw)
     && counts.some(item => item.count > 1)) return null;
   // A serving amount is an amount eaten: 2 servings, one
   // serve, half a serving and ek serving scale by the
@@ -3285,7 +3348,7 @@ function packetComponentAmount(quantity, candidate) {
     }
     return { grams: wholeGrams, count };
   }
-  if (/^\s*(?:1\s+|one\s+|ek\s+)?(?:pack|packet|bar|pouch|bottle|can)\s*$/.test(raw)) {
+  if (/^\s*(?:1\s+|one\s+|ek\s+)?(?:pack|packet|bar|pouch|bottle|can|sachet|box|tub|jar|carton)\s*$/.test(raw)) {
     return { grams: packWeight, count: 1 };
   }
   if (distinctGrams.length === 1) {
@@ -3381,7 +3444,7 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
     product_variant: estimate.product_variant || candidate.variant,
     price_inr: estimate.price_inr ?? candidate.price_inr,
     claims: estimate.claims?.length ? estimate.claims : candidate.claims,
-    pack_weight_grams: candidate.pack_weight_g,
+    pack_weight_grams: estimate.pack_weight_grams ?? candidate.pack_weight_g,
     ...(candidate.serving_size_g ? { label_serving_grams: candidate.serving_size_g } : {}),
     ...(searchFilled ? {
       source_name: candidate.source_name,
@@ -3789,7 +3852,7 @@ export function packetSearchPrompt(estimate, kind = 'photo') {
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
 Prefer manufacturer pages in the provided search results first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. If retailer pages confirm exact identity weight and price but do not print nutrition, use a reliable nutrition database page for the same exact brand product and variant. Open Food Facts is last choice only when no manufacturer retailer or nutrition database source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 For a mixed meal, food_name may also name unpackaged home food. Search only the packaged component identified by brand, product, variant, claims and printed price. Never search or return nutrition for the whole mixed meal.
-Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Never use values headed other product, competitor, category average, generic, homemade, imported or sample. Typical values or average values printed for this exact product are its label values. Hindi weight, price and serving labels with gram, ml and rupee units name the same exact fields.
+Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Never use values headed other product, competitor, category average, generic, homemade, imported or sample. Typical values or average values printed for this exact product are its label values. Hindi weight, price and serving labels with gram, ml and rupee units name the same exact fields. Distinct source pack sizes stay ambiguous unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 A range or approximate weight, price or nutrition value is not exact: exact_match must be false when the only source gives a range or an approx value. A multipack piece weight or piece price, pack of 6 or Rs 20 each, is not a single pack. Drained weight is never pack weight and a unit price, Rs 20 per 100 g, is never the printed pack price. Per pack nutrition must come from a source that states the same pack weight. Copy nutrition on its printed basis, per 100 g, per serving, per scoop, per cup or per pack, and never move values from one basis to another. Values in an other size section belong to that size, never this pack.
@@ -3921,7 +3984,7 @@ export function openFoodFactsCandidate(product) {
   // name the one pack weight beside them.
   const countForms = [
     ...quantityText.matchAll(/\b(?:pack|box|set) of (\d+(?:\.\d+)?)\b/gi),
-    ...quantityText.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets)\b/gi),
+    ...quantityText.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:packs?|packets?|pcs|pieces|bars|bottles|cans|pouches|sachets|boxes|tubs|jars|cartons)\b/gi),
   ];
   const timesForms = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg|grammes?|grams?|gms?|gm|g|ml|l)?\s*[x×*]\s*(\d+(?:\.\d+)?)/gi)];
   const offUnit = '(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\\s*oz|ounces?|oz|lbs?|pounds?|किलोग्राम|किलो|ग्राम|ग्रा|मिलीलीटर|मिली|लीटर)';
@@ -3941,7 +4004,13 @@ export function openFoodFactsCandidate(product) {
   // plus 10 g extra, 20 percent extra, buy one get one. The
   // first number is not proven as the whole pack weight, so
   // the listing is refused instead of guessing a basis.
-  if (/\+|%|\bextra\b|\bfree\b|\bbonus\b|\bbogo\b|\bbuy\b[^.]*\bget\b/i.test(quantityText)
+  // Claim words in the quantity are identity and never a
+  // promo. Sugar free and 100 percent whole wheat keep the
+  // exact weight while extra free weight still refuses.
+  const promoQuantityText = quantityText.toLowerCase()
+    .replace(/\b100\s*(?:%|percent|per cent)\s+(?:whole\s*wheat|whole\s*grain|natural|organic)\b/g, ' ')
+    .replace(/\b(?:sugar|gluten|fat|palm oil|preservatives?|maida|egg|trans fat|refined sugar|refined oil|onion garlic)\s*free\b/g, ' ');
+  if (/\+|%|\bextra\b|\bfree\b|\bbonus\b|\bbogo\b|\bbuy\b[^.]*\bget\b/i.test(promoQuantityText)
     || /\bbuy\b[^.]*\bget\b|\bbogo\b|\d+\s*%\s*extra\b|\bextra\s+\d+\s*(?:g|ml)\b[^.]*\bfree\b/i
       .test(String(product.product_name || '').slice(0, 300))) return null;
   // Quantity forms print gm, gms, gram and grams as often as
@@ -3970,8 +4039,11 @@ export function openFoodFactsCandidate(product) {
     // naming only a serving or gross weight is unknown.
     const matches = [...quantityText.matchAll(weightPattern)];
     const classify = match => {
-      const before = quantityText.slice(Math.max(0, match.index - 48), match.index).toLowerCase().split(/[,;|/]/).at(-1);
-      const after = quantityText.slice(match.index + match[0].length, match.index + match[0].length + 28).toLowerCase();
+      const stripClaims = text => text
+        .replace(/\b100\s*(?:%|percent|per cent)\s+(?:whole\s*wheat|whole\s*grain|natural|organic)\b/g, ' ')
+        .replace(/\b(?:sugar|gluten|fat|palm oil|preservatives?|maida|egg|trans fat|refined sugar|refined oil|onion garlic)\s*free\b/g, ' ');
+      const before = stripClaims(quantityText.slice(Math.max(0, match.index - 48), match.index).toLowerCase().split(/[,;|/]/).at(-1));
+      const after = stripClaims(quantityText.slice(match.index + match[0].length, match.index + match[0].length + 28).toLowerCase());
       const netLabelled = /\bnet\s*(?:weight|quantity|wt)?\s*[:\-]?\s*$/.test(before)
         || /^\s*net\b/.test(after)
         || /(?:शुद्ध|नेट)\s*(?:वजन|भार)?\s*[:\-]?\s*$/.test(before);

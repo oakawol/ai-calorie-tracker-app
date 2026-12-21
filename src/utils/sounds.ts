@@ -3,6 +3,8 @@ import { soundGain } from '../../shared/appSettingsLogic';
 
 let soundEnabled = true;
 let soundVolume = 0.7;
+let webAudioContext: AudioContext | null = null;
+let webAudioCloseArmed = false;
 
 export function setSoundEnabled(enabled: boolean): void {
   soundEnabled = enabled;
@@ -34,7 +36,20 @@ function playWeb(kind: 'pop' | 'chime', gain: number): void {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!webAudioContext || webAudioContext.state === 'closed') {
+      webAudioContext = new AudioCtx();
+    }
+    const ctx = webAudioContext;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    if (!webAudioCloseArmed) {
+      webAudioCloseArmed = true;
+      window.addEventListener('pagehide', () => {
+        const closing = webAudioContext;
+        webAudioContext = null;
+        webAudioCloseArmed = false;
+        if (closing && closing.state !== 'closed') void closing.close().catch(() => undefined);
+      }, { once: true });
+    }
     const notes = kind === 'pop' ? [660] : [523.25, 659.25, 783.99];
     notes.forEach((freq, index) => {
       const osc = ctx.createOscillator();
@@ -46,6 +61,7 @@ function playWeb(kind: 'pop' | 'chime', gain: number): void {
       node.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
       osc.connect(node);
       node.connect(ctx.destination);
+      osc.onended = () => { osc.disconnect(); node.disconnect(); };
       osc.start(start);
       osc.stop(start + 0.17);
     });

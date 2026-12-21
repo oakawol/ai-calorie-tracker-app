@@ -10,6 +10,7 @@ export interface ChatMediaCacheCandidate {
   id: string;
   kind: string;
   createdAt: number;
+  seq?: number;
   deleted?: boolean;
   queued?: boolean;
   mediaStatus?: string;
@@ -259,15 +260,25 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
     seen.add(message.id);
     return true;
   });
+  // Sequence names the newest row when times tie.
+  // It also wins when two server rows carry one.
+  const newestFirst = (a: T, b: T) => {
+    if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) {
+      return b.seq - a.seq;
+    }
+    if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+    if (typeof a.seq === 'number' && typeof b.seq === 'number') return b.seq - a.seq;
+    return 0;
+  };
   const photos = unique
     .filter(message => chatMediaCacheKind(message.kind) === 'photo' && !message.deleted && !message.queued)
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort(newestFirst)
     .slice(0, cap);
   const videos = unique
     .filter(message => chatMediaCacheKind(message.kind) === 'video' && !message.deleted && !message.queued && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed')
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort(newestFirst)
     .slice(0, cap);
-  return [...photos, ...videos].sort((a, b) => b.createdAt - a.createdAt);
+  return [...photos, ...videos].sort(newestFirst);
 }
 
 export function chatMediaCacheSizeLabel(bytes: number): string {
