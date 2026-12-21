@@ -17,23 +17,25 @@ function frameRate(value) {
   const text = String(value || '');
   if (text.includes('/')) {
     const [top, bottom] = text.split('/').map(Number);
-    return bottom > 0 ? top / bottom : 0;
+    const rate = bottom > 0 ? top / bottom : 0;
+    return Number.isFinite(rate) && rate > 0 ? rate : 0;
   }
-  return number(text);
+  return Math.max(0, number(text));
 }
 
 export function parseVideoProbe(probe) {
   const streams = Array.isArray(probe?.streams) ? probe.streams : [];
-  const video = streams.find(stream => stream.codec_type === 'video') || null;
-  const audio = streams.find(stream => stream.codec_type === 'audio') || null;
-  const durationSeconds = number(probe?.format?.duration) || number(video?.duration) || number(audio?.duration);
+  const video = streams.find(stream => stream?.codec_type === 'video') || null;
+  const audio = streams.find(stream => stream?.codec_type === 'audio') || null;
+  const durationSeconds = [probe?.format?.duration, video?.duration, audio?.duration]
+    .map(number).find(value => value > 0 && value <= Number.MAX_SAFE_INTEGER / 1000) || 0;
   return {
     durationMs: durationSeconds > 0 ? Math.round(durationSeconds * 1000) : 0,
     formatName: String(probe?.format?.format_name || ''),
     videoCodec: String(video?.codec_name || ''),
     width: Math.max(0, Math.round(number(video?.width))),
     height: Math.max(0, Math.round(number(video?.height))),
-    fps: frameRate(video?.avg_frame_rate || video?.r_frame_rate),
+    fps: frameRate(video?.avg_frame_rate) || frameRate(video?.r_frame_rate),
     audioCodec: String(audio?.codec_name || ''),
     audioBitrate: Math.max(0, Math.round(number(audio?.bit_rate))),
     hasAudio: Boolean(audio),
@@ -88,7 +90,7 @@ export function videoCompressionPlan({
   const cappedVideoKbps = Math.max(300, Math.floor((totalKbps - audioKbps) * retryScale));
   const width = Math.max(0, number(probe.width));
   const height = Math.max(0, number(probe.height));
-  const fps = Math.max(1, Math.min(240, number(probe.fps) || 30));
+  const limitFps = number(probe.fps) > 30;
   // Preview bitrate cap: 720p30 needs far less than the old
   // full resolution quality floor. A short video no longer gets
   // a 100 MB budget spread over a few seconds.
@@ -96,13 +98,15 @@ export function videoCompressionPlan({
   const keepBestQuality = quality !== 'compact';
   const qualityFloorApplied = false;
   const videoKbps = Math.min(cappedVideoKbps, 6000);
-  const scaledTo720 = Boolean(width > 1280 || height > 720);
+  const scaledTo720 = Math.max(width, height) > 1280 || Math.min(width, height) > 720;
   const isMp4 = mimeType === 'video/mp4' || String(probe.formatName || '').split(',').includes('mp4');
   const isH264 = probe.videoCodec === 'h264';
   const needsEncode = Boolean(
     filterChain
     || lens
     || sourceBytes > maxBytes
+    || scaledTo720
+    || limitFps
     || !isMp4
     || !isH264
     || retryScale < 1,
@@ -116,6 +120,7 @@ export function videoCompressionPlan({
     audioCopy,
     hasAudio: Boolean(probe.hasAudio),
     scaledTo720,
+    limitFps,
     quality: keepBestQuality ? 'best' : 'compact',
     qualityFloorKbps,
     qualityFloorApplied,
@@ -126,8 +131,11 @@ export function videoCompressionPlan({
   };
 }
 
-export function videoScaleFilter() {
-  return "fps=30,scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+export function videoScaleFilter(plan = {}) {
+  // Keep portrait and landscape in their respective 720p envelopes.
+  // Do not inflate a low-FPS input with duplicate frames.
+  const scale = "scale=w='min(iw,if(gte(iw,ih),1280,720))':h='min(ih,if(gte(iw,ih),720,1280))':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  return plan.limitFps ? `fps=30,${scale}` : scale;
 }
 
 export function buildVideoEncodeArgs({
@@ -156,6 +164,7 @@ export function buildVideoEncodeArgs({
     '-bufsize', `${plan.videoKbps * 2}k`,
     '-profile:v', 'high',
     '-pix_fmt', 'yuv420p',
+    '-fpsmax', '30',
     '-g', String(plan.keyframeInterval),
     '-keyint_min', String(plan.keyframeInterval),
     '-sc_threshold', '0',
@@ -183,8 +192,8 @@ export function buildVideoRemuxArgs({ sourcePath, outputPath }) {
 // server is used without one video starving the next.
 export class VideoEncodeQueue {
   constructor({ maxJobs = 2, batchWindowMs = 250 } = {}) {
-    this.maxJobs = Math.max(1, Math.floor(maxJobs) || 2);
-    this.batchWindowMs = Math.max(0, Math.floor(batchWindowMs) || 0);
+    this.maxJobs = Number.isFinite(maxJobs) ? Math.max(1, Math.floor(maxJobs) || 2) : 2;
+    this.batchWindowMs = Number.isFinite(batchWindowMs) ? Math.max(0, Math.floor(batchWindowMs)) : 250;
     this.active = 0;
     this.queue = [];
     this.timer = null;

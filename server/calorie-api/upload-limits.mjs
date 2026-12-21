@@ -9,8 +9,8 @@ export const UPLOAD_MAX_GLOBAL = 12;
 
 export class UploadSemaphore {
   constructor({ maxPerUser = UPLOAD_MAX_PER_USER, maxGlobal = UPLOAD_MAX_GLOBAL } = {}) {
-    this.maxPerUser = maxPerUser;
-    this.maxGlobal = maxGlobal;
+    this.maxPerUser = Number.isFinite(maxPerUser) ? Math.max(0, Math.floor(maxPerUser)) : UPLOAD_MAX_PER_USER;
+    this.maxGlobal = Number.isFinite(maxGlobal) ? Math.max(0, Math.floor(maxGlobal)) : UPLOAD_MAX_GLOBAL;
     this.activeGlobal = 0;
     this.activeByUser = new Map();
   }
@@ -62,9 +62,9 @@ export class FfmpegSemaphore {
     maxWaiters = FFMPEG_MAX_WAITERS,
     waitTimeoutMs = FFMPEG_WAIT_TIMEOUT_MS,
   } = {}) {
-    this.maxActive = Math.max(1, Math.floor(maxActive) || FFMPEG_MAX_ACTIVE);
-    this.maxWaiters = Math.max(0, Math.floor(maxWaiters) || 0);
-    this.waitTimeoutMs = Math.max(1, Math.floor(waitTimeoutMs) || FFMPEG_WAIT_TIMEOUT_MS);
+    this.maxActive = Number.isFinite(maxActive) ? Math.max(1, Math.floor(maxActive) || FFMPEG_MAX_ACTIVE) : FFMPEG_MAX_ACTIVE;
+    this.maxWaiters = Number.isFinite(maxWaiters) ? Math.max(0, Math.floor(maxWaiters)) : FFMPEG_MAX_WAITERS;
+    this.waitTimeoutMs = Number.isFinite(waitTimeoutMs) ? Math.max(1, Math.floor(waitTimeoutMs) || FFMPEG_WAIT_TIMEOUT_MS) : FFMPEG_WAIT_TIMEOUT_MS;
     this.active = 0;
     this.waiters = [];
   }
@@ -141,6 +141,7 @@ export class FfmpegSemaphore {
   async run(task, options = {}) {
     const release = await this.acquire(options);
     try {
+      if (options.signal?.aborted) throw new FfmpegBusyError();
       return await task();
     } finally {
       release();

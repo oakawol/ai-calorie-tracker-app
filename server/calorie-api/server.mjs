@@ -7517,17 +7517,11 @@ function runFfmpegBuffer(args, timeoutMs = 120000, maxBuffer = 64 * 1024 * 1024)
     });
   }));
 }
-function parseFrameRate(value) {
-  const [top, bottom] = String(value || '').split('/').map(Number);
-  if (Number.isFinite(top) && Number.isFinite(bottom) && bottom > 0) return top / bottom;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
 function probeRoomMedia(filePath) {
   return new Promise(resolve => {
     execFile('ffprobe', [
       '-v', 'error', ...FFPROBE_BOUND_ARGS, '-show_entries',
-      'stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,duration:stream_tags=rotate:stream_side_data=rotation:format=duration,format_name,size',
+      'stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,bit_rate,duration:stream_tags=rotate:stream_side_data=rotation:format=duration,format_name,size',
       '-of', 'json', filePath,
     ], { timeout: FFPROBE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) return resolve(null);
@@ -7540,9 +7534,8 @@ function probeRoomMedia(filePath) {
       const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
       const video = streams.find(stream => stream.codec_type === 'video') || null;
       const audio = streams.find(stream => stream.codec_type === 'audio') || null;
-      const seconds = Number.parseFloat(parsed.format?.duration || video?.duration || audio?.duration || '');
-      const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
-      const formatName = String(parsed.format?.format_name || '');
+      const compressionProbe = parseVideoProbe(parsed);
+      const { durationMs, formatName, fps } = compressionProbe;
       const rawWidth = Number(video?.width || 0);
       const rawHeight = Number(video?.height || 0);
       const finish = rotationValue => {
@@ -7561,8 +7554,9 @@ function probeRoomMedia(filePath) {
           width: swapped ? rawHeight : rawWidth,
           height: swapped ? rawWidth : rawHeight,
           rotation: Number.isFinite(Number(rotationValue)) ? Number(rotationValue) : 0,
-          fps: parseFrameRate(video?.avg_frame_rate || video?.r_frame_rate),
+          fps,
           formatName,
+          compressionProbe,
         });
       };
       const sideRotation = (Array.isArray(video?.side_data_list) ? video.side_data_list : [])
@@ -8037,9 +8031,8 @@ async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lens
   const preview = await makeRoomImagePreview(messageId, filePath, mimeType, filterId, intensity, lensOverlayPath);
   return preview?.bytes || null;
 }
-// Fast visually lossless compression. The compatible MP4 targets just
-// under 100 MB and keeps source resolution and frame rate. Keep best
-// quality can pass 100 MB when the quality floor needs more bitrate.
+// Make a separate preview within the configured byte, resolution and
+// frame-rate envelope. The stripped original remains available separately.
 async function compressRoomVideo(messageId, sourcePath, durationMs, probe, filterChain = null, lens = null, retryScale = 1, sourceMimeType = 'video/mp4', quality = 'best') {
   const sourceBytes = fs.statSync(sourcePath).size;
   const plan = videoCompressionPlan({
@@ -8054,7 +8047,7 @@ async function compressRoomVideo(messageId, sourcePath, durationMs, probe, filte
     retryScale,
     quality,
   });
-  const scale = videoScaleFilter();
+  const scale = videoScaleFilter(plan);
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.mp4`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.mp4`;
   const bgChain = [scale, filterChain].filter(Boolean).join(',');
@@ -8167,9 +8160,10 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   let stored = null;
   try {
     if (!mediaFinishStillValid(row)) throw new Error('media target gone');
-    const [probe, videoProbe] = await Promise.all([probeRoomMedia(sourcePath), probeRoomVideo(sourcePath)]);
+    const probe = await probeRoomMedia(sourcePath);
     if (!probe?.video) throw new Error('video stream missing');
-    const durationMs = probe.durationMs || videoProbe.durationMs || row.duration_ms;
+    const videoProbe = probe.compressionProbe;
+    const durationMs = probe.durationMs || row.duration_ms;
     if (!durationMs || durationMs > ROOM_VIDEO_MAX_DURATION_MS) throw new Error('video too long');
     // Strip the original first, by remux copy where the container
     // allows it. If that cannot be proven the original stays on disk
@@ -8203,7 +8197,8 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
       && ['yuv420p', 'yuvj420p'].includes(String(probe.video.pix_fmt || ''))
       && (!probe.audio || probe.audio.codec_name === 'aac')
       && sourceBytes <= ROOM_VIDEO_MAX_BYTES;
-    const plan = { ...basePlan, action: filterChain || lens || !remuxable ? 'encode' : 'remux' };
+    const needsPreviewEncode = basePlan.scaledTo720 || basePlan.limitFps;
+    const plan = { ...basePlan, action: filterChain || lens || needsPreviewEncode || !remuxable ? 'encode' : 'remux' };
     const earlyThumbnail = !filterChain && !lens ? makeVideoThumbnail(row.id, sourcePath).catch(() => null) : null;
     let filteredApplied = Boolean(filterChain || lens);
     let previewInfo = null;
@@ -8228,11 +8223,13 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
       } catch (error) {
         if ((!filterChain && !lens) || !remuxable) throw error;
         console.log(`room video filter kept original id=${row.id} reason=${error?.message || 'unknown'}`);
-        const remuxed = await remuxRoomVideo(row.id, sourcePath);
-        finalPath = remuxed.outputPath;
-        finalBytes = remuxed.bytes;
+        const fallback = needsPreviewEncode
+          ? await compressRoomVideo(row.id, sourcePath, durationMs, videoProbe, null, null, 1, originalMime, filterOptions?.quality || 'best')
+          : await remuxRoomVideo(row.id, sourcePath);
+        finalPath = fallback.outputPath;
+        finalBytes = fallback.bytes;
         finalMime = 'video/mp4';
-        previewInfo = { ...remuxed, videoKbps: 0, scaledTo720: false };
+        previewInfo = { videoKbps: 0, scaledTo720: false, ...fallback };
         filteredApplied = false;
       }
     } else if (plan.action === 'remux') {

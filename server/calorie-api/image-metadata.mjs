@@ -74,6 +74,7 @@ function stripJpeg(buffer) {
   const removed = [];
   let orientation = null;
   let sawScan = false;
+  let sawEnd = false;
   let offset = 2;
   while (offset < buffer.length) {
     if (buffer[offset] !== 0xff) return null;
@@ -83,6 +84,7 @@ function stripJpeg(buffer) {
     const marker = buffer[markerAt];
     offset = markerAt - 1;
     if (marker === 0xd9) {
+      sawEnd = true;
       parts.push(buffer.subarray(offset, offset + 2));
       if (offset + 2 < buffer.length) removed.push('trailing');
       offset = buffer.length;
@@ -134,7 +136,7 @@ function stripJpeg(buffer) {
     }
     offset = segmentEnd;
   }
-  if (!sawScan) return null;
+  if (!sawScan || !sawEnd) return null;
   if (orientation && orientation !== 1) {
     parts.splice(1, 0, minimalExifApp1(orientation));
   }
