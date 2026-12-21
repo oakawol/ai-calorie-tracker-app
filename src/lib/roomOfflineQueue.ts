@@ -7,9 +7,69 @@ function queueKey(userId: string): string {
   return `reshape.roomQueue.${userId || 'guest'}`;
 }
 
+// Shared cancelled and parked registry. The chat screen flush
+// and the headless bridge flush run in the same process but
+// used to keep separate cancel stamps and failure parks: a
+// cancelled or parked album the screen had given up on was
+// retried at once by the headless flush, and a stale headless
+// snapshot could write cancelled entries back into storage.
+// One registry here is checked by both flushers before and
+// after every send, and by every queue load and save.
+const cancelledClientIds = new Set<string>();
+const cancelledAlbumIds = new Set<string>();
+const queueRetryByClientId = new Map<string, { failures: number; retryAt: number }>();
+
+function trimRegistry(set: Set<string>, max: number): void {
+  while (set.size > max) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
+export function markQueueClientCancelled(clientId: string): void {
+  if (!clientId) return;
+  cancelledClientIds.add(clientId);
+  trimRegistry(cancelledClientIds, 200);
+  queueRetryByClientId.delete(clientId);
+}
+
+export function markQueueAlbumCancelled(albumId: string): void {
+  if (!albumId) return;
+  cancelledAlbumIds.add(albumId);
+  trimRegistry(cancelledAlbumIds, 100);
+}
+
+export function isQueueEntryCancelled(entry: Pick<QueuedRoomEntry, 'clientId' | 'albumId'>): boolean {
+  return cancelledClientIds.has(entry.clientId)
+    || Boolean(entry.albumId && cancelledAlbumIds.has(entry.albumId));
+}
+
+export function recordQueueEntryFailure(clientId: string, failures: number, retryAt: number): void {
+  queueRetryByClientId.set(clientId, { failures, retryAt });
+  while (queueRetryByClientId.size > 500) {
+    const oldest = queueRetryByClientId.keys().next().value;
+    if (oldest === undefined) break;
+    queueRetryByClientId.delete(oldest);
+  }
+}
+
+export function queueEntryRetry(clientId: string): { failures: number; retryAt: number } | null {
+  return queueRetryByClientId.get(clientId) ?? null;
+}
+
+export function clearQueueEntryRetry(clientId: string): void {
+  queueRetryByClientId.delete(clientId);
+}
+
+export function clearAllQueueEntryRetries(): void {
+  queueRetryByClientId.clear();
+}
+
 export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
   try {
-    return parseQueuedRoomEntries(await AsyncStorage.getItem(queueKey(userId)));
+    return parseQueuedRoomEntries(await AsyncStorage.getItem(queueKey(userId)))
+      .filter(entry => !isQueueEntryCancelled(entry));
   } catch {
     return [];
   }
@@ -24,7 +84,10 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
   // Keep the oldest 500. The queue sends oldest first, so those are the
   // entries a restart must not lose. Newer entries enter storage as the
   // queue drains and each save rewrites the snapshot.
-  pendingSaves.set(queueKey(userId), JSON.stringify(entries.slice(0, 500)));
+  // A stale snapshot from either flusher can never write a
+  // cancelled entry back into storage.
+  const live = entries.filter(entry => !isQueueEntryCancelled(entry));
+  pendingSaves.set(queueKey(userId), JSON.stringify(live.slice(0, 500)));
   saveDrain ??= (async () => {
     try {
       while (pendingSaves.size) {

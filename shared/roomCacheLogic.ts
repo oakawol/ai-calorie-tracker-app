@@ -120,7 +120,20 @@ export function mergeMissingMessages<T extends CacheMessageLike>(current: T[], i
   const knownIds = new Set(current.map(message => message.id));
   let merged: T[] | null = null;
   for (const message of incoming) {
-    if (knownIds.has(message.id)) continue;
+    if (knownIds.has(message.id)) {
+      // A fetched copy of a row already on screen can be newer
+      // than the cached copy, above all a deleted placeholder
+      // for a photo the cache still shows alive. Keeping the
+      // old copy brought deleted content back on load older.
+      const index = (merged ?? current).findIndex(item => item.id === message.id);
+      const local = (merged ?? current)[index];
+      if (local && fresherMessage(local, message) === message
+        && !plainValuesEqual(local, message)) {
+        merged ??= [...current];
+        merged[index] = message;
+      }
+      continue;
+    }
     knownIds.add(message.id);
     merged ??= [...current];
     merged.push(message);
@@ -463,4 +476,52 @@ export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends Cac
     };
   });
   return changed ? next : rooms;
+}
+
+// Tombstones for messages hidden, deleted or cleaned up while
+// this phone knew about it. The room cache opens instantly,
+// before any fresh page can validate it, and a stale prefetch
+// or debounced save can write an old list back over a hide.
+// A persisted tombstone per account and room filters the gone
+// id out of every cache read and write, so it cannot return
+// from cache. Fresh server rows are never filtered: a deleted
+// placeholder or an undo restore from the server wins, and
+// the caller clears the tombstone for a restored row.
+export const ROOM_TOMBSTONE_MAX = 500;
+
+export function parseRoomTombstones(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item || seen.has(item)) continue;
+    seen.add(item);
+    ids.push(item);
+  }
+  return ids.slice(-ROOM_TOMBSTONE_MAX);
+}
+
+export function mergeRoomTombstones(
+  current: readonly string[],
+  add: readonly string[],
+  remove: readonly string[] = [],
+): string[] {
+  const removed = new Set(remove);
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const id of [...current, ...add]) {
+    if (!id || removed.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids.slice(-ROOM_TOMBSTONE_MAX);
+}
+
+export function filterTombstonedMessages<T extends CacheMessageLike>(
+  messages: readonly T[],
+  tombstones: readonly string[],
+): T[] {
+  if (!tombstones.length) return [...messages];
+  const gone = new Set(tombstones);
+  return messages.filter(message => !gone.has(message.id));
 }

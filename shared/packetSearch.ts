@@ -87,6 +87,16 @@ const RETAIL_HOSTS = [
   'shelfpedia.com', 'openfoodfacts.org', 'in.openfoodfacts.org', 'world.openfoodfacts.org',
 ];
 
+function registrableLabel(host: string) {
+  const labels = host.split('.').filter(Boolean);
+  if (labels.length < 2) return labels[0] || '';
+  const suffix = labels.slice(-2).join('.');
+  if (['co.in', 'com.in', 'org.in', 'net.in', 'ac.in', 'gov.in', 'co.uk', 'com.au'].includes(suffix)) {
+    return labels.at(-3) || '';
+  }
+  return labels.at(-2) || '';
+}
+
 function reliableSource(candidate: PacketSearchCandidate, groundingSources: Array<{ uri?: string; url?: string; title?: string }> = []) {
   const host = sourceHost(candidate.source_url);
   if (!host) return false;
@@ -97,8 +107,13 @@ function reliableSource(candidate: PacketSearchCandidate, groundingSources: Arra
   });
   if (groundingSources.length && !grounded) return false;
   if (RETAIL_HOSTS.some(retail => host === retail || host.endsWith(`.${retail}`))) return true;
+  // Manufacturer route, same as the server: the registrable domain
+  // label must be exactly the brand, at least 3 characters. A host
+  // that merely contains the brand text, like fakeamul.com or
+  // amul.example.com, is not the manufacturer.
   const brandToken = normalizePacketText(candidate.brand).replace(/ /g, '');
-  return Boolean(brandToken && host.replace(/[^a-z0-9]/g, '').includes(brandToken));
+  if (brandToken.length < 3) return false;
+  return registrableLabel(host).replace(/-/g, '') === brandToken;
 }
 
 export function cleanPacketSearchCandidate(value: unknown, groundingSources: Array<{ uri?: string; url?: string; title?: string }> = [], sourceKind: PacketSearchCandidate['source_kind'] = 'google_search'): PacketSearchCandidate | null {
@@ -133,11 +148,27 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // thousand kilocalories. Each per pack value is capped by the pack
   // weight itself, then the converted per 100 g values are validated
   // below with the usual per 100 g physical limits.
+  // Calories scale with pack weight with no flat ceiling: an
+  // honest 5 kg pack can hold far past 20000 kcal. Sodium scales
+  // at 400 mg per gram, the same 40000 mg per 100 g cap the
+  // per 100 g block uses, so a converted sodium value can never
+  // pass a cap the printed per 100 g value would have failed.
   const perPackCap = (key: string) => key === 'calories_kcal'
-    ? Math.min(20000, packWeight * 9.5 + 10)
+    ? packWeight * 9.5 + 10
     : key === 'sodium_mg'
-      ? packWeight * 1000
+      ? packWeight * 400
       : packWeight + Math.max(0.5, packWeight * 0.02);
+  // Copy guard, same as the server: the same core numbers cannot
+  // be both per 100 g and per pack when one of them cannot fit in
+  // this pack. That copy proves the source mixed bases, so the
+  // whole candidate is rejected instead of trusting either basis.
+  const coreKeys = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'];
+  const perPackCopiesPer100 = coreKeys.every(key => {
+    const rawPack = cleanNumber(perPack[key], Number.POSITIVE_INFINITY);
+    const rawPer100 = cleanNumber(per100[key], Number.POSITIVE_INFINITY);
+    return rawPack !== undefined && rawPer100 !== undefined && Math.abs(rawPack - rawPer100) <= 0.001;
+  }) && coreKeys.some(key => (cleanNumber(perPack[key], Number.POSITIVE_INFINITY) ?? 0) > perPackCap(key));
+  if (perPackCopiesPer100) return null;
   for (const [key] of NUTRIENTS) {
     const number = cleanNumber(perPack[key], perPackCap(key));
     if (number !== undefined) exactPack[key] = number;
@@ -165,19 +196,43 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     }
   }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
-  if (nutrition.fiber_g !== undefined && nutrition.fiber_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
-  if (nutrition.sugar_g !== undefined && nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
-  if (nutrition.fiber_g !== undefined && nutrition.sugar_g !== undefined
-    && nutrition.fiber_g + nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
-  if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > (nutrition.fat_g ?? 0) + 0.2) return null;
   if ((nutrition.calories_kcal ?? 0) > 950) return null;
   if ((nutrition.protein_g ?? 0) + (nutrition.carbs_g ?? 0) + (nutrition.fat_g ?? 0) > 102) return null;
   // Converted per 100 g values must fit one hundred grams on their own
   // basis, with the same small rounding room as the physical check.
-  for (const key of ['protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'saturated_fat_g']) {
+  // An impossible core value rejects the candidate. An impossible
+  // optional value is dropped as unknown and never rejects an
+  // otherwise exact core candidate, same as the server.
+  for (const key of ['protein_g', 'carbs_g', 'fat_g']) {
     if ((nutrition[key] ?? 0) > 102) return null;
   }
-  if ((nutrition.sodium_mg ?? 0) > 102000) return null;
+  for (const key of ['fiber_g', 'sugar_g', 'saturated_fat_g']) {
+    if (nutrition[key] !== undefined && nutrition[key]! > 102) {
+      delete nutrition[key];
+      delete exactPack[key];
+    }
+  }
+  if (nutrition.sodium_mg !== undefined && nutrition.sodium_mg > 40000) {
+    delete nutrition.sodium_mg;
+    delete exactPack.sodium_mg;
+  }
+  for (const [key, limit] of [['fiber_g', nutrition.carbs_g], ['sugar_g', nutrition.carbs_g], ['saturated_fat_g', nutrition.fat_g]] as [string, number | undefined][]) {
+    if (nutrition[key] !== undefined && nutrition[key]! > (limit ?? 0) + 0.2) {
+      delete nutrition[key];
+      delete exactPack[key];
+    }
+  }
+  // Individual impossibility drops first, so a sound fiber value
+  // survives an impossible sugar value.
+  // Fiber plus sugar past total carbs cannot both be true. Both
+  // stay unknown and the exact core candidate still stands.
+  if (nutrition.fiber_g !== undefined && nutrition.sugar_g !== undefined
+    && nutrition.fiber_g + nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) {
+    delete nutrition.fiber_g;
+    delete exactPack.fiber_g;
+    delete nutrition.sugar_g;
+    delete exactPack.sugar_g;
+  }
   const atwater = (nutrition.protein_g ?? 0) * 4 + (nutrition.carbs_g ?? 0) * 4 + (nutrition.fat_g ?? 0) * 9;
   if (atwater > 50 && Math.abs(atwater - (nutrition.calories_kcal ?? 0)) / Math.max(atwater, nutrition.calories_kcal ?? 0) > 0.35) return null;
   if (servingSize && servingSize > packWeight + 0.5) return null;

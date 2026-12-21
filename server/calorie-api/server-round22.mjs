@@ -113,13 +113,20 @@ export function reportFiberGoalG(profile = {}, goals = {}) {
 // ------------------------------------------------------------------
 // Signed weight journey percent. Moving away from the goal is
 // negative progress, never a positive percent from absolute
-// values. Overshoot past the goal reads over 100. Missing or
-// degenerate journey numbers are unknown, not zero.
+// values. Overshoot past the goal reads over 100. Missing journey
+// numbers are unknown, not zero. A maintain journey where start
+// equals goal is known, not unknown: staying at the goal reads
+// 100, moving away reads 0, same as the app journey card. A tiny
+// start to goal gap must never print a huge percent from a tiny
+// denominator, so the signed percent caps at a sane 200 either
+// way. Only the printed percent caps; the bar already clamps.
+export const JOURNEY_PERCENT_CAP = 200;
 export function signedJourneyPercent(start, latest, goal) {
   const s = Number(start);
   const l = Number(latest);
   const g = Number(goal);
   if (![s, l, g].every(value => Number.isFinite(value) && value > 0)) return null;
-  if (s === g) return null;
-  return Math.round(((s - l) / (s - g)) * 100);
+  if (Math.abs(s - g) < 0.05) return Math.abs(l - g) <= 0.05 ? 100 : 0;
+  const percent = Math.round(((s - l) / (s - g)) * 100);
+  return Math.max(-JOURNEY_PERCENT_CAP, Math.min(JOURNEY_PERCENT_CAP, percent));
 }

@@ -299,7 +299,7 @@ describe('round 15 media signature and deleted scan', () => {
 
   it('scans for deleted viewer or player media only when one is open', () => {
     expect(roomChatScreen).toContain('if (viewerId || playerId) {');
-    expect(roomChatScreen).toContain('handleDeletedMessage(activeRoomId, message.id);');
+    expect(roomChatScreen).toContain('handleDeletedMessage(activeRoomId, message.id, message);');
   });
 
   it('preserves the 18px swipe trigger and typing footer', () => {

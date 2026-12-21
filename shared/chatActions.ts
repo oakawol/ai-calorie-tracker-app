@@ -1,5 +1,5 @@
 import { foodHistoryKey } from './foodHistory';
-import { mealForHour, scaleMacros } from './nutrition';
+import { estimateCapsForGrams, mealForHour, scaleMacros } from './nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, WaterLog } from './types';
 
 export type ChatAction =
@@ -703,10 +703,13 @@ export function mergeFoodLogUpdate(existing: FoodLog, patch: FoodLogPatch | Food
   };
   merged.name = merged.name.trim();
   merged.serving = merged.serving.trim();
+  // Caps scale with the known serving weight, so editing an honest
+  // 5 kg pack log is not rejected. Unknown weight keeps old caps.
+  const caps = estimateCapsForGrams(merged.servingGrams);
   if (!merged.name || merged.name.length > 300 || !merged.serving || merged.serving.length > 500
     || !Object.values(merged.macros).every(value => Number.isFinite(value) && value >= 0)
-    || merged.macros.calories > 20000
-    || Math.max(merged.macros.protein, merged.macros.carbs, merged.macros.fat) > 3000) {
+    || merged.macros.calories > caps.calories
+    || Math.max(merged.macros.protein, merged.macros.carbs, merged.macros.fat) > caps.macro) {
     throw new RangeError('Enter a food name and valid nutrition values.');
   }
   return merged;

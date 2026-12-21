@@ -74,7 +74,7 @@ describe('album canonical message and aggregate reactions', () => {
       { userId: 'c', emoji: '❤️' },
       { userId: 'b', emoji: '❤️' },
     ]);
-    expect(roomChat).toContain('aggregateAlbumReactions(albumMessages)');
+    expect(roomChat).toContain('albumDisplayReactions(albumMessages, me)');
     expect(roomChat).toContain('resolveReactionAction(target, emoji, burst)');
   });
 });
@@ -93,8 +93,8 @@ describe('queued swipe disabled and overlay cancel sending', () => {
   });
 
   it('cancel removes the queue entry and unsends if already uploading', () => {
-    expect(roomChat).toContain('cancelledClientIdsRef.current.add(clientId);');
-    expect(roomChat).toContain('cancelledClientIdsRef.current.has(entry.clientId)');
+    expect(roomChat).toContain('markQueueClientCancelled(clientId);');
+    expect(roomChat).toContain('isQueueEntryCancelled(entry)');
     expect(roomChat).toContain("showToast('Sending cancelled');");
   });
 });

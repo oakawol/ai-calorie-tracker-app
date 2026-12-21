@@ -189,7 +189,7 @@ describe('round 22 finding 4 cache eviction and image error recovery', () => {
     expect(screen).toContain('removeCachedRoomMediaById(roomId, messageId);');
     expect(screen).toContain('onError={handleImageError}');
     expect(fastImage).toContain('onError={onError}');
-    expect(roomChat).toContain('evictPhotoBubble(roomId, photoBubbleIdentity(message));');
+    expect(roomChat).toContain('evictPhotoBubbleForMessage(roomId, message);');
     expect(roomChat).toContain('export function evictCachedRoomThumb');
   });
 });

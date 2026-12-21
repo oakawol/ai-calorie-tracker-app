@@ -1,12 +1,16 @@
 import type { Food, FoodHistoryEntry, FoodLog, SavedFood } from './types';
+import { estimateCapsForGrams } from './nutrition';
 import { sha256 } from './sha256';
 
 function normalize(value: string): string { return value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(); }
 function validateFood(food: Food): void {
+  // Caps scale with the known serving weight, so an honest 5 kg pack
+  // can enter history. Unknown serving weight keeps the old caps.
+  const caps = estimateCapsForGrams(food.servingGrams);
   if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 ||
       (food.brand?.length ?? 0) > 300 || (food.foodId?.length ?? 0) > 500 ||
       !Object.values(food.macros).every(value => Number.isFinite(value) && value >= 0) ||
-      food.macros.calories > 20000 || Math.max(food.macros.protein, food.macros.carbs, food.macros.fat) > 3000) {
+      food.macros.calories > caps.calories || Math.max(food.macros.protein, food.macros.carbs, food.macros.fat) > caps.macro) {
     throw new RangeError('Food history requires a name, serving and finite nonnegative nutrition.');
   }
 }
@@ -195,7 +199,15 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   foods.forEach(validateFood);
   const macros = foods.reduce((sum, food) => ({ calories: sum.calories + food.macros.calories, protein: sum.protein + food.macros.protein,
     carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
-  if (macros.calories > 20000 || Math.max(macros.protein, macros.carbs, macros.fat) > 3000) throw new RangeError('This routine exceeds the supported meal size.');
+  // The combined weight is known only when every food weight is
+  // known. A partial sum must not raise the caps, so a routine with
+  // any unknown weight keeps the old caps, same as its servingGrams
+  // below stays unknown.
+  const servingGrams = foods.every(food => food.servingGrams !== undefined && Number.isFinite(food.servingGrams) && food.servingGrams > 0)
+    ? Math.round(foods.reduce((sum, food) => sum + food.servingGrams!, 0) * 10) / 10
+    : undefined;
+  const caps = estimateCapsForGrams(servingGrams);
+  if (macros.calories > caps.calories || Math.max(macros.protein, macros.carbs, macros.fat) > caps.macro) throw new RangeError('This routine exceeds the supported meal size.');
   const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'waterMl') => {
     const values = foods.map(food => food[key]);
     if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) return undefined;
@@ -221,9 +233,6 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const ingredients = foods.every(food => food.ingredients?.length)
     ? foods.flatMap(food => food.ingredients ?? []).map(item => ({ ...item }))
     : [];
-  const servingGrams = foods.every(food => food.servingGrams !== undefined && Number.isFinite(food.servingGrams) && food.servingGrams > 0)
-    ? Math.round(foods.reduce((sum, food) => sum + food.servingGrams!, 0) * 10) / 10
-    : undefined;
   const missingNutrients = [
     ...(fiber === undefined ? ['fiber'] : []),
     ...(sugar === undefined ? ['sugar'] : []),

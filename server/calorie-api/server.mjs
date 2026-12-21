@@ -138,6 +138,7 @@ import {
   scannerEstimateOutcome, visibleBadgeRecipientIds,
 } from './server-round21.mjs';
 import { secureInstallHeaders, sweepCredentialTemps } from './server-round22.mjs';
+import { estimateCapsForGrams, identityRescueKey, voicePacketSearchHealth } from './server-round23.mjs';
 import {
   BoundedCache, BoundedSerialQueue, LINK_PREVIEW_QUEUE_MAX, LINK_PREVIEW_STALE_MS,
   ROOM_VOICE_NOTE_MAX_DURATION_MS, VOICE_CLEAN_MAX_WAIT_MS, VOICE_CLEAN_QUEUE_MAX,
@@ -931,10 +932,11 @@ function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
     timeoutMs,
     onDisconnect: disconnect => res.once('close', () => { if (!res.writableEnded) disconnect(); }),
   });
-  // One packet search slot per scan. The first photo identity
-  // that reaches search claims it; fallbacks and identity rescue
-  // reuse its candidate or finish from the photo, never search
-  // a second identity. searchMemo stays for voice dedupe.
+  // One packet search slot per scan, photo, typed and voice
+  // alike. The first identity that reaches search claims it;
+  // fallbacks and identity rescue reuse its candidate or finish
+  // from the photo or the stated pack, never search a second
+  // identity. searchMemo stays for same identity dedupe.
   const context = { deadline, searchMemo: new Map(), packetSearchOnce: null };
   return scannerContextStorage.run(context, async () => {
     try {
@@ -984,12 +986,19 @@ function cleanIngredientEstimates(value) {
     const rawSource = cleanText(item.source, 120) || 'AI estimate';
     const source = /printed|back label|nutrition label|web search|google search|open food facts/i.test(rawSource)
       ? 'AI estimate' : rawSource;
-    let calories = cleanNumber(item.estimated_calories, 20000);
-    const protein = cleanNumber(item.protein_g, 3000);
-    const carbs = cleanNumber(item.carbs_g, 3000);
-    const fat = cleanNumber(item.fat_g, 3000);
-    let fiber = item.fiber_g === undefined ? undefined : cleanNumber(item.fiber_g, 1000) ?? undefined;
-    let sugar = item.sugar_g === undefined ? undefined : cleanNumber(item.sugar_g, 1000) ?? undefined;
+    // Caps scale with a stated ingredient weight, so an honest
+    // 5 kg pack ingredient is not rejected by a flat calorie cap.
+    const quantityGrams = [...quantity.toLowerCase().replace(/,/g, '')
+      .matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|g)\b/g)]
+      .map(match => Number(match[1]) * (match[2] === 'kg' ? 1000 : 1))
+      .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
+    const caps = estimateCapsForGrams(quantityGrams.length === 1 ? quantityGrams[0] : 0);
+    let calories = cleanNumber(item.estimated_calories, caps.calories);
+    const protein = cleanNumber(item.protein_g, caps.macro);
+    const carbs = cleanNumber(item.carbs_g, caps.macro);
+    const fat = cleanNumber(item.fat_g, caps.macro);
+    let fiber = item.fiber_g === undefined ? undefined : cleanNumber(item.fiber_g, caps.optional) ?? undefined;
+    let sugar = item.sugar_g === undefined ? undefined : cleanNumber(item.sugar_g, caps.optional) ?? undefined;
     if (carbs !== null && fiber !== undefined && fiber > carbs + 0.2) fiber = undefined;
     if (carbs !== null && sugar !== undefined && sugar > carbs + 0.2) sugar = undefined;
     if (calories !== null && protein !== null && carbs !== null && fat !== null &&
@@ -1234,15 +1243,21 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ingredients?.map(item => item.name).join(' and ') || 'Meal';
   const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
     ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
+  // Caps scale with the known pack or serving weight, so an
+  // honest 5 kg pack passes and a small meal keeps the old caps.
+  const caps = estimateCapsForGrams(Math.max(
+    numberValue('pack_weight_grams', 5000) || 0,
+    numberValue('serving_grams', 5000) || 0,
+  ));
   // A missing core macro is unknown, never a fake zero.
-  const protein = numberValue('protein_g', 3000) ?? ingredientTotalsValue?.protein_g;
-  const carbs = numberValue('carbs_g', 3000) ?? ingredientTotalsValue?.carbs_g;
-  const fat = numberValue('fat_g', 3000) ?? ingredientTotalsValue?.fat_g;
+  const protein = numberValue('protein_g', caps.macro) ?? ingredientTotalsValue?.protein_g;
+  const carbs = numberValue('carbs_g', caps.macro) ?? ingredientTotalsValue?.carbs_g;
+  const fat = numberValue('fat_g', caps.macro) ?? ingredientTotalsValue?.fat_g;
   if (protein === undefined || carbs === undefined || fat === undefined) {
     throw new ScannerError(502, 'The meal estimate was incomplete. Try again with a clearer photo or description.', 'scanner_bad_estimate');
   }
-  const fiber = numberValue('fiber_g', 1000) ?? ingredientTotalsValue?.fiber_g;
-  let calories = numberValue('estimated_calories', 20000) ?? ingredientTotalsValue?.estimated_calories ?? 0;
+  const fiber = numberValue('fiber_g', caps.optional) ?? ingredientTotalsValue?.fiber_g;
+  let calories = numberValue('estimated_calories', caps.calories) ?? ingredientTotalsValue?.estimated_calories ?? 0;
   if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
     const knownFiber = fiber ?? 0;
     calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
@@ -1283,9 +1298,9 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ...(value.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
     ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
     ...optionalNumber('label_serving_grams', 5000, round1),
-    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
-    ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
-    ...optionalNumber('saturated_fat_g', 1000, round1),
+    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', caps.optional, round1),
+    ...optionalNumber('sugar_g', caps.optional, round1), ...optionalNumber('sodium_mg', caps.sodiumMg, Math.round),
+    ...optionalNumber('saturated_fat_g', caps.optional, round1),
     ...(ingredients ? { ingredients } : {}),
   }, options);
 }
@@ -1831,17 +1846,16 @@ async function enrichPacketEstimate(estimate, parts, kind) {
       return runSearch();
     }
   };
-  // Packet search once per photo scan, across every fallback
-  // model and the identity rescue. The first identity to reach
-  // search claims the scan slot before awaiting, so a fallback
-  // identity that differs can never start a second Exa or Open
-  // Food Facts search. It can still finish exact from printed
-  // front or back proof, or from the first search candidate
-  // when that candidate matches its identity. Otherwise it
-  // stays needs_pack_weight and the best unknown returns after
-  // every fallback. Voice keeps its own dedupe and is unchanged.
-  const photoScan = kind !== 'voice';
-  if (photoScan && context?.packetSearchOnce) {
+  // Packet search once per scan, across every fallback model
+  // and the identity rescue, for photo, typed and voice alike.
+  // The first identity to reach search claims the scan slot
+  // before awaiting, so a fallback identity that differs can
+  // never start a second Exa, Google or Open Food Facts search.
+  // It can still finish exact from printed front or back proof,
+  // or from the first search candidate when that candidate
+  // matches its identity. Otherwise it stays needs_pack_weight
+  // and the best unknown returns after every fallback.
+  if (context?.packetSearchOnce) {
     let firstCandidate = null;
     try {
       firstCandidate = (await context.packetSearchOnce.promise)?.candidate || null;
@@ -1869,7 +1883,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     return gateUnsearchedPacket(estimate, kind);
   }
   let searchResult;
-  if (photoScan && context) {
+  if (context) {
     const promise = executeSearch();
     promise.catch(() => { /* the claiming attempt reports it */ });
     context.packetSearchOnce = { promise };
@@ -2386,14 +2400,15 @@ async function pollinationsTextEstimate(prompt) {
   return validateScannerEstimate(estimate, true, { requireIngredients: true });
 }
 const PACKET_IDENTITY_PROMPT = `Read only the packaged food identity from the photo. Do not estimate nutrition.
-Return only JSON with keys packaged, brand, food_name, product_variant, price_inr, claims, printed_per_serve_calories.
-packaged is true only when a branded packet or packaged product is visible. A person, animal, object or scenery with no packaged food means packaged false. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve.
+Return only JSON with keys packaged, brand, food_name, product_variant, price_inr, pack_weight_grams, claims, printed_per_serve_calories.
+packaged is true only when a branded packet or packaged product is visible. A person, animal, object or scenery with no packaged food means packaged false. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. pack_weight_grams is only a clearly printed net pack weight in grams. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve.
 Omit unknown fields. Never invent identity, price or claims.`;
 const PACKET_IDENTITY_SCHEMA = {
   type: 'object',
   properties: {
     packaged: { type: 'boolean' }, brand: { type: 'string' }, food_name: { type: 'string' },
     product_variant: { type: 'string' }, price_inr: { type: 'number' },
+    pack_weight_grams: { type: 'number' },
     claims: { type: 'array', items: { type: 'string' } },
     printed_per_serve_calories: { type: 'number' },
   },
@@ -2417,6 +2432,7 @@ function cleanPacketIdentity(value) {
     food_name: foodName,
     ...(variant ? { product_variant: variant } : {}),
     ...(number('price_inr', 100000) ? { price_inr: round1(number('price_inr', 100000)) } : {}),
+    ...(number('pack_weight_grams', 5000) ? { pack_weight_grams: round1(number('pack_weight_grams', 5000)) } : {}),
     ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(number('printed_per_serve_calories', 20000) ? { printed_per_serve_calories: Math.round(number('printed_per_serve_calories', 20000)) } : {}),
   };
@@ -2525,8 +2541,10 @@ async function packetIdentityRescue(images, kind) {
       logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_not_found', 'identity_not_found');
       continue;
     }
-    const identityKey = [identity.brand, identity.food_name, identity.product_variant, identity.pack_weight_grams]
-      .map(value => String(value || '').trim().toLowerCase()).join('|');
+    // Price and pack weight are part of the duplicate key: the
+    // same product at another printed price or pack weight is a
+    // different SKU, not a repeated identity to skip.
+    const identityKey = identityRescueKey(identity);
     if (seenIdentities.has(identityKey)) {
       logScannerAttempt('meal scan identity', attempt.provider, attempt.model, 'rejected', 'packet_identity_duplicate', 'same_identity_as_earlier_model');
       continue;
@@ -4981,8 +4999,28 @@ function albumStatesForRoom(roomId, albumIds, viewerId = null) {
         AND head.album_id = room_messages.album_id AND head.kind = 'image' AND head.deleted = 0
         ${hiddenHead}
       ORDER BY head.album_index ASC, head.created_at ASC, head.rowid ASC LIMIT 1)`;
+  // My reaction on the album, for the viewer only. A partial
+  // page may not load the photo holding it, so every album row
+  // carries the state and the client toggle reads it instead
+  // of sending the same emoji again. The viewer id rides in
+  // the payload because broadcast rows are shared: only the
+  // named user may read it as their own.
+  const myReactionColumn = column => viewerId
+    ? `(SELECT ${column} FROM room_reactions
+        JOIN room_messages reacted ON reacted.id = room_reactions.message_id
+        WHERE reacted.room_id = room_messages.room_id
+          AND reacted.user_id = room_messages.user_id
+          AND reacted.album_id = room_messages.album_id
+          AND reacted.kind = 'image' AND reacted.deleted = 0
+          AND NOT EXISTS (SELECT 1 FROM room_message_hidden
+            WHERE room_message_hidden.room_id = reacted.room_id
+              AND room_message_hidden.message_id = reacted.id
+              AND room_message_hidden.user_id = ?)
+          AND room_reactions.user_id = ?
+        ORDER BY reacted.album_index ASC, reacted.created_at ASC, reacted.rowid ASC LIMIT 1)`
+    : 'NULL';
   const params = [];
-  if (viewerId) params.push(viewerId, viewerId, viewerId, viewerId, viewerId);
+  if (viewerId) params.push(viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId);
   params.push(roomId, ...ids);
   for (const row of db.prepare(`SELECT user_id, album_id,
       MAX(album_count) AS declared,
@@ -4991,7 +5029,9 @@ function albumStatesForRoom(roomId, albumIds, viewerId = null) {
       SUM(CASE WHEN deleted = 0 AND NOT ${hiddenMain} THEN 1 ELSE 0 END) AS visible_count,
       ${headColumn('id')} AS canonical_id,
       ${headColumn('album_index')} AS canonical_index,
-      ${headColumn('text')} AS canonical_text
+      ${headColumn('text')} AS canonical_text,
+      ${myReactionColumn('room_reactions.emoji')} AS my_reaction_emoji,
+      ${myReactionColumn('room_reactions.message_id')} AS my_reaction_message_id
     FROM room_messages
     WHERE room_id = ? AND album_id IN (${placeholders}) AND kind = 'image'
     GROUP BY user_id, album_id`).all(...params)) {
@@ -5007,6 +5047,16 @@ function albumStatesForRoom(roomId, albumIds, viewerId = null) {
       canonicalId: row.canonical_id || undefined,
       caption: row.canonical_index === 0 && row.canonical_text
         ? row.canonical_text
+        : undefined,
+      // Empty emoji and message id mean checked none, still
+      // tagged with the viewer so a toggle off on another
+      // device syncs instead of leaving a stale state behind.
+      myReaction: viewerId
+        ? {
+          userId: viewerId,
+          emoji: row.my_reaction_emoji || '',
+          messageId: row.my_reaction_message_id || '',
+        }
         : undefined,
     });
   }
@@ -5026,6 +5076,7 @@ function albumActualUpdate(row, viewerId = null) {
     albumCount: state ? state.count : 0,
     albumCanonicalId: state?.canonicalId ?? null,
     albumCaption: state?.caption ?? null,
+    albumMyReaction: viewerId ? state?.myReaction ?? { userId: viewerId, emoji: '', messageId: '' } : undefined,
   };
 }
 function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarMap = null) {
@@ -5113,6 +5164,7 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
       albumCount: albumState ? albumState.count : undefined,
       albumCanonicalId: row.album_id ? albumState?.canonicalId ?? null : undefined,
       albumCaption: row.album_id ? albumState?.caption ?? null : undefined,
+      albumMyReaction: row.album_id ? albumState?.myReaction : undefined,
       clientMessageId: row.client_message_id || undefined,
     };
   }
@@ -5180,6 +5232,7 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
     albumCount: albumState ? albumState.count : Number.isInteger(row.album_count) ? row.album_count : undefined,
     albumCanonicalId: albumState?.canonicalId,
     albumCaption: albumState?.caption,
+    albumMyReaction: albumState?.myReaction,
     clientMessageId: row.client_message_id || undefined,
     mentions: parseJsonColumn(row.mentions_json) || [],
     linkPreview: publicLinkPreview(row),
@@ -10001,7 +10054,7 @@ const server = http.createServer(async (req, res) => {
         geminiTranscribeLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL,
         geminiTranscribeModel: GEMINI_TRANSCRIBE_MODEL,
       });
-      const healthPayload = { ok: true, service: 'oakawol-calorie-api', ...healthChains, emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: packetHealth.configured, scannerPacketSearchModel: packetHealth.model, scannerPacketSearchFallbackModel: packetHealth.models[1] || null, scannerPacketSearchModels: packetHealth.models, scannerPacketSearchChain: packetHealth.chain, scannerPacketSearchSources: packetHealth.sources, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', ...healthChains, emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: packetHealth.configured, scannerPacketSearchModel: packetHealth.model, scannerPacketSearchFallbackModel: packetHealth.models[1] || null, scannerPacketSearchModels: packetHealth.models, scannerPacketSearchChain: packetHealth.chain, scannerPacketSearchSources: packetHealth.sources, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, ...voicePacketSearchHealth(packetHealth.sources), cohereConfigured: Boolean(COHERE_API_KEY), updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), payload: healthPayload };
       return json(res, 200, healthPayload);
     }
@@ -12408,8 +12461,18 @@ const server = http.createServer(async (req, res) => {
           // undo, so siblings refresh even when the hidden photo
           // was never loaded on the receiving device.
           const album = albumActualUpdate(row, user.id);
+          // Identity only, no content: the sender and client id
+          // let every device evict the photo bubble cache entry
+          // keyed by client id, even when the photo was never
+          // loaded there. The hidden content itself never rides.
+          const identity = {
+            id: row.id,
+            userId: row.user_id,
+            clientMessageId: row.client_message_id || undefined,
+            kind: row.kind,
+          };
           for (const socket of roomSockets.get(user.id) || []) {
-            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message, album });
+            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message, album, identity });
           }
           return json(res, 200, { ok: true, hidden, message: hidden ? undefined : message, album });
         }
@@ -13390,11 +13453,23 @@ const server = http.createServer(async (req, res) => {
         UNION SELECT room_id FROM room_messages WHERE kind = 'game' AND game_json LIKE ?
       )`).all(user.id, user.id, user.id, user.id, user.id, `%"${user.id}"%`);
       const deletedMessageIdsByRoom = new Map();
+      const deletedIdentitiesByRoom = new Map();
       const deletedAlbumsByRoom = new Map();
-      for (const row of db.prepare('SELECT id, room_id, album_id FROM room_messages WHERE user_id = ?').all(user.id)) {
+      for (const row of db.prepare('SELECT id, room_id, album_id, client_message_id, kind FROM room_messages WHERE user_id = ?').all(user.id)) {
         const ids = deletedMessageIdsByRoom.get(row.room_id) || [];
         ids.push(row.id);
         deletedMessageIdsByRoom.set(row.room_id, ids);
+        // Identity only, so clients can evict photo bubble
+        // entries keyed by client id for photos they never
+        // loaded. No content rides the cleanup event.
+        const identities = deletedIdentitiesByRoom.get(row.room_id) || [];
+        identities.push({
+          id: row.id,
+          userId: user.id,
+          clientMessageId: row.client_message_id || undefined,
+          kind: row.kind,
+        });
+        deletedIdentitiesByRoom.set(row.room_id, identities);
         if (row.album_id) {
           const albums = deletedAlbumsByRoom.get(row.room_id) || new Map();
           albums.set(row.album_id, {
@@ -13462,6 +13537,7 @@ const server = http.createServer(async (req, res) => {
             roomId: room.id,
             userId: user.id,
             messageIds: deletedIds.slice(index, index + 500),
+            identities: (deletedIdentitiesByRoom.get(room.id) || []).slice(index, index + 500),
             albums: [...(deletedAlbumsByRoom.get(room.id)?.values() || [])],
           });
         }

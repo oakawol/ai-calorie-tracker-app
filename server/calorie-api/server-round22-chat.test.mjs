@@ -191,6 +191,7 @@ test('round 22 album identity, caption, canonical and actual count are sender sc
     albumCount: 2,
     albumCanonicalId: mineRows[1].id,
     albumCaption: null,
+    albumMyReaction: { userId: 'user-3', emoji: '', messageId: '' },
   });
   const viewerPage = await (await fetch(`${base}/rooms/${room.id}/messages?limit=50`, {
     headers: headers[2],

@@ -121,7 +121,7 @@ describe('offline queue load and poison entry', () => {
     expect(queueRetryDelayMs(1)).toBe(5000);
     expect(queueRetryDelayMs(3)).toBe(45000);
     expect(queueRetryDelayMs(QUEUE_PARK_AFTER_FAILURES)).toBe(QUEUE_PARK_MS);
-    expect(screen).toContain('queueFailureRef.current.set(entry.clientId, { failures, retryAt: Date.now() + delay });');
+    expect(screen).toContain('recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);');
   });
 });
 

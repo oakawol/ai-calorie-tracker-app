@@ -90,6 +90,24 @@ export function resolveFiberGoalG(profile: Profile, goals?: Goals | null): numbe
   if (goals?.fiber && Number.isFinite(goals.fiber) && goals.fiber > 0) return Math.round(goals.fiber);
   try { return fiberGoalG(profile); } catch { return 30; }
 }
+/**
+ * Target weight must sit in the goal direction. Plain English with no
+ * dashes, shared by both profile saves so they cannot drift apart.
+ */
+export function targetDirectionError(
+  goal: Profile['goal'],
+  weightKg: number,
+  targetWeightKg: number,
+): string | null {
+  if (!Number.isFinite(weightKg) || !Number.isFinite(targetWeightKg)) return null;
+  if (goal === 'lose' && targetWeightKg >= weightKg) {
+    return 'Your target weight should be below your current weight for weight loss.';
+  }
+  if (goal === 'gain' && targetWeightKg <= weightKg) {
+    return 'Your target weight should be above your current weight for muscle gain.';
+  }
+  return null;
+}
 function waterGoalUnchecked(profile: Profile): number {
   if (profile.waterGoalMl) return Math.round(profile.waterGoalMl);
   return Math.ceil(profile.weight * 50 / 250) * 250;
@@ -288,6 +306,30 @@ export function saturatedFatAfterFatEdit(
     && saturatedFat <= editedFat + SATURATED_FAT_TOLERANCE_G
     ? saturatedFat
     : undefined;
+}
+
+/**
+ * Large pack estimate caps scale with the known serving, pack or
+ * ingredient weight, same formula as the server estimateCapsForGrams.
+ * A flat 20000 kcal cap rejected an honest 5 kg pack: at 9.5 kcal per
+ * gram a 5 kg pack can honestly hold 47510 kcal, and its carbs or fat
+ * can honestly pass the old 3000 g macro cap. With no known weight the
+ * old caps stay, so a meal of unknown weight cannot claim large pack
+ * numbers. Sodium scales at 400 mg per gram of known weight. The
+ * weight is clamped at 5000 g, the largest pack or serving weight the
+ * scanner accepts, exactly like the server.
+ */
+export function estimateCapsForGrams(grams?: number | null): {
+  calories: number; macro: number; optional: number; sodiumMg: number;
+} {
+  const known = Number(grams);
+  const weight = Number.isFinite(known) && known > 0 ? Math.min(known, 5000) : 0;
+  return {
+    calories: Math.max(20000, weight * 9.5 + 10),
+    macro: Math.max(3000, weight + Math.max(0.5, weight * 0.02)),
+    optional: Math.max(1000, weight + Math.max(0.5, weight * 0.02)),
+    sodiumMg: Math.max(100000, weight * 400),
+  };
 }
 
 export interface PhysicalNutritionInput {

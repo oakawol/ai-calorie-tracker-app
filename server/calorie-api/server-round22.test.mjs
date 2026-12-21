@@ -230,7 +230,8 @@ test('weekly PDF fiber goal, signed journey, Unknown not dash', () => {
   assert.equal(signedJourneyPercent(80, 85, 70), -50, 'moving away is negative');
   assert.equal(signedJourneyPercent(50, 45, 60), -50, 'gain goal regression is negative');
   assert.equal(signedJourneyPercent(80, 65, 70), 150, 'overshoot reads over 100');
-  assert.equal(signedJourneyPercent(80, 75, 80), null);
+  assert.equal(signedJourneyPercent(80, 80, 80), 100, 'maintain at goal is known');
+  assert.equal(signedJourneyPercent(80, 75, 80), 0, 'maintain away from goal is known');
   assert.equal(signedJourneyPercent(0, 75, 70), null);
   assert.equal(signedJourneyPercent(80, null, 70), null);
 

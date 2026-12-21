@@ -110,7 +110,25 @@ export function formatMicroValue(value: number): string {
   if (value >= 100) return trimNumber(value, 1);
   if (value >= 10) return trimNumber(value, 1);
   if (value >= 1) return trimNumber(value, 2);
-  return trimNumber(value, 3);
+  if (value >= 0.001) return trimNumber(value, 3);
+  return trimNumber(value, 6);
+}
+
+/**
+ * Sugar, sodium and saturated fat are limits, not goals to fill. Their
+ * bar is yellow while under the limit and coral at or over it, never
+ * green for getting close. Other nutrients keep the fill colours.
+ */
+export const LIMIT_MICRO_KEYS: ReadonlySet<keyof Micronutrients> = new Set([
+  'sugar_g', 'sodium_mg', 'saturated_fat_g',
+]);
+export function microRowTone(
+  key: keyof Micronutrients,
+  exactPct: number | null,
+): 'green' | 'yellow' | 'coral' {
+  const pct = exactPct ?? 0;
+  if (LIMIT_MICRO_KEYS.has(key)) return pct >= 100 ? 'coral' : 'yellow';
+  return pct >= 70 ? 'green' : pct >= 35 ? 'yellow' : 'coral';
 }
 function percentLabel(exactPct: number | null, partial: boolean): string {
   if (exactPct === null) return 'Unknown';
@@ -354,7 +372,12 @@ function catalogueEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | nu
   const food = (entry.foodId ? index.byId.get(entry.foodId) : undefined)
     ?? preferred(index.byAlias.get(singular(normalize(entry.name))));
   if (!food) return null;
-  const scale = servingMultiplier(entry);
+  // An exact logged portion in grams scales the catalogue serving by
+  // grams, so a tiny portion counts tiny micros instead of a full
+  // serving. Serving grams already include any quantity multiplier.
+  const scale = valid(entry.servingGrams) && entry.servingGrams > 0 && food.serving_grams > 0
+    ? entry.servingGrams / food.serving_grams
+    : servingMultiplier(entry);
   const values: Estimate['values'] = {};
   const coverage: Estimate['coverage'] = {};
   for (const target of MICRO_TARGETS) {
@@ -447,7 +470,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     const coverage = entries.length ? Math.min(1, Math.max(0, (coverageTotals.get(target.key) ?? 0) / entries.length)) : 1;
     const known = coverage > 0;
     const exactValue = Math.max(0, totals.get(target.key) ?? 0);
-    const valueScale = exactValue > 0 && exactValue < 1 ? 1000 : 10;
+    const valueScale = exactValue >= 1 || exactValue <= 0 ? 10 : exactValue >= 0.01 ? 1000 : 1000000;
     const value = Math.round(exactValue * valueScale) / valueScale;
     const exactPct = known ? exactValue / target.rda * 100 : null;
     return {

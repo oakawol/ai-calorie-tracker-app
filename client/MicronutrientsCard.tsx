@@ -4,7 +4,7 @@ import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import type { FoodLog } from '../shared/types';
-import { formatMicroValue, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
+import { formatMicroValue, microRowTone, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
@@ -104,7 +104,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
             <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.valueLabel + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + row.pctLabel + ')' + (row.coveragePct < 100 ? ' · ' + row.coverageLabel + ' known' : '') : 'Unknown'}</Text>
           </View>
-          <Progress value={row.value / row.rda} color={(row.exactPct ?? 0) >= 70 ? C.green : (row.exactPct ?? 0) >= 35 ? C.yellow : C.coral} />
+          <Progress value={row.value / row.rda} color={C[microRowTone(row.key, row.exactPct)]} />
         </View>)}
       </View>)}
       <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unknown nutrients stay blank and are never counted as zero.</Text>

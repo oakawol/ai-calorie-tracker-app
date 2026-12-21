@@ -87,14 +87,14 @@ describe('deleted media and downloads cleanup', () => {
   it('deleted media closes viewer and player and clears targets', () => {
     expect(screen).toContain('const handleDeletedMessage = useCallback');
     expect(screen).toContain('if (fullVideoRef.current?.message.id === messageId) setFullVideo(null);');
-    expect(screen).toContain('handleDeletedMessage(event.roomId, event.message.id);');
-    expect(screen).toContain('handleDeletedMessage(event.roomId, event.messageId);');
+    expect(screen).toContain('handleDeletedMessage(event.roomId, event.message.id, event.message);');
+    expect(screen).toContain('handleDeletedMessage(event.roomId, event.messageId, identity);');
   });
 
   it('save share and reply check the latest message', () => {
     expect(screen).toContain('const latestLiveMessage = useCallback');
     expect(screen).toContain('const message = latestLiveMessage(fullImage.message.id);');
-    expect(screen).toContain('if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId); return; }');
+    expect(screen).toContain('if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }');
     expect(screen).toContain('isLiveMessage={isLiveMessage}');
   });
 

@@ -431,7 +431,7 @@ describe('round 20 main fixes', () => {
     expect(summaryDriven).toMatchObject({ fiberKnown: false, fiberEaten: 0, fiberOver: false });
 
     const widgetSync = read('client/WidgetSync.tsx');
-    expect(widgetSync).toContain("fiberKnown: summary.rows.find(row => row.key === 'fiber_g')?.known ?? entries.length === 0");
+    expect(widgetSync).toContain("fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100");
     const android = read('plugins/widget/android/OakawolWidgetProvider.kt');
     expect(android).toContain('!json.has("fiberKnown") || json.optBoolean("fiberKnown", true)');
     expect(android).toContain('"UNKNOWN"');

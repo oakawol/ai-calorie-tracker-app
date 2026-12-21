@@ -26,41 +26,65 @@ export interface FastingResult {
   lastMealName: string | null;
 }
 
-/** Hours since the last eligible meal today or on the previous day. */
+/**
+ * Sane cap for a fasting clock read from logged meals. A latest meal
+ * beyond yesterday still counts, so a skipped diary day does not blank
+ * the clock, but a stale log from days ago is unknown, not a huge fast.
+ */
+export const FASTING_MAX_HOURS = 48;
+
+/** Hours since the latest eligible meal, looking beyond yesterday. */
 export function fastingHoursToday(
   logs: readonly FoodLog[],
   today: string,
   now: number = Date.now(),
   cutoffHour = 6,
 ): FastingResult {
-  const earliest = shiftDate(today, -1);
+  // Three diary days back covers a meal inside the cap even when it was
+  // logged in the small hours after its diary day. The date check runs
+  // first so old diary entries stay cheap to skip.
+  const earliest = shiftDate(today, -3);
   let last: FoodLog | undefined;
+  let lastAt = Number.NEGATIVE_INFINITY;
   for (const log of logs) {
-    if (log.date > today || log.date < earliest || !isFastingEligible(log, cutoffHour)) continue;
-    if (!last || log.createdAt > last.createdAt) last = log;
+    if (log.date > today || log.date < earliest) continue;
+    const at = Date.parse(log.createdAt);
+    if (!Number.isFinite(at) || at > now || at <= lastAt) continue;
+    if (!isFastingEligible(log, cutoffHour)) continue;
+    last = log;
+    lastAt = at;
   }
   if (!last) return { hours: null, lastMealName: null };
-  return {
-    hours: Math.max(0, (now - Date.parse(last.createdAt)) / 3600000),
-    lastMealName: last.name,
-  };
+  const hours = (now - lastAt) / 3600000;
+  if (hours > FASTING_MAX_HOURS) return { hours: null, lastMealName: null };
+  return { hours: Math.max(0, hours), lastMealName: last.name };
 }
 
-/** Overnight gap from the previous day last meal to this day first meal. */
+/** Gap from the latest meal before this day to this day first meal. */
 export function fastingGapForDate(
   logs: readonly FoodLog[],
   date: string,
   cutoffHour = 6,
 ): number | null {
-  const previousDate = shiftDate(date, -1);
-  let first: FoodLog | undefined;
-  let prev: FoodLog | undefined;
+  const earliest = shiftDate(date, -3);
+  let firstAt = Number.POSITIVE_INFINITY;
   for (const log of logs) {
-    if (log.date !== date && log.date !== previousDate) continue;
+    if (log.date !== date) continue;
+    const at = Date.parse(log.createdAt);
+    if (!Number.isFinite(at) || at >= firstAt) continue;
     if (!isFastingEligible(log, cutoffHour)) continue;
-    if (log.date === date && (!first || log.createdAt < first.createdAt)) first = log;
-    if (log.date === previousDate && (!prev || log.createdAt > prev.createdAt)) prev = log;
+    firstAt = at;
   }
-  if (!first || !prev) return null;
-  return Math.max(0, (Date.parse(first.createdAt) - Date.parse(prev.createdAt)) / 3600000);
+  if (!Number.isFinite(firstAt)) return null;
+  let prevAt = Number.NEGATIVE_INFINITY;
+  for (const log of logs) {
+    if (log.date >= date || log.date < earliest) continue;
+    const at = Date.parse(log.createdAt);
+    if (!Number.isFinite(at) || at <= prevAt || at >= firstAt) continue;
+    if (!isFastingEligible(log, cutoffHour)) continue;
+    prevAt = at;
+  }
+  if (!Number.isFinite(prevAt)) return null;
+  const hours = (firstAt - prevAt) / 3600000;
+  return hours > FASTING_MAX_HOURS ? null : Math.max(0, hours);
 }

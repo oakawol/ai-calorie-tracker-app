@@ -96,7 +96,7 @@ describe('round 5 main screens', () => {
     expect(summary.mineralsPctLabel).toBe('50% partial 1 of 5 known');
   });
 
-  it('limits fasting to the previous day and uses the cutoff hour', () => {
+  it('caps stale fasting beyond the sane limit and uses the cutoff hour', () => {
     const old = entry({ id: 'old', date: '2026-12-17', createdAt: '2026-12-17T20:00:00' });
     const breakfast = entry({ id: 'bf', date: '2026-12-20', createdAt: '2026-12-20T08:00:00' });
     expect(fastingGapForDate([old, breakfast], '2026-12-20')).toBeNull();

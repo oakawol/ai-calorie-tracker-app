@@ -27,7 +27,7 @@ export default function WidgetSync() {
         theme: mode,
         date,
         fiberEaten: summary.fiberG,
-        fiberKnown: summary.rows.find(row => row.key === 'fiber_g')?.known ?? entries.length === 0,
+        fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100,
       });
       syncWidgetSnapshot(snapshot);
     };

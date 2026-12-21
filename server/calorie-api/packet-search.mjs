@@ -131,10 +131,15 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   // cap is dropped: an optional nutrient stays unknown, and a core
   // value over its cap means the exact per pack block cannot be
   // trusted, so sound printed per 100 g values are used instead.
+  // Calories scale with pack weight with no flat ceiling: an
+  // honest 5 kg pack can hold far past 20000 kcal. Sodium scales
+  // at 400 mg per gram, the same 40000 mg per 100 g cap the
+  // per 100 g block uses, so a converted sodium value can never
+  // pass a cap the printed per 100 g value would have failed.
   const perPackCap = key => key === 'calories_kcal'
-    ? Math.min(20000, packWeight * 9.5 + 10)
+    ? packWeight * 9.5 + 10
     : key === 'sodium_mg'
-      ? packWeight * 1000
+      ? packWeight * 400
       : packWeight + Math.max(0.5, packWeight * 0.02);
   // The same core numbers cannot be both per 100 g and per pack when
   // one of them cannot fit in this pack. That copy proves the source
@@ -183,7 +188,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
       delete exactPack[key];
     }
   }
-  if (nutrition.sodium_mg !== undefined && nutrition.sodium_mg > 102000) {
+  if (nutrition.sodium_mg !== undefined && nutrition.sodium_mg > 40000) {
     delete nutrition.sodium_mg;
     delete exactPack.sodium_mg;
   }
@@ -201,11 +206,22 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   }
   // An impossible optional nutrient is dropped as unknown. It never
   // rejects an otherwise exact core candidate and never survives.
+  // Individual impossibility drops first, so a sound fiber value
+  // survives an impossible sugar value. Only then does the
+  // fiber plus sugar past total carbs check drop both, and the
+  // exact core candidate still stands.
   for (const [key, limit] of [['fiber_g', nutrition.carbs_g], ['sugar_g', nutrition.carbs_g], ['saturated_fat_g', nutrition.fat_g]]) {
     if (nutrition[key] !== undefined && nutrition[key] > limit + 0.2) {
       delete nutrition[key];
       delete exactPack[key];
     }
+  }
+  if (nutrition.fiber_g !== undefined && nutrition.sugar_g !== undefined
+    && nutrition.fiber_g + nutrition.sugar_g > nutrition.carbs_g + 0.2) {
+    delete nutrition.fiber_g;
+    delete exactPack.fiber_g;
+    delete nutrition.sugar_g;
+    delete exactPack.sugar_g;
   }
   const candidate = {
     exact_match: true,

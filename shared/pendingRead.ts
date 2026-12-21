@@ -40,6 +40,12 @@ export interface PendingReadBatch {
   clear: () => void;
   clearIfRoom: (roomId: string) => void;
   peek: () => PendingReadMark | null;
+  // Resend the highest failed mark per room, for foreground
+  // and socket reconnect. Hole blocked marks never retry:
+  // resending one would jump the unseen hole again. Returns
+  // the marks requeued so the caller can re-advance its
+  // optimistic read point for the open room.
+  retryFailed: (roomId?: string) => PendingReadMark[];
 }
 
 interface UnconfirmedChain {
@@ -54,6 +60,20 @@ interface UnconfirmedChain {
   // mark still rolls back, to the successful point.
   failedAt?: number;
   failedSeq?: number;
+  // An unseen hole was found while a send was in flight. The
+  // send cannot be recalled, so its success must not confirm
+  // the mark locally: the chain settles as a rollback to the
+  // floor, and the mark stays blocked from retry until the
+  // caller queues a fresh gated mark past the hole.
+  holeBlocked?: boolean;
+  // Highest failed mark kept after its rollback ran, so a
+  // foreground or socket retry can resend it. Cleared by a
+  // covering success or a newer queued mark.
+  retryAt?: number;
+  retrySeq?: number;
+  // The rollback for this chain already ran through a pending
+  // clear, so the in flight settle must not roll back twice.
+  rollbackConsumed?: boolean;
 }
 
 function markAfter(at: number, seq: number | undefined, otherAt: number, otherSeq: number | undefined): boolean {
@@ -109,6 +129,11 @@ export function createPendingReadBatch(options: {
     const failedSeq = chain.failedSeq;
     chain.failedAt = undefined;
     chain.failedSeq = undefined;
+    if (!chain.holeBlocked) {
+      chain.retryAt = failedAt;
+      chain.retrySeq = failedSeq;
+    }
+    if (chain.rollbackConsumed) return;
     options.onRollback({
       roomId,
       at: failedAt,
@@ -162,6 +187,20 @@ export function createPendingReadBatch(options: {
       () => {
         if (sentGeneration !== generation) return;
         chain.inFlight = Math.max(0, chain.inFlight - 1);
+        if (chain.holeBlocked) {
+          if (chain.failedAt === undefined
+            || markAfter(mark.at, mark.seq, chain.failedAt, chain.failedSeq)) {
+            chain.failedAt = mark.at;
+            chain.failedSeq = mark.seq;
+          }
+          settleChain(mark.roomId, chain);
+          return;
+        }
+        if (chain.retryAt !== undefined
+          && !markAfter(chain.retryAt, chain.retrySeq, mark.at, mark.seq)) {
+          chain.retryAt = undefined;
+          chain.retrySeq = undefined;
+        }
         const known = confirmed.get(mark.roomId);
         if (!known || markAfter(mark.at, mark.seq, known.at, known.seq)) {
           confirmed.set(mark.roomId, { at: mark.at, seq: mark.seq });
@@ -201,6 +240,15 @@ export function createPendingReadBatch(options: {
       () => {
         if (sentGeneration !== generation) return;
         chain.inFlight = Math.max(0, chain.inFlight - 1);
+        if (chain.holeBlocked) {
+          if (chain.failedAt === undefined
+            || markAfter(mark.at, mark.seq, chain.failedAt, chain.failedSeq)) {
+            chain.failedAt = mark.at;
+            chain.failedSeq = mark.seq;
+          }
+          settleChain(mark.roomId, chain);
+          return;
+        }
         const known = confirmed.get(mark.roomId);
         if (known && !markAfter(mark.at, mark.seq, known.at, known.seq)) {
           // A newer success already covers this mark.
@@ -260,6 +308,19 @@ export function createPendingReadBatch(options: {
 
   return {
     queue(mark) {
+      // A fresh queued mark is gated by the caller: contiguous
+      // viewed messages, or a socket arrival with no hole. It
+      // lifts any hole block left by an in flight send.
+      const queuedChain = unconfirmed.get(mark.roomId);
+      if (queuedChain) {
+        queuedChain.holeBlocked = false;
+        queuedChain.rollbackConsumed = false;
+        if (queuedChain.retryAt !== undefined
+          && !markAfter(queuedChain.retryAt, queuedChain.retrySeq, mark.at, mark.seq)) {
+          queuedChain.retryAt = undefined;
+          queuedChain.retrySeq = undefined;
+        }
+      }
       // Keep the rollback point from the first mark in this batch
       // for the same room. A mark queued behind an unconfirmed
       // chain inherits that chain earliest point. Later arrivals
@@ -323,20 +384,80 @@ export function createPendingReadBatch(options: {
       // the hole loaded. The chain failed state is consumed by
       // this one rollback so it cannot roll back twice.
       const chain = unconfirmed.get(roomId);
+      if (chain && chain.inFlight > 0) {
+        // A send is already out and cannot be recalled. Block
+        // the chain so its success settles as a rollback to
+        // the floor instead of confirming a mark that jumped
+        // the hole, and so retry never resends it.
+        chain.holeBlocked = true;
+        if (chain.failedAt === undefined
+          || markAfter(chain.latestAt, chain.latestSeq, chain.failedAt, chain.failedSeq)) {
+          chain.failedAt = chain.latestAt;
+          chain.failedSeq = chain.latestSeq;
+        }
+      }
       if (pending?.roomId === roomId) {
         clearTimer();
         const cleared = pending;
         pending = null;
         if (chain) {
-          chain.failedAt = undefined;
-          chain.failedSeq = undefined;
+          if (chain.inFlight > 0) {
+            // This rollback covers the in flight mark too. Its
+            // settle must not roll back a second time.
+            chain.rollbackConsumed = true;
+          } else {
+            chain.failedAt = undefined;
+            chain.failedSeq = undefined;
+          }
         }
         options.onRollback(cleared);
         return;
       }
       // No pending mark for this room. A failed chain for it
       // still settles, even while another room mark is pending.
+      // An in flight hole blocked chain settles when its send
+      // lands, through the success and failure paths above.
       if (chain) settleChain(roomId, chain);
+    },
+    retryFailed(roomId) {
+      const requeued: PendingReadMark[] = [];
+      for (const [chainRoomId, chain] of [...unconfirmed.entries()]) {
+        if (roomId && chainRoomId !== roomId) continue;
+        const failedAt = chain.failedAt ?? chain.retryAt;
+        const failedSeq = chain.failedAt !== undefined ? chain.failedSeq : chain.retrySeq;
+        if (chain.holeBlocked || failedAt === undefined) continue;
+        if (chain.inFlight > 0 || pending?.roomId === chainRoomId) continue;
+        const known = confirmed.get(chainRoomId);
+        if (known && !markAfter(failedAt, failedSeq, known.at, known.seq)) {
+          chain.failedAt = undefined;
+          chain.failedSeq = undefined;
+          chain.retryAt = undefined;
+          chain.retrySeq = undefined;
+          continue;
+        }
+        const mark: PendingReadMark = {
+          roomId: chainRoomId,
+          at: failedAt,
+          seq: failedSeq,
+          prevReadAt: chain.prevReadAt,
+          prevReadSeq: chain.prevReadSeq,
+        };
+        chain.failedAt = undefined;
+        chain.failedSeq = undefined;
+        chain.retryAt = undefined;
+        chain.retrySeq = undefined;
+        chain.rollbackConsumed = false;
+        requeued.push(mark);
+      }
+      // One pending slot: queue the newest requeued mark and
+      // flush the rest through it in order. Each queue keeps
+      // its own room floor through the chain logic.
+      for (const mark of requeued) {
+        if (pending && pending.roomId !== mark.roomId) flush();
+        pending = mark;
+      }
+      if (requeued.length) flush();
+      return requeued;
     },
     peek() {
       return pending;

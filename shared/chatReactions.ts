@@ -1,5 +1,22 @@
 export type ChatReactionLike = { emoji: string; userId?: string };
 
+// My reaction on a whole album, carried on every album row by
+// the server. A partial page may not load the photo that holds
+// my reaction, so the loaded rows alone cannot tell whether
+// tapping the same emoji toggles it off or adds it again. The
+// user id rides along because a broadcast row is serialized for
+// the person who reacted and shared with the whole room: only
+// the named user may read it as their own state. An empty
+// emoji means the server checked and I have no reaction on
+// this album, still tagged so a toggle off syncs. Null is a
+// local optimistic clear. Missing means this row was
+// serialized without a viewer.
+export interface AlbumMyReaction {
+  userId: string;
+  emoji: string;
+  messageId: string;
+}
+
 export interface AlbumMessageLike {
   id: string;
   userId?: string;
@@ -7,6 +24,7 @@ export interface AlbumMessageLike {
   albumIndex?: number;
   albumCanonicalId?: string;
   albumCaption?: string;
+  albumMyReaction?: AlbumMyReaction | null;
   text?: string;
   createdAt: number;
   reactions?: readonly ChatReactionLike[];
@@ -82,6 +100,35 @@ export function aggregateAlbumReactions<T extends AlbumMessageLike>(messages: re
   return aggregate;
 }
 
+// My album reaction state from any loaded row of the album.
+// Rows serialized for another viewer name that viewer, so they
+// never count as mine.
+export function albumMyReactionFor<T extends AlbumMessageLike>(
+  messages: readonly T[],
+  me: string,
+): AlbumMyReaction | null {
+  if (!me) return null;
+  for (const message of messages) {
+    const mine = message.albumMyReaction;
+    if (mine && mine.userId === me && mine.emoji && mine.messageId) return mine;
+  }
+  return null;
+}
+
+// Chip reactions for one album bubble. The aggregate of loaded
+// rows misses my reaction when it sits on a photo this page
+// never loaded, so the album state adds it back. A loaded copy
+// of my reaction already in the aggregate is never doubled.
+export function albumDisplayReactions<T extends AlbumMessageLike>(
+  messages: readonly T[],
+  me: string,
+): ChatReactionLike[] {
+  const aggregate = aggregateAlbumReactions(messages);
+  const mine = albumMyReactionFor(messages, me);
+  if (!mine || aggregate.some(reaction => reaction.userId === me)) return aggregate;
+  return [...aggregate, { userId: me, emoji: mine.emoji }];
+}
+
 export const REACTION_CHIP_HEIGHT = 24;
 export const REACTION_CHIP_BELOW_BUBBLE = 18;
 export const REACTION_CHIP_CORNER_INSET = 10;
@@ -133,22 +180,36 @@ export function resolveAlbumReaction<T extends AlbumReactionTargetLike>(
   const existing = group.find(message => message.reactions?.some(
     reaction => reaction.userId === me && reaction.emoji,
   ));
+  // Partial page: my reaction sits on a photo that is not
+  // loaded. The album state on the loaded rows still names it,
+  // so tapping the same emoji toggles off instead of sending
+  // the same emoji again, and changing emoji targets the photo
+  // that actually holds mine.
+  const albumMine = existing ? null : albumMyReactionFor(group, me);
   const existingEmoji = existing?.reactions?.find(
     reaction => reaction.userId === me && reaction.emoji,
-  )?.emoji ?? null;
+  )?.emoji ?? albumMine?.emoji ?? null;
   const actual = existing ?? albumCanonicalMessage(group) ?? target;
-  // No loaded copy holds my reaction. Target the stable server
+  // No loaded copy holds my reaction. Target the photo holding
+  // mine when the album state names it, else the stable server
   // canonical photo even when the head is not loaded yet, so
   // the reaction does not move to another photo when it loads.
   const canonicalId = !existing
-    ? group.find(message => message.albumCanonicalId)?.albumCanonicalId
+    ? albumMine?.messageId
+      ?? group.find(message => message.albumCanonicalId)?.albumCanonicalId
       ?? target.albumCanonicalId
     : undefined;
   return {
     targetId: canonicalId ?? actual.id,
     displayTargetId: actual.id,
-    mine: Boolean(existing && !burst && existingEmoji === emoji),
-    previousReactions: actual.reactions ?? [],
+    mine: Boolean((existing || albumMine) && !burst && existingEmoji === emoji),
+    // On a partial page the display row does not carry my
+    // reaction, so the optimistic chip starts from the whole
+    // album display set. Toggling off then removes my emoji
+    // from the chip at once instead of leaving it behind.
+    previousReactions: albumMine
+      ? albumDisplayReactions(group, me)
+      : actual.reactions ?? [],
     existingEmoji,
   };
 }

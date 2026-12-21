@@ -46,7 +46,7 @@ describe('heavy chat media audit', () => {
   });
 
   it('unsends an album photo cancelled while uploading', () => {
-    expect(screen).toContain('cancelledAlbumIdsRef.current.has(entry.albumId)');
+    expect(screen).toContain('isQueueEntryCancelled(entry)');
     expect(screen).toContain('deleteRoomMessage(entry.roomId, message.id)');
   });
 
@@ -60,7 +60,7 @@ describe('heavy chat media audit', () => {
   });
 
   it('persists the oldest queue entries first', () => {
-    expect(queue).toContain('entries.slice(0, 500)');
+    expect(queue).toContain('live.slice(0, 500)');
   });
 
   it('shows a fetched older page in heavy chat', () => {

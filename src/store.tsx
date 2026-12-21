@@ -6,7 +6,7 @@ import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, F
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
-import { checkedFoodNutrition, fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
+import { checkedFoodNutrition, estimateCapsForGrams, fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
@@ -1372,7 +1372,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           routine.name.trim().toLowerCase() === clean.toLowerCase() && (routine.time ?? '') === (time ?? ''));
         return duplicate
           ? current
-          : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [], createdDate: localDate() }] });
+          : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [], createdDate: diaryDateFor(new Date(), current.appSettings.dayCutoffHour) }] });
       });
       if (duplicate) throw new Error('That routine is already saved.');
     },
@@ -1501,7 +1501,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // store runs the same physical check. Impossible optional
       // nutrients become unknown and impossible core macros throw.
       const food = checkedFoodNutrition(rawFood);
-      if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 || !Object.values(food.macros).every(v => Number.isFinite(v) && v >= 0) || food.macros.calories > 20000 || Math.max(food.macros.protein,food.macros.carbs,food.macros.fat) > 3000 ||
+      // Caps scale with the known serving weight, so an honest 5 kg
+      // pack can be logged. Unknown weight keeps the old caps.
+      const caps = estimateCapsForGrams(food.servingGrams);
+      if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 || !Object.values(food.macros).every(v => Number.isFinite(v) && v >= 0) || food.macros.calories > caps.calories || Math.max(food.macros.protein,food.macros.carbs,food.macros.fat) > caps.macro ||
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
       const now = Date.now();
       const fingerprint = mealAddFingerprint(food, meal, date);
@@ -1710,7 +1713,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           || merged.micronutrients?.saturated_fat_g !== existing.micronutrients?.saturated_fat_g
           || merged.micronutrients?.sodium_mg !== existing.micronutrients?.sodium_mg;
         updated = nutritionChanged ? checkedFoodNutrition(merged) : merged;
-        if (diaryValuesEqual(updated, existing) && !current.completedDays.includes(existing.date)) return current;
+        // A no change edit is not a diary change, so a completed day
+        // stays completed. Only a real edit reopens the day below.
+        if (diaryValuesEqual(updated, existing)) return current;
         const logs = current.logs.map(log => log.id === logId ? updated! : log);
         return {
           ...current,

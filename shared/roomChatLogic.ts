@@ -1,3 +1,4 @@
+import type { AlbumMyReaction } from './chatReactions';
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
 import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
 import { roomMediaFormatsForKind } from './roomMediaFormats';
@@ -316,6 +317,7 @@ export interface AlbumCountMessage {
   albumCount?: number;
   albumCanonicalId?: string;
   albumCaption?: string;
+  albumMyReaction?: AlbumMyReaction | null;
   deleted?: boolean;
 }
 
@@ -332,6 +334,10 @@ export interface AlbumActualUpdate {
   // missing field keeps the loaded value.
   albumCanonicalId?: string | null;
   albumCaption?: string | null;
+  // My reaction state after the removal, for the viewer the
+  // event was sent to. Null clears it when the removed photo
+  // held mine. Missing keeps the loaded value.
+  albumMyReaction?: AlbumMyReaction | null;
 }
 
 export function applyAlbumActualUpdates<T extends AlbumCountMessage>(
@@ -359,11 +365,15 @@ export function applyAlbumActualUpdates<T extends AlbumCountMessage>(
     const albumCaption = 'albumCaption' in update
       ? update.albumCaption ?? undefined
       : message.albumCaption;
+    const albumMyReaction = 'albumMyReaction' in update
+      ? update.albumMyReaction ?? null
+      : message.albumMyReaction;
     if (albumCount === message.albumCount
       && albumCanonicalId === message.albumCanonicalId
-      && albumCaption === message.albumCaption) return message;
+      && albumCaption === message.albumCaption
+      && JSON.stringify(albumMyReaction ?? null) === JSON.stringify(message.albumMyReaction ?? null)) return message;
     changed = true;
-    return { ...message, albumCount, albumCanonicalId, albumCaption };
+    return { ...message, albumCount, albumCanonicalId, albumCaption, albumMyReaction };
   });
   return changed ? next : messages;
 }
@@ -459,18 +469,62 @@ export function refreshAlbumCountsAfterRestore<T extends AlbumCountMessage>(
     // album overcounted after the undo.
     const albumCanonicalId = restored.albumCanonicalId ?? message.albumCanonicalId;
     const albumCaption = restored.albumCaption ?? message.albumCaption;
+    const albumMyReaction = 'albumMyReaction' in restored
+      ? restored.albumMyReaction ?? null
+      : message.albumMyReaction;
     if (restored.albumCount === message.albumCount
       && albumCanonicalId === message.albumCanonicalId
-      && albumCaption === message.albumCaption) return message;
+      && albumCaption === message.albumCaption
+      && JSON.stringify(albumMyReaction ?? null) === JSON.stringify(message.albumMyReaction ?? null)) return message;
     changed = true;
     return {
       ...message,
       albumCount: restored.albumCount,
       albumCanonicalId,
       albumCaption,
+      albumMyReaction,
     };
   });
   return changed ? next : messages;
+}
+
+// One stable sender scoped key per display row. A client id or
+// album id alone collides across senders, which recycled rows
+// into each other in the list. This is the single key builder
+// for the list, the heavy window anchor and load older: a
+// hand built key in one place named a row the list never made
+// (a system stack, or a deleted album photo that renders as a
+// plain message), so the anchor missed and the window jumped.
+export interface ChatDisplayKeyMessage {
+  id: string;
+  userId?: string;
+  kind?: string;
+  deleted?: boolean;
+  albumId?: string;
+  albumCount?: number;
+  clientMessageId?: string;
+}
+
+export function chatDisplayKeyForMessage(message: ChatDisplayKeyMessage): string {
+  if (message.kind === 'system') {
+    return `stack-${message.userId}|${message.clientMessageId ?? message.id}`;
+  }
+  if (message.kind === 'image' && message.albumId
+    && (message.albumCount ?? 0) > 1 && !message.deleted) {
+    return `album-${albumIdentity(message) ?? message.albumId}`;
+  }
+  return `message-${message.userId}|${message.clientMessageId ?? message.id}`;
+}
+
+export function chatDisplayItemKey(item: {
+  kind: string;
+  key?: string;
+  message?: ChatDisplayKeyMessage;
+}): string {
+  if (item.kind === 'message' && item.message) {
+    return chatDisplayKeyForMessage(item.message);
+  }
+  return item.key ?? '';
 }
 
 // Heavy chat renders a window of the newest items. Slicing by
@@ -478,27 +532,42 @@ export function refreshAlbumCountsAfterRestore<T extends AlbumCountMessage>(
 // arrival while scrolled up, so the row under the finger moved.
 // An anchor key pins the window start to one item: arrivals
 // grow the window below the viewport instead of shifting it.
-// No anchor, or an anchor that left the list, keeps the plain
-// newest window.
+// The anchored window is capped at limit plus 25 rows. Without
+// a cap, a long stay scrolled up in a busy heavy chat grew the
+// rendered list without bound and Android wobbled under it.
+// Rows past the cap wait below: the new messages pill clears
+// the anchor and lands on the newest window. No anchor, or an
+// anchor that left the list, keeps the plain newest window.
+export const HEAVY_ANCHOR_GROWTH = 25;
+
 export function heavyWindowSlice<T>(
   items: readonly T[],
   limit: number,
   anchorKey: string | null,
   keyOf: (item: T) => string,
-): { visible: T[]; hidden: number; anchorIndex: number } {
+): { visible: T[]; hidden: number; anchorIndex: number; capped: boolean; hiddenBelow: number } {
   const safeLimit = Math.max(1, Math.floor(limit) || 1);
   if (anchorKey) {
     const anchorIndex = items.findIndex(item => keyOf(item) === anchorKey);
     if (anchorIndex >= 0) {
+      const end = Math.min(items.length, anchorIndex + safeLimit + HEAVY_ANCHOR_GROWTH);
       return {
-        visible: items.slice(anchorIndex),
+        visible: items.slice(anchorIndex, end),
         hidden: anchorIndex,
         anchorIndex,
+        capped: end < items.length,
+        hiddenBelow: items.length - end,
       };
     }
   }
   const start = Math.max(0, items.length - safeLimit);
-  return { visible: items.slice(start), hidden: start, anchorIndex: -1 };
+  return {
+    visible: items.slice(start),
+    hidden: start,
+    anchorIndex: -1,
+    capped: false,
+    hiddenBelow: 0,
+  };
 }
 
 export interface QueuedRoomEntry {

@@ -40,7 +40,7 @@ import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
+import { estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -1099,12 +1099,17 @@ export default function LogScreen() {
     const finalGrams = baseQuantity.grams
       ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier))
       : null;
+    // The old 3000 g cap stays for unknown weight and only grows
+    // with a known serving weight, so fiber or sugar in an honest
+    // 5 kg pack is not rejected here. The food weight check below
+    // still blocks a value heavier than the food itself.
+    const extraCap = Math.max(3000, estimateCapsForGrams(finalGrams).optional);
     for (const key of ['fiber', 'sugar'] as const) {
       if (!macroInputs[key].trim()) continue;
       const value = Number(macroInputs[key]);
       const label = key === 'fiber' ? 'Fiber' : 'Sugar';
       if (!Number.isFinite(value) || value < 0) return label + ' must be a valid number or stay blank if unknown.';
-      if (value > 3000) return label + ' must be up to 3000 g. Lower ' + key + ' or leave it blank if unknown.';
+      if (value > extraCap) return label + ' must be up to ' + Math.round(extraCap) + ' g. Lower ' + key + ' or leave it blank if unknown.';
       if (finalGrams && value > finalGrams + 0.05) {
         return label + ' cannot be more than the food weight (' + finalGrams + ' g). Lower ' + key + ' or increase quantity.';
       }
@@ -1662,13 +1667,23 @@ export default function LogScreen() {
         if (!quick.name.trim() || quick.name.trim().length > 300 || quick.brand.trim().length > 300 || quick.quantity.trim().length > 200) {
           setMessage('Add a food name up to 300 characters. Brand and pack quantity must stay short.'); return;
         }
+        // Caps scale with the typed serving grams when they are a
+        // valid known weight, so an honest 5 kg pack typed by hand
+        // passes. Blank or invalid serving grams keeps the old caps
+        // here and still gets its own message below.
+        const typedServingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
+        const quickCaps = estimateCapsForGrams(
+          typedServingGrams !== undefined && Number.isFinite(typedServingGrams)
+            && typedServingGrams >= 1 && typedServingGrams <= 5000
+            ? typedServingGrams : 0,
+        );
         if (vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
-          Number(quick.calories) > 20000 ||
-          [quick.protein, quick.carbs, quick.fat].some(v => Number(v) > 3000) ||
+          Number(quick.calories) > quickCaps.calories ||
+          [quick.protein, quick.carbs, quick.fat].some(v => Number(v) > quickCaps.macro) ||
           vals.every(v => Number(v) === 0)) {
-          setMessage('Calories must be up to 20000 kcal. Protein and carbs and fat must each be up to 3000 g.'); return;
+          setMessage('Calories must be up to ' + Math.round(quickCaps.calories) + ' kcal. Protein and carbs and fat must each be up to ' + Math.round(quickCaps.macro) + ' g.'); return;
         }
-        const servingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
+        const servingGrams = typedServingGrams;
         if (servingGrams !== undefined && (!Number.isFinite(servingGrams) || servingGrams < 1 || servingGrams > 5000)) {
           setMessage('Serving grams must be between 1 and 5000. Leave it blank if unknown.'); return;
         }
@@ -2417,7 +2432,8 @@ export default function LogScreen() {
               const ownerAtTap = accountOwnerKey;
               const item = finalFood();
               if (!item) return;
-              if (!item.name.trim() || item.name.length > 300 || !item.serving.trim() || item.serving.length > 500 || !Object.values(item.macros).every(value => Number.isFinite(value) && value >= 0) || item.macros.calories > 20000 || Math.max(item.macros.protein, item.macros.carbs, item.macros.fat) > 3000) {
+              const itemCaps = estimateCapsForGrams(item.servingGrams);
+              if (!item.name.trim() || item.name.length > 300 || !item.serving.trim() || item.serving.length > 500 || !Object.values(item.macros).every(value => Number.isFinite(value) && value >= 0) || item.macros.calories > itemCaps.calories || Math.max(item.macros.protein, item.macros.carbs, item.macros.fat) > itemCaps.macro) {
                 setMessage('Enter a food name and valid nutrition values.');
                 return;
               }

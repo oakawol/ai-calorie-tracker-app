@@ -1,5 +1,5 @@
 import { localDate } from './dates';
-import { fiberGoalG, sumMacros } from './nutrition';
+import { resolveFiberGoalG, sumMacros } from './nutrition';
 import type { FoodLog, Goals, Profile } from './types';
 
 export interface WidgetSnapshot {
@@ -35,20 +35,20 @@ export function buildWidgetSnapshot(input: {
   const date = input.date ?? localDate(input.now);
   const entries = input.logs.filter(log => log.date === date);
   const total = sumMacros(entries);
-  let fiberGoal = input.goals.fiber ?? input.profile.fiberGoalG ?? 0;
-  if (!fiberGoal) {
-    try { fiberGoal = fiberGoalG(input.profile); } catch { fiberGoal = 30; }
-  }
+  // Same fiber goal source as Today, Nutrition and Profile, so a
+  // custom profile goal wins over a stale saved goal on the widget too.
+  let fiberGoal = resolveFiberGoalG(input.profile, input.goals);
   const derivedFiberEaten = entries.reduce((sum, entry) => sum + Math.max(0, entry.fiber ?? entry.micronutrients?.fiber_g ?? 0), 0);
   const fiberEaten = round1(input.fiberEaten !== undefined && Number.isFinite(input.fiberEaten)
     ? Math.max(0, input.fiberEaten)
     : derivedFiberEaten);
-  // False means fiber is unknown, not zero. No entries means zero is known.
-  const fiberKnown = input.fiberKnown ?? (entries.length === 0
-    || entries.some(entry => {
-      const value = entry.fiber ?? entry.micronutrients?.fiber_g;
-      return value !== undefined && Number.isFinite(value) && value >= 0;
-    }));
+  // False means fiber is unknown, not zero. No entries means zero is
+  // known. Partial coverage is still unknown as a total, so every entry
+  // must carry a fiber value before the widget shows an exact number.
+  const fiberKnown = input.fiberKnown ?? entries.every(entry => {
+    const value = entry.fiber ?? entry.micronutrients?.fiber_g;
+    return value !== undefined && Number.isFinite(value) && value >= 0;
+  });
   const caloriesGoal = Math.max(1, Math.round(input.goals.calories || 2000));
   const proteinGoal = Math.max(1, round1(input.goals.protein || 100));
   fiberGoal = Math.max(1, round1(fiberGoal));

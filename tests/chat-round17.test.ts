@@ -66,7 +66,7 @@ describe('round 17 read mark gate', () => {
 describe('round 17 album reactions and overlay', () => {
   it('optimistic reaction clears my sibling copies and rolls them back', () => {
     expect(screen).toContain('previousAlbumReactions');
-    expect(screen).toContain('sameAlbum(item, target) && item.reactions.some(r => r.userId === me)');
+    expect(screen).toContain('sameAlbum(item, target) && item.id !== displayTargetId && item.reactions.some(r => r.userId === me)');
     expect(screen).toContain('const siblingPrevious = previousAlbumReactions.get(item.id);');
   });
 

@@ -22,10 +22,14 @@ import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
 import { secretUnreadCount, socialUnreadTotal } from '../../shared/secretChat';
 import type { AlbumActualUpdate } from '../../shared/roomChatLogic';
-import { evictPhotoBubble, evictPhotoBubbleByMessageId, photoBubbleIdentity } from '../../shared/photoBubbleCache';
+import type { AlbumMyReaction } from '../../shared/chatReactions';
 import {
-  loadRoomQueue, nextQueuedEntry, queueRetryDelayMs, queuedFileBase64, saveRoomQueue,
-  type QueuedRoomEntry,
+  evictPhotoBubbleByMessageId, evictPhotoBubbleForMessage,
+} from '../../shared/photoBubbleCache';
+import {
+  clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue, nextQueuedEntry,
+  queueEntryRetry, queueRetryDelayMs, queuedFileBase64, recordQueueEntryFailure,
+  saveRoomQueue, type QueuedRoomEntry,
 } from './roomOfflineQueue';
 
 export type { FaceLensSpec, FaceLensTrack };
@@ -111,6 +115,10 @@ export interface RoomMessage {
   // targets the same canonical photo as the full album.
   albumCanonicalId?: string;
   albumCaption?: string;
+  // My reaction on the whole album, named by user id. A
+  // partial page may not load the photo holding it, so the
+  // toggle reads this state. Null is a checked none.
+  albumMyReaction?: AlbumMyReaction | null;
   forwarded?: boolean;
   clientMessageId?: string;
   mentions?: string[];
@@ -216,12 +224,22 @@ export interface RoomMusicSearchResult {
   streamUrl: string;
 }
 
+// Identity of a hidden or cleaned up message, with no
+// content. It lets the client evict the photo bubble cache
+// entry keyed by sender and client id in full.
+export interface GoneMessageIdentity {
+  id: string;
+  userId?: string;
+  clientMessageId?: string;
+  kind?: string;
+}
+
 export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
   | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string } }
-  | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage; album?: AlbumActualUpdate }
-  | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[]; albums?: AlbumActualUpdate[] }
+  | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage; album?: AlbumActualUpdate; identity?: GoneMessageIdentity }
+  | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[]; albums?: AlbumActualUpdate[]; identities?: GoneMessageIdentity[] }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
@@ -1320,8 +1338,9 @@ export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage
 
 export function removeCachedRoomMedia(roomId: string, message: RoomMessage): void {
   // Deleted or unsent photo: the bubble shown uri and size go
-  // with the saved files and thumbnail fallback.
-  evictPhotoBubble(roomId, photoBubbleIdentity(message));
+  // with the saved files and thumbnail fallback, in both the
+  // client id and server id identity forms.
+  evictPhotoBubbleForMessage(roomId, message);
   const kind = chatMediaCacheKind(message.kind);
   if (kind) {
     removeCachedChatMedia(roomId, message.id, kind);
@@ -1340,6 +1359,22 @@ export function evictCachedRoomThumb(roomId: string, message: RoomMessage): void
   if (kind) removeCachedChatMediaThumb(roomId, message.id, kind);
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
+  }
+}
+
+export function removeCachedRoomMediaByIdentity(
+  roomId: string,
+  identity: GoneMessageIdentity,
+): void {
+  // Full identity evict: a bubble keyed by sender and client
+  // id survives a message id only evict, so hidden and
+  // cleanup events carry the identity and it is used here.
+  evictPhotoBubbleForMessage(roomId, identity);
+  removeCachedChatMedia(roomId, identity.id, 'photo');
+  removeCachedChatMedia(roomId, `${identity.id}-preview-v4`, 'photo');
+  removeCachedChatMedia(roomId, identity.id, 'video');
+  for (const key of [...thumbCache.keys()]) {
+    if (key.endsWith(`:${roomId}:${identity.id}`)) thumbCache.delete(key);
   }
 }
 
@@ -2485,37 +2520,44 @@ export async function roomMessagesAround(roomId: string, messageId: string): Pro
 // dedupes by client message id, this path never deletes queued
 // files (the screen may be uploading that exact file), and it never
 // drops an entry on failure. It only removes a sent entry from the
-// saved snapshot and backs failures off in memory. The screen still
-// sees its in memory copy, sends the deduped message, and cleans up.
+// saved snapshot and backs failures off in the shared registry.
+// The screen still sees its in memory copy, sends the deduped
+// message, and cleans up.
+//
+// Cancelled and parked state is shared with the screen flush
+// through the roomOfflineQueue registry. This path rechecks it
+// before every send and again after: a cancelled album never
+// sends from here, a parked album keeps its park, and a cancel
+// that lands mid upload unsends the landed message instead of
+// letting it appear.
 const offlineFlushInFlight = new Map<string, Promise<number>>();
-const offlineFlushFailures = new Map<string, { failures: number; retryAt: number }>();
 
-async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<void> {
+async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> {
   const noopProgress = () => undefined;
   if (entry.kind === 'text') {
-    await sendRoomMessage(entry.roomId, {
+    const message = await sendRoomMessage(entry.roomId, {
       kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
     });
-    return;
+    return message.id;
   }
   if (entry.kind === 'steps') {
     if (!entry.steps) throw new Error('Steps could not be read. Please try again.');
-    await sendRoomMessage(entry.roomId, {
+    const message = await sendRoomMessage(entry.roomId, {
       kind: 'steps', text: entry.text, steps: entry.steps,
       replyTo: entry.replyTo, clientMessageId: entry.clientId,
     });
-    return;
+    return message.id;
   }
   if (!entry.fileUri) throw new Error('Media file not found.');
   if (entry.kind === 'document') {
-    await uploadRoomDocument(
+    const message = await uploadRoomDocument(
       entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
       entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
     );
-    return;
+    return message.id;
   }
   if (entry.kind === 'image') {
-    await uploadRoomImage(
+    const message = await uploadRoomImage(
       entry.roomId, entry.fileUri, entry.mimeType || 'image/jpeg',
       entry.text, entry.replyTo, noopProgress,
       {
@@ -2533,25 +2575,25 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<void> {
         fileName: entry.fileName,
       },
     );
-    return;
+    return message.id;
   }
   if (entry.kind === 'voice' && entry.audioFile) {
-    await uploadRoomAudio(
+    const message = await uploadRoomAudio(
       entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
       entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
     );
-    return;
+    return message.id;
   }
   if (entry.kind === 'video') {
-    await uploadRoomVideo(
+    const message = await uploadRoomVideo(
       entry.roomId, entry.fileUri, entry.mimeType || 'video/mp4',
       entry.text, entry.durationMs || 0, entry.replyTo, noopProgress,
       { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
     );
-    return;
+    return message.id;
   }
   const dataBase64 = await queuedFileBase64(entry.fileUri);
-  await sendRoomMessage(entry.roomId, {
+  const message = await sendRoomMessage(entry.roomId, {
     kind: entry.kind,
     text: entry.text || undefined,
     replyTo: entry.replyTo,
@@ -2567,6 +2609,7 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<void> {
     clientMessageId: entry.clientId,
     fileName: entry.fileName,
   });
+  return message.id;
 }
 
 export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
@@ -2583,26 +2626,47 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       if (await oracleSessionToken().catch(() => null) !== token) break;
       const entries = await loadRoomQueue(ownerId);
       if (!entries.length) break;
+      // Shared park registry: an album the screen parked after
+      // repeated failures keeps its retry time here too, so a
+      // foreground or socket flush cannot hammer it early.
       const retryAtByClientId = new Map(
         entries.map(entry => [
           entry.clientId,
-          offlineFlushFailures.get(`${ownerId}:${entry.clientId}`)?.retryAt ?? 0,
+          queueEntryRetry(entry.clientId)?.retryAt ?? 0,
         ]),
       );
       const entry = nextQueuedEntry(entries, retryAtByClientId, Date.now());
       if (!entry) break;
+      // Recheck the shared cancelled registry right before the
+      // send. Load already filters it, but a cancel can land
+      // between the load and this pick.
+      if (isQueueEntryCancelled(entry)) {
+        const fresh = await loadRoomQueue(ownerId);
+        await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+        continue;
+      }
+      let landedId: string;
       try {
-        await sendQueuedEntryHeadless(entry);
+        landedId = await sendQueuedEntryHeadless(entry);
       } catch (error) {
-        const key = `${ownerId}:${entry.clientId}`;
-        const failures = (offlineFlushFailures.get(key)?.failures ?? 0) + 1;
+        if (isQueueEntryCancelled(entry)) continue;
+        const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
         const status = (error as { status?: number } | null)?.status;
         const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
-        offlineFlushFailures.set(key, { failures, retryAt: Date.now() + delay });
+        recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);
         if (status === 429) break;
         continue;
       }
-      offlineFlushFailures.delete(`${ownerId}:${entry.clientId}`);
+      clearQueueEntryRetry(entry.clientId);
+      if (isQueueEntryCancelled(entry)) {
+        // Cancelled while this upload was in flight. The upload
+        // cannot be recalled, so unsend the landed message
+        // instead of letting a cancelled album photo appear.
+        await deleteRoomMessage(entry.roomId, landedId).catch(() => undefined);
+        const fresh = await loadRoomQueue(ownerId);
+        await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+        continue;
+      }
       sent += 1;
       // Reload before removing so entries the screen added or
       // cancelled while this send ran are never overwritten.

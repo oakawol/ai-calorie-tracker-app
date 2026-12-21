@@ -48,6 +48,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       axis.current = 'horizontal';
+      // One lock per row. A second grant without a release must
+      // not take a second counted lock the release never frees.
+      if (lockedRef.current) return;
       lockedRef.current = true;
       // A spring back from the previous swipe must not fight this grab.
       translateX.stopAnimation();

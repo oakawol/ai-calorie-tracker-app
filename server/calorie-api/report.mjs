@@ -718,7 +718,7 @@ function progressPage(report, pageNo, total) {
     p.text(prettyDate(weights[0].date), x0, 520, 9, false, C.muted);
     p.text(prettyDate(weights.at(-1).date), x1, 520, 9, false, C.muted, 'right');
   } else {
-    p.wrap('Only one weigh-in is synced so far. Weigh in a few mornings a week and your trend line will grow here.',
+    p.wrap('Only one weigh in is synced so far. Weigh in a few mornings a week and your trend line will grow here.',
       54, 620, 487, 12, false, C.muted, 18, 'center');
   }
   card(p, 34, 318, 527, 162);

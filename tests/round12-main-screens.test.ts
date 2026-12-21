@@ -48,7 +48,7 @@ describe('round twelve main screens track', () => {
     }));
     expect(fastingGapForDate([...manyOld, backfill, dinner, breakfast], '2026-12-20')).toBeCloseTo(12);
     const fasting = read('shared/fasting.ts');
-    expect(fasting).toContain('if (log.date !== date && log.date !== previousDate) continue;');
+    expect(fasting).toContain('if (log.date >= date || log.date < earliest) continue;');
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('const fastingData = useMemo(() => {');
     expect(log).toContain('if (mode !== null || !n.appSettings.fastingTracker) return null;');

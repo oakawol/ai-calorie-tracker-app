@@ -25,7 +25,7 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl, targetDirectionError } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { effectivePacePlan, snapPace } from '../../shared/pace';
 import { calorieFloor } from '../../shared/gender';
@@ -330,6 +330,10 @@ export default function ProfileScreen() {
       setMessage('Check your journey targets. Protein up to 500 g. Fiber up to 200 g. Steps up to 30000. Water up to 10 litres. Weight goal between 30 and 400 kg.');
       return;
     }
+    const journeyDirectionError = changed.weight
+      ? targetDirectionError(n.profile.goal, latestWeight, targetKg)
+      : null;
+    if (journeyDirectionError) { setMessageIsError(true); setMessage(journeyDirectionError); return; }
     const ownerAtTap = n.user?.id ?? 'guest';
     void act(async () => {
       const patch: Partial<Profile> = {};
@@ -564,6 +568,13 @@ export default function ProfileScreen() {
               if (!Number.isFinite(merged.height) || merged.height < 100 || merged.height > 250) throw new Error('Enter a height between 100 and 250 cm.');
               if (!Number.isFinite(merged.weight) || merged.weight < 30 || merged.weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
               if (!Number.isFinite(merged.targetWeight) || merged.targetWeight < 30 || merged.targetWeight > 400) throw new Error('Enter a target weight between 30 and 400 kg.');
+              const directionChanged = merged.goal !== savedGoalProfile.goal
+                || merged.weight !== savedGoalProfile.weight
+                || merged.targetWeight !== savedGoalProfile.targetWeight;
+              const directionError = directionChanged
+                ? targetDirectionError(merged.goal, merged.weight, merged.targetWeight)
+                : null;
+              if (directionError) throw new Error(directionError);
               await n.updateGoals(calculateGoals(merged), merged);
               if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
               setP(merged);

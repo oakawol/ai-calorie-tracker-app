@@ -4,6 +4,7 @@ import { cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEst
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
+import { estimateCapsForGrams } from '../../shared/nutrition';
 export type { ScannerIdentity };
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
@@ -150,15 +151,24 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     ingredients?.map(item => item.name).join(' and ') || 'Meal';
   const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
     ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
+  // Caps scale with the known pack or serving weight, same as the
+  // server, so an honest 5 kg pack passes and a meal of unknown
+  // weight keeps the old caps. An impossible value over the scaled
+  // cap is still dropped to unknown or the ingredient total, never
+  // clamped into a guessed number.
+  const caps = estimateCapsForGrams(Math.max(
+    numberValue('pack_weight_grams', 5000) || 0,
+    numberValue('serving_grams', 5000) || 0,
+  ));
   // A missing core macro is unknown, never a fake zero.
-  const protein = numberValue('protein_g', 3000) ?? totals?.protein_g;
-  const carbs = numberValue('carbs_g', 3000) ?? totals?.carbs_g;
-  const fat = numberValue('fat_g', 3000) ?? totals?.fat_g;
+  const protein = numberValue('protein_g', caps.macro) ?? totals?.protein_g;
+  const carbs = numberValue('carbs_g', caps.macro) ?? totals?.carbs_g;
+  const fat = numberValue('fat_g', caps.macro) ?? totals?.fat_g;
   if (protein === undefined || carbs === undefined || fat === undefined) {
     throw new Error('The scan returned incomplete nutrition data. Please try another photo.');
   }
-  const fiber = numberValue('fiber_g', 1000) ?? totals?.fiber_g;
-  let calories = numberValue('estimated_calories', 20000) ?? totals?.estimated_calories ?? 0;
+  const fiber = numberValue('fiber_g', caps.optional) ?? totals?.fiber_g;
+  let calories = numberValue('estimated_calories', caps.calories) ?? totals?.estimated_calories ?? 0;
   if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
     const knownFiber = fiber ?? 0;
     calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
@@ -194,9 +204,9 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     // Impossible optional nutrients (sugar or fiber above carbs,
     // saturated fat above total fat) become unknown in
     // dropImpossibleOptionalNutrients below, never clamped or zeroed.
-    ...optionalNumber('fiber_g', 1000, round1),
-    ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
-    ...optionalNumber('saturated_fat_g', 1000, round1),
+    ...optionalNumber('fiber_g', caps.optional, round1),
+    ...optionalNumber('sugar_g', caps.optional, round1), ...optionalNumber('sodium_mg', caps.sodiumMg, Math.round),
+    ...optionalNumber('saturated_fat_g', caps.optional, round1),
     ...(ingredients ? { ingredients } : {}),
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }), options);
 }

@@ -1,4 +1,4 @@
-import { physicalNutritionIssues } from './nutrition';
+import { estimateCapsForGrams, physicalNutritionIssues } from './nutrition';
 import type { IngredientEstimate, ScannerEstimate, UnknownNutrient } from './types';
 
 const BAD_WORDS = new Set(['null', 'undefined', 'unknown', 'none', 'nan']);
@@ -132,12 +132,22 @@ export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] |
     const name = cleanText(data.name, 120);
     const quantity = cleanText(data.quantity, 80) ?? '1 serving';
     const source = cleanText(data.source, 120) ?? 'AI estimate';
-    let calories = cleanNumber(data.estimated_calories, 20000);
-    const protein = cleanNumber(data.protein_g, 3000);
-    const carbs = cleanNumber(data.carbs_g, 3000);
-    const fat = cleanNumber(data.fat_g, 3000);
-    let fiber = data.fiber_g === undefined ? undefined : cleanNumber(data.fiber_g, 1000) ?? undefined;
-    let sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, 1000) ?? undefined;
+    // Caps scale with a stated ingredient weight, same as the server,
+    // so an honest 5 kg pack ingredient is not rejected by a flat
+    // calorie cap. One clear gram amount only: a quantity naming two
+    // weights proves neither, so the old caps stay and an impossible
+    // value still fails instead of becoming a guessed weight.
+    const quantityGrams = [...quantity.toLowerCase().replace(/,/g, '')
+      .matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|g)\b/g)]
+      .map(match => Number(match[1]) * (match[2] === 'kg' ? 1000 : 1))
+      .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
+    const caps = estimateCapsForGrams(quantityGrams.length === 1 ? quantityGrams[0] : 0);
+    let calories = cleanNumber(data.estimated_calories, caps.calories);
+    const protein = cleanNumber(data.protein_g, caps.macro);
+    const carbs = cleanNumber(data.carbs_g, caps.macro);
+    const fat = cleanNumber(data.fat_g, caps.macro);
+    let fiber = data.fiber_g === undefined ? undefined : cleanNumber(data.fiber_g, caps.optional) ?? undefined;
+    let sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, caps.optional) ?? undefined;
     if (carbs !== null && fiber !== undefined && fiber > carbs + 0.2) fiber = undefined;
     if (carbs !== null && sugar !== undefined && sugar > carbs + 0.2) sugar = undefined;
     // Fiber plus sugar together must also fit inside carbs. When the sum

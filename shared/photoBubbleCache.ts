@@ -162,3 +162,21 @@ export function evictPhotoBubbleByMessageId(roomId: string, messageId: string): 
     if (key.startsWith(prefix) && key.endsWith(suffix)) shownUris.delete(key);
   }
 }
+
+// Hidden and cleanup events name the sender and client id of
+// the gone photo, with no content. That full identity is the
+// only way to evict a bubble keyed by client id when the photo
+// was never loaded on this phone, or was already filtered out
+// of the list before the event ran. Evict every identity the
+// event and the loaded copy can name: client id form and
+// server id form, so no shown uri or size survives the hide.
+export function evictPhotoBubbleForMessage(
+  roomId: string,
+  message: { id: string; userId?: string; clientMessageId?: string },
+): void {
+  evictPhotoBubble(roomId, photoBubbleIdentity(message));
+  if (message.clientMessageId) {
+    evictPhotoBubble(roomId, `${message.userId || 'unknown'}|${message.id}`);
+  }
+  evictPhotoBubbleByMessageId(roomId, message.id);
+}
