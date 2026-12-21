@@ -7,7 +7,7 @@ import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue,
 import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyGameMove, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
 import { getSocialUnreadRevision, isSocialUnreadHydrated, setSocialUnread, subscribeSocialUnread } from '../shared/socialUnread';
 import { secretUnreadCount, socialUnreadTotal } from '../shared/secretChat';
 import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync';
@@ -272,6 +272,28 @@ export default function ChatNotificationBridge() {
             else removeCachedRoomMediaById(event.roomId, messageId);
           }
           if (capturedOwner) void recordRoomTombstones(capturedOwner, event.roomId, event.messageIds);
+        }
+        // A game move carries a targeted notice for the
+        // player whose turn or result changed. The local
+        // banner is only a fallback when push cannot
+        // deliver. Room lookup gives the mute and secret
+        // state. No lookup means stay quiet.
+        if (event.type === 'message_update' && event.gameNotice && !event.message.deleted) {
+          const gameNotice = event.gameNotice;
+          void roomLookup.lookup()
+            .then(({ rooms, me }) => {
+              if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
+              const room = rooms.find(item => item.id === event.roomId);
+              if (!room) return undefined;
+              return notifyGameMove(
+                roomDisplayTitle(room, me),
+                event.roomId,
+                event.message.id,
+                gameNotice,
+                { muted: room.muted, secret: room.secret },
+              );
+            })
+            .catch(() => undefined);
         }
         scheduleBadgeSync();
         return;

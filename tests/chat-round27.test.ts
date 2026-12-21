@@ -147,8 +147,8 @@ describe('round 27 finding 6 manual retry flush claimed head other rooms', () =>
 
   it('manual retry during a running flush clears parks and reruns', () => {
     const flush = screen.slice(screen.indexOf('const flushQueue = useCallback'));
-    expect(flush).toContain('flushAgainRef.current = { force: force || (flushAgainRef.current?.force ?? false) };');
-    expect(flush).toContain('if (again && queueRef.current.length) void flushQueueRef.current(again.force);');
+    expect(flush).toContain('retryAlbumId: retryAlbumId ?? flushAgainRef.current?.retryAlbumId ?? null');
+    expect(flush).toContain('if (again && queueRef.current.length) void flushQueueRef.current(again.retryAlbumId ?? undefined);');
     expect(flush).not.toContain('if (!claimToken) break;');
     expect(roomChat).not.toContain('if (!claimToken) break;');
   });

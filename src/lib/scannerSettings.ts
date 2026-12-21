@@ -287,11 +287,21 @@ export const KEY_TEST_TIMEOUT_MS = 15000;
  * connection left the settings screen busy forever with every
  * control locked, so the test aborts and says so in plain words.
  */
-async function fetchKeyTest(url: string, init: RequestInit, timeoutMessage: string, reachMessage: string): Promise<Response> {
+// The read callback runs inside the deadline. Returning the raw
+// response used to clear the timer at headers and a stalled body
+// then left the settings screen busy forever.
+async function fetchKeyTest<T>(
+  url: string,
+  init: RequestInit,
+  timeoutMessage: string,
+  reachMessage: string,
+  read: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    return await read(response, controller.signal);
   } catch {
     throw new Error(controller.signal.aborted ? timeoutMessage : reachMessage);
   } finally {
@@ -308,15 +318,23 @@ export async function testGeminiApiKey(apiKey?: string): Promise<void> {
   // Room for thinking tokens plus the short reply. A tiny cap
   // could end before any text and still look like a pass when
   // only the status was checked, so the body text decides.
-  const response = await fetchKeyTest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+  const { status, payload } = await fetchKeyTest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
     body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 512 } }),
-  }, 'Google test timed out. Check your internet and try again.', 'Could not reach Google. Check your internet and try again.');
-  if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
-  if (response.status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
-  if (!response.ok) throw new Error('Gemini test failed. Please try again later.');
-  const payload: unknown = await response.json().catch(() => null);
+  }, 'Google test timed out. Check your internet and try again.', 'Could not reach Google. Check your internet and try again.',
+  async (response, signal) => ({
+    status: response.status,
+    payload: response.ok
+      ? await response.json().catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        }) as unknown
+      : null,
+  }));
+  if (status === 400 || status === 401 || status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
+  if (status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
+  if (status < 200 || status >= 300) throw new Error('Gemini test failed. Please try again later.');
   const candidates = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? (payload as Record<string, unknown>).candidates : null;
   const first = Array.isArray(candidates) ? candidates[0] : null;
@@ -372,21 +390,26 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   // text decides the pass. An empty reply that ran out of room
   // is not a working connection.
   let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
+  // One deadline covers the whole test. The provider helper reads
+  // the body itself and may send one retry with the other token
+  // field name. A timer per fetch used to clear at headers and a
+  // stalled body then hung the test with no deadline.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
   try {
     response = await fetchOpenAiChatCompletions({
       baseUrl: base,
       key,
       body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }] },
       tokenLimit: 512,
-      fetchImpl: (url, init) => fetchKeyTest(
-        url as string, init as RequestInit,
-        'Provider test timed out. Check the base URL and internet.',
-        'Could not reach that provider. Check the base URL and internet.',
-      ),
+      signal: controller.signal,
     });
-  } catch (error) {
-    if (error instanceof Error && /timed out|Could not reach/.test(error.message)) throw error;
-    throw new Error('Could not reach that provider. Check the base URL and internet.');
+  } catch {
+    throw new Error(controller.signal.aborted
+      ? 'Provider test timed out. Check the base URL and internet.'
+      : 'Could not reach that provider. Check the base URL and internet.');
+  } finally {
+    clearTimeout(timer);
   }
   if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');

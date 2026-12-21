@@ -12,7 +12,7 @@ import type { FoodLog, WeightLog } from '../../shared/types';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { isImportedHealthWeight } from '../../shared/healthExport';
 import { healthConnectMealExtras, healthConnectMealType } from '../../shared/healthConnectMeal';
-import { mergedSleepMinutes } from '../../shared/sleepIntervals';
+import { sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
 import { healthConnectPermissionState } from '../../shared/healthStatus';
 
 type HealthConnect = typeof import('react-native-health-connect');
@@ -268,8 +268,11 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
   const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   const { start, end } = range(date);
-  const sleepStart = new Date(start); sleepStart.setHours(-6, 0, 0, 0);
-  const sleepEnd = new Date(start); sleepEnd.setHours(12, 0, 0, 0);
+  // Wide query with no clipping. Sleep is attributed by wake
+  // time in the shared helper so a full day sleep after a night
+  // shift and a full early evening sleep both count whole.
+  const sleepStart = new Date(start.getTime() - 2 * 24 * 60 * 60 * 1000);
+  const sleepEnd = end;
   const granted = await grantedPermissions(module, true, 10000).catch(() => []);
   const can = (recordType: string) => hasPermission(granted, 'read', recordType);
   const emptyRecords = { records: [] as never[] };
@@ -281,25 +284,26 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     can('SleepSession') ? module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => emptyRecords) : Promise.resolve(emptyRecords),
   ]);
   const asleepStages = new Set([2, 4, 5, 6]);
-  const clip = (from: string, to: string) => ({
-    start: Math.max(sleepStart.getTime(), Date.parse(from)),
-    end: Math.min(sleepEnd.getTime(), Date.parse(to)),
+  const raw = (from: string, to: string) => ({
+    start: Date.parse(from),
+    end: Date.parse(to),
   });
-  // Per record rule. A staged record contributes its asleep stages.
-  // An unstaged record, such as a nap from another app, contributes
-  // its whole interval. One staged night must not erase that nap.
+  // Per record rule. A staged record contributes its asleep
+  // stages. An unstaged record such as a nap from another app
+  // contributes its whole interval on the day that nap ends.
+  // One staged night must not erase that nap.
   const stagedIntervals = sleep.records.flatMap(record => (record.stages ?? [])
     .filter(stage => asleepStages.has(stage.stage))
-    .map(stage => clip(stage.startTime, stage.endTime)));
+    .map(stage => raw(stage.startTime, stage.endTime)));
   const unstagedIntervals = sleep.records
     .filter(record => !(record.stages?.length))
-    .map(record => clip(record.startTime, record.endTime));
+    .map(record => raw(record.startTime, record.endTime));
   return {
     date,
     steps: stepRecords && stepRecords.records.length ? nonnegative(steps?.COUNT_TOTAL) : null,
     activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories, energy?.dataOrigins),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
-    sleepMinutes: mergedSleepMinutes(stagedIntervals, unstagedIntervals),
+    sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, unstagedIntervals, start.getTime(), end.getTime()),
   };
 }
 export async function readHealthConnectWeights(days = 90, accountId?: string): Promise<WeightLog[]> {

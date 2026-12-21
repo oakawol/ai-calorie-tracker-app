@@ -1786,7 +1786,7 @@ function packetSearchCacheKey(estimate) {
     estimate.label_serving_grams ? String(Math.round(estimate.label_serving_grams * 10) / 10) : '',
     ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(canonicalPacketClaim).filter(Boolean))].sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v5|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v6|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
@@ -1826,7 +1826,7 @@ const packetSearchInFlight = new Map();
 
 async function extractPacketCandidate(estimate, kind, rawItems, provider, sourceKind) {
   const items = validPacketSearchItems(rawItems);
-  if (!items.length) return { candidate: null, providerError: false };
+  if (!items.length) return { candidate: null, providerError: Boolean(rawItems?.length) };
   const itemGroups = [items];
   for (const group of itemGroups) {
     const sources = group.map(item => ({ uri: item.link, title: new URL(item.link).hostname.replace(/^www\./, '') }));
@@ -1840,6 +1840,7 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
         run: () => geminiJson([{ text: prompt }], PACKET_SEARCH_SCHEMA, model),
       })) : []),
     ];
+    if (!extractionAttempts.length) return { candidate: null, providerError: true };
     let answered = false;
     let failed = false;
     for (const attempt of extractionAttempts) {
@@ -1890,7 +1891,7 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
 }
 
 async function exaPacketSearch(estimate, kind) {
-  if (!EXA_API_KEY || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return { candidate: null, providerError: false };
+  if (!EXA_API_KEY || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return { candidate: null, providerError: true };
   const identity = packetSearchQuery(estimate);
   try {
     const response = await fetch(EXA_SEARCH_API_BASE, {
@@ -1940,7 +1941,7 @@ async function openFoodFactsPacketSearch(estimate) {
   const query = packetSearchQuery({
     ...estimate, price_inr: undefined, printed_per_serve_calories: undefined,
   }).trim();
-  if (!query) return { candidate: null, providerError: false };
+  if (!query) return { candidate: null, providerError: true };
   // Labels ride along so controlled label tags can prove a
   // printed claim. No variant field exists, so variant stays
   // unknown unless the product name itself carries it.
@@ -6160,7 +6161,7 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
 }
 // Game messages are serialized per viewer. A shared payload would leak
 // a locked rock paper scissors choice or a face down memory card.
-function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId = null) {
+function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId = null, gameNotice = null) {
   const members = roomMembers(roomId);
   if (!members.some(member => roomSockets.get(member.user_id)?.size)) return [];
   const senderSilent = type === 'message'
@@ -6189,9 +6190,18 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
     const serialized = serializeRoomMessage(broadcastRow, members, member.user_id, messageCtx);
     const message = hiddenViewers.has(member.user_id) ? scrubMessageReplyQuote(serialized) : serialized;
     if (senderSilent || member.user_id === exceptUserId) message.suppressNotification = true;
+    // Only the targeted player gets the notice on the event.
+    // The phone uses it for a local banner when push cannot
+    // deliver. Other members get the plain game update.
+    const noticeForMember = gameNotice && gameNotice.userIds.includes(member.user_id)
+      ? { text: gameNotice.text, version: gameNotice.version }
+      : null;
     let sent = false;
     for (const socket of sockets) {
-      sent = wsSend(socket, { type, roomId, message }) || sent;
+      sent = wsSend(socket, {
+        type, roomId, message,
+        ...(noticeForMember ? { gameNotice: noticeForMember } : {}),
+      }) || sent;
     }
     if (sent) reached.push(member.user_id);
   }
@@ -12579,8 +12589,12 @@ const server = http.createServer(async (req, res) => {
           const updatedRow = { ...freshRow, text: chatGameText(after), game_json: JSON.stringify(after) };
           db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ? AND deleted = 0')
             .run(updatedRow.text, updatedRow.game_json, messageId, roomId);
-          broadcastGameMessage(roomId, updatedRow);
           const notice = chatGameNotice(before, after, user.id);
+          // A silent actor sends no push and no local banner.
+          const localNotice = notice && roomMember(roomId, user.id)?.send_silently !== 1
+            ? { ...notice, version: after.version }
+            : null;
+          broadcastGameMessage(roomId, updatedRow, 'message_update', null, localNotice);
           if (notice) void sendGamePush(room, notice, messageId, user.id);
           return json(res, 200, { message: serializeRoomMessage(updatedRow, roomMembers(roomId), user.id) });
         }

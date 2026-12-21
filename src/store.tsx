@@ -32,6 +32,7 @@ import { pickNutritionFields } from './lib/nutritionPick';
 import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, withoutFailedMeal, type DiarySectionEdits, type FailedMealRollback } from '../shared/diaryMerge';
 import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
+import { companionSeenKey } from '../shared/companionEvents';
 export { pickNutritionFields };
 
 export interface AppUser { id: string; email?: string }
@@ -1482,11 +1483,29 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // Account deletion clears it for this account only, so no
       // secret chat stays on the phone after the account is gone.
       await clearRoomCache(owner).catch(() => undefined);
-      // Remove this account's device-only records too: phone and date of
-      // birth, reminder and health opt-ins, coach voice and chat wallpaper.
+      // Queued secret messages and pending unsends and video
+      // uploads live outside the room cache with their files.
+      // Corrected barcode entries are this account food data
+      // inside a shared cache. All of them clear here too.
+      await import('./lib/roomOfflineQueue').then(module => module.clearRoomQueueForAccount(owner)).catch(() => undefined);
+      await import('./lib/videoUploadQueue').then(module => module.clearVideoUploadsForAccount(owner)).catch(() => undefined);
+      await import('./services/openFoodFacts').then(module => module.clearCorrectedBarcodeFoods(owner)).catch(() => undefined);
+      // Remove this account device only records too. Phone and
+      // date of birth and reminder and health opt ins and coach
+      // voice and chat wallpaper and health export fingerprints
+      // and weekly report feedback and companion seen lines and
+      // the coach chat theme all belong to this account alone.
       const scope = sha256(owner).slice(0, 24);
       await clearAllScannerSettings().catch(() => undefined);
       await import('./services/backgroundSteps').then(module => module.deleteBackgroundStepsData(owner)).catch(() => undefined);
+      // Goal celebration seen days and step milestone seen days
+      // carry the account id in a key prefix with one key per
+      // day. Scan for that exact prefix so every day goes and
+      // no other account day is touched.
+      const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+      const dayKeys = storedKeys.filter(key =>
+        key.startsWith(`oakawol.phase1.goalCelebrations.${owner}.`)
+        || key.startsWith(`@oakawol/step-milestones/${owner}/`));
       await AsyncStorage.multiRemove([
         accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)), corruptBackupKey(GUEST_KEY), LAST_ORACLE_USER_KEY, GUEST_KEY,
         onboardingDraftKey(owner), GUEST_DRAFT_KEY,
@@ -1495,7 +1514,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-connect/${scope}/v1`, `@reshape/health-connect/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-weight-tombstones/${scope}/v1`,
+        `@reshape/health-exported/${scope}/v1`,
+        `oakawol.weeklyReport.feedback.v2.${scope}`, 'oakawol.weeklyReport.feedback.v1',
+        companionSeenKey(owner),
+        `oakawol.aiChatTheme.${owner}`,
         `oakawol.coachVoice.v1.${scope}`, `reshape.chatWallpaper.${owner}`,
+        ...dayKeys,
       ]).catch(() => undefined);
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
       if (claimedBy === owner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);

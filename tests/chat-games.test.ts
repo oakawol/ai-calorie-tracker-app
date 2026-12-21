@@ -156,7 +156,7 @@ describe('chat games', () => {
   it('keeps game state server authoritative with per viewer broadcast', () => {
     expect(server).toContain("section === 'games'");
     expect(server).toContain("action === 'game'");
-    expect(server).toContain('broadcastGameMessage(roomId, updatedRow)');
+    expect(server).toContain("broadcastGameMessage(roomId, updatedRow, 'message_update', null, localNotice)");
     expect(server).toContain('publicChatGame(parseJsonColumn(row.game_json), viewerId, now())');
     expect(server).toContain('chatGamesConfigured: true');
     expect(server).toContain("row.kind === 'game') return json(res, 400, { error: 'This message cannot be forwarded.' })");

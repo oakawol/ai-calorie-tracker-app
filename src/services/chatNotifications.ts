@@ -486,6 +486,7 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
   registerInFlight = null;
   seenMusicInvites.clear();
   seenChatBanners.clear();
+  seenGameBanners.clear();
   // Session expiry passes the expiring token in before it is
   // cleared. Capture the session now, at call time: reading it
   // when the queued job runs could find the next account.
@@ -496,6 +497,7 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
     const session = await sessionPromise;
     seenMusicInvites.clear();
     seenChatBanners.clear();
+    seenGameBanners.clear();
     if (session) await clearPendingDeliveredAcks(session);
     let token = lastRegisteredToken;
     let tokenType = lastRegisteredTokenType;
@@ -580,6 +582,7 @@ export async function clearChatBadge(): Promise<void> {
 // claim, so a concurrent duplicate always sees it.
 const seenChatBanners = new Set<string>();
 const seenMusicInvites = new Set<string>();
+const seenGameBanners = new Set<string>();
 
 function claimSeenBanner(seen: Set<string>, id: string, max: number): boolean {
   if (seen.has(id)) return false;
@@ -681,6 +684,55 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
       });
     } catch {
       seenMusicInvites.delete(invite.id);
+    }
+  } catch { /* notification is best effort */ }
+}
+
+// Local fallback for a game move when push cannot deliver.
+// The same gates as a chat banner apply here. A muted room
+// stays quiet. An open room stays quiet. A fresh push
+// registration or a connected companion stays quiet because
+// that route carries the alert. A secret room says only
+// Check your steps and its tap opens Home only.
+export async function notifyGameMove(
+  roomName: string,
+  roomId: string,
+  messageId: string,
+  notice: { text: string; version: number },
+  options?: { muted?: boolean; secret?: boolean },
+): Promise<void> {
+  if (options?.muted || localBannerSuppressedByPush()) return;
+  if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
+  const version = Number.isFinite(notice.version) ? Math.floor(notice.version) : 0;
+  const seenKey = `${messageId}:${version}`;
+  if (seenGameBanners.has(seenKey)) return;
+  try {
+    const module = await notifications();
+    if (!await permissionGranted(module, false)) return;
+    if (activeRoomId === roomId || localBannerSuppressedByPush() || isNtfyCompanionConnected()) return;
+    if (!claimSeenBanner(seenGameBanners, seenKey, 500)) return;
+    const secret = options?.secret === true;
+    try {
+      await module.scheduleNotificationAsync({
+        // Stable identifier per game version. A duplicate
+        // report replaces the same banner. The secret form
+        // is a hash only and names no room or game.
+        identifier: secret
+          ? `oakawol-steps-${sha256(seenKey).slice(0, 24)}`
+          : `oakawol-game-${messageId}-${version}`,
+        content: {
+          title: secret ? SECRET_NOTIFICATION_TEXT : `🎮 ${roomName}`,
+          body: secret ? SECRET_NOTIFICATION_TEXT : (notice.text || 'Your move in a game'),
+          sound: 'default',
+          data: secret
+            ? secretNotificationData()
+            : { url: '/chat', roomId, messageId },
+          categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
+        },
+        trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
+      });
+    } catch {
+      seenGameBanners.delete(seenKey);
     }
   } catch { /* notification is best effort */ }
 }

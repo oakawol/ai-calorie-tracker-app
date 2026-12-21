@@ -10,8 +10,9 @@ const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('round37 main', () => {
   it('zero reminder plan never reads as on and cannot turn on', () => {
-    // Wake 10:45 PM with sleep 11:00 PM leaves no fitting time.
-    expect(reminderPlan('10:45 PM', 3, '11:00 PM')).toEqual([]);
+    // Wake 10:45 PM with the untouched 11:00 PM default rolls
+    // to the next day in round38 so a night shift plan exists.
+    expect(reminderPlan('10:45 PM', 3, '11:00 PM')).toHaveLength(3);
     expect(reminderPlan('8:00 AM', 3, '8:20 AM')).toEqual([]);
     expect(reminderPlan('8:00 AM', 3, '11:00 PM')).toHaveLength(3);
 

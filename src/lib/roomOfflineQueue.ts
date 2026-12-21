@@ -102,6 +102,22 @@ export function clearAllQueueEntryRetries(): void {
   queueRetryByClientId.clear();
 }
 
+// A manual retry tap names one album. Only that album
+// entries lose their park. Every other parked entry
+// keeps its failure count and retry time untouched.
+export function clearQueueEntryRetriesForAlbum(
+  entries: readonly Pick<QueuedRoomEntry, 'clientId' | 'albumId'>[],
+  albumId: string,
+): string[] {
+  if (!albumId) return [];
+  const cleared: string[] = [];
+  for (const entry of entries) {
+    if (entry.albumId !== albumId) continue;
+    if (queueRetryByClientId.delete(entry.clientId)) cleared.push(entry.clientId);
+  }
+  return cleared;
+}
+
 // One flusher claims an entry while it sends. The screen flush
 // and the headless bridge flush used to send the same entry at
 // once and lean on server dedupe, doubling a large upload. A
@@ -331,8 +347,11 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
       if (pendingQueueSaves.get(key) === batch) pendingQueueSaves.delete(key);
       try {
         const stored = await readStoredQueue(key);
+        // Terminal stamps are checked again at write time. An
+        // account deletion clear can land between the save call
+        // and this write and its stamps must win over the batch.
         const merged = mergeQueuedSnapshots(stored, [...batch.entries.values()])
-          .filter(entry => !batch.removals.has(entry.clientId));
+          .filter(entry => !batch.removals.has(entry.clientId) && !isQueueEntryTerminal(entry));
         await AsyncStorage.setItem(key, JSON.stringify(merged));
       } catch { /* best effort */ }
       batch.waiters.forEach(resolve => resolve());
@@ -439,6 +458,42 @@ export function clearPendingMessageUnsends(
         .filter(item => !gone.has(`${item.roomId}|${item.messageId}`));
       await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(kept));
     } catch { /* best effort */ }
+  });
+}
+
+/**
+ * Account deletion clear for queued messages and pending unsends.
+ * Queued secret messages live here with their media files and
+ * they used to survive account deletion on the phone. Every
+ * entry is stamped cancelled first so a flush or a stale save
+ * already in flight cannot write one back. Files go with the
+ * rows. Other accounts keep their own queue untouched.
+ */
+export function clearRoomQueueForAccount(userId: string): Promise<void> {
+  if (!userId) return Promise.resolve();
+  const key = queueKey(userId);
+  const pending = pendingQueueSaves.get(key);
+  if (pending) {
+    for (const clientId of pending.entries.keys()) markQueueClientCancelled(clientId);
+    pending.entries.clear();
+    pendingQueueSaves.delete(key);
+    pending.waiters.forEach(resolve => resolve());
+  }
+  return enqueueQueueOperation(async () => {
+    let entries: QueuedRoomEntry[] = [];
+    try {
+      entries = parseQueuedRoomEntries(await AsyncStorage.getItem(key));
+    } catch { /* rows still clear below */ }
+    for (const entry of entries) {
+      markQueueClientCancelled(entry.clientId);
+      if (entry.albumId) markQueueAlbumCancelled(entry.albumId);
+      clearQueueEntryRetry(entry.clientId);
+    }
+    await AsyncStorage.multiRemove([key, pendingUnsendKey(userId)]).catch(() => undefined);
+    await Promise.all(entries.flatMap(entry => [
+      removeQueuedFile(entry.fileUri),
+      removeQueuedFile(entry.lensOverlayUri),
+    ]));
   });
 }
 

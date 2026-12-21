@@ -102,6 +102,10 @@ describe('round 20 main fixes', () => {
         const wake = parseClockTime(waking);
         let sleep = parseClockTime(sleeping, 23 * 60);
         if (sleep <= wake) sleep += 24 * 60;
+        // Round38 rolls an evening wake time with no fitting
+        // minute before a stored sleeping time to the next
+        // day because that field cannot be edited any more.
+        if (wake >= 17 * 60 && wake + 30 >= sleep) sleep += 24 * 60;
         for (let count = 1; count <= 6; count++) {
           const plan = reminderPlan(waking, count, sleeping);
           const minutes = plan.map(item => {

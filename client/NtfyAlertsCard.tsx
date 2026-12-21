@@ -52,7 +52,8 @@ function StepChip({ number, label, color, dark }: { number: number; label: strin
   );
 }
 
-export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
+export default function NtfyAlertsCard({ accountId }: { accountId: string | null }) {
+  const signedIn = Boolean(accountId);
   const { colors, isDark } = useAppTheme();
   const [status, setStatus] = useState<NtfyCompanionStatus | null>(null);
   const [details, setDetails] = useState<NtfyCompanionDetails | null>(null);
@@ -63,7 +64,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
   const [androidAlerts, setAndroidAlerts] = useState(getChatPushConfigStatus().tokenRegistered);
 
   const refresh = useCallback(async () => {
-    if (Platform.OS !== 'ios' || !signedIn) return;
+    if (Platform.OS !== 'ios' || !accountId) return;
     try {
       setStatus(await getNtfyCompanionStatus());
     } catch {
@@ -75,7 +76,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
         lastTestAt: null,
       });
     }
-  }, [signedIn]);
+  }, [accountId]);
 
   useEffect(() => {
     let active = true;
@@ -87,13 +88,20 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
         .then(result => { if (active) setAndroidAlerts(result.push); })
         .catch(() => undefined);
     }
+    // Reset on every account id change and not only when the
+    // signed in flag flips. A direct switch from one account to
+    // another kept the old status and private details on screen
+    // and a copy tap could hand out the old account details.
+    setStatus(null);
+    setAndroidAlerts(false);
+    setBusy('');
     setDetails(null);
     setCopied(null);
     setTestSent(false);
     setMessage('');
     if (signedIn) void refresh();
     return () => { active = false; };
-  }, [refresh, signedIn]);
+  }, [accountId, refresh, signedIn]);
 
   async function run(key: string, task: () => Promise<void>) {
     if (busy) return;

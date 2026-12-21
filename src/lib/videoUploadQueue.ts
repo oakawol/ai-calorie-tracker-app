@@ -81,10 +81,18 @@ function emit(accountId: string): void {
 }
 
 const persistChains = new Map<string, Promise<void>>();
+// Accounts cleared by deletion in this process. A late persist
+// from an upload that was in flight must not recreate the
+// storage key after the clear removed it.
+const clearedVideoAccounts = new Set<string>();
 async function persist(accountId: string): Promise<void> {
   const prev = persistChains.get(accountId) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(async () => {
     const records = recordsByAccount.get(accountId) ?? [];
+    if (!records.length && clearedVideoAccounts.has(accountId)) {
+      await AsyncStorage.removeItem(storageKey(accountId)).catch(() => undefined);
+      return;
+    }
     // Keep every record. The old newest 20 cap silently dropped
     // the oldest uploads from storage, so a restart never resumed
     // them and their queued bubble vanished. Records are small
@@ -784,4 +792,40 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
     }
   })().finally(() => { reconciling = null; reconcilingAccount = ''; });
   return reconciling;
+}
+
+/**
+ * Account deletion clear for video uploads. Records and source
+ * files used to survive account deletion on the phone and a
+ * background task could keep uploading for a gone account.
+ * Every record is stamped cancelled first so a finish already
+ * in flight unsends instead of keeping its message. Native
+ * tasks stop and retry timers clear. Other accounts keep
+ * their uploads untouched.
+ */
+export async function clearVideoUploadsForAccount(accountId: string): Promise<void> {
+  if (!accountId) return;
+  clearedVideoAccounts.add(accountId);
+  const records = await loadVideoUploads(accountId).catch(() => [] as VideoUploadRecord[]);
+  for (const record of records) {
+    cancelledVideoClientIds.add(record.clientMessageId);
+    const retry = retryTimers.get(record.clientMessageId);
+    if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
+  }
+  recordsByAccount.set(accountId, []);
+  emit(accountId);
+  const native = await nativeModule().catch(() => null);
+  const existing = native ? await native.getExistingUploadTasks().catch(() => [] as NativeTask[]) : [];
+  const wanted = new Set(records.map(record => record.clientMessageId));
+  await Promise.all([
+    ...records.map(record => tasks.get(record.clientMessageId)?.stop().catch(() => undefined)),
+    ...existing.filter(task => wanted.has(task.id)).map(task => task.stop().catch(() => undefined)),
+  ]);
+  for (const record of records) {
+    tasks.delete(record.clientMessageId);
+    boundTasks.delete(record.clientMessageId);
+  }
+  await persistChains.get(accountId)?.catch(() => undefined);
+  await AsyncStorage.removeItem(storageKey(accountId)).catch(() => undefined);
+  await Promise.all(records.map(record => removeQueuedFile(record.sourceUri)));
 }

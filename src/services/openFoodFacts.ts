@@ -107,7 +107,43 @@ async function writeCache(cache: Cache): Promise<void> {
     await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch { return; }
 }
-export async function cacheBarcodeFood(food: Food, corrected = false, accountId?: string): Promise<void> {
+// Cache writes run one at a time. A correction save and an
+// account deletion clear used to read the same snapshot and
+// the later write could bring the cleared entries back.
+let cacheWriteChain: Promise<unknown> = Promise.resolve();
+function enqueueCacheWrite<T>(work: () => Promise<T>): Promise<T> {
+  const run = cacheWriteChain.then(work, work);
+  cacheWriteChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/**
+ * Account deletion clear for corrected barcode entries. A
+ * correction is this account own food data inside a shared
+ * cache. Only corrected entries for this account go. Normal
+ * public entries and other accounts corrections stay.
+ */
+export function clearCorrectedBarcodeFoods(accountId: string): Promise<void> {
+  if (!accountId) return Promise.resolve();
+  const scope = cacheScope(accountId);
+  return enqueueCacheWrite(async () => {
+    const cache = await readCache();
+    let changed = false;
+    for (const [key, entry] of Object.entries(cache)) {
+      if (entry?.corrected && entry.accountId === scope) {
+        delete cache[key];
+        changed = true;
+      }
+    }
+    if (changed) await writeCache(cache);
+  });
+}
+
+export function cacheBarcodeFood(food: Food, corrected = false, accountId?: string): Promise<void> {
+  return enqueueCacheWrite(() => cacheBarcodeFoodNow(food, corrected, accountId));
+}
+
+async function cacheBarcodeFoodNow(food: Food, corrected = false, accountId?: string): Promise<void> {
   const barcode = canonicalBarcode(food.barcode);
   if (!barcode) return;
   const cache = await readCache();

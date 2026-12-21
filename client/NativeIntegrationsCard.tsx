@@ -277,7 +277,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         </InnerCard>
       )}
 
-      <NtfyAlertsCard signedIn={Boolean(n.user)} />
+      <NtfyAlertsCard key={n.user?.id ?? 'guest'} accountId={n.user?.id ?? null} />
 
 
       <View style={{ gap: 10 }}>

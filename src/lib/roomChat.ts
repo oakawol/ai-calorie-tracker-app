@@ -244,7 +244,7 @@ export interface GoneMessageIdentity {
 export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
-  | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string } }
+  | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string }; gameNotice?: { text: string; version: number } }
   | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage; album?: AlbumActualUpdate; identity?: GoneMessageIdentity }
   | { type: 'message_cleanup'; roomId: string; userId: string; messageIds: string[]; albums?: AlbumActualUpdate[]; identities?: GoneMessageIdentity[] }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }

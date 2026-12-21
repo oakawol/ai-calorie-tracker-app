@@ -2,7 +2,7 @@ import type { AlbumMyReaction } from './chatReactions';
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
 import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
 import { roomMediaFormatsForKind } from './roomMediaFormats';
-import { trimChatLinkTail } from './linkPreview';
+import { eligibleChatLinkUrl, trimChatLinkTail } from './linkPreview';
 
 export type { FaceLensSpec };
 export type { StepsSnapshot };
@@ -354,12 +354,21 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
       }
       if (mentionIndex < 0) atIndex = source.indexOf('@', atIndex + 1);
     }
+    const urlEligible = urlIndex >= 0 && eligibleChatLinkUrl(urlText) !== null;
     const useUrl = urlIndex >= 0 && (mentionIndex < 0 || urlIndex < mentionIndex
       || (urlIndex === mentionIndex && urlText.length > mentionLength));
     const nextIndex = useUrl ? urlIndex : mentionIndex;
     if (nextIndex < 0) {
       segments.push({ text: source.slice(offset) });
       break;
+    }
+    if (useUrl && !urlEligible) {
+      // A dead or ineligible link stays plain text. Scanning
+      // continues after it so a later mention or eligible
+      // link in the same message still works.
+      segments.push({ text: source.slice(offset, urlIndex + urlText.length) });
+      offset = urlIndex + urlText.length;
+      continue;
     }
     if (nextIndex > offset) segments.push({ text: source.slice(offset, nextIndex) });
     if (useUrl) {
@@ -370,7 +379,17 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
       offset = mentionIndex + mentionLength;
     }
   }
-  return segments.filter(segment => segment.text.length > 0);
+  const merged: RichTextSegment[] = [];
+  for (const segment of segments) {
+    if (!segment.text) continue;
+    const previous = merged[merged.length - 1];
+    if (previous && !previous.mention && !previous.url && !segment.mention && !segment.url) {
+      previous.text += segment.text;
+    } else {
+      merged.push({ ...segment });
+    }
+  }
+  return merged;
 }
 
 export interface MentionMemberLike {
@@ -420,50 +439,50 @@ export function mentionedNames(text: string, memberNames: string[]): string[] {
   return [...found];
 }
 
-// The mention being typed at the end of a draft, or null. The @
-// must start a word, so an email address never opens
-// suggestions, while an opening bracket or quote before it
-// still does. The query carries every character a display name
-// can carry: combining marks for Hindi names, and punctuation
-// and symbols inside names like C++, A/B, (Boss), Mr. X? or
-// Aviral! Typing that punctuation used to close the suggestion
-// list at once, so those members could never be picked. The @
-// itself stays out, so a second mention still starts a fresh
-// query, and a sentence tail after a picked name simply matches
-// no member and closes the list. The end is not trimmed:
-// picking a member inserts "@Name " and that trailing space
-// matches no member name, so the list closes, while "@Gym "
-// still matches a multiword name like "Gym Dost".
+// The mention being typed at the end of a draft or null.
+// The boundary matches the rich text mention boundary.
+// An emoji or a closing bracket before the at sign opens
+// suggestions just like a space does. A word character or
+// a dot before it never does so an email stays quiet. An
+// at sign inside a link path also stays quiet. The query
+// carries every character a display name can carry.
 const MENTION_QUERY_CHARS = String.raw`[\p{L}\p{N}\p{M}\p{S}\p{Extended_Pictographic} .,!?;:'’‘"“”()\[\]{}<>+\-–—/\\|#$%^&*=~` + '`' + String.raw`_•·…¡¿«»‹›「」『』【】〈〉《》（）［］｛｝\u200d\ufe0f]`;
 const MENTION_QUERY_PATTERN = new RegExp(
-  String.raw`(?:^|[\s(\[{<"'“‘«‹,;:!?*#>+=\-–—|~` + '`' + String.raw`&])@(${MENTION_QUERY_CHARS}{0,60})$`,
-  'u',
-);
-const MENTION_REPLACE_PATTERN = new RegExp(
-  String.raw`@${MENTION_QUERY_CHARS}{0,60}$`,
+  String.raw`@(${MENTION_QUERY_CHARS}{0,60})$`,
   'u',
 );
 
-export function mentionQueryForDraft(value: string): string | null {
+function mentionQueryMatch(value: string): { atIndex: number; query: string } | null {
   const match = value.match(MENTION_QUERY_PATTERN);
-  return match ? (match[1] ?? '').trimStart().toLowerCase() : null;
+  if (!match) return null;
+  const atIndex = value.length - match[0].length;
+  if (!mentionBoundaryBefore(value, atIndex)) return null;
+  const tokenStart = Math.max(
+    value.lastIndexOf(' ', atIndex - 1),
+    value.lastIndexOf('\n', atIndex - 1),
+    value.lastIndexOf('\t', atIndex - 1),
+  ) + 1;
+  const tokenBefore = value.slice(tokenStart, atIndex);
+  if (/(?:https?:\/\/|www\.)[^\s]*$/i.test(tokenBefore)) return null;
+  if (/^[^\s]*\.[a-z]{2,}\/[^\s]*$/i.test(tokenBefore)) return null;
+  return { atIndex, query: (match[1] ?? '').trimStart().toLowerCase() };
+}
+
+export function mentionQueryForDraft(value: string): string | null {
+  return mentionQueryMatch(value)?.query ?? null;
 }
 
 export function mentionNameMatchesQuery(name: string, query: string): boolean {
   return foldMentionText(name).includes(foldMentionText(query));
 }
 
-// Picking a suggestion replaces exactly the typed query, with
-// the same character set the query scan accepted. A narrower
-// replacement pattern left half a punctuation or Hindi name in
-// the draft in front of the inserted mention.
+// Picking a suggestion replaces exactly the typed query.
+// Slicing by index keeps the prefix untouched and keeps a
+// dollar sign in the name literal.
 export function replaceMentionQuery(draft: string, name: string): string {
-  if (mentionQueryForDraft(draft) === null) return draft;
-  // A replacer function, never a replacement string: a name
-  // carrying a dollar sign, like A$&B or $$Boss, was read as a
-  // replace pattern and the matched query or a dollar pair
-  // landed in the draft instead of the name itself.
-  return draft.replace(MENTION_REPLACE_PATTERN, () => `@${name} `);
+  const match = mentionQueryMatch(draft);
+  if (!match) return draft;
+  return `${draft.slice(0, match.atIndex)}@${name} `;
 }
 
 export function normalizeWaveform(samples: number[], bars = 32): number[] {

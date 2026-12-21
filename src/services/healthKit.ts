@@ -12,7 +12,7 @@ import {
   paceMinPerKm, stepsRangeWindow, sumNullable,
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
-import { mergedSleepMinutes } from '../../shared/sleepIntervals';
+import { sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
 import { HEALTH_EXTRA_NUTRIENT_TYPES, healthExtraNutrientValues } from '../../shared/healthMealExport';
 import { appleHealthWriteState } from '../../shared/healthStatus';
 export type { StepsBucket, StepsDetail, StepsRange, WalkingSession } from '../../shared/stepsDetail';
@@ -185,23 +185,27 @@ async function readHealthSummaryOnce(date: string, accountId?: string): Promise<
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId);
   const range = dateRange(date); const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
-  const sleepStart = new Date(range.startDate); sleepStart.setHours(-6, 0, 0, 0);
-  const sleepEnd = new Date(range.startDate); sleepEnd.setHours(12, 0, 0, 0);
+  // Wide query with no clipping. Sleep is attributed by wake
+  // time in the shared helper so a full day sleep after a night
+  // shift and a full early evening sleep both count whole.
+  const sleepStart = new Date(range.startDate.getTime() - 2 * 24 * 60 * 60 * 1000);
+  const sleepEnd = range.endDate;
   const [steps, energy, weight, sleep] = await Promise.all([
     module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], { unit: 'count', filter: { date: range } }),
     module.queryStatisticsForQuantity(READ_TYPES[1], ['cumulativeSum'], { unit: 'kcal', filter: { date: range } }),
     module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 1, ascending: false, filter: { date: range } }),
     module.queryCategorySamples(EXTRA_READ_TYPES[0], { limit: 0, ascending: true, filter: { date: { startDate: sleepStart, endDate: sleepEnd, strictStartDate: true, strictEndDate: true } } }).catch(() => []),  ]);
   const asleep = sleep.filter(sample => [1, 3, 4, 5].includes(Number(sample.value)));
-  const clip = (sample: typeof asleep[number]) => ({
-    start: Math.max(sleepStart.getTime(), sample.startDate.getTime()),
-    end: Math.min(sleepEnd.getTime(), sample.endDate.getTime()),
+  const raw = (sample: typeof asleep[number]) => ({
+    start: sample.startDate.getTime(),
+    end: sample.endDate.getTime(),
   });
   // Staged sleep wins over a generic summary of the same night.
-  // Generic sleep outside staged coverage, such as a nap, still counts.
-  const stagedIntervals = asleep.filter(sample => Number(sample.value) >= 3).map(clip);
-  const genericIntervals = asleep.filter(sample => Number(sample.value) === 1).map(clip);
-  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: mergedSleepMinutes(stagedIntervals, genericIntervals) };
+  // Generic sleep outside staged coverage such as a nap still
+  // counts on the day that nap ends.
+  const stagedIntervals = asleep.filter(sample => Number(sample.value) >= 3).map(raw);
+  const genericIntervals = asleep.filter(sample => Number(sample.value) === 1).map(raw);
+  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, genericIntervals, range.startDate.getTime(), range.endDate.getTime()) };
 }
 /** Latest external sample per local day; own exports are excluded to prevent loops. */
 async function readHealthWeightsRaw(days = 90, accountId?: string): Promise<WeightLog[]> {

@@ -135,11 +135,16 @@ function cleanThumbnailUrl(value) {
   return normalizeMusicThumbnailUrl(value);
 }
 
-export function parseSaavnSongId(input) {
-  if (typeof input !== 'string') return null;
-  const text = input.trim().slice(0, 500);
-  if (!text) return null;
-  if (SAAVN_SONG_ID_PATTERN.test(text)) return text;
+function parseSaavnUrlCandidate(candidate) {
+  let text = candidate.trim();
+  while (/[.,!?;:]/.test(text.slice(-1))) text = text.slice(0, -1);
+  for (const [close, open] of [[')', '('], [']', '['], ['}', '{']]) {
+    while (text.endsWith(close)
+      && text.split(close).length > text.split(open).length) {
+      text = text.slice(0, -1);
+      while (/[.,!?;:]/.test(text.slice(-1))) text = text.slice(0, -1);
+    }
+  }
   try {
     const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
     const host = url.hostname.toLowerCase();
@@ -153,6 +158,24 @@ export function parseSaavnSongId(input) {
   } catch {
     return null;
   }
+}
+
+export function parseSaavnSongId(input) {
+  if (typeof input !== 'string') return null;
+  const text = input.trim().slice(0, 500);
+  if (!text) return null;
+  if (SAAVN_SONG_ID_PATTERN.test(text)) return text;
+  // Pasted share text carries words around the link. Scan
+  // link shaped tokens in order and take the first real
+  // JioSaavn song link. Lookalike hosts never match.
+  const candidates = text.match(
+    /(?:https?:\/\/|www\.)[^\s<>"']+|(?:[a-z0-9-]+\.)+(?:com|in|co)\/[^\s<>"']*/gi,
+  ) || [];
+  for (const candidate of candidates) {
+    const songId = parseSaavnUrlCandidate(candidate);
+    if (songId) return songId;
+  }
+  return parseSaavnUrlCandidate(text);
 }
 
 function normalizeSaavnApiSong(raw) {

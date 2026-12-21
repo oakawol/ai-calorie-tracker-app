@@ -252,6 +252,19 @@ export function reminderPlan(wakingTime: string, frequency: number, sleepingTime
   let sleep = parseClockTime(sleepingTime, 23 * 60);
   if (sleep <= wake) sleep += 24 * 60;
   const start = wake + 30;
+  // Sleeping time has no visible field any more. An evening wake
+  // time with the untouched late evening default means a night
+  // shift day that runs past midnight. Rolling that default to
+  // the next day stops a wake time near it leaving no reminders
+  // at all and stops a night shift plan squeezing into the short
+  // gap before it. A stored sleeping time that is not the
+  // default stays exact. The one exception is an evening wake
+  // time with no fitting minute before it. That stored value
+  // cannot be edited in the app now so it rolls to the next day
+  // instead of silently turning every reminder off.
+  if (wake >= 17 * 60 && (start >= sleep || (sleep === 23 * 60 && sleep - wake < 8 * 60))) {
+    sleep += 24 * 60;
+  }
   // A normal daytime schedule keeps the evening cap. An evening wake time
   // shifts the whole day later, so reminders spread through the awake
   // window instead of collapsing onto the cap. The window may cross

@@ -158,14 +158,21 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   const abortFromCaller = () => controller.abort();
   if (init.signal?.aborted) controller.abort();
   else init.signal?.addEventListener('abort', abortFromCaller, { once: true });
-  try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal }); }
-  catch {
+  let body: Record<string, unknown> = {};
+  try {
+    response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal });
+    // The timer stays armed through the body read. Headers alone
+    // arriving fast used to disarm it and a stalled body then hung
+    // the caller with no deadline at all.
+    try { body = await response.json() as Record<string, unknown>; } catch (error) {
+      if (init.signal?.aborted || controller.signal.aborted) throw error;
+      /* empty */
+    }
+  } catch {
     if (init.signal?.aborted) throw new Error('AI processing cancelled.');
     if (controller.signal.aborted) throw new Error(messages?.timeout ?? 'AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
     throw new Error(messages?.network ?? 'Your message could not reach the Oakawol server. Check your internet and tap Send again.');
   } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
-  let body: Record<string, unknown> = {};
-  try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
     if (auth && response.status === 401) {
       await runSessionExpiredHandler(usedToken);
@@ -257,11 +264,20 @@ function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(chunks.join(''));
 }
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
+// The read callback runs inside the deadline. Returning the raw
+// response used to clear the timer at headers and a stalled body
+// then hung the download forever.
+async function fetchWithTimeout<T>(
+  url: string,
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
+  timeoutMs = 20000,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    return await read(response);
   } finally {
     clearTimeout(timer);
   }
@@ -269,13 +285,20 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 2000
 export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
-  let response: Response;
   try {
-    response = await fetchWithTimeout(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
-  } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This meal photo is not available.'); }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+    return await fetchWithTimeout(
+      `${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      async response => {
+        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This meal photo is not available.'); }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message === 'This meal photo is not available.') throw error;
+    throw new Error('Could not reach the Oakawol server.');
+  }
 }
 export async function oracleDownloadPhotoDataUri(photoId: string): Promise<string> {
   const { bytes, mimeType } = await oracleDownloadPhotoBytes(photoId);
@@ -307,14 +330,21 @@ export async function oracleGenerateFoodSprite(name: string, quantity = '1 servi
 export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<string> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
-  let response: Response;
   try {
-    response = await fetchWithTimeout(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
-  } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This food image is not available.'); }
-  const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+    return await fetchWithTimeout(
+      `${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      async response => {
+        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This food image is not available.'); }
+        const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return `data:${mime};base64,${bytesToBase64(bytes)}`;
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message === 'This food image is not available.') throw error;
+    throw new Error('Could not reach the Oakawol server.');
+  }
 }
 
 /**
@@ -682,13 +712,20 @@ export async function oracleDeleteProfilePhoto(): Promise<void> {
 export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt: number): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
-  let response: Response;
   try {
-    response = await fetchWithTimeout(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
-  } catch { throw new Error('Could not reach the Oakawol server.'); }
-  if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This profile photo is not available.'); }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+    return await fetchWithTimeout(
+      `${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      async response => {
+        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This profile photo is not available.'); }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+      },
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message === 'This profile photo is not available.') throw error;
+    throw new Error('Could not reach the Oakawol server.');
+  }
 }
 
 export async function oracleDownloadProfilePhotoDataUri(userId: string, updatedAt: number): Promise<string> {

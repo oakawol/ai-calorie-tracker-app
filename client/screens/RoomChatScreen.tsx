@@ -112,7 +112,7 @@ import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetry, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -726,12 +726,13 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   );
 }
 
-function ChatPresenceLane({ recorders, typers, members, colors, onRemoving }: {
+function ChatPresenceLane({ recorders, typers, members, colors, onRemoving, holdRemoval }: {
   recorders: VoiceRecorderPresence[];
   typers: TyperPresence[];
   members: ChatRoom['members'];
   colors: ReturnType<typeof useAppTheme>['colors'];
   onRemoving?: (laneHeight: number) => void;
+  holdRemoval?: boolean;
 }) {
   const { height } = useWindowDimensions();
   const compact = height < 520;
@@ -751,12 +752,17 @@ function ChatPresenceLane({ recorders, typers, members, colors, onRemoving }: {
       setShown(true);
       return;
     }
+    // While a finger or momentum scroll owns the list the
+    // lane stays mounted at full height. Removing it then
+    // shrank the content under the finger with no chance
+    // to compensate. Removal waits for the drag to end.
+    if (holdRemoval) return;
     const timer = setTimeout(() => {
       onRemovingRef.current?.(laneHeightRef.current);
       setShown(false);
     }, 220);
     return () => clearTimeout(timer);
-  }, [active]);
+  }, [active, holdRemoval]);
   if (!shown) return null;
   const shownRecorders = active ? recorders : lastPresence.current.recorders;
   const shownTypers = active ? typers : lastPresence.current.typers;
@@ -2684,7 +2690,7 @@ export default function RoomChatScreen() {
   // A flush asked for while one is already running, above all
   // a manual retry tap, reruns when the running flush ends
   // instead of being swallowed by the in flight guard.
-  const flushAgainRef = useRef<{ force: boolean } | null>(null);
+  const flushAgainRef = useRef<{ retryAlbumId: string | null } | null>(null);
   const queueRetryAtRef = useRef(0);
   const queueLoadedOwnerRef = useRef<string | null>(null);
   const landedAlbumRef = useRef(new Map<string, { roomId: string; ids: Set<string> }>());
@@ -2694,7 +2700,7 @@ export default function RoomChatScreen() {
   // Cancelled and parked queue state lives in the shared
   // roomOfflineQueue registry, so the headless bridge flush
   // rechecks the same stamps this screen sets.
-  const flushQueueRef = useRef<(force?: boolean) => Promise<void>>(async () => undefined);
+  const flushQueueRef = useRef<(retryAlbumId?: string) => Promise<void>>(async () => undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const reactionSeqRef = useRef(new Map<string, number>());
@@ -5170,29 +5176,35 @@ export default function RoomChatScreen() {
         : entry.kind === 'voice' ? 'Uploading audio' : 'Uploading video'
   );
 
-  const flushQueue = useCallback(async (force = false) => {
+  const flushQueue = useCallback(async (retryAlbumId?: string) => {
+    // A manual retry names one album only. Only its entries
+    // lose their park and only its failed state clears.
+    // Other albums and other rooms keep theirs untouched.
+    const clearAlbumRetryState = (albumId: string) => {
+      clearQueueEntryRetriesForAlbum(queueRef.current, albumId);
+      setUploadFailedAlbumIds(current => {
+        if (!current.has(albumId)) return current;
+        const next = new Set(current);
+        next.delete(albumId);
+        return next;
+      });
+    };
     if (flushingRef.current) {
-      // Manual retry during a running flush: clear the parks
-      // now so the running loop can pick the entry up, and
-      // rerun forced at the end for whatever it already passed.
-      if (force) {
-        clearAllQueueEntryRetries();
-        queueRetryAtRef.current = 0;
-        setUploadFailedAlbumIds(new Set());
-      }
-      flushAgainRef.current = { force: force || (flushAgainRef.current?.force ?? false) };
+      // Manual retry during a running flush clears that
+      // album park now so the running loop can pick it up.
+      // The rerun at the end covers whatever it passed.
+      if (retryAlbumId) clearAlbumRetryState(retryAlbumId);
+      flushAgainRef.current = {
+        retryAlbumId: retryAlbumId ?? flushAgainRef.current?.retryAlbumId ?? null,
+      };
       return;
     }
-    if (!force && Date.now() < queueRetryAtRef.current) return;
+    if (!retryAlbumId && Date.now() < queueRetryAtRef.current) return;
     const owner = queueOwnerRef.current;
     const captured = captureAccount();
     if (!queueLoadedOwnerRef.current) return;
     if (owner && queueLoadedOwnerRef.current !== owner) return;
-    if (force) {
-      clearAllQueueEntryRetries();
-      queueRetryAtRef.current = 0;
-      setUploadFailedAlbumIds(new Set());
-    }
+    if (retryAlbumId) clearAlbumRetryState(retryAlbumId);
     flushingRef.current = true;
     void retryPendingUnsends();
     let uploadedAny = false;
@@ -5461,7 +5473,7 @@ export default function RoomChatScreen() {
       if (uploadedAny) void refreshRooms().catch(() => undefined);
       const again = flushAgainRef.current;
       flushAgainRef.current = null;
-      if (again && queueRef.current.length) void flushQueueRef.current(again.force);
+      if (again && queueRef.current.length) void flushQueueRef.current(again.retryAlbumId ?? undefined);
     }
   }, [persistQueue, refreshRooms, captureAccount, isCapturedAccountCurrent, reportUploadProgress, startUploadProgress, clearUploadProgress, unsendMessagesPersisted, retryPendingUnsends]);
   flushQueueRef.current = flushQueue;
@@ -8964,6 +8976,7 @@ export default function RoomChatScreen() {
             members={activeRoom.members}
             colors={colors}
             onRemoving={handlePresenceLaneRemoving}
+            holdRemoval={chatScrolling}
           />
         )}
         renderItem={renderChatItem}
@@ -9028,7 +9041,7 @@ export default function RoomChatScreen() {
                 {!!albumUpload && !!remaining && isPaused && (
                   <FeedbackPressable
                     accessibilityLabel="Retry failed album photos"
-                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumIds(current => { const next = new Set(current); next.delete(albumUpload.albumId); return next; }); void flushQueue(true); }}
+                    onPress={() => { void hapticButtonPress(); void flushQueue(albumUpload.albumId); }}
                     style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.16)' }}
                   >
                     <RotateCw size={15} color="#F59E0B" />
