@@ -39,7 +39,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   const servingGrams = isMixed || isHomeMeal
     ? mealServingGrams
     : needsPackWeight
-      ? undefined
+      ? (estimate.serving_grams && estimate.serving_grams > 0 && (options.packet || options.readingLabel || estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label')) ? estimate.serving_grams : undefined)
       : estimate.serving_grams && estimate.serving_grams > 0
         ? estimate.serving_grams
         : options.readingLabel
@@ -49,7 +49,8 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
             : undefined;
   const per100 = servingGrams ? 100 / servingGrams : undefined;
   const round1 = (value: number) => Math.round(value * 10) / 10;
-  const carriedOptional = isMixed || isHomeMeal || !needsPackWeight;
+  const printedServing = needsPackWeight && !isMixed && !isHomeMeal && Boolean(options.packet || options.readingLabel || estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label')) && Boolean(estimate.serving_grams && estimate.serving_grams > 0);
+  const carriedOptional = isMixed || isHomeMeal || !needsPackWeight || printedServing;
   const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket || isMixed
     ? [...new Set([
         ...(estimate.unknown_nutrients ?? []).filter(key => key === 'fiber'
@@ -94,7 +95,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   const quantity = isMixed || isHomeMeal
     ? estimate.quantity && estimate.quantity !== packQuantity ? estimate.quantity : undefined
     : needsPackWeight
-      ? undefined
+      ? (printedServing ? estimate.quantity ?? `${estimate.serving_grams} g` : undefined)
       : wholePackBasis && estimate.pack_weight_grams && servingGrams === estimate.pack_weight_grams
         ? packQuantity
         : estimate.quantity ?? packQuantity;
@@ -102,7 +103,7 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   return {
     id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
     name: estimate.food_name,
-    serving: needsPackWeight && !isMixed ? '1 pack' : estimate.serving_description,
+    serving: needsPackWeight && !isMixed && !printedServing ? '1 pack' : estimate.serving_description,
     source: options.barcodeCode ? 'barcode' : 'ai_scan',
     ...(estimate.food_type ? { scanFoodType: isMixed ? 'mixed' as const : estimate.food_type } : isMixed ? { scanFoodType: 'mixed' as const } : {}),
     ...(options.dataUri ? { image: options.dataUri } : {}),

@@ -311,7 +311,7 @@ export default function ChatNotificationBridge() {
       // Never banner my own message or a silent send. The server
       // marks silent live messages so this phone stays quiet too.
       // A silent message still counts unread, so it syncs the badge.
-      if (event.message.userId === capturedOwner) return;
+      if (event.message.userId === capturedOwner) { scheduleBadgeSync(); return; }
       if ((event.message as { suppressNotification?: boolean }).suppressNotification) {
         scheduleBadgeSync();
         return;

@@ -24,7 +24,10 @@ import { clearPhotoBubbleCache } from '../../shared/photoBubbleCache';
 export type { ChatMediaCacheKind };
 
 export interface ChatMediaDownload {
-  bytes: Uint8Array;
+  bytes?: Uint8Array;
+  fileUri?: string;
+  byteLength?: number;
+  header?: Uint8Array;
   mimeType?: string | null;
 }
 
@@ -464,14 +467,15 @@ async function loadCachedFile(options: {
   const removedGeneration = removedGenerations.get(key) ?? 0;
   const job = (async () => {
     const download = await options.download();
-    const { bytes } = download;
+    const bytes = download.bytes ?? download.header ?? new Uint8Array();
+    const byteLength = download.byteLength ?? download.bytes?.length ?? 0;
     if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
       || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
       || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
       throw new Error('Chat media cache was cleared.');
     }
-    if (!bytes.length) throw new Error('This media is no longer available.');
-    if (options.expectedBytes && options.expectedBytes > 0 && bytes.length !== options.expectedBytes) {
+    if (!byteLength) throw new Error('This media is no longer available.');
+    if (options.expectedBytes && options.expectedBytes > 0 && byteLength !== options.expectedBytes) {
       throw new Error('This media could not be saved on this phone. Please try again.');
     }
     const format = options.resolveFormat?.(download) ?? null;
@@ -479,7 +483,10 @@ async function loadCachedFile(options: {
     const mimeType = format?.mimeType || download.mimeType;
     const directory = mediaDirectory(accountId, options.roomId, options.kind, thumb);
     if (!directory) {
-      const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(bytes)}`;
+      const whole = download.bytes ?? (download.fileUri
+        ? new Uint8Array(await new File(download.fileUri).arrayBuffer())
+        : bytes);
+      const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(whole)}`;
       setMemory(key, uri);
       misses.delete(key);
       return uri;
@@ -496,9 +503,14 @@ async function loadCachedFile(options: {
     const finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
     const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
     try {
-      tempFile.create();
-      tempFile.write(bytes);
-      if ((tempFile.size ?? 0) !== bytes.length) {
+      if (download.fileUri) {
+        new File(download.fileUri).copy(tempFile);
+        try { new File(download.fileUri).delete(); } catch { /* temp cleanup only */ }
+      } else {
+        tempFile.create();
+        tempFile.write(download.bytes ?? bytes);
+      }
+      if ((tempFile.size ?? 0) !== byteLength) {
         throw new Error('This media could not be saved on this phone. Please try again.');
       }
       // Recheck generations right before rename. A delete or clear

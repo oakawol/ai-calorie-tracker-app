@@ -291,6 +291,8 @@ export function containsInlinePhoto(value) {
       // Spaces and line breaks inside the data address do not
       // make it any less an inline photo: a leading space,
       // data: image/png, ; base64 and base64 , all count.
+      const head = item.slice(0, 64).replace(/[\s\u0000-\u0020]+/g, '');
+      if (!/^data:/i.test(head)) continue;
       const compact = item.replace(/[\s\u0000-\u0020]+/g, '');
       if (/^data:image\//i.test(compact) && /;base64,/i.test(compact)) return true;
     } else if (Array.isArray(item)) {

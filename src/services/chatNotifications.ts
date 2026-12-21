@@ -600,7 +600,8 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
   if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
   if (localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === message.roomId || isNtfyCompanionConnected()) return;
-  if (seenChatBanners.has(message.id)) return;
+  const bannerKey = message.albumId && (message.albumCount ?? 0) > 1 ? `${message.roomId}:${message.userId}:${message.albumId}` : message.id;
+  if (seenChatBanners.has(bannerKey)) return;
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
@@ -608,7 +609,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
     // registration may have landed, or a duplicate report may
     // have claimed this message while permission was loading.
     if (activeRoomId === message.roomId || localBannerSuppressedByPush() || isNtfyCompanionConnected()) return;
-    if (!claimSeenBanner(seenChatBanners, message.id, 500)) return;
+    if (!claimSeenBanner(seenChatBanners, bannerKey, 500)) return;
     const preview = message.kind === 'image' ? '📷 Photo sent'
       : message.kind === 'voice' ? '🎤 Voice note received'
       : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent`
@@ -623,8 +624,8 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         // secret identifier is a hash only: no room or message id
         // rides along in the notification request.
         identifier: secret
-          ? `oakawol-steps-${sha256(message.id).slice(0, 24)}`
-          : `oakawol-chat-${message.id}`,
+          ? `oakawol-steps-${sha256(bannerKey).slice(0, 24)}`
+          : `oakawol-chat-${bannerKey}`,
         content: {
           title: secret ? SECRET_NOTIFICATION_TEXT : mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
           body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName}: ${preview}`,
@@ -639,7 +640,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
       });
     } catch {
-      seenChatBanners.delete(message.id);
+      seenChatBanners.delete(bannerKey);
     }
   } catch { /* notification is best effort */ }
 }

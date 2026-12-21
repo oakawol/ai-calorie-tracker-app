@@ -3270,7 +3270,11 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
   let disputedEstimate = null;
   const notFoodError = () => new ScannerError(422, 'This photo does not show food. Please take a photo of your meal or food packet.', 'photo_not_food');
   for (let index = 0; index < attempts.length; index += 1) {
-    throwIfScannerDeadline();
+    try { throwIfScannerDeadline(); } catch (error) {
+      if (exactLowEstimate) return exactLowEstimate;
+      if (unknownEstimate && notFoodVotes === 0) return unknownEstimate;
+      throw error;
+    }
     const attempt = attempts[index];
     const remaining = attempts.length - index - 1;
     try {
@@ -11021,10 +11025,10 @@ const server = http.createServer(async (req, res) => {
       if (guessRow && guessRow.cooldown_until > now()) {
         return json(res, 429, { error: 'Too many wrong codes. Wait a few minutes and try again.', code: 'otp_cooldown' });
       }
-      if (!rateLimit(`otp-ip:${ip}`, 10, 3600000) || !rateLimit(`otp-email:${email}`, 3, 900000)) {
+      if (!rateLimitAll([[`otp-ip:${ip}`, 10, 3600000], [`otp-email:${email}`, 3, 900000]])) {
         return json(res, 429, { error: 'Too many codes requested. Wait a few minutes and try again.' });
       }
-      if (!emailConfigured) return json(res, 503, { error: 'Email sign in is not switched on yet. The server email provider is not configured.', code: 'email_not_configured' });
+      if (!emailConfigured) { refundRateBuckets([`otp-ip:${ip}`, `otp-email:${email}`]); return json(res, 503, { error: 'Email sign in is not switched on yet. The server email provider is not configured.', code: 'email_not_configured' }); }
       const code = String(crypto.randomInt(100000, 1000000));
       const codeHash = hmac(`${email}:${code}`);
       db.prepare('INSERT INTO otp (email, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at')
@@ -11034,6 +11038,7 @@ const server = http.createServer(async (req, res) => {
         // Delete only this request's code. A newer code requested
         // while this email was in flight must survive the failure.
         db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, codeHash);
+        refundRateBuckets([`otp-ip:${ip}`, `otp-email:${email}`]);
         return json(res, 502, { error: 'The code email could not be sent. Try again shortly.' });
       }
       return json(res, 200, { ok: true, message: 'Code sent. Check your inbox.' });
@@ -11936,6 +11941,12 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_AUDIO_MAX_BYTES) return json(res, 413, { error: 'That audio file is over 50 MB. Send a smaller file.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        const voiceNote = url.searchParams.get('voiceNote') === '1';
+        const waveformParam = String(url.searchParams.get('waveform') || '');
+        const waveformValues = waveformParam ? waveformParam.split(',').map(value => Number(value)) : [];
+        const waveform = waveformValues.length >= 1 && waveformValues.length <= 64
+          && waveformValues.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+          ? waveformValues : null;
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
@@ -11959,6 +11970,8 @@ const server = http.createServer(async (req, res) => {
           bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
           media_status: 'processing', media_name: fileName, client_message_id: clientMessageId,
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
+          media_voice_note: voiceNote ? 1 : 0,
+          waveform_json: waveform ? JSON.stringify(waveform) : null,
         };
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
@@ -12011,8 +12024,8 @@ const server = http.createServer(async (req, res) => {
         const sourcePath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, sourcePath);
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format, media_voice_note, waveform_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format, row.media_voice_note || 0, row.waveform_json || null);
         } catch (error) {
           deleteRoomMediaFiles(row);
           throw error;
@@ -12021,7 +12034,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
-        void queueFinishRoomAudio(row, sourcePath);
+        void queueFinishRoomAudio(row, sourcePath, waveform, { voiceNote });
         return json(res, 201, { message });
       }
 

@@ -61,10 +61,10 @@ beforeEach(() => {
 describe('round 15 chat search and mentions', () => {
   it('tags search results with room and query and caps the count label', () => {
     expect(roomChatScreen).toContain(
-      'useState<{ roomId: string; query: string; messages: RoomMessage[] } | null>(null)',
+      'total?: number; hasMore?: boolean; nextCursor?: string | null',
     );
     expect(roomChatScreen).toContain(
-      'setSearchResults({ roomId, query: searchText.toLowerCase(), messages: result.messages })',
+      'total: result.searchTotal, hasMore: result.hasMore, nextCursor: result.nextCursor',
     );
     expect(roomChatScreen).toContain(
       'searchResults.roomId === activeRoomId && searchResults.query === query',
@@ -73,7 +73,7 @@ describe('round 15 chat search and mentions', () => {
     // Server search can return more rows than the loaded page, so
     // the denominator never drops below the visible count.
     expect(roomChatScreen).toContain(
-      '`${visibleMessages.length} of ${Math.max(messages.length, visibleMessages.length)}`',
+      'typeof searchResults.total === \'number\' ? searchResults.total',
     );
   });
 

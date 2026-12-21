@@ -249,6 +249,7 @@ export function validateEstimate(value: unknown, options: {
     ...optionalNumber('saturated_fat_g', caps.optional, round1),
     ...optionalNumber('trans_fat_g', caps.optional, round1),
     ...optionalNumber('added_sugar_g', caps.optional, round1),
+    ...(Array.isArray(data.unknown_nutrients) ? { unknown_nutrients: [...new Set(data.unknown_nutrients.filter((key: unknown) => key === 'fiber' || key === 'sugar'))] } : {}),
     ...(ingredients ? { ingredients } : {}),
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }), options);
 }
@@ -257,6 +258,22 @@ export interface PacketScanPhoto {
   base64: string;
   mimeType?: string;
   role: 'front' | 'back_label';
+}
+
+
+function printedServingFields(estimate: ScannerEstimate) {
+  if (!estimate.serving_grams || estimate.serving_grams <= 0) return {};
+  if (estimate.pack_weight_grams && estimate.serving_grams >= estimate.pack_weight_grams * 0.99) return {};
+  return {
+    serving_grams: estimate.serving_grams,
+    ...(estimate.quantity ? { quantity: estimate.quantity } : {}),
+    ...(estimate.fiber_g !== undefined ? { fiber_g: estimate.fiber_g } : {}),
+    ...(estimate.sugar_g !== undefined ? { sugar_g: estimate.sugar_g } : {}),
+    ...(estimate.sodium_mg !== undefined ? { sodium_mg: estimate.sodium_mg } : {}),
+    ...(estimate.saturated_fat_g !== undefined ? { saturated_fat_g: estimate.saturated_fat_g } : {}),
+    ...(estimate.trans_fat_g !== undefined ? { trans_fat_g: estimate.trans_fat_g } : {}),
+    ...(estimate.added_sugar_g !== undefined ? { added_sugar_g: estimate.added_sugar_g } : {}),
+  };
 }
 
 function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEstimate {
@@ -314,7 +331,11 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
     // The flag still marks the missing values as unknown.
     ...((estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'))
       && estimate.pack_weight_grams ? { pack_weight_grams: estimate.pack_weight_grams } : {}),
-    serving_description: '1 pack',
+    ...((estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'))
+      ? printedServingFields(estimate) : {}),
+    serving_description: (estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'))
+      && estimate.serving_grams && /serving/i.test(estimate.serving_description)
+      ? estimate.serving_description : '1 pack',
     confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
     // Unknown pack, unknown origin. No searched badge and no
     // source may ride along. A back label food type from this
@@ -362,7 +383,8 @@ function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
     // Two photos print the pack weight even when a value is
     // missing. The needs flag never deletes that weight.
     ...(estimate.pack_weight_grams ? { pack_weight_grams: estimate.pack_weight_grams } : {}),
-    serving_description: '1 pack',
+    ...printedServingFields(estimate),
+    serving_description: estimate.serving_grams && /serving/i.test(estimate.serving_description) ? estimate.serving_description : '1 pack',
     confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
     source_badges: [...badges],
   };

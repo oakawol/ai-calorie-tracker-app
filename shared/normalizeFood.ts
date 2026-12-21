@@ -28,10 +28,12 @@ export function canonicalBarcode(barcode: string | undefined | null): string {
 }
 function macrosFor(nutrients: ProductRecord, basis: '100g' | 'serving'): Macros | null {
   let calories = nutrient(nutrients[`energy-kcal_${basis}`]);
-  if (calories === null) {
-    const kilojoules = nutrient(nutrients[`energy-kj_${basis}`]) ?? nutrient(nutrients[`energy_${basis}`]);
-    if (kilojoules !== null) calories = kilojoules / 4.184;
+  const kilojoules = nutrient(nutrients[`energy-kj_${basis}`]) ?? nutrient(nutrients[`energy_${basis}`]);
+  if (calories !== null && kilojoules !== null) {
+    const fromKj = kilojoules / 4.184;
+    if (Math.abs(calories - fromKj) > Math.max(20, Math.max(calories, fromKj) * 0.2)) return null;
   }
+  if (calories === null && kilojoules !== null) calories = kilojoules / 4.184;
   const protein = nutrient(nutrients[`proteins_${basis}`]);
   const carbs = nutrient(nutrients[`carbohydrates_${basis}`]);
   const fat = nutrient(nutrients[`fat_${basis}`]);
@@ -48,7 +50,10 @@ function extraFor(nutrients: ProductRecord, basis: '100g' | 'serving') {
   const addedSugar = nutrient(nutrients[`added-sugars_${basis}`]);
   const sodiumG = nutrient(nutrients[`sodium_${basis}`]);
   const saltG = nutrient(nutrients[`salt_${basis}`]);
-  const sodiumMg = sodiumG !== null ? sodiumG * 1000 : saltG !== null ? saltG * 400 : null;
+  const sodiumFromSalt = saltG !== null ? saltG * 400 : null;
+  const sodiumConflict = sodiumG !== null && sodiumFromSalt !== null
+    && Math.abs(sodiumG * 1000 - sodiumFromSalt) > Math.max(50, Math.max(sodiumG * 1000, sodiumFromSalt) * 0.25);
+  const sodiumMg = sodiumConflict ? null : sodiumG !== null ? sodiumG * 1000 : sodiumFromSalt;
   const cap = basis === '100g' ? 100 : 2000;
   return {
     ...(fiber !== null && fiber <= cap ? { fiber: round1(fiber) } : {}),
@@ -180,7 +185,9 @@ export function normalizeProduct(value: unknown): Food | null {
   // its own weight is rejected. The other basis may still be sound, and
   // a product with no sound core basis is not returned at all.
   const per100Sound = per100 && coreIsPhysical(per100, 100) ? per100 : null;
-  const servingSound = servingMacros && coreIsPhysical(servingMacros, knownServingGrams)
+  const servingBiggerThanPack = Boolean(knownServingGrams && packGrams
+    && knownServingGrams > packGrams * 1.02 + 0.11);
+  const servingSound = !servingBiggerThanPack && servingMacros && coreIsPhysical(servingMacros, knownServingGrams)
     ? servingMacros : null;
   const useServing = Boolean(servingSound && (knownServingGrams || !per100Sound));
   const macros = useServing ? servingSound : per100Sound;

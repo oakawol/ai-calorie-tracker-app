@@ -578,7 +578,7 @@ export default function ProgressScreen() {
               const ownerKey = ownerAtTap ?? 'guest';
               if (savingWeightOwnerRef.current === ownerKey) return;
               const value = weightKgFromInput(Number(weight), unitSystem);
-              if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 66 and 882 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
+              if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 67 and 881 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
               savingWeightOwnerRef.current = ownerKey;
               setSavingWeight(true);
               void n.addWeight(value).then(() => {

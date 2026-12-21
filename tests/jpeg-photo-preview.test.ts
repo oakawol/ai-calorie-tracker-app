@@ -48,7 +48,7 @@ describe('JPEG photo preview fix', () => {
     expect(roomChat).toContain('resolveFormat: download => roomImageCacheFormat');
     expect(roomChat).toContain('repairFormat: header => roomImageCacheFormat');
     expect(roomChat).toContain("params.set('fileName', options.fileName)");
-    expect(roomChat).toContain("xhr.setRequestHeader('Content-Type', detectedMimeType)");
+    expect(roomChat).toContain("'Content-Type': detectedMimeType");
   });
 
   it('stores and serves the detected server format', () => {

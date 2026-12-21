@@ -252,15 +252,15 @@ describe('round 29 finding 7 local banner recheck and seen', () => {
     );
     const permissionAt = notify.indexOf('await permissionGranted(module, false)');
     const recheckAt = notify.indexOf('if (activeRoomId === message.roomId || localBannerSuppressedByPush()');
-    const claimAt = notify.indexOf('claimSeenBanner(seenChatBanners, message.id, 500)');
+    const claimAt = notify.indexOf('claimSeenBanner(seenChatBanners, bannerKey, 500)');
     const scheduleAt = notify.indexOf('await module.scheduleNotificationAsync');
     expect(permissionAt).toBeGreaterThan(-1);
     expect(permissionAt).toBeLessThan(recheckAt);
     expect(recheckAt).toBeLessThan(claimAt);
     expect(claimAt).toBeLessThan(scheduleAt);
     expect(notify).toContain('identifier: secret');
-    expect(notify).toContain('`oakawol-steps-${sha256(message.id).slice(0, 24)}`');
-    expect(notify).toContain('`oakawol-chat-${message.id}`');
+    expect(notify).toContain('`oakawol-steps-${sha256(bannerKey).slice(0, 24)}`');
+    expect(notify).toContain('`oakawol-chat-${bannerKey}`');
     expect(notify).not.toContain('Date.now()');
   });
 

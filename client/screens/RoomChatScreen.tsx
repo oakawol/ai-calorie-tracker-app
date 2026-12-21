@@ -2565,7 +2565,7 @@ export default function RoomChatScreen() {
   // Tagged with the room and query they answer, so results from a
   // previous search never show under a new room or query while the
   // next fetch is still in flight.
-  const [searchResults, setSearchResults] = useState<{ roomId: string; query: string; messages: RoomMessage[] } | null>(null);
+  const [searchResults, setSearchResults] = useState<{ roomId: string; query: string; messages: RoomMessage[]; total?: number; hasMore?: boolean; nextCursor?: string | null } | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
   const [showAiChat, setShowAiChat] = useState(false);
   // Disguised unread number beside AI Coach. It mirrors the secret
@@ -5477,6 +5477,16 @@ export default function RoomChatScreen() {
                 { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
               );
             } finally { clearUploadProgress(entry.clientId); }
+          } else if (entry.kind === 'voice') {
+            if (!entry.fileUri) throw new Error('Voice file not found.');
+            startUploadProgress(entry, 'Uploading voice note');
+            try {
+              message = await uploadRoomAudio(
+                entry.roomId, entry.fileUri, entry.mimeType || 'audio/mp4',
+                entry.fileName || 'voice.m4a', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)),
+                { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs },
+              );
+            } finally { clearUploadProgress(entry.clientId); }
           } else {
             if (!entry.fileUri) throw new Error('Media file not found.');
             const dataBase64 = await queuedFileBase64(entry.fileUri);
@@ -5817,7 +5827,7 @@ export default function RoomChatScreen() {
       roomMessages(roomId, undefined, searchText)
         .then(result => {
           if (alive && isCapturedAccountCurrent(captured)) {
-            setSearchResults({ roomId, query: searchText.toLowerCase(), messages: result.messages });
+            setSearchResults({ roomId, query: searchText.toLowerCase(), messages: result.messages, total: result.searchTotal, hasMore: result.hasMore, nextCursor: result.nextCursor });
           }
         })
         .catch(() => { if (alive && isCapturedAccountCurrent(captured)) setSearchResults(null); });
@@ -8883,7 +8893,7 @@ export default function RoomChatScreen() {
         />
       ) : null}
       {showRoomSearch ? (
-        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
+        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && typeof searchResults.total === 'number' ? searchResults.total : Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
       ) : null}
       {pinnedIds.length > 0 && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;
@@ -9121,6 +9131,24 @@ export default function RoomChatScreen() {
             }
           }} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Show earlier messages</Text>
+          </FeedbackPressable>
+        ) : roomSearch.trim() && searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && searchResults.hasMore && searchResults.nextCursor ? (
+          <FeedbackPressable accessibilityLabel="Load older search results" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
+            const captured = captureAccount();
+            const roomId = activeRoom.id;
+            const query = roomSearch.trim();
+            const cursor = searchResults.nextCursor;
+            if (!cursor) return;
+            const result = await roomMessages(roomId, cursor, query);
+            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+            setSearchResults(current => {
+              if (!current || current.roomId !== roomId || current.query !== query.toLowerCase()) return current;
+              const known = new Set(current.messages.map(item => item.id));
+              return { ...current, messages: [...result.messages.filter(item => !known.has(item.id)), ...current.messages], total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
+            });
+            setHeavyDisplayLimit(current => current + 50);
+          })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
+            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older results'}</Text>
           </FeedbackPressable>
         ) : hasMore && !roomSearch ? (
           <FeedbackPressable accessibilityLabel="Load older messages" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {

@@ -1499,6 +1499,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
     && Math.abs(printedBasisGrams - candidate.pack_weight_g)
       <= Math.max(0.11, candidate.pack_weight_g * 0.01);
   const keepPrinted = printedCore;
+  const unprovenPrinted = printedCore && printedBasisGrams === null;
   // Scale for filling a missing printed value from
   // searched whole pack nutrition. Null means the printed
   // basis is unproven so missing values stay unknown
@@ -1550,7 +1551,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
       nutritionFilled = true;
     }
   }
-  merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
+  if (!unprovenPrinted) merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
   if (keepPrinted && printedBasisGrams !== null && kind === 'label') {
     merged.serving_grams = printedBasisGrams;
     merged.serving_description = `${printedBasisGrams} g`;
@@ -1570,10 +1571,16 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   // Printed values with an unproven basis keep their own
   // serving text. Only the missing pack weight above may
   // be filled from search.
-  delete merged.needs_pack_weight;
+  if (unprovenPrinted) merged.needs_pack_weight = true;
+  else delete merged.needs_pack_weight;
   delete (merged as unknown as Record<string, unknown>).identity_rescue_placeholder;
   delete merged.ingredients;
   delete merged.unknown_nutrients;
+  const missingUnknown: Array<'fiber' | 'sugar'> = [
+    ...(merged.fiber_g === undefined ? ['fiber' as const] : []),
+    ...(merged.sugar_g === undefined ? ['sugar' as const] : []),
+  ];
+  if (missingUnknown.length) merged.unknown_nutrients = missingUnknown;
   merged.brand = estimate.brand || candidate.brand;
   merged.product_variant = estimate.product_variant || candidate.variant;
   merged.price_inr = estimate.price_inr ?? candidate.price_inr;
@@ -1585,8 +1592,8 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
     || (!estimate.product_variant && Boolean(candidate.variant))
     || (estimate.price_inr === undefined && candidate.price_inr !== undefined)
     || (!(estimate.claims?.length) && Boolean(candidate.claims?.length))
-    || (!estimate.pack_weight_grams && candidate.pack_weight_g > 0);
-  const searchFilled = nutritionFilled || identityFilled;
+    || (!unprovenPrinted && !estimate.pack_weight_grams && candidate.pack_weight_g > 0);
+  const searchFilled = !unprovenPrinted && (nutritionFilled || identityFilled);
   if (searchFilled) {
     merged.source_name = candidate.source_name;
     merged.source_url = candidate.source_url;
@@ -1614,7 +1621,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   merged.source_badges = (['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'] as ScanSourceBadge[]).filter(badge => badges.has(badge));
   merged.confidence = searchFilled
     ? (candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium')
-    : estimate.confidence;
+    : unprovenPrinted && estimate.confidence === 'high' ? 'medium' : estimate.confidence;
   return merged;
 }
 

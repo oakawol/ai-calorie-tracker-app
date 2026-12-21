@@ -44,7 +44,7 @@ describe('private cloud video storage', () => {
     const actions = read('src/lib/roomVideoActions.ts');
     expect(roomChat).toContain('/video-url');
     expect(roomChat).toContain('roomMediaCachedUriSync(roomId, message)');
-    expect(roomChat).toContain('roomVideoBytes(next.roomId, next.message)');
+    expect(roomChat).toContain('roomVideoDownload(next.roomId, next.message)');
     expect(roomChat).toContain("headers: {}");
     expect(modal).toContain('onRetrySource');
     expect(modal).toContain('primeCache: false');

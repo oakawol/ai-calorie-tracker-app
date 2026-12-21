@@ -19,6 +19,7 @@ import {
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import { bytesToBase64 } from '../../shared/base64';
 import { uploadRoomFile } from './roomFileUpload';
+import { downloadRoomFile } from './roomFileDownload';
 import { sha256 } from '../../shared/sha256';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
@@ -682,12 +683,16 @@ export async function uploadRoomAudio(
   replyTo: string | undefined,
   clientMessageId: string | undefined,
   onProgress: (fraction: number) => void,
+  options?: { voiceNote?: boolean; waveform?: number[]; durationMs?: number },
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const params = new URLSearchParams({ name: fileName, caption });
   if (replyTo) params.set('replyTo', replyTo);
   if (clientMessageId) params.set('clientMessageId', clientMessageId);
+  if (options?.voiceNote) params.set('voiceNote', '1');
+  if (options?.waveform?.length) params.set('waveform', options.waveform.map(value => Math.round(Math.max(0, Math.min(1, value)) * 1000) / 1000).join(','));
+  if (options?.durationMs) params.set('durationMs', String(Math.round(options.durationMs)));
   const body = await uploadRoomFile({
     url: `${CALORIE_API_URL}/rooms/${roomId}/messages/audio?${params.toString()}`,
     fileUri,
@@ -858,14 +863,20 @@ async function writeRoomFileAtomic(
   FileClass: typeof import('expo-file-system').File,
   directory: ConstructorParameters<typeof import('expo-file-system').File>[0],
   finalName: string,
-  bytes: Uint8Array,
+  bytes: Uint8Array | string,
 ): Promise<string> {
   const file = new FileClass(directory, finalName);
   const temp = new FileClass(directory, `.tmp-${finalName}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   try {
-    temp.create();
-    temp.write(bytes);
-    if ((temp.size ?? 0) !== bytes.length) throw new Error('This file could not be saved on this phone. Please try again.');
+    const expectedLength = typeof bytes === 'string' ? (new FileClass(bytes).size ?? 0) : bytes.length;
+    if (typeof bytes === 'string') {
+      new FileClass(bytes).copy(temp);
+      try { new FileClass(bytes).delete(); } catch { /* temp cleanup only */ }
+    } else {
+      temp.create();
+      temp.write(bytes);
+    }
+    if ((temp.size ?? 0) !== expectedLength) throw new Error('This file could not be saved on this phone. Please try again.');
     if (file.exists) file.delete();
     temp.rename(finalName);
   } catch (error) {
@@ -892,7 +903,8 @@ async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage, ac
   const file = new fs.File(dir, finalName);
   const expected = message.originalBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
-    const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
+    const downloaded = await roomMediaDownload(roomId, message.id, 'original');
+    const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
@@ -916,7 +928,8 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
     const file = new fs.File(dir, finalName);
     const expected = message.originalBytes || message.bytes;
     if (!file.exists || (expected > 0 && file.size !== expected)) {
-      const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
+      const downloaded = await roomMediaDownload(roomId, message.id, 'original');
+    const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
       if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
       const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
       if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
@@ -1283,6 +1296,22 @@ export async function roomMediaBytes(
   return { bytes, mimeType };
 }
 
+export async function roomMediaDownload(
+  roomId: string,
+  messageId: string,
+  variant: 'media' | 'original' | 'preview' = 'media',
+) {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const downloaded = await downloadRoomFile(
+    `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`,
+    { Authorization: `Bearer ${token}` },
+    variant === 'preview' ? 60000 : 600000,
+    'This media is no longer available.',
+  );
+  return { ...downloaded, mimeType: downloaded.mimeType || 'application/octet-stream' };
+}
+
 async function fetchRoomVideoSource(
   roomId: string,
   messageId: string,
@@ -1349,6 +1378,17 @@ export async function roomVideoBytes(
   );
   const mimeType = contentType?.split(';')[0] || message.mimeType || 'video/mp4';
   return { bytes, mimeType };
+}
+
+export async function roomVideoDownload(roomId: string, message: RoomMessage) {
+  const source = await fetchRoomVideoSource(roomId, message.id);
+  const downloaded = await downloadRoomFile(
+    source.uri,
+    source.headers,
+    600000,
+    'This video is no longer available.',
+  );
+  return { ...downloaded, mimeType: downloaded.mimeType || message.mimeType || 'video/mp4' };
 }
 
 export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
@@ -1573,7 +1613,7 @@ function cachedThumb(
           kind,
           createdAt: message.createdAt,
           accountId,
-          resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType, message),
+          resolveFormat: download => roomImageCacheFormat(download.bytes ?? download.header ?? new Uint8Array(), download.mimeType, message),
           repairFormat: header => roomImageCacheFormat(header, 'image/jpeg', message),
           download: async () => {
             downloaded = await roomThumbBytes(roomId, message.id);
@@ -1650,7 +1690,7 @@ export async function roomImageFileUri(roomId: string, message: RoomMessage, ref
     touch: true,
     refresh,
     resolveFormat: download => roomImageCacheFormat(
-      download.bytes,
+      download.bytes ?? download.header ?? new Uint8Array(),
       download.mimeType,
       safePreview ? { ...message, fileName: undefined, localUri: undefined } : message,
     ),
@@ -1659,7 +1699,7 @@ export async function roomImageFileUri(roomId: string, message: RoomMessage, ref
       safePreview ? message.previewMimeType || 'image/jpeg' : message.originalMimeType || message.mimeType,
       safePreview ? { ...message, fileName: undefined, localUri: undefined } : message,
     ),
-    download: () => roomMediaBytes(roomId, message.id, safePreview ? 'preview' : 'original'),
+    download: () => roomMediaDownload(roomId, message.id, safePreview ? 'preview' : 'original'),
   });
 }
 
@@ -1672,9 +1712,9 @@ export async function roomImagePreviewFileUri(roomId: string, message: RoomMessa
     extension: roomImageExtension(message.previewMimeType || 'image/jpeg'),
     expectedBytes: trustedRoomPreviewBytes(message),
     touch: true,
-    resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType),
+    resolveFormat: download => roomImageCacheFormat(download.bytes ?? download.header ?? new Uint8Array(), download.mimeType),
     repairFormat: header => roomImageCacheFormat(header, message.previewMimeType || 'image/jpeg'),
-    download: () => roomMediaBytes(roomId, message.id, 'preview'),
+    download: () => roomMediaDownload(roomId, message.id, 'preview'),
   });
 }
 
@@ -1741,7 +1781,7 @@ export async function roomVideoFileUri(roomId: string, message: RoomMessage): Pr
     extension: 'mp4',
     expectedBytes: message.previewBytes || message.bytes,
     touch: true,
-    download: () => roomVideoBytes(roomId, message),
+    download: () => roomVideoDownload(roomId, message),
   });
 }
 
@@ -1763,15 +1803,23 @@ export async function cacheRoomMediaFile(roomId: string, message: RoomMessage, f
       : message.originalBytes || message.bytes,
     touch: true,
     resolveFormat: kind === 'photo'
-      ? download => roomImageCacheFormat(download.bytes, download.mimeType, message)
+      ? download => roomImageCacheFormat(download.bytes ?? download.header ?? new Uint8Array(), download.mimeType, message)
       : undefined,
     repairFormat: kind === 'photo'
       ? header => roomImageCacheFormat(header, message.mimeType, message)
       : undefined,
     download: async () => {
       const { File } = await import('expo-file-system');
+      const file = new File(fileUri);
+      let header = new Uint8Array();
+      try {
+        const handle = file.open();
+        try { header = handle.readBytes(4096); } finally { handle.close(); }
+      } catch { /* format falls back to the label */ }
       return {
-        bytes: new Uint8Array(await new File(fileUri).arrayBuffer()),
+        fileUri,
+        byteLength: file.size ?? 0,
+        header,
         mimeType: message.mimeType,
       };
     },
@@ -1840,7 +1888,7 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
             accountId: next.accountId,
             resolveFormat: kind === 'photo'
               ? download => roomImageCacheFormat(
-                  download.bytes,
+                  download.bytes ?? download.header ?? new Uint8Array(),
                   download.mimeType,
                   roomImageUsesSafePreview(next.message)
                     ? { ...next.message, fileName: undefined, localUri: undefined }
@@ -1859,8 +1907,8 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
                 )
               : undefined,
             download: () => kind === 'video'
-              ? roomVideoBytes(next.roomId, next.message)
-              : roomMediaBytes(
+              ? roomVideoDownload(next.roomId, next.message)
+              : roomMediaDownload(
                   next.roomId,
                   next.message.id,
                   roomImageUsesSafePreview(next.message) ? 'preview' : 'original',
@@ -2042,7 +2090,8 @@ async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage, accoun
   const file = new fs.File(dir, finalName);
   const expected = message.previewBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
-    const { bytes } = await roomMediaBytes(roomId, message.id, 'preview');
+    const downloaded = await roomMediaDownload(roomId, message.id, 'preview');
+    const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
@@ -2597,9 +2646,13 @@ export async function uploadRoomImage(
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const { File } = await import('expo-file-system');
-  const bytes = await new File(fileUri).arrayBuffer();
+  let head = new Uint8Array();
+  try {
+    const handle = new File(fileUri).open();
+    try { head = handle.readBytes(4096); } finally { handle.close(); }
+  } catch { /* mime falls back to the label below */ }
   const detectedMimeType = resolveRoomImageMimeType({
-    bytes: new Uint8Array(bytes),
+    bytes: head,
     mimeType,
     fileName: options?.fileName,
     uri: fileUri,
@@ -2621,27 +2674,23 @@ export async function uploadRoomImage(
     params.set('albumIndex', String(options.albumIndex));
     params.set('albumCount', String(options.albumCount));
   }
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`);
-    xhr.timeout = 120000;
-    xhr.setRequestHeader('Content-Type', detectedMimeType);
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      try {
-        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
-        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(Object.assign(new Error(body.error || 'Photo could not be uploaded.'), { status: xhr.status }));
-      } catch { reject(Object.assign(new Error('Photo could not be uploaded.'), { status: xhr.status })); }
-    };
-    xhr.onerror = () => reject(new Error('Your photo could not reach the Oakawol server. Check your internet connection.'));
-    xhr.onabort = () => reject(new Error('Photo upload was cancelled.'));
-    xhr.ontimeout = () => reject(new Error('Photo upload timed out. Please try again.'));
-    xhr.send(bytes);
+  const body = await uploadRoomFile({
+    url: `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`,
+    fileUri,
+    headers: {
+      'Content-Type': detectedMimeType,
+      Authorization: `Bearer ${token}`,
+    },
+    timeoutMs: 120000,
+    messages: {
+      failed: 'Photo could not be uploaded.',
+      unreachable: 'Your photo could not reach the Oakawol server. Check your internet connection.',
+      cancelled: 'Photo upload was cancelled.',
+      timedOut: 'Photo upload timed out. Please try again.',
+    },
+    onProgress,
   });
+  return body.message as RoomMessage;
 }
 
 /**
@@ -2816,6 +2865,14 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
       entry.roomId, entry.fileUri, entry.mimeType || 'video/mp4',
       entry.text, entry.durationMs || 0, entry.replyTo, noopProgress,
       { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
+    );
+    return message.id;
+  }
+  if (entry.kind === 'voice') {
+    const message = await uploadRoomAudio(
+      entry.roomId, entry.fileUri, entry.mimeType || 'audio/mp4',
+      entry.fileName || 'voice.m4a', entry.text, entry.replyTo, entry.clientId, noopProgress,
+      { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs },
     );
     return message.id;
   }

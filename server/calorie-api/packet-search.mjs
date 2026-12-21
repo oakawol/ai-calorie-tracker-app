@@ -3731,6 +3731,7 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     && Math.abs(printedBasisGrams - candidate.pack_weight_g)
       <= Math.max(0.11, candidate.pack_weight_g * 0.01);
   const keepPrinted = printedCore;
+  const unprovenPrinted = printedCore && printedBasisGrams === null;
   // Scale for filling a missing printed value from searched whole
   // pack nutrition. Null means the printed basis is unproven, so
   // missing values stay unknown instead of mixing bases.
@@ -3794,9 +3795,9 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     || (!estimate.product_variant && Boolean(candidate.variant))
     || (estimate.price_inr === undefined && candidate.price_inr !== undefined)
     || (!(estimate.claims?.length) && Boolean(candidate.claims?.length))
-    || (!estimate.pack_weight_grams && candidate.pack_weight_g > 0);
-  const searchFilled = nutritionFilled || identityFilled;
-  merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
+    || (!unprovenPrinted && !estimate.pack_weight_grams && candidate.pack_weight_g > 0);
+  const searchFilled = !unprovenPrinted && (nutritionFilled || identityFilled);
+  if (!unprovenPrinted) merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
   if (keepPrinted && printedBasisGrams !== null && kind === 'label') {
     merged.serving_grams = printedBasisGrams;
     merged.serving_description = `${printedBasisGrams} g`;
@@ -3815,10 +3816,16 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   }
   // Printed with an unproven basis keeps its own serving text. Only
   // the missing pack weight above may be filled from search.
-  delete merged.needs_pack_weight;
+  if (unprovenPrinted) merged.needs_pack_weight = true;
+  else delete merged.needs_pack_weight;
   delete merged.identity_rescue_placeholder;
   delete merged.ingredients;
   delete merged.unknown_nutrients;
+  const missingUnknown = [
+    ...(merged.fiber_g === undefined ? ['fiber'] : []),
+    ...(merged.sugar_g === undefined ? ['sugar'] : []),
+  ];
+  if (missingUnknown.length) merged.unknown_nutrients = missingUnknown;
   merged.brand = estimate.brand || candidate.brand;
   merged.product_variant = estimate.product_variant || candidate.variant;
   merged.price_inr = estimate.price_inr ?? candidate.price_inr;
@@ -3853,7 +3860,7 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   merged.source_badges = ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'].filter(badge => badges.has(badge));
   merged.confidence = searchFilled
     ? (candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium')
-    : estimate.confidence;
+    : unprovenPrinted && estimate.confidence === 'high' ? 'medium' : estimate.confidence;
   return merged;
 }
 

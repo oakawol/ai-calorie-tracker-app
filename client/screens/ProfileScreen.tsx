@@ -484,7 +484,7 @@ export default function ProfileScreen() {
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 27, lineHeight: 34 }]}>{n.profile.displayName}</Text>
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 27, lineHeight: 34 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
             <Text style={s.sub}>{formatWeightKg(latestWeight, unitSystem)} · {formatHeightCm(n.profile.height, unitSystem)} · BMI {bmiValue ? bmiValue.toFixed(1) : 'Unknown'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : 'Unknown'}</Text>
           </View>
@@ -639,7 +639,7 @@ export default function ProfileScreen() {
             <Text style={s.sub}>{manualPreview ? 'You changed profile details. Your manual daily target stays after save.' : 'You changed your goal settings. Save to use the new daily target.'}</Text>
             <Button title="Save my daily target" disabled={busy} onPress={() => { const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => {
               const displayName = p.displayName.trim();
-              if (!displayName) throw new Error('Enter your display name.');
+              if (!displayName || displayName.length > 100) throw new Error('Enter your name, up to 100 characters.');
               // Merge only the goal fields onto the latest profile, so a
               // photo or journey change made while this form was dirty is
               // not reverted by the stale form snapshot.
