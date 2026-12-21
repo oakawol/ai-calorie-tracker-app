@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -60,16 +61,16 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   // Gallery first opens must not ask for camera permission. The camera
   // is only requested after the gallery picker finishes or is cancelled.
   const [galleryFirst, setGalleryFirst] = useState(initialGallery);
-  const focusScale = useRef(new Animated.Value(1.35)).current;
+  const focusScale = useStableAnimatedValue(1.35);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchDistance = useRef<number | null>(null);
   const pinchZoom = useRef(0);
   const [previewStage, setPreviewStage] = useState({ width: 0, height: 0 });
   const [previewZoomed, setPreviewZoomed] = useState(false);
   const [previewPinching, setPreviewPinching] = useState(false);
-  const previewScale = useRef(new Animated.Value(1)).current;
-  const previewTranslateX = useRef(new Animated.Value(0)).current;
-  const previewTranslateY = useRef(new Animated.Value(0)).current;
+  const previewScale = useStableAnimatedValue(1);
+  const previewTranslateX = useStableAnimatedValue(0);
+  const previewTranslateY = useStableAnimatedValue(0);
   const previewScaleValue = useRef(1);
   const previewTranslateValue = useRef({ x: 0, y: 0 });
   const previewPinchDistance = useRef<number | null>(null);

@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import { useStableAnimatedValue } from './useStableAnimatedValue';
+import React, { useEffect } from 'react';
 import { Animated, ViewStyle } from 'react-native';
 
 export default function ReplyPreviewBar({ style, children }: { style?: ViewStyle; children: React.ReactNode }) {
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useStableAnimatedValue(0);
   useEffect(() => {
     Animated.spring(progress, { toValue: 1, damping: 17, stiffness: 260, mass: 0.78, useNativeDriver: true }).start();
   }, [progress]);

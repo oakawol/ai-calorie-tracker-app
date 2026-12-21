@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useStableAnimatedValue } from './useStableAnimatedValue';
+import React, { useEffect, useState } from 'react';
 import { Animated, Modal, Share, StyleSheet, Text, View } from 'react-native';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
@@ -33,7 +34,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
   const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
   const n = useNutritionPick(['appSettings']);
   const [slide, setSlide] = useState(0);
-  const fade = useRef(new Animated.Value(1)).current;
+  const fade = useStableAnimatedValue(1);
   const validDelta = weightDeltaKg !== null && Number.isFinite(weightDeltaKg) && Math.abs(weightDeltaKg) <= 370 ? weightDeltaKg : null;
   const deltaLabel = validDelta === null
     ? 'Unknown'

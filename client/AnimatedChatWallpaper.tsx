@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Easing, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -106,8 +107,8 @@ export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { 
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const drift = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0)).current;
+  const drift = useStableAnimatedValue(0);
+  const pulse = useStableAnimatedValue(0);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));

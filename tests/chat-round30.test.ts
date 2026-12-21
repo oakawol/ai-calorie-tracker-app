@@ -30,7 +30,7 @@ describe('round 30 finding 1 paused video finish send', () => {
     const reconcile = videoQueue.slice(videoQueue.indexOf('export async function reconcileVideoUploads'));
     expect(reconcile).toContain('if (record.pausedByUser) continue;');
     expect(reconcile.indexOf('if (record.pausedByUser) continue;'))
-      .toBeLessThan(reconcile.indexOf('await completeOnServer(current)'));
+      .toBeLessThan(reconcile.indexOf('void startForegroundUpload(current)'));
     const complete = videoQueue.slice(
       videoQueue.indexOf('async function completeOnServer'),
       videoQueue.indexOf('function scheduleRetry'),
@@ -53,9 +53,12 @@ describe('round 30 finding 1 paused video finish send', () => {
       videoQueue.indexOf('export async function resumeVideoUpload'),
       videoQueue.indexOf('export async function cancelVideoUpload'),
     );
-    expect(resume).toContain('ready.receivedParts.length >= ready.partCount');
+    const foreground = videoQueue.slice(videoQueue.indexOf('function startForegroundUpload'), videoQueue.indexOf('export interface StartVideoUploadInput'));
+    expect(foreground).toContain('live.receivedParts.length >= live.partCount');
+    expect(foreground).toContain('withUploadSlot');
+    expect(foreground).toContain('await completeOnServer(live)');
     expect(resume).toContain('await activeUploads.get(record.clientMessageId)');
-    expect(resume.indexOf('await completeOnServer(ready);'))
+    expect(resume.indexOf('await activeUploads.get(record.clientMessageId)'))
       .toBeLessThan(resume.indexOf('await startForegroundUpload(ready)'));
     expect(resume).toContain("live.state === 'done' || live.state === 'cancelled'");
     const pause = videoQueue.slice(

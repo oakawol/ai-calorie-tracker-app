@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
@@ -84,8 +85,8 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   // Unknown steps means unknown percent, never zero percent.
   const percent = steps === null ? null : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
-  const fillAnim = React.useRef(new Animated.Value(0)).current;
-  const shimmerAnim = React.useRef(new Animated.Value(0)).current;
+  const fillAnim = useStableAnimatedValue(0);
+  const shimmerAnim = useStableAnimatedValue(0);
   const [trackWidth, setTrackWidth] = React.useState(0);
   React.useEffect(() => {
     if (!focused || fill <= 0) { shimmerAnim.stopAnimation(); return undefined; }

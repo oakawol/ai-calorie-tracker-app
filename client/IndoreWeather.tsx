@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import { useFocusEffect } from 'expo-router';
 import Cloud from 'lucide-react-native/icons/cloud';
 import CloudFog from 'lucide-react-native/icons/cloud-fog';
@@ -75,8 +76,8 @@ export default React.memo(function IndoreWeather() {
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const mounted = useRef(true);
-  const scale = useRef(new Animated.Value(0.92)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  const scale = useStableAnimatedValue(0.92);
+  const opacity = useStableAnimatedValue(0);
 
   useEffect(() => {
     mounted.current = true;

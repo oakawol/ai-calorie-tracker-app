@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Text, View } from 'react-native';
 import PixelAvatar, { type PixelSpriteId } from '../../client/PixelAvatar';
@@ -20,8 +21,8 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
 }) {
   const [line, setLine] = useState(() => companionLine(step, focus, name, rate, goal));
   const [peeking, setPeeking] = useState(false);
-  const bubbleOpacity = useRef(new Animated.Value(1)).current;
-  const peekShift = useRef(new Animated.Value(0)).current;
+  const bubbleOpacity = useStableAnimatedValue(1);
+  const peekShift = useStableAnimatedValue(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const firstName = firstNameFrom(name);
   const nameValid = firstName.length >= 2;

@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -285,9 +286,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef(0);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const shutterFlash = useRef(new Animated.Value(0)).current;
-  const shutterScale = useRef(new Animated.Value(1)).current;
-  const focusScale = useRef(new Animated.Value(1.35)).current;
+  const shutterFlash = useStableAnimatedValue(0);
+  const shutterScale = useStableAnimatedValue(1);
+  const focusScale = useStableAnimatedValue(1.35);
 
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');

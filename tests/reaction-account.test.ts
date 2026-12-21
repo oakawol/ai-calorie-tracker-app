@@ -50,3 +50,38 @@ describe('chat reaction account guard', () => {
     }));
   });
 });
+
+describe('chat receipt account guard', () => {
+  it('aborts a read receipt whose account changes during token retrieval', async () => {
+    const { markRoomRead } = await import('../src/lib/roomChat');
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+    let finish!: (value: string) => void;
+    state.token.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    let current = true;
+    const send = markRoomRead('room', 123, 4, () => current);
+    current = false; finish('new-token');
+    await expect(send).rejects.toThrow('Chat account changed');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not post a delayed delivery receipt using another session token', async () => {
+    const { markRoomDelivered } = await import('../src/lib/roomChat');
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+    state.token.mockResolvedValue('new-token');
+    await markRoomDelivered('room', 123, 4, () => true, 'old-token');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('uses the validated token and sequence for valid receipts', async () => {
+    const { markRoomRead, markRoomDelivered } = await import('../src/lib/roomChat');
+    const fetch = vi.fn(async () => new Response('{}')); vi.stubGlobal('fetch', fetch);
+    await markRoomRead('room', 123, 4);
+    await markRoomDelivered('room', 123, 4, () => true, 'old-token');
+    for (const action of ['read', 'delivered']) {
+      expect(fetch).toHaveBeenCalledWith(`https://example.test/calorie-api/rooms/room/${action}`, expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ at: 123, seq: 4 }),
+        headers: expect.objectContaining({ Authorization: 'Bearer old-token' }),
+      }));
+    }
+  });
+});

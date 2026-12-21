@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
@@ -100,7 +101,7 @@ function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const pulse = useRef(new Animated.Value(0)).current;
+  const pulse = useStableAnimatedValue(0);
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
     return () => sub.remove();
@@ -141,7 +142,7 @@ function MealEmptyVisual() {
   const reduced = useReducedMotion();
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const bob = useRef(new Animated.Value(0)).current;
+  const bob = useStableAnimatedValue(0);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
@@ -187,7 +188,7 @@ function MealEmptyVisual() {
 
 function StaggeredGlassBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
   const reduced = useReducedMotion();
-  const anim = useRef(new Animated.Value(reduced || index >= 10 ? 1 : 0)).current;
+  const anim = useStableAnimatedValue(reduced || index >= 10 ? 1 : 0);
   useEffect(() => {
     if (reduced || index >= 10) { anim.setValue(1); return; }
     Animated.timing(anim, {
@@ -326,7 +327,7 @@ function StampChip({ label, selected, onPress }: { label: string; selected: bool
 function QuantitySlider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
   const [width, setWidth] = useState(0);
   const fraction = Math.max(0, Math.min(1, max > min ? (value - min) / (max - min) : 0));
-  const animatedFraction = useRef(new Animated.Value(fraction)).current;
+  const animatedFraction = useStableAnimatedValue(fraction);
   const stateRef = useRef({ value, min, max, step, onChange, width });
   stateRef.current = { value, min, max, step, onChange, width };
   const draggingRef = useRef(false);
@@ -421,9 +422,9 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
   onReplace: () => void;
   onRemove: () => void;
 }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const translateX = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
+  const scale = useStableAnimatedValue(1);
+  const translateX = useStableAnimatedValue(0);
+  const translateY = useStableAnimatedValue(0);
   const scaleValue = useRef(1);
   const translateValue = useRef({ x: 0, y: 0 });
   const pinchDistance = useRef<number | null>(null);
@@ -1766,7 +1767,9 @@ export default function LogScreen() {
         const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 1500));
-          if (accountOwnerRef.current !== owner) return;
+          if (accountOwnerRef.current !== owner
+            || scannerRefinementsRef.current.get(item.id) !== record
+            || (!record.adding && previewStateRef.current?.food?.id !== item.id)) return;
           const result = await pollMealPhotoRefinement(refinementId);
           if (result.status === 'pending') continue;
           if (result.status !== 'done') return;

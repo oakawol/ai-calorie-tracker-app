@@ -56,31 +56,34 @@ const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
 const roomGenerations = new Map<string, number>();
-const removedGenerations = new Map<string, number>();
+const pendingRemoval = new Map<string, { cancelled: boolean }>();
 const chatMemoryRoomCacheClears = new Set<(roomId: string) => void>();
 const MEMORY_MAX = 400;
+const MEMORY_DATA_MAX = 8_000_000;
+let memoryDataSize = 0;
 const MISSES_MAX = 1000;
 
 // memory/misses were unbounded: every message ever viewed (and, on web,
 // whole originals as data URIs) stayed for the life of the process.
 function setMemory(key: string, uri: string): void {
-  memory.delete(key);
-  verified.delete(key);
+  forgetMemory(key);
   // A web data URI is the whole file. Never retain a large one.
   if (uri.startsWith('data:') && uri.length > 1_500_000) return;
   memory.set(key, uri);
+  if (uri.startsWith('data:')) memoryDataSize += uri.length;
   // Callers set memory only from a folder listing, a touch or a
   // finished write, so the file is verified at this moment.
   if (uri.startsWith('file://')) verified.set(key, uri);
-  while (memory.size > MEMORY_MAX) {
+  while (memory.size > MEMORY_MAX || memoryDataSize > MEMORY_DATA_MAX) {
     const oldest = memory.keys().next().value;
     if (oldest === undefined) break;
-    memory.delete(oldest);
-    verified.delete(oldest);
+    forgetMemory(oldest);
   }
 }
 
 function forgetMemory(key: string): void {
+  const uri = memory.get(key);
+  if (uri?.startsWith('data:')) memoryDataSize -= uri.length;
   memory.delete(key);
   verified.delete(key);
 }
@@ -465,7 +468,8 @@ async function loadCachedFile(options: {
   }
   const accountGeneration = accountGenerations.get(accountId) ?? 0;
   const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
-  const removedGeneration = removedGenerations.get(key) ?? 0;
+  const removal = { cancelled: false };
+  pendingRemoval.set(key, removal);
   const job = (async () => {
     const download = await options.download();
     const bytes = download.bytes ?? download.header ?? new Uint8Array();
@@ -477,7 +481,7 @@ async function loadCachedFile(options: {
     };
     if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
       || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
-      || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
+      || removal.cancelled) {
       discardTemporary();
       throw new Error('Chat media cache was cleared.');
     }
@@ -494,6 +498,11 @@ async function loadCachedFile(options: {
       const whole = download.bytes ?? (download.fileUri
         ? new Uint8Array(await new File(download.fileUri).arrayBuffer())
         : bytes);
+      if (removal.cancelled || (accountGenerations.get(accountId) ?? 0) !== accountGeneration
+        || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
+        discardTemporary();
+        throw new Error('Chat media cache was cleared.');
+      }
       const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(whole)}`;
       discardTemporary();
       setMemory(key, uri);
@@ -528,7 +537,7 @@ async function loadCachedFile(options: {
       // during the write must not resurrect the file at the final name.
       if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
         || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
-        || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
+        || removal.cancelled) {
         throw new Error('Chat media cache was cleared.');
       }
       // The final name appears only after the whole file is on the phone.
@@ -554,7 +563,7 @@ async function loadCachedFile(options: {
     return await job;
   } finally {
     if (pending.get(key) === job) pending.delete(key);
-    if ((removedGenerations.get(key) ?? 0) === removedGeneration) removedGenerations.delete(key);
+    if (pendingRemoval.get(key) === removal) pendingRemoval.delete(key);
   }
 }
 
@@ -599,14 +608,8 @@ export function removeCachedChatMedia(
   // job write the file back afterwards, resurrecting deleted media.
   for (const thumb of [false, true]) {
     const key = memoryKey(accountId, roomId, kind, messageId, thumb);
-    if (pending.has(key)) {
-      removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
-      while (removedGenerations.size > 500) {
-        const oldest = removedGenerations.keys().next().value;
-        if (oldest === undefined) break;
-        removedGenerations.delete(oldest);
-      }
-    }
+    const removal = pendingRemoval.get(key);
+    if (removal) removal.cancelled = true;
   }
   forgetMemory(memoryKey(accountId, roomId, kind, messageId, false));
   forgetMemory(memoryKey(accountId, roomId, kind, messageId, true));
@@ -633,9 +636,8 @@ export function removeCachedChatMediaThumb(
 ): void {
   if (!accountId) return;
   const key = memoryKey(accountId, roomId, kind, messageId, true);
-  if (pending.has(key)) {
-    removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
-  }
+  const removal = pendingRemoval.get(key);
+  if (removal) removal.cancelled = true;
   forgetMemory(key);
   addMiss(key);
   for (const file of listFiles(mediaDirectory(accountId, roomId, kind, true))) {

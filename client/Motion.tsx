@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, AppState, Easing, Pressable, Text, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Bell from 'lucide-react-native/icons/bell';
 import CheckCircle2 from 'lucide-react-native/icons/check-circle-2';
@@ -10,13 +10,8 @@ import Svg, { Circle, G } from 'react-native-svg';
 import Reanimated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
-/** Allocate once per mount; eager Animated.Value construction in useRef
- * otherwise creates throwaway nodes on every chat or composer render. */
-export function useStableAnimatedValue(initialValue: number): Animated.Value {
-  const ref = useRef<Animated.Value | null>(null);
-  if (ref.current === null) ref.current = new Animated.Value(initialValue);
-  return ref.current;
-}
+import { useStableAnimatedValue } from './useStableAnimatedValue';
+export { useStableAnimatedValue } from './useStableAnimatedValue';
 
 /**
  * One shared reduced motion subscription for the whole app.
@@ -99,8 +94,8 @@ function usePressableAnimatedStyle(
 }
 
 export const MotionPressable = React.memo(function MotionPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: PressableProps & { children: React.ReactNode; style?: ViewStyle | ViewStyle[] }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const opacity = useRef(new Animated.Value(1)).current;
+  const scale = useStableAnimatedValue(1);
+  const opacity = useStableAnimatedValue(1);
   const reduced = useReducedMotion();
   const animate = useCallback((toScale: number, toOpacity: number, duration: number) => {
     Animated.parallel([
@@ -126,7 +121,7 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
 });
 
 export function EnterMotion({ children, delay = 0, style }: { children: React.ReactNode; delay?: number; style?: ViewStyle }) {
-  const value = useRef(new Animated.Value(0)).current;
+  const value = useStableAnimatedValue(0);
   const reduced = useReducedMotion();
   useEffect(() => {
     if (reduced) { value.setValue(1); return; }
@@ -160,8 +155,8 @@ export type FeedbackKind = 'success' | 'error' | 'info';
 
 export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message: string }) {
   const { colors } = useAppTheme();
-  const shake = useRef(new Animated.Value(0)).current;
-  const enter = useRef(new Animated.Value(0)).current;
+  const shake = useStableAnimatedValue(0);
+  const enter = useStableAnimatedValue(0);
   const reduced = useReducedMotion();
   useEffect(() => {
     enter.setValue(reduced ? 1 : 0);
@@ -190,7 +185,7 @@ export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message:
 }
 
 export function Equalizer({ playing, color }: { playing: boolean; color: string }) {
-  const bars = useRef([0.35, 0.8, 0.55, 1].map(value => new Animated.Value(value))).current;
+  const [bars] = useState(() => [0.35, 0.8, 0.55, 1].map(value => new Animated.Value(value)));
   const reduced = useReducedMotion();
   useEffect(() => {
     if (!playing || reduced) {
@@ -222,7 +217,7 @@ export function Equalizer({ playing, color }: { playing: boolean; color: string 
 }
 
 export function AnimatedBell({ active, color, size = 21 }: { active: boolean; color: string; size?: number }) {
-  const swing = useRef(new Animated.Value(0)).current;
+  const swing = useStableAnimatedValue(0);
   const reduced = useReducedMotion();
   useEffect(() => {
     if (!active || reduced) { swing.setValue(0); return undefined; }
@@ -252,7 +247,7 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
 }
 
 export function PopValue({ children, trigger, style, fromScale = 0.72 }: { children: React.ReactNode; trigger: string | number; style?: object; fromScale?: number }) {
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useStableAnimatedValue(1);
   const reduced = useReducedMotion();
   const first = useRef(true);
   useEffect(() => {
@@ -315,8 +310,8 @@ function PlainFeedbackPressable({ children, style, disabled, feedback: _feedback
 }
 
 function AnimatedFeedbackPressable({ children, style, disabled, feedback: _feedback, onPressIn, onPressOut, ...props }: FeedbackPressableProps) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const opacity = useRef(new Animated.Value(1)).current;
+  const scale = useStableAnimatedValue(1);
+  const opacity = useStableAnimatedValue(1);
   const [pressed, setPressed] = React.useState(false);
   const reduced = useReducedMotion();
   const animate = useCallback((toScale: number, toOpacity: number, duration: number) => {
@@ -350,7 +345,7 @@ export const FeedbackPressable = React.memo(function FeedbackPressable(props: Fe
 });
 
 export function ThinkingDots({ color }: { color: string }) {
-  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.25))).current;
+  const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0.25)));
   const reduced = useReducedMotion();
   useEffect(() => {
     if (reduced) {

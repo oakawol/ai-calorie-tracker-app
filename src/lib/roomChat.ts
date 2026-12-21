@@ -406,6 +406,21 @@ export async function copyClipboardText(text: string): Promise<boolean> {
 }
 
 const linkPreviewImageCache = new Map<string, Promise<string | null>>();
+const resolvedLinkPreviewImages = new Map<string, string>();
+const LINK_PREVIEW_DATA_MAX = 4_000_000;
+let linkPreviewDataSize = 0;
+function forgetLinkPreviewImage(key: string): void {
+  linkPreviewImageCache.delete(key);
+  const resolved = resolvedLinkPreviewImages.get(key);
+  if (resolved) linkPreviewDataSize -= resolved.length;
+  resolvedLinkPreviewImages.delete(key);
+}
+function linkPreviewCacheKey(roomId: string, messageId: string, kind: 'image' | 'favicon', previewVersion: string): string {
+  return `${activeChatMediaCacheAccount() || 'guest'}:${roomId}:${messageId}:${kind}:${previewVersion}`;
+}
+export function peekRoomLinkPreviewImageUri(roomId: string, messageId: string, kind: 'image' | 'favicon', version = ''): string | null {
+  return resolvedLinkPreviewImages.get(linkPreviewCacheKey(roomId, messageId, kind, version)) ?? null;
+}
 let linkPreviewImageGeneration = 0;
 const linkPreviewRoomGenerations = new Map<string, number>();
 
@@ -417,12 +432,14 @@ export function clearRoomLinkPreviewImageCache(): void {
   linkPreviewImageGeneration += 1;
   linkPreviewRoomGenerations.clear();
   linkPreviewImageCache.clear();
+  resolvedLinkPreviewImages.clear();
+  linkPreviewDataSize = 0;
 }
 
 export function evictRoomLinkPreviewImageCache(roomId: string): void {
   linkPreviewRoomGenerations.set(roomId, (linkPreviewRoomGenerations.get(roomId) ?? 0) + 1);
   for (const key of [...linkPreviewImageCache.keys()]) {
-    if (key.includes(`:${roomId}:`)) linkPreviewImageCache.delete(key);
+    if (key.includes(`:${roomId}:`)) forgetLinkPreviewImage(key);
   }
 }
 
@@ -444,7 +461,7 @@ export function roomLinkPreviewImageUri(
   const accountId = activeChatMediaCacheAccount() || 'guest';
   const generation = linkPreviewImageGeneration;
   const roomGeneration = linkPreviewRoomGenerations.get(roomId) ?? 0;
-  const key = `${accountId}:${roomId}:${messageId}:${kind}:${previewVersion}`;
+  const key = linkPreviewCacheKey(roomId, messageId, kind, previewVersion);
   const cached = linkPreviewImageCache.get(key);
   if (cached) {
     linkPreviewImageCache.delete(key);
@@ -453,7 +470,8 @@ export function roomLinkPreviewImageUri(
   }
   const load = (async () => {
     const token = await oracleSessionToken();
-    if (!token) return null;
+    if (!token || accountId !== (activeChatMediaCacheAccount() || 'guest')
+      || generation !== linkPreviewImageGeneration) return null;
     const action = kind === 'favicon' ? 'link-favicon' : 'link-image';
     // Deadline through the body read. A hung preview fetch used
     // to sit in the cache as a promise that never settled, so
@@ -475,7 +493,7 @@ export function roomLinkPreviewImageUri(
   while (linkPreviewImageCache.size >= 40) {
     const oldestKey = linkPreviewImageCache.keys().next().value;
     if (oldestKey === undefined) break;
-    linkPreviewImageCache.delete(oldestKey);
+    forgetLinkPreviewImage(oldestKey);
   }
   linkPreviewImageCache.set(key, load);
   void load.then(result => {
@@ -486,7 +504,15 @@ export function roomLinkPreviewImageUri(
       || generation !== linkPreviewImageGeneration
       || roomGeneration !== (linkPreviewRoomGenerations.get(roomId) ?? 0))
       && linkPreviewImageCache.get(key) === load) {
-      linkPreviewImageCache.delete(key);
+      forgetLinkPreviewImage(key);
+    } else if (result && linkPreviewImageCache.get(key) === load) {
+      resolvedLinkPreviewImages.set(key, result);
+      linkPreviewDataSize += result.length;
+      while (linkPreviewDataSize > LINK_PREVIEW_DATA_MAX) {
+        const oldest = linkPreviewImageCache.keys().next().value;
+        if (oldest === undefined) break;
+        forgetLinkPreviewImage(oldest);
+      }
     }
   });
   return load;
@@ -949,11 +975,21 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
 }
 
 // With at, only messages up to the newest viewed one count as read.
-export async function markRoomRead(roomId: string, at?: number, seq?: number): Promise<void> {
+async function receiptToken(isCurrent: () => boolean): Promise<string | null> {
+  if (!isCurrent()) throw new Error('Chat account changed.');
+  const token = await oracleSessionToken();
+  if (!isCurrent()) throw new Error('Chat account changed.');
+  return token;
+}
+
+export async function markRoomRead(roomId: string, at?: number, seq?: number, isCurrent: () => boolean = () => true): Promise<void> {
+  const account = activeChatMediaCacheAccount();
+  const token = await receiptToken(() => isCurrent() && account === activeChatMediaCacheAccount());
+  if (!isCurrent() || account !== activeChatMediaCacheAccount()) throw new Error('Chat account changed.');
   const body: { at?: number; seq?: number } = {};
   if (at && at > 0) body.at = Math.floor(at);
   if (typeof seq === 'number' && seq > 0) body.seq = Math.floor(seq);
-  await post(`/rooms/${roomId}/read`, body);
+  await call(`/rooms/${roomId}/read`, { method: 'POST', body: JSON.stringify(body) }, 0, token);
 }
 
 // A delivered receipt carries the message sequence with the
@@ -989,11 +1025,14 @@ export function deliveredMarkCovers(
   return true;
 }
 
-export async function markRoomDelivered(roomId: string, at: number, seq?: number): Promise<void> {
+export async function markRoomDelivered(roomId: string, at: number, seq?: number, isCurrent: () => boolean = () => true, knownToken?: string | null): Promise<void> {
   if (!Number.isFinite(at) || at <= 0) return;
   const body: { at: number; seq?: number } = { at: Math.floor(at) };
   if (typeof seq === 'number' && seq > 0) body.seq = Math.floor(seq);
-  await post(`/rooms/${roomId}/delivered`, body);
+  const account = activeChatMediaCacheAccount();
+  const token = await receiptToken(() => isCurrent() && account === activeChatMediaCacheAccount());
+  if (!isCurrent() || account !== activeChatMediaCacheAccount() || (knownToken !== undefined && token !== knownToken)) return;
+  await call(`/rooms/${roomId}/delivered`, { method: 'POST', body: JSON.stringify(body) }, 0, token);
 }
 
 // Delivered receipts batch together instead of one request per room
@@ -1005,6 +1044,15 @@ export async function markRoomDelivered(roomId: string, at: number, seq?: number
 // batched entry the socket already delivered is skipped at flush.
 const deliveredBatch = new Map<string, DeliveredMark>();
 let deliveredBatchTimer: ReturnType<typeof setTimeout> | null = null;
+let deliveredBatchAccount: string | null = null;
+let deliveryGeneration = 0;
+function clearDeliveredBatch(): void {
+  deliveryGeneration += 1;
+  deliveredBatch.clear();
+  if (deliveredBatchTimer) clearTimeout(deliveredBatchTimer);
+  deliveredBatchTimer = null;
+}
+registerChatMemoryCacheClear(clearDeliveredBatch);
 export function queueRoomDelivered(roomId: string, at: number, seq?: number): void {
   if (!Number.isFinite(at) || at <= 0) return;
   const value = Math.floor(at);
@@ -1016,10 +1064,17 @@ export function queueRoomDelivered(roomId: string, at: number, seq?: number): vo
     return;
   }
   if (queueSocketDelivered(roomId, value, seq)) return;
+  const account = activeChatMediaCacheAccount();
+  if (deliveredBatchAccount !== account) clearDeliveredBatch();
+  deliveredBatchAccount = account;
   deliveredBatch.set(roomId, mergeDeliveredMark(deliveredBatch.get(roomId), value, seq));
   if (deliveredBatchTimer) return;
+  const capturedGeneration = deliveryGeneration;
+  const tokenAtQueue = oracleSessionToken().catch(() => null);
+  const isCurrent = () => capturedGeneration === deliveryGeneration && account === activeChatMediaCacheAccount();
   deliveredBatchTimer = setTimeout(() => {
     deliveredBatchTimer = null;
+    if (!isCurrent()) { deliveredBatch.clear(); return; }
     const entries = [...deliveredBatch.entries()]
       .filter(([id, mark]) => !socketDeliveredAlready(id, mark.at, mark.seq));
     deliveredBatch.clear();
@@ -1032,12 +1087,18 @@ export function queueRoomDelivered(roomId: string, at: number, seq?: number): vo
       }
       return;
     }
-    void Promise.all(entries.map(([id, mark]) => markRoomDelivered(id, mark.at, mark.seq).catch(() => undefined)));
+    void tokenAtQueue.then(token => {
+      if (!token || !isCurrent()) return;
+      return Promise.all(entries.map(([id, mark]) => markRoomDelivered(id, mark.at, mark.seq, isCurrent, token).catch(() => undefined)));
+    });
   }, 900);
 }
 
 export async function syncRoomDeliveryReceipts(): Promise<void> {
+  const account = activeChatMediaCacheAccount();
+  const capturedGeneration = deliveryGeneration;
   const { rooms, me } = await listRooms();
+  if (account !== activeChatMediaCacheAccount() || capturedGeneration !== deliveryGeneration) return;
   rooms
     .filter(room => room.lastMessage && room.lastMessage.userId !== me)
     .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt, room.lastMessage!.seq));
@@ -2326,8 +2387,7 @@ function restartSharedSocket(token: string | null): void {
   // old room presence must never ride the new account socket.
   // The bridge resends presence as soon as the socket is live.
   pendingDelivered.clear();
-  deliveredBatch.clear();
-  if (deliveredBatchTimer) { clearTimeout(deliveredBatchTimer); deliveredBatchTimer = null; }
+  clearDeliveredBatch();
   // Presence sent while the token check was held belongs to the
   // new session and replays. Older presence clears.
   if (!presenceFreshDuringHold) latestPresenceState = null;
@@ -2344,6 +2404,7 @@ function resetSharedSocket(): void {
   latestPresenceState = null;
   presenceFreshDuringHold = false;
   pendingDelivered.clear();
+  clearDeliveredBatch();
   live = false;
 }
 

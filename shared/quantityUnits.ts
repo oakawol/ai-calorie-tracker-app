@@ -70,7 +70,11 @@ function gramValue(text: string): number | null {
 const PIECE_WORDS = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
 
 const RANGE = '(?:-|–|—|to|se)';
-const COUNT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:(?:${PIECE_WORDS}|servings?)\\s*)?${RANGE}\\s*${QUANTITY}\\s*(?:(?:${PIECE_WORDS}|servings?|[- ]pack)\\b|[x×*])`, 'i');
+const CONTAINER_WORDS = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
+const PORTION_WORDS = '(?:servings?|portions?)';
+const VOLUME_COUNT_WORDS = '(?:cups?|bowls?|plates?|katoris?)';
+const RANGE_WORDS = `(?:${PIECE_WORDS}|${CONTAINER_WORDS}|${PORTION_WORDS}|${VOLUME_COUNT_WORDS})`;
+const COUNT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:(?:${RANGE_WORDS})\\s*)?${RANGE}\\s*${QUANTITY}\\s*(?:(?:${RANGE_WORDS}|[- ]pack)\\b|[x×*])`, 'i');
 const REVERSE_MULTIPLIER_RANGE = new RegExp(`${WEIGHT_UNIT}\\b\\s*[x×*]\\s*${QUANTITY}\\s*${RANGE}\\s*${QUANTITY}`);
 const WEIGHT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:${WEIGHT_UNIT}\\s*)?${RANGE}\\s*${QUANTITY}\\s*${WEIGHT_UNIT}\\b`);
 
@@ -112,7 +116,7 @@ export function isServingCountUnit(unit: string): boolean {
   return COUNT_UNIT.test(unit.replace(/[^a-z]/gi, ''));
 }
 
-const PER_SERVING = /(?:\bper\s+|\/\s*|\beach\s+)serving\b/;
+const PER_SERVING = /(?:\bper\s+|\/\s*|\beach\s+)(serving|portion|cup|bowl|plate|katori)\b/;
 const PER_PIECE_AFTER = new RegExp(`^\\s*(?:each\\b|(?:/\\s*|per\\s+)${PIECE_WORDS}\\b)`);
 const PER_PIECE_BEFORE = new RegExp(`\\b(?:each|per\\s+${PIECE_WORDS})\\b[^0-9]{0,16}$`);
 
@@ -206,12 +210,30 @@ export function servingTextGrams(text: string): number | null {
   if (ambiguousWeight(lower)) return null;
   // "2 cookies, 30 g per serving" describes one serving. Only an
   // explicit serving count can multiply this weight.
-  if (PER_SERVING.test(lower)) {
-    const count = lower.match(new RegExp(`(${QUANTITY})\\s*servings?\\b`));
+  const perServing = lower.match(PER_SERVING);
+  if (perServing) {
+    const unit = /^(serving|portion)$/.test(perServing[1]!) ? PORTION_WORDS : perServing[1]! + 's?';
+    const count = lower.match(new RegExp(`(${QUANTITY})\\s*${unit}\\b`));
     const grams = gramValue(lower);
-    if (!count || !grams) return grams;
     if (COUNT_RANGE.test(lower)) return null;
+    if (!count || !grams) return /^(serving|portion)$/.test(perServing[1]!) ? grams : null;
     return valid(Math.round((quantityValue(count[1]!) ?? 0) * grams * 100) / 100);
+  }
+  // Explicit nested multiplication, not just the rightmost pair.
+  const nested = lower.match(new RegExp(`^\\s*((?:${QUANTITY}\\s*[x×*]\\s*){2,})(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`));
+  if (nested) {
+    const factors = nested[1]!.split(/[x×*]/).filter(part => part.trim()).map(quantityValue);
+    const weight = quantityValue(nested[2]!);
+    if (weight !== null && factors.every(factor => factor !== null && factor > 0)) {
+      return valid((factors as number[]).reduce((total, factor) => total * factor, weightGrams(weight, nested[3]!)));
+    }
+  }
+  // Pounds and ounces in a single compound measure are additive.
+  const compound = lower.match(new RegExp(`(${QUANTITY})\\s*(?:lbs?|pounds?)\\s+(${QUANTITY})\\s*(?:oz|ounces?)\\b`));
+  if (compound) {
+    const pounds = quantityValue(compound[1]!);
+    const ounces = quantityValue(compound[2]!);
+    if (pounds !== null && ounces !== null) return valid(pounds * 453.59237 + ounces * 28.349523125);
   }
   // A range of pieces can still have a precise total weight. A range
   // of multipliers, on the other hand, has no single total.
@@ -274,8 +296,8 @@ export function quantityBase(food: Food): QuantityBase {
     pieces = pieceValue(`${item.quantity} ${item.name}`);
   }
 
-  let plates = plateValue(inner);
-  if (!plates) plates = scaledOuter(plateValue(outer), 20);
+  let plates = countRange ? null : plateValue(inner);
+  if (!plates && !countRange) plates = scaledOuter(plateValue(outer), 20);
 
   return {
     grams,

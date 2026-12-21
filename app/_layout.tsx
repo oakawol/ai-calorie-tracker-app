@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../client/useStableAnimatedValue';
 // Side effect first: defines and registers the closed app delivered
 // receipt task synchronously for headless Android notification wakes.
 import '../src/services/chatDeliveredTask';
@@ -57,12 +58,12 @@ function SplashOverlay() {
   const [visible, setVisible] = useState(true);
   const [fading, setFading] = useState(false);
   const [iconSlug, setIconSlug] = useState<AppIconSlug>('winter');
-  const fade = useRef(new Animated.Value(1)).current;
-  const stars = useRef(new Animated.Value(0)).current;
-  const logo = useRef(new Animated.Value(0)).current;
-  const title = useRef(new Animated.Value(0)).current;
-  const subtitle = useRef(new Animated.Value(0)).current;
-  const drift = useRef(new Animated.Value(0)).current;
+  const fade = useStableAnimatedValue(1);
+  const stars = useStableAnimatedValue(0);
+  const logo = useStableAnimatedValue(0);
+  const title = useStableAnimatedValue(0);
+  const subtitle = useStableAnimatedValue(0);
+  const drift = useStableAnimatedValue(0);
 
   useEffect(() => {
     let cancelled = false;

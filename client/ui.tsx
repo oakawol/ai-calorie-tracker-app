@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React from 'react';
 import { Animated, Easing, Platform, RefreshControl, StyleSheet, View, Text, TextInput, ScrollView, useWindowDimensions, type KeyboardTypeOptions, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -272,7 +273,7 @@ export function Progress({ value, color, accessibilityLabel, accessibilityValueT
   const { colors } = useAppTheme();
   const reduced = useReducedMotion();
   const safeValue = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
-  const animated = React.useRef(new Animated.Value(safeValue)).current;
+  const animated = useStableAnimatedValue(safeValue);
   React.useEffect(() => {
     const target = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
     if (reduced) { animated.setValue(target); return; }

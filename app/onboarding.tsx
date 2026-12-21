@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -61,7 +62,7 @@ const preserveRate = (goal: Profile['goal'], value: unknown) => {
 };
 
 function Stamp({ active }: { active: boolean }) {
-  const scale = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const scale = useStableAnimatedValue(active ? 1 : 0);
   useEffect(() => {
     Animated.spring(scale, { toValue: active ? 1 : 0, damping: 8, stiffness: 300, mass: 0.7, useNativeDriver: true }).start();
   }, [active, scale]);

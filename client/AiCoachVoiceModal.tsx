@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
@@ -166,7 +167,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const transcriptRef = useRef<string[]>([]);
   const micBufferRef = useRef<Uint8Array[]>([]);
   const micBytesRef = useRef(0);
-  const volume = useRef(new Animated.Value(0)).current;
+  const volume = useStableAnimatedValue(0);
   const contextRef = useRef(context);
   contextRef.current = context;
   const voiceRef = useRef(voiceName);

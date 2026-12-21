@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -44,7 +45,7 @@ function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const pulse = useRef(new Animated.Value(0)).current;
+  const pulse = useStableAnimatedValue(0);
   useEffect(() => {
     const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
     return () => sub.remove();
@@ -82,7 +83,7 @@ function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
 
 function StaggeredProgressBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
   const reduced = useReducedMotion();
-  const anim = useRef(new Animated.Value(reduced || index >= 10 ? 1 : 0)).current;
+  const anim = useStableAnimatedValue(reduced || index >= 10 ? 1 : 0);
   useEffect(() => {
     if (reduced || index >= 10) { anim.setValue(1); return; }
     Animated.timing(anim, {

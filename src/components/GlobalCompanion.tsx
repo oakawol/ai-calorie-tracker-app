@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo, Animated, Easing, Text, useWindowDimensions } from 'react-native';
@@ -43,8 +44,8 @@ export function GlobalCompanion() {
   const [visibility, setVisibility] = useState<CompanionVisibility>('hidden');
   const [line, setLine] = useState('Coming with you!');
 
-  const slide = useRef(new Animated.Value(companionHiddenOffset(speechWidth))).current;
-  const fade = useRef(new Animated.Value(0)).current;
+  const slide = useStableAnimatedValue(companionHiddenOffset(speechWidth));
+  const fade = useStableAnimatedValue(0);
   const moveRef = useRef<Animated.CompositeAnimation | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenRef = useRef<Record<string, string[]>>({});

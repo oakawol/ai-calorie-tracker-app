@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
@@ -42,8 +43,8 @@ export default function ReminderPrompt() {
   const [promptState, setPromptState] = useState<ReminderPromptState | null>(null);
   const checkedFor = useRef('');
   const checkingFor = useRef('');
-  const scale = useRef(new Animated.Value(0.86)).current;
-  const bellSwing = useRef(new Animated.Value(0)).current;
+  const scale = useStableAnimatedValue(0.86);
+  const bellSwing = useStableAnimatedValue(0);
   const accountId = n.user?.id;
   const checkKey = `${accountId ?? 'guest'}:${n.profile.onboardingCompleted ? 'ready' : 'onboarding'}`;
   const promptAccountRef = useRef(accountId);

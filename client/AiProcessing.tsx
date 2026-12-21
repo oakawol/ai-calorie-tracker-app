@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, BackHandler, Easing, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -206,7 +207,7 @@ function AiSheet({
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const entrance = useRef(new Animated.Value(0)).current;
+  const entrance = useStableAnimatedValue(0);
   const compact = width < 360;
   const blobSize = Math.min(compact ? 196 : 228, Math.max(168, height * 0.3));
 

@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing } from 'react-native';
 import Search from 'lucide-react-native/icons/search';
@@ -54,7 +55,7 @@ export default React.memo(function ChatSearchLottieIcon({
   color: string;
 }) {
   const target = open ? 1 : 0;
-  const value = useRef(new Animated.Value(target)).current;
+  const value = useStableAnimatedValue(target);
   const previousOpen = useRef(open);
   const [progress, setProgress] = useState(target);
   const [reducedMotion, setReducedMotion] = useState(false);

@@ -88,7 +88,7 @@ function laterPoint(a: ReadPoint, b: ReadPoint): ReadPoint {
 }
 
 export function createPendingReadBatch(options: {
-  send: (mark: PendingReadMark) => Promise<void>;
+  send: (mark: PendingReadMark, isCurrent: () => boolean) => Promise<void>;
   onRollback: (mark: PendingReadMark) => void;
   delayMs?: number;
 }): PendingReadBatch {
@@ -179,7 +179,7 @@ export function createPendingReadBatch(options: {
     chain.inFlight += 1;
     let result: Promise<void>;
     try {
-      result = options.send(mark);
+      result = options.send(mark, () => sentGeneration === generation);
     } catch {
       result = Promise.reject(new Error('read send failed'));
     }

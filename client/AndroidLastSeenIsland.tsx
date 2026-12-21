@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useStableAnimatedValue } from './useStableAnimatedValue';
+import React, { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text } from 'react-native';
 import {
   LAST_SEEN_ISLAND_EXPAND_MS,
@@ -28,7 +29,7 @@ export default function AndroidLastSeenIsland({
   borderColor,
   textColor,
 }: AndroidLastSeenIslandProps) {
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useStableAnimatedValue(0);
   const [visible, setVisible] = useState(true);
   const reduced = useReducedMotion();
 

@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Text, View } from 'react-native';
 import FoodSprite from './FoodSprite';
@@ -35,8 +36,8 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
   };
   const [state, setState] = useState<{ key: string; uri: string | null }>(() => ({ key: remoteKey, uri: syncUri() }));
   const uri = state.key === remoteKey ? state.uri : syncUri();
-  const opacity = useRef(new Animated.Value(1)).current;
-  const revealScale = useRef(new Animated.Value(1)).current;
+  const opacity = useStableAnimatedValue(1);
+  const revealScale = useStableAnimatedValue(1);
   const wasCachedRef = useRef(Boolean(uri));
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   useEffect(() => () => { animRef.current?.stop(); }, []);

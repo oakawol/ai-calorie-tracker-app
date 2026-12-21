@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import Reply from 'lucide-react-native/icons/reply';
@@ -23,7 +24,7 @@ export default function MessageSwipe({ disabled = false, guardRef, onReply, onRe
   iconBackground: string;
   children: React.ReactNode;
 }) {
-  const translateX = useRef(new Animated.Value(0)).current;
+  const translateX = useStableAnimatedValue(0);
   const triggered = useRef(false);
   const axis = useRef<MessageSwipeAxis>('none');
   const callbacks = useRef({ onReply, onReact, onLockChange });

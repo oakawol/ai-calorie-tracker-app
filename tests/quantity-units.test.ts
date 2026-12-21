@@ -104,3 +104,20 @@ describe('label quantities in the diary preview', () => {
     expect(quantityBase({ ...momos, ingredients: [...ingredients, { ...ingredients[0]!, quantity: '10-20 g' }] }).grams).toBeNull();
   });
 });
+
+describe('serving text premium audit regressions', () => {
+  const serving = (text: string) => quantityBase({ ...momos, ingredients: undefined, serving: text });
+  it('multiplies explicit portions and cups but never guesses a ranged count', () => {
+    expect(serving('2 servings, 30 g per portion').grams).toBe(60);
+    expect(serving('2 cups (as prepared, 120 g per cup)').grams).toBe(240);
+    expect(serving('2–3 boxes of 6 pieces (15 g each)')).toMatchObject({ grams: null, pieces: null });
+    expect(serving('2–3 cups (120 g per cup)').grams).toBeNull();
+    expect(serving('2–3 boxes of 6 pieces (270 g)')).toMatchObject({ grams: 270, pieces: null });
+  });
+  it('handles nested multipliers and compound weights', async () => {
+    const { servingTextGrams } = await import('../shared/quantityUnits');
+    expect(servingTextGrams('2 × 3 × 25 g')).toBe(150);
+    expect(serving('2 × 3 × 25 g').grams).toBe(150);
+    expect(serving('1 lb 2 oz').grams).toBeCloseTo(510.2914, 3);
+  });
+});

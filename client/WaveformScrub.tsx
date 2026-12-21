@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Easing, PanResponder, useColorScheme, View } from 'react-native';
 import { dmChatTheme } from '../shared/chatContrast';
@@ -15,7 +16,7 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const widthRef = useRef(1);
-  const pulse = useRef(new Animated.Value(0)).current;
+  const pulse = useStableAnimatedValue(0);
   const clamped = Math.min(1, Math.max(0, progress));
   const nextPlayedCount = Math.min(bars.length, Math.max(0, Math.round(clamped * bars.length)));
   const [playedCount, setPlayedCount] = useState(nextPlayedCount);

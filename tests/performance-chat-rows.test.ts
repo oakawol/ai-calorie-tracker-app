@@ -10,7 +10,7 @@ describe('memoised chat rows', () => {
     expect(aiChat).not.toContain('useRef(new Animated.Value');
     expect(roomChat).toContain('useStableAnimatedValue(');
     expect(aiChat).toContain('useStableAnimatedValue(');
-    expect(readFileSync('client/Motion.tsx', 'utf8')).toContain('if (ref.current === null) ref.current = new Animated.Value(initialValue)');
+    expect(readFileSync('client/useStableAnimatedValue.ts', 'utf8')).toContain('if (ref.current === null) ref.current = new Animated.Value(initialValue)');
   });
 
   it('memoises room chat rows with a stable renderer', () => {

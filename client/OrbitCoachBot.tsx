@@ -1,4 +1,5 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useStableAnimatedValue } from './useStableAnimatedValue';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { Animated, AppState, Easing, Platform, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
@@ -29,10 +30,10 @@ function orbitStageIndex(state: CoachVoiceState): number {
 }
 
 function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300, active = true }: Props & { active?: boolean }) {
-  const ring = useRef(new Animated.Value(0)).current;
-  const sparkle = useRef(new Animated.Value(0)).current;
-  const gaze = useRef(new Animated.Value(0)).current;
-  const stage = useRef(new Animated.Value(orbitStageIndex(state))).current;
+  const ring = useStableAnimatedValue(0);
+  const sparkle = useStableAnimatedValue(0);
+  const gaze = useStableAnimatedValue(0);
+  const stage = useStableAnimatedValue(orbitStageIndex(state));
 
   useEffect(() => {
     Animated.timing(stage, {

@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -415,7 +416,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     onClose();
   }, [onClose]);
 
-  const dragY = useRef(new Animated.Value(0)).current;
+  const dragY = useStableAnimatedValue(0);
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {

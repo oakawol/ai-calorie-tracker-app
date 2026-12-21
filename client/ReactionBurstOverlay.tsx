@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useReducedMotion } from './Motion';
@@ -55,8 +56,8 @@ export default function ReactionBurstOverlay({
   const reducedMotion = useReducedMotion();
 
   // Charging animation
-  const chargeAnim = useRef(new Animated.Value(0)).current;
-  const ringPulse = useRef(new Animated.Value(0)).current;
+  const chargeAnim = useStableAnimatedValue(0);
+  const ringPulse = useStableAnimatedValue(0);
 
   useEffect(() => {
     if (!chargingEmoji) {
@@ -88,8 +89,8 @@ export default function ReactionBurstOverlay({
   }, [chargeAnim, chargingEmoji, reducedMotion, ringPulse]);
 
   // Fountain burst animation
-  const heroAnim = useRef(new Animated.Value(0)).current;
-  const particleAnims = useRef(Array.from({ length: PARTICLE_COUNT }, () => new Animated.Value(0))).current;
+  const heroAnim = useStableAnimatedValue(0);
+  const [particleAnims] = React.useState(() => Array.from({ length: PARTICLE_COUNT }, () => new Animated.Value(0)));
   const particles = useMemo(
     () => (burstEvent ? buildParticles(burstEvent.emoji, width, height) : []),
     [burstEvent, height, width],

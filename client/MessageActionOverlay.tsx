@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -158,7 +159,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const insets = useSafeAreaInsets();
   const dm = dmChatTheme(scheme);
   const dark = scheme !== 'light';
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useStableAnimatedValue(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [EmojiPicker, setEmojiPicker] = useState<EmojiPickerComponent | null>(() => cachedEmojiPicker);
   const [quickReactions, setQuickReactions] = useState<string[]>(DEFAULT_QUICK_REACTIONS);

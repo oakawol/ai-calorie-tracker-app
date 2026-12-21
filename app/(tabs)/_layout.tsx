@@ -1,3 +1,4 @@
+import { useStableAnimatedValue } from '../../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, Tabs, router, usePathname } from 'expo-router';
 import { AccessibilityInfo, Animated, AppState, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -149,8 +150,8 @@ export default function TabLayout() {
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
   useEffect(() => { resetSocialUnread(); if (!n.user) { setSocialUnread(0, undefined, 0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadSummary().then(summary => { if (alive) setSocialUnread(summary.total, revision, summary.secretCount); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  const pillX = useRef(new Animated.Value(0)).current;
-  const immersiveAnim = useRef(new Animated.Value(0)).current;
+  const pillX = useStableAnimatedValue(0);
+  const immersiveAnim = useStableAnimatedValue(0);
   const [immersive, setImmersive] = useState(false);
   const [headerIconSlug, setHeaderIconSlug] = useState<AppIconSlug>(DEFAULT_APP_ICON_SLUG);
   useEffect(() => {

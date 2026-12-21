@@ -46,7 +46,7 @@ import WaveformScrub from '../WaveformScrub';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
+  actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, peekRoomLinkPreviewImageUri, roomLinkPreviewImageUri, listRooms,
   markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
@@ -121,7 +121,7 @@ import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pau
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
-import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
+import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
@@ -605,7 +605,7 @@ function HeaderPresenceActionSlot({ progress, size, gap, leadingGap = 0, hidden,
 
 function LiveRecordingWaveform({ samples, paused }: { samples: number[]; paused: boolean }) {
   const bars = useMemo(() => liveRecordingBars(samples), [samples]);
-  const animatedBars = useRef(Array.from({ length: LIVE_RECORDING_BAR_COUNT }, () => new Animated.Value(0.06))).current;
+  const [animatedBars] = useState(() => Array.from({ length: LIVE_RECORDING_BAR_COUNT }, () => new Animated.Value(0.06)));
   useEffect(() => {
     const animations = bars.map((level, index) => Animated.timing(animatedBars[index]!, {
       toValue: paused ? Math.min(level, 0.18) : level,
@@ -826,23 +826,33 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   const dm = dmChatTheme(useColorScheme());
   const preview = message.linkPreview;
   const status = linkPreviewStatus(preview);
-  const [imageUri, setImageUri] = useState<string | null>(null);
-  const [faviconUri, setFaviconUri] = useState<string | null>(null);
   const previewVersion = linkPreviewImageVersion(preview);
+  const account = activeChatMediaCacheAccount();
+  const identity = JSON.stringify([account, roomId, message.id, previewVersion, status, message.queued]);
+  const cachedImage = status === 'ready' && !message.queued && preview?.hasImage
+    ? peekRoomLinkPreviewImageUri(roomId, message.id, 'image', previewVersion) : null;
+  const cachedFavicon = status === 'ready' && !message.queued && preview?.hasFavicon
+    ? peekRoomLinkPreviewImageUri(roomId, message.id, 'favicon', previewVersion) : null;
+  const [image, setImage] = useState<{ identity: string; uri: string | null } | null>(null);
+  const [favicon, setFavicon] = useState<{ identity: string; uri: string | null } | null>(null);
+  const imageUri = image?.identity === identity ? image.uri : cachedImage;
+  const faviconUri = favicon?.identity === identity ? favicon.uri : cachedFavicon;
   useEffect(() => {
     let alive = true;
-    setImageUri(null);
-    setFaviconUri(null);
     if (status !== 'ready' || message.queued) return () => { alive = false; };
     const version = previewVersion;
     if (preview?.hasImage) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'image', version).then(uri => { if (alive) setImageUri(uri); });
+      void roomLinkPreviewImageUri(roomId, message.id, 'image', version).then(uri => {
+        if (alive) setImage({ identity, uri });
+      });
     }
     if (preview?.hasFavicon) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'favicon', version).then(uri => { if (alive) setFaviconUri(uri); });
+      void roomLinkPreviewImageUri(roomId, message.id, 'favicon', version).then(uri => {
+        if (alive) setFavicon({ identity, uri });
+      });
     }
     return () => { alive = false; };
-  }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, previewVersion, roomId, status]);
+  }, [identity, message.id, message.queued, preview?.hasFavicon, preview?.hasImage, previewVersion, roomId, status]);
   const previewUrl = preview ? eligibleChatLinkUrl(preview.url) : null;
   if (!preview || !status || !previewUrl) return null;
   const openUrl = linkPreviewOpenUrl(preview, message.text) || previewUrl;
@@ -2348,29 +2358,10 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   );
 }
 
-export default function RoomChatScreen() {
-  const n = useNutritionPick(['authKind', 'goals', 'logs', 'profile', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
-  const colorScheme = useColorScheme();
-  const dm = useMemo(() => dmChatTheme(colorScheme), [colorScheme]);
-  const { colors: appColors } = useAppTheme();
-  const colors = useMemo(() => ({
-    ...appColors,
-    bg: dm.bg,
-    card: dm.bg,
-    cardInner: dm.surface,
-    line: dm.line,
-    text: dm.text,
-    muted: dm.muted,
-    coral: dm.accent,
-    green: dm.online,
-    blue: dm.accent,
-    yellow: dm.muted,
-    danger: dm.danger,
-    onAccent: '#FFFFFF',
-  }), [appColors, dm]);
-  const signedIn = n.authKind === 'oracle' && !!n.user;
+function useChatCoachSummary() {
+  const n = useNutritionPick(['goals', 'logs', 'profile', 'streak', 'todayDate', 'waterLogs', 'weights']);
   const catalogueReady = useFoodCatalogueReady();
-  const coachSummary = useMemo(() => {
+  return useMemo(() => {
     const today = n.todayDate;
     const todayLogs = n.logs.filter(log => log.date === today);
     const todayMacros = sumMacros(todayLogs);
@@ -2404,6 +2395,107 @@ export default function RoomChatScreen() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.goals, n.logs, n.profile, n.streak.current, n.todayDate, n.waterLogs, n.weights, catalogueReady]);
+}
+
+function ChatCoachFocusLabel() {
+  const summary = useChatCoachSummary();
+  return <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {summary.focusLabel}</Text>;
+}
+
+function ChatCoachInsight({ muted }: { muted: string }) {
+  const summary = useChatCoachSummary();
+  return <>
+    <Text style={{ color: '#EC4899', fontWeight: '900' }}>● {summary.focusLabel} · </Text>
+    <Text style={{ color: muted }}>{summary.insight}</Text>
+  </>;
+}
+
+function VideoUploadCards({ accountId, roomId, heavyChat, glass, accent, danger, blurTint, scheme }: {
+  accountId: string; roomId: string; heavyChat: boolean;
+  glass: { pill: string; border: string; text: string; muted: string };
+  accent: string; danger: string;
+  blurTint: React.ComponentProps<typeof GuardedBlurView>['tint'];
+  scheme: ReturnType<typeof useColorScheme>;
+}) {
+  const [records, setRecords] = useState<VideoUploadRecord[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const receive = (items: VideoUploadRecord[]) => {
+      if (alive) setRecords(items.filter(record => record.accountId === accountId && record.roomId === roomId));
+    };
+    const unsubscribe = subscribeVideoUploads(receive);
+    if (accountId) void loadVideoUploads(accountId).then(receive);
+    else setRecords([]);
+    return () => { alive = false; unsubscribe(); };
+  }, [accountId, roomId]);
+  const videoUploads = records.filter(record => record.accountId === accountId && record.roomId === roomId);
+  return <>
+      {videoUploads.filter(record => record.roomId === roomId && record.state !== 'done').map(record => {
+        const fraction = videoUploadProgress(record);
+        const label = record.pausedByUser || record.state === 'paused'
+          ? 'Video upload paused'
+          : record.state === 'processing'
+            ? 'Preparing video'
+            : record.state === 'failed'
+              ? isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will retry while the app is open'
+              : record.state === 'preparing' ? 'Waiting to upload' : 'Uploading video';
+        return (
+          <View key={record.clientMessageId} style={{ ...styles.replyBar, overflow: 'hidden', backgroundColor: glass.pill, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' }}>
+            {!heavyChat && <GuardedBlurView intensity={48} tint={blurTint} fallbackColor={glass.pill} />}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: glass.text, fontSize: 13, fontWeight: '800' }}>{label} {Math.round(fraction * 100)}%</Text>
+              <View style={{ height: 4, borderRadius: 2, backgroundColor: scheme === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.12)', marginTop: 6, overflow: 'hidden' }}>
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: accent, width: `${Math.round(fraction * 100)}%` }} />
+              </View>
+              <Text style={{ color: glass.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
+                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Retry or cancel it.' : record.pausedByUser ? 'Resume when you’re ready.' : record.state === 'preparing' ? 'Your video is queued safely.' : 'Keep the app open while this video uploads.'}
+              </Text>
+            </View>
+            {record.state !== 'processing' && (
+              <>
+                <FeedbackPressable
+                  accessibilityLabel={record.state === 'failed' ? 'Retry video upload' : record.pausedByUser ? 'Resume video upload' : 'Pause video upload'}
+                  onPress={() => { void hapticButtonPress(); void (record.pausedByUser || record.state === 'failed' ? resumeVideoUpload(record) : pauseVideoUpload(record)); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+                >
+                  <Text style={{ color: accent, fontSize: 13, fontWeight: '900' }}>{record.state === 'failed' ? 'Retry' : record.pausedByUser ? 'Resume' : 'Pause'}</Text>
+                </FeedbackPressable>
+                <FeedbackPressable
+                  accessibilityLabel="Cancel video upload"
+                  onPress={() => { void hapticButtonPress(); void cancelVideoUpload(record); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+                >
+                  <Text style={{ color: danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
+                </FeedbackPressable>
+              </>
+            )}
+          </View>
+        );
+      })}
+  </>;
+}
+
+export default function RoomChatScreen() {
+  const n = useNutritionPick(['authKind', 'profile', 'user']);
+  const colorScheme = useColorScheme();
+  const dm = useMemo(() => dmChatTheme(colorScheme), [colorScheme]);
+  const { colors: appColors } = useAppTheme();
+  const colors = useMemo(() => ({
+    ...appColors,
+    bg: dm.bg,
+    card: dm.bg,
+    cardInner: dm.surface,
+    line: dm.line,
+    text: dm.text,
+    muted: dm.muted,
+    coral: dm.accent,
+    green: dm.online,
+    blue: dm.accent,
+    yellow: dm.muted,
+    danger: dm.danger,
+    onAccent: '#FFFFFF',
+  }), [appColors, dm]);
+  const signedIn = n.authKind === 'oracle' && !!n.user;
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const ownAvatarRef = profilePhotoAvatarRef(n.profile.profilePhotoUpdatedAt);
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -2921,7 +3013,11 @@ export default function RoomChatScreen() {
   // send rolls the in memory mark back, only while this room is
   // still open and nothing newer was marked since.
   const pendingReadBatchRef = useRef(createPendingReadBatch({
-    send: mark => markRoomRead(mark.roomId, mark.at, mark.seq),
+    send: (mark, isBatchCurrent) => {
+      const captured = captureAccount();
+      return markRoomRead(mark.roomId, mark.at, mark.seq, () => isBatchCurrent()
+        && accountRef.current === captured.accountId && isCapturedAccountCurrent(captured));
+    },
     onRollback: mark => {
       // Hole clears and send failures both land here. Roll back
       // only the exact optimistic mark, time and sequence, so a
@@ -3066,7 +3162,7 @@ export default function RoomChatScreen() {
     setRecordPaused(false);
     recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
   }, [deleteVoiceFile, setRecordPaused, setRecordingBoth, setVoicePreviewBoth]);
-  const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
+  const videoUploadsRef = useRef<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   // Upload progress is tagged with the entry, album and room
   // it belongs to. One untagged fraction let an upload in
@@ -3104,11 +3200,14 @@ export default function RoomChatScreen() {
     setUploadProgress(current => (current?.clientId === clientId ? null : current));
   }, []);
   useEffect(() => {
-    if (!accountId) { setVideoUploads([]); return; }
+    if (!accountId) { videoUploadsRef.current = []; return; }
     const refreshedDoneIds = new Set<string>();
     const unsubscribe = subscribeVideoUploads(records => {
       const mine = records.filter(record => record.accountId === accountId);
-      setVideoUploads(mine);
+      videoUploadsRef.current = mine;
+      for (const id of refreshedDoneIds) {
+        if (!mine.some(record => record.clientMessageId === id)) refreshedDoneIds.delete(id);
+      }
       const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current && !refreshedDoneIds.has(record.clientMessageId));
       if (done) {
         refreshedDoneIds.add(done.clientMessageId);
@@ -3124,7 +3223,7 @@ export default function RoomChatScreen() {
       }
     });
     let alive = true;
-    void loadVideoUploads(accountId).then(records => { if (alive) setVideoUploads(records); });
+    void loadVideoUploads(accountId).then(records => { if (alive) videoUploadsRef.current = records; });
     void reconcileVideoUploads(accountId);
     return () => { alive = false; unsubscribe(); };
   }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps]);
@@ -4029,7 +4128,7 @@ export default function RoomChatScreen() {
       setActiveAlbumUpload(null);
       setUploadProgress(null);
       setUploadFailedAlbumIds(new Set());
-      setVideoUploads([]);
+      videoUploadsRef.current = [];
       setExpandedStacks(new Set());
       setFullImageReply('');
       setFullImageReplySending(false);
@@ -5905,7 +6004,7 @@ export default function RoomChatScreen() {
     // A send still copying holds its place through a reservation.
     const queuedRoomIds = [
       ...queueRef.current.map(entry => entry.roomId),
-      ...videoUploads.filter(record => record.state !== 'done').map(record => record.roomId),
+      ...videoUploadsRef.current.filter(record => record.state !== 'done' && record.accountId === captured.accountId).map(record => record.roomId),
       ...pendingQueueOrderReservationRoomIds(),
     ];
     if (chatToggleBlockedByQueue(command, previous, queuedRoomIds, roomId)) {
@@ -6502,7 +6601,7 @@ export default function RoomChatScreen() {
     if (removed.length && isCapturedAccountCurrent(captured)) persistQueue(queueRef.current.filter(entry => entry.roomId !== roomId));
     const account = captured.accountId;
     const stored = account ? await loadVideoUploads(account).catch(() => [] as VideoUploadRecord[]) : [];
-    const records = [...videoUploads, ...stored]
+    const records = [...videoUploadsRef.current.filter(record => record.accountId === account), ...stored]
       .filter((record, index, all) => record.roomId === roomId && record.state !== 'done'
         && all.findIndex(item => item.clientMessageId === record.clientMessageId) === index);
     await Promise.all(records.map(record => cancelVideoUpload(record).catch(() => undefined)));
@@ -8358,7 +8457,7 @@ export default function RoomChatScreen() {
                 </View>
                 <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>Your personal nutrition coach</Text>
                 <View style={{ alignSelf: 'flex-start', backgroundColor: colors.bg === '#000000' ? '#2B174D' : '#F3E8FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
-                  <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {coachSummary.focusLabel}</Text>
+                  <ChatCoachFocusLabel />
                 </View>
               </View>
               <Text style={{ color: colors.muted, fontSize: 11, alignSelf: 'flex-start' }}>Now</Text>
@@ -8650,8 +8749,7 @@ export default function RoomChatScreen() {
                   </View>
                 </View>
                 <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
-                  <Text style={{ color: '#EC4899', fontWeight: '900' }}>● {coachSummary.focusLabel} · </Text>
-                  <Text style={{ color: colors.muted }}>{coachSummary.insight}</Text>
+                  <ChatCoachInsight muted={colors.muted} />
                 </Text>
                 </FeedbackPressable>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
@@ -9475,48 +9573,8 @@ export default function RoomChatScreen() {
           ))}
         </View>
       )}
-      {videoUploads.filter(record => record.roomId === activeRoom.id && record.state !== 'done').map(record => {
-        const fraction = videoUploadProgress(record);
-        const label = record.state === 'paused'
-          ? 'Video upload paused'
-          : record.state === 'processing'
-            ? 'Preparing video'
-            : record.state === 'failed'
-              ? isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will retry while the app is open'
-              : 'Uploading video';
-        return (
-          <View key={record.clientMessageId} style={{ ...styles.replyBar, overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' }}>
-            {!heavyChat && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.pill} />}
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: floatingGlass.text, fontSize: 13, fontWeight: '800' }}>{label} {Math.round(fraction * 100)}%</Text>
-              <View style={{ height: 4, borderRadius: 2, backgroundColor: colorScheme === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.12)', marginTop: 6, overflow: 'hidden' }}>
-                <View style={{ height: 4, borderRadius: 2, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
-              </View>
-              <Text style={{ color: floatingGlass.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
-                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Cancel it or pause and resume to try again.' : 'Keep the app open while this video uploads.'}
-              </Text>
-            </View>
-            {record.state !== 'processing' && (
-              <>
-                <FeedbackPressable
-                  accessibilityLabel={record.pausedByUser ? 'Resume video upload' : 'Pause video upload'}
-                  onPress={() => { void hapticButtonPress(); void (record.pausedByUser ? resumeVideoUpload(record) : pauseVideoUpload(record)); }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
-                >
-                  <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>{record.pausedByUser ? 'Resume' : 'Pause'}</Text>
-                </FeedbackPressable>
-                <FeedbackPressable
-                  accessibilityLabel="Cancel video upload"
-                  onPress={() => { void hapticButtonPress(); void cancelVideoUpload(record); }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
-                >
-                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
-                </FeedbackPressable>
-              </>
-            )}
-          </View>
-        );
-      })}
+      <VideoUploadCards accountId={accountId} roomId={activeRoom.id} heavyChat={heavyChat} glass={floatingGlass}
+        accent={dm.accent} danger={colors.danger} blurTint={headerBlurTint} scheme={colorScheme} />
       {/* Absolute overlay pills. In flow they pushed the composer
           and list whenever they appeared or cleared. */}
       {unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0 && (
