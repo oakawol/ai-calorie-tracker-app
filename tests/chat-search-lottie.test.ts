@@ -43,7 +43,9 @@ describe('chat search Lottie icon', () => {
 
   it('opens the search field below the floating header', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
-    expect(roomChat).toContain('<ChatSearchLottieIcon open={showRoomSearch}');
+    expect(roomChat).toContain('showRoomSearch ? <X size={21}');
+    expect(roomChat).toContain('<Search size={21}');
+    expect(roomChat).not.toContain('<ChatSearchLottieIcon');
     expect(roomChat).toContain("accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'}");
     expect(roomChat).toContain('void hapticStrongSelection()');
     expect(roomChat).toContain('placeholder="Search in chat"');

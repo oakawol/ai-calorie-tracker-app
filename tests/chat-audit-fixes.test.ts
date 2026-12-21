@@ -50,7 +50,7 @@ describe('voice cancel on room switch', () => {
   });
 
   it('preview only sends to the room it was recorded in', () => {
-    expect(roomChat).toContain('if (!preview || activeRoomRef.current !== preview.roomId) return;');
+    expect(roomChat).toContain('if (!preview || busyRef.current || voiceStoppingRef.current || activeRoomRef.current !== preview.roomId) return;');
     expect(roomChat).toContain('roomId: preview.roomId, kind: \'voice\'');
   });
 });

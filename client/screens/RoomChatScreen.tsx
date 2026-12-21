@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
@@ -67,7 +67,6 @@ import { applyVoicePlaybackRate, claimActiveVoiceNote, getSessionVoicePlaybackRa
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
-import ChatSearchLottieIcon from '../ChatSearchLottieIcon';
 import PixelAvatar from '../PixelAvatar';
 import OrbitCoachBot from '../OrbitCoachBot';
 import { ChatCamera } from '../ChatCamera';
@@ -95,7 +94,6 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
-import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
@@ -103,7 +101,7 @@ import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
-import { chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
+import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { resolveFiberGoalG, resolveWaterGoalMl, stepsKcal, sumMacros } from '../../shared/nutrition';
 import { waterIsFloor } from '../../shared/water';
@@ -127,6 +125,7 @@ import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, app
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
+import { ROOM_RECORDING_INTERVAL_MS, ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, roomComposerBottomInset, sampleRoomRecording } from '../../shared/roomRecording';
 
 
 // Nested pressables inside a message bubble render plain, with no
@@ -512,36 +511,7 @@ const MemoSocialRow = React.memo(function MemoSocialRow({ room, index, actionsOp
   return <>{renderRowRef.current(room, firstIndexRef.current)}</>;
 }, socialRowPropsEqual);
 
-function HeaderPresenceActionSlot({ progress, size, gap, leadingGap = 0, hidden, children }: {
-  progress: Animated.Value;
-  size: number;
-  gap: number;
-  leadingGap?: number;
-  hidden: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <Animated.View
-      pointerEvents={hidden ? 'none' : 'auto'}
-      accessibilityElementsHidden={hidden}
-      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      style={{
-        width: progress.interpolate({ inputRange: [0, 1], outputRange: [0, size + leadingGap] }),
-        height: size,
-        marginRight: progress.interpolate({ inputRange: [0, 1], outputRange: [-gap, 0] }),
-        opacity: progress,
-        overflow: 'hidden',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-        transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }) }],
-      }}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
-function LiveRecordingWaveform({ samples, paused }: { samples: number[]; paused: boolean }) {
+function LiveRecordingWaveform({ samples, paused, color }: { samples: number[]; paused: boolean; color: string }) {
   const bars = useMemo(() => liveRecordingBars(samples), [samples]);
   const [animatedBars] = useState(() => Array.from({ length: LIVE_RECORDING_BAR_COUNT }, () => new Animated.Value(0.06)));
   useEffect(() => {
@@ -566,7 +536,7 @@ function LiveRecordingWaveform({ samples, paused }: { samples: number[]; paused:
             width: 3,
             height: 30,
             borderRadius: 2,
-            backgroundColor: '#FFFFFF',
+            backgroundColor: color,
             opacity: paused ? 0.55 : 1,
             transform: [{ scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.14, 1] }) }],
           }}
@@ -2248,11 +2218,11 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <Animated.View style={[styles.composer, styles.floatingGlass, { overflow: 'hidden', borderRadius: 21, backgroundColor: keyboardOpen ? dm.surfaceStrong : floatingGlass.composer, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, shadowOpacity: 0, elevation: 0, marginBottom: composerBottom }]}>
+    <Animated.View style={[styles.composer, styles.floatingGlass, { overflow: 'hidden', borderRadius: 24, backgroundColor: keyboardOpen ? dm.surfaceStrong : floatingGlass.composer, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, shadowOpacity: 0, elevation: 0, marginBottom: composerBottom }]}>
       {!safeMode && !keyboardOpen && <GuardedBlurView intensity={52} tint={blurTint} fallbackColor={floatingGlass.composer} />}
-      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: dm.text, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
-          <Plus size={26} color={dm.bg} strokeWidth={2.4} />
+          <Plus size={24} color={floatingGlass.text} strokeWidth={2.4} />
         </Animated.View>
       </FeedbackPressable>
       <TextInput
@@ -2264,7 +2234,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={floatingGlass.muted}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 8 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
         onFocus={onFocus}
         onBlur={onBlur}
         onChangeText={value => {
@@ -2304,32 +2274,46 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   onSend: () => void;
   onAutoStop: () => void;
 }) {
-  const recorderState = useAudioRecorderState(recorder, 80);
   const [recordElapsedMs, setRecordElapsedMs] = useState(0);
   const [recordSamples, setRecordSamples] = useState<number[]>([]);
   const samplesRef = useRef<number[]>([]);
   const autoStoppedRef = useRef(false);
 
   useEffect(() => {
-    const elapsed = Math.min(300000, recorderState.durationMillis || 0);
-    setRecordElapsedMs(elapsed);
-    if (!paused) {
-      const level = meteringToLevel(recorderState.metering);
-      const nextSamples = [...samplesRef.current.slice(-119), level];
-      samplesRef.current = nextSamples;
-      setRecordSamples(nextSamples);
-      // Live bars keep the newest samples only. The summary
-      // folds every sample into bounded peak groups so the
-      // sent waveform covers the whole recording.
-      addVoiceWaveformSample(dataRef.current.summary, level);
+    // Expo's recorder-state hook reads the native bridge eagerly in render
+    // and polls without a catch. Guard initial and subsequent samples so
+    // an interrupted iOS audio session cannot unmount the entire chat.
+    let previousTickAt = Date.now();
+    const tick = () => {
+      const now = Date.now();
+      const recorderState = sampleRoomRecording(
+        () => recorder.getStatus(),
+        dataRef.current.durationMs,
+        now - previousTickAt,
+        paused,
+      );
+      previousTickAt = now;
+      const elapsed = recorderState.durationMillis;
+      setRecordElapsedMs(current => current === elapsed ? current : elapsed);
+      if (!paused) {
+        const level = meteringToLevel(recorderState.metering);
+        const nextSamples = [...samplesRef.current.slice(-119), level];
+        samplesRef.current = nextSamples;
+        setRecordSamples(nextSamples);
+        // Bounded summary covers the full recording, even after one
+        // interrupted status poll.
+        addVoiceWaveformSample(dataRef.current.summary, level);
+      }
       dataRef.current = { durationMs: elapsed, summary: dataRef.current.summary };
-    } else {
-      dataRef.current = { durationMs: elapsed, summary: dataRef.current.summary };
-    }
-  }, [dataRef, paused, recorderState.durationMillis, recorderState.metering]);
+    };
+    tick();
+    if (paused) return undefined;
+    const timer = setInterval(tick, ROOM_RECORDING_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [dataRef, paused, recorder]);
 
   useEffect(() => {
-    if (recordElapsedMs >= 300000 && !autoStoppedRef.current) {
+    if (recordElapsedMs >= ROOM_RECORDING_LIMIT_MS && !autoStoppedRef.current) {
       autoStoppedRef.current = true;
       onAutoStop();
     }
@@ -2337,30 +2321,25 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
 
   return (
     <Animated.View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
-      <LinearGradient
-        colors={['#5B21D6', '#7C3AED', '#9333EA']}
-        start={{ x: 0, y: 0.5 }}
-        end={{ x: 1, y: 0.5 }}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 999, paddingHorizontal: 15, paddingVertical: 10, minHeight: 62, shadowColor: '#7C3AED', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12, elevation: 6 }}
-      >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 18, paddingHorizontal: 12, minHeight: 44, backgroundColor: dm.surfaceStrong }}>
         <View accessibilityLabel={paused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: paused ? 0.45 : 1 }} />
-        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
-        <LiveRecordingWaveform samples={recordSamples} paused={paused} />
-        <FeedbackPressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
+        <Text numberOfLines={1} style={{ color: dm.text, fontSize: 15, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
+        <LiveRecordingWaveform samples={recordSamples} paused={paused} color={dm.text} />
+        <FeedbackPressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: dm.text }} />
         </FeedbackPressable>
-      </LinearGradient>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
-        <FeedbackPressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 3 }}>
+        <FeedbackPressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Trash2 size={23} color="#FF453A" strokeWidth={2} />
         </FeedbackPressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <FeedbackPressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <FeedbackPressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             {paused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
           </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
-            <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
+          <FeedbackPressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 96, height: 44, borderRadius: 999, backgroundColor: dm.text, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
+            <Send size={21} color={dm.bg} fill={dm.bg} />
+            <Text style={{ color: dm.bg, fontSize: 15, lineHeight: 21, fontWeight: '800' }}>Send</Text>
           </FeedbackPressable>
         </View>
       </View>
@@ -2807,7 +2786,8 @@ export default function RoomChatScreen() {
   const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
-  const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
+  const albumDraftSequenceRef = useRef(0);
+  const [albumDraft, setAlbumDraft] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<AlbumUploadTrack | null>(null);
   const fullImageRequestRef = useRef(0);
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
@@ -2887,11 +2867,32 @@ export default function RoomChatScreen() {
     captured.accountId === generationAccountRef.current
     && captured.generation === accountGenerationRef.current
   ), []);
+  const profileHandoffRef = useRef<(() => void) | null>(null);
+  const finishProfileHandoff = useCallback(() => {
+    const action = profileHandoffRef.current;
+    profileHandoffRef.current = null;
+    action?.();
+  }, []);
+  const handoffRoomProfile = useCallback((action: () => void) => {
+    const captured = captureAccount();
+    const roomId = activeRoomRef.current;
+    const token = openRoomTokenRef.current;
+    if (!roomId || profileHandoffRef.current) return;
+    const pending = () => {
+      if (isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && openRoomTokenRef.current === token) action();
+    };
+    profileHandoffRef.current = pending;
+    setShowMembers(false);
+    // iOS must wait for native dismissal; Android has no onDismiss.
+    if (Platform.OS !== 'ios') requestAnimationFrame(() => {
+      if (profileHandoffRef.current === pending) finishProfileHandoff();
+    });
+  }, [captureAccount, finishProfileHandoff, isCapturedAccountCurrent]);
   const fullImageRef = useRef<FullImageState | null>(null);
   fullImageRef.current = fullImage;
   const fullVideoRef = useRef<{ message: RoomMessage; autoSave: boolean } | null>(null);
   fullVideoRef.current = fullVideo;
-  const cameraContextRef = useRef<(CapturedAccount & { roomId: string; replyToId?: string }) | null>(null);
+  const cameraContextRef = useRef<(CapturedAccount & { roomId: string; replyToId?: string; sourceDraft: string }) | null>(null);
   const musicExpandFetchRef = useRef('');
   // Deleted media closes its viewer and player at once and drops
   // every reply or action target pointing at it.
@@ -3133,6 +3134,7 @@ export default function RoomChatScreen() {
   const [libraryRevision, setLibraryRevision] = useState(0);
   const refreshRoomsSeqRef = useRef(0);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recordingNativeErrorRef = useRef<(() => void) | null>(null);
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     sampleRate: 48000,
@@ -3141,12 +3143,14 @@ export default function RoomChatScreen() {
     isMeteringEnabled: true,
     android: {
       ...RecordingPresets.HIGH_QUALITY.android,
-      audioSource: 'voice_communication',
+      audioSource: 'mic',
     },
     web: {
       ...RecordingPresets.HIGH_QUALITY.web,
       bitsPerSecond: 128000,
     },
+  }, status => {
+    if (status.hasError || status.mediaServicesDidReset) recordingNativeErrorRef.current?.();
   });
   const [recording, setRecording] = useState(false);
   const [recordPaused, setRecordPausedState] = useState(false);
@@ -3186,6 +3190,7 @@ export default function RoomChatScreen() {
     }).catch(() => undefined);
   }, []);
   const cancelVoiceSession = useCallback(() => {
+    recordingNativeErrorRef.current = null;
     voiceSessionRef.current += 1;
     const preview = voicePreviewRef.current;
     if (preview) deleteVoiceFile(preview.uri);
@@ -3271,19 +3276,19 @@ export default function RoomChatScreen() {
   const insets = useSafeAreaInsets();
   const floatingHeader = floatingChatHeaderLayout(windowWidth);
   const floatingHeaderClearance = floatingChatHeaderClearance(windowWidth, insets.top);
-  const composerBottomTarget = keyboardOpen ? (Platform.OS === 'android' ? 12 : keyboardHeight + 12) : Math.max(14, insets.bottom + 8);
+  const composerBottomTarget = roomComposerBottomInset(Platform.OS, keyboardOpen, keyboardHeight, insets.bottom, recording || !!voicePreview);
   const composerBottom = useStableAnimatedValue(Math.max(14, insets.bottom + 8));
   const keyboardDurationRef = useRef(240);
   useEffect(() => {
     const animation = Animated.timing(composerBottom, {
       toValue: composerBottomTarget,
-      duration: Platform.OS === 'android' ? 0 : keyboardDurationRef.current,
+      duration: Platform.OS === 'android' || recording || !!voicePreview ? 0 : keyboardDurationRef.current,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     });
     animation.start();
     return () => animation.stop();
-  }, [composerBottom, composerBottomTarget]);
+  }, [composerBottom, composerBottomTarget, recording, voicePreview]);
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
@@ -3922,7 +3927,7 @@ export default function RoomChatScreen() {
     positionedKeyRef.current = '';
     openingSettleUntilRef.current = Date.now() + 900;
     atBottomRef.current = true;
-    trulyAtEndRef.current = true;
+    trulyAtEndRef.current = false;
     setChatAtBottom(true);
     setNewBelowCount(0);
     newBelowIdsRef.current = new Set();
@@ -5022,7 +5027,11 @@ export default function RoomChatScreen() {
     if (!atBottomRef.current) return;
     const layoutHeight = listLayoutHeightRef.current;
     const contentHeight = listContentHeightRef.current;
-    if (!layoutHeight || contentHeight <= layoutHeight + 1) return;
+    if (!layoutHeight || !contentHeight) return;
+    if (contentHeight <= layoutHeight + 1) {
+      trulyAtEndRef.current = !heavyCappedRef.current;
+      return;
+    }
     // Within the 90px at bottom band is not truly the end.
     // Snapping from there on every content or layout change
     // yanked rows being read and wobbled on Android. Only
@@ -5069,23 +5078,23 @@ export default function RoomChatScreen() {
     if (chatDraggingRef.current) return;
     positionedKeyRef.current = key;
     openingSettleUntilRef.current = Date.now() + 900;
+    const token = openRoomTokenRef.current;
     if (anchor) {
       atBottomRef.current = false;
       trulyAtEndRef.current = false;
       setChatAtBottom(false);
       const timer = setTimeout(() => {
-        if (activeRoomRef.current !== activeRoomId || chatDraggingRef.current) return;
+        if (activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== token || chatDraggingRef.current) return;
         jumpToMessageRef.current(anchor.firstUnreadId);
       }, 90);
       return () => clearTimeout(timer);
     }
     atBottomRef.current = true;
-    trulyAtEndRef.current = true;
+    trulyAtEndRef.current = false;
     const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {
-      if (activeRoomRef.current !== activeRoomId || !openingSettleUntilRef.current) return;
+      if (activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== token || !openingSettleUntilRef.current) return;
       if (chatDraggingRef.current) return;
       atBottomRef.current = true;
-      trulyAtEndRef.current = true;
       listRef.current?.scrollToEnd({ animated: false });
     }, delay));
     return () => timers.forEach(clearTimeout);
@@ -5115,7 +5124,7 @@ export default function RoomChatScreen() {
         newBelowIdsRef.current.clear();
         setNewBelowCount(0);
         atBottomRef.current = true;
-        trulyAtEndRef.current = true;
+        trulyAtEndRef.current = false;
         setChatAtBottom(true);
       }
       const ownLast = last?.userId === meRef.current;
@@ -5309,18 +5318,6 @@ export default function RoomChatScreen() {
   }, [chatCovered, handleViewableItems]);
   const activeTyperCount = activeRoomId ? Object.keys(typersByRoom[activeRoomId] ?? {}).length : 0;
   const activeRecorderCount = activeRoomId ? Object.keys(voiceRecorders[activeRoomId] ?? {}).length : 0;
-  const hideHeaderPresenceActions = shouldHideHeaderPresenceActions(activeRecorderCount, activeTyperCount);
-  const headerPresenceActionProgress = useStableAnimatedValue(1);
-  useEffect(() => {
-    const animation = Animated.timing(headerPresenceActionProgress, {
-      toValue: hideHeaderPresenceActions ? 0 : 1,
-      duration: HEADER_PRESENCE_ACTION_ANIMATION_MS,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [headerPresenceActionProgress, hideHeaderPresenceActions]);
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
     if (chatDraggingRef.current || !trulyAtEndRef.current) return;
@@ -5853,7 +5850,7 @@ export default function RoomChatScreen() {
     entry = { ...entry, queueSeq: entry.queueSeq ?? reservation.seq };
     try {
     const owner = queueOwnerRef.current;
-    if (!isCapturedAccountCurrent(captured)) return;
+    if (!isCapturedAccountCurrent(captured)) return false;
     let next = entry;
     // A failed durable copy fails the enqueue before any queue
     // row or queued bubble exists, and clears the copy already
@@ -5875,7 +5872,7 @@ export default function RoomChatScreen() {
     if (!isCapturedAccountCurrent(captured) || (owner && queueOwnerRef.current !== owner)) {
       void removeQueuedFile(next.fileUri);
       void removeQueuedFile(next.lensOverlayUri);
-      return;
+      return false;
     }
     persistQueue([...queueRef.current.filter(item => item.clientId !== next.clientId), next]);
     if (activeRoomRef.current === next.roomId) {
@@ -5884,6 +5881,7 @@ export default function RoomChatScreen() {
         ? current
         : resortQueuedBubbles([...current, queuedToMessage(next)]));
     }
+    return true;
     } finally {
       reservation.release();
       // Flush after the release on every path. A failed
@@ -6361,8 +6359,10 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
+    const roomToken = openRoomTokenRef.current;
     const replyToId = replyTo?.id;
-    const caption = draftRef.current.trim();
+    const draftAtTap = draftRef.current;
+    const caption = draftAtTap.trim();
     await act(async () => {
       const assets = (await pickGalleryAssets(ROOM_MEDIA_MAX_ITEMS, mediaTypes)).slice(0, ROOM_MEDIA_MAX_ITEMS);
       if (!assets.length || !isCapturedAccountCurrent(captured)) return;
@@ -6374,7 +6374,8 @@ export default function RoomChatScreen() {
         const displayPhotos = await withAlbumDisplayUris(photos);
         if (!isCapturedAccountCurrent(captured)) return;
         if (!secretPickerStillOpen(roomId, wasSecret)) return;
-        setAlbumDraft({ photos: displayPhotos, caption, accountId: captured.accountId, generation: captured.generation, roomId, replyToId });
+        if (activeRoomRef.current !== roomId || openRoomTokenRef.current !== roomToken) return;
+        setAlbumDraft({ id: ++albumDraftSequenceRef.current, roomToken, photos: displayPhotos, caption, sourceDraft: draftAtTap, accountId: captured.accountId, generation: captured.generation, roomId, replyToId });
         return;
       }
       // Mixed pick, many videos, or one item: validate every
@@ -6456,8 +6457,8 @@ export default function RoomChatScreen() {
         }
       }
       if (!isCapturedAccountCurrent(captured)) return;
-      if (activeRoomRef.current === roomId) setDraft('');
-      setReplyTo(current => current?.id === replyToId ? null : current);
+      if (activeRoomRef.current === roomId && draftRef.current === draftAtTap) setDraft('');
+      if (activeRoomRef.current === roomId) setReplyTo(current => current?.id === replyToId ? null : current);
       if (videosStarted > 0) {
         showToast(videosStarted === 1
           ? 'Video upload started. Keep the app open until it finishes.'
@@ -6467,7 +6468,7 @@ export default function RoomChatScreen() {
   };
 
   const addMoreAlbumPhotos = async () => {
-    if (!albumDraft) return;
+    if (!albumDraft || activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken) return;
     const captured = { accountId: albumDraft.accountId, generation: albumDraft.generation };
     await act(async () => {
       const remaining = ROOM_ALBUM_MAX_PHOTOS - albumDraft.photos.length;
@@ -6481,7 +6482,8 @@ export default function RoomChatScreen() {
       if (!isCapturedAccountCurrent(captured)) return;
       const draftRoomSecret = roomsRef.current.find(room => room.id === albumDraft.roomId)?.secret === true;
       if (!secretPickerStillOpen(albumDraft.roomId, draftRoomSecret)) return;
-      setAlbumDraft(current => current && current.generation === captured.generation ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
+      if (activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken) return;
+      setAlbumDraft(current => current && current.id === albumDraft.id && current.generation === captured.generation ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
       void hapticButtonPress();
     });
   };
@@ -6489,7 +6491,7 @@ export default function RoomChatScreen() {
   const sendAlbumDraft = async () => {
     // A double tap before the sheet closes created two albums with
     // different ids, so server dedupe could not catch the duplicate.
-    if (!albumDraft || albumDraft.photos.length < 2 || albumSendingRef.current) return;
+    if (!albumDraft || activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken || albumDraft.photos.length < 2 || albumSendingRef.current) return;
     const captured = { accountId: albumDraft.accountId, generation: albumDraft.generation };
     if (!isCapturedAccountCurrent(captured)) { setAlbumDraft(null); return; }
     const roomId = albumDraft.roomId;
@@ -6536,8 +6538,8 @@ export default function RoomChatScreen() {
     }));
     const draft = albumDraft;
     setAlbumDraft(null);
-    if (activeRoomRef.current === roomId) setDraft('');
-    setReplyTo(current => current?.id === replyToId ? null : current);
+    if (activeRoomRef.current === roomId && draftRef.current === draft.sourceDraft) setDraft('');
+    if (activeRoomRef.current === roomId) setReplyTo(current => current?.id === replyToId ? null : current);
     void hapticButtonPress();
     try {
       // The upload bar derives its tracked album from the
@@ -6549,7 +6551,7 @@ export default function RoomChatScreen() {
       // copies. Restore the draft so the album can retry, and
       // clear any bar or failed state naming this album id.
       if (isCapturedAccountCurrent(captured)) {
-        setAlbumDraft(current => current ?? draft);
+        if (activeRoomRef.current === draft.roomId && openRoomTokenRef.current === draft.roomToken) setAlbumDraft(current => current ?? draft);
         setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
         setUploadFailedAlbumIds(current => {
           if (!current.has(albumId)) return current;
@@ -6842,23 +6844,52 @@ export default function RoomChatScreen() {
   const startRecording = () => act(async () => {
     const roomId = activeRoomRef.current;
     const session = voiceSessionRef.current;
-    const permission = await AudioModule.requestRecordingPermissionsAsync();
-    if (!permission.granted) throw new Error('Microphone permission was not granted.');
-    // A room switch while permission or preparation was pending
-    // cancels the start instead of recording into the new room.
+    const captured = captureAccount();
+    if (!roomId || recordingRef.current || voiceStoppingRef.current) return;
+    // The keyboard input is replaced by a taller recording bar. Dismiss
+    // and clear stale iOS keyboard inset before the permission prompt.
+    Keyboard.dismiss();
+    setKeyboardOpen(false);
+    setKeyboardHeight(0);
+    composerBottom.stopAnimation();
+    composerBottom.setValue(Math.max(14, insets.bottom + 8));
+    setShowAttach(false);
+    setShowEmoji(false);
+    // Permission is a system flow, like a photo picker. A secret group
+    // must not disappear if iOS puts its permission UI in front.
+    const permission = await withSystemPicker(() => AudioModule.requestRecordingPermissionsAsync());
+    if (!isCapturedAccountCurrent(captured)) return;
     if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) return;
+    if (!permission.granted) throw new Error('Microphone permission was not granted.');
+    const stillCurrent = () => isCapturedAccountCurrent(captured) && voiceSessionRef.current === session && activeRoomRef.current === roomId;
+    let nativeFailed = false;
+    recordingNativeErrorRef.current = () => {
+      if (!stillCurrent()) return;
+      nativeFailed = true;
+      // A native error while actively recording must not leave
+      // the UI's timer advancing or expose a corrupt voice file.
+      if (recordingRef.current && !voiceStoppingRef.current) {
+        cancelVoiceSession();
+        setError('Recording was interrupted. Please try again.');
+      }
+    };
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!stillCurrent()) throw new Error('Recording cancelled.');
       await recorder.prepareToRecordAsync();
-      if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) {
-        try { await recorder.stop(); } catch { /* never started */ }
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-        return;
-      }
+      if (!stillCurrent() || nativeFailed) throw new Error('Recording cancelled.');
       recorder.record();
+      const started = await confirmRoomRecordingStart(
+        () => recorder.getStatus(),
+        () => stillCurrent() && !nativeFailed,
+      );
+      if (!started || !stillCurrent() || nativeFailed) throw new Error('Recording could not start. Please try again.');
     } catch {
-      await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
-      throw new Error('Recording could not start 🐣 Please try again.');
+      recordingNativeErrorRef.current = null;
+      try { await recorder.stop(); } catch { /* not prepared or interrupted */ }
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      if (stillCurrent()) throw new Error('Recording could not start. Please try again.');
+      return;
     }
     recordStartRef.current = Date.now();
     recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
@@ -6891,13 +6922,17 @@ export default function RoomChatScreen() {
     try {
       const roomId = activeRoomRef.current;
       const session = voiceSessionRef.current;
+      const captured = captureAccount();
       const replyToId = replyTo?.id;
-      const durationMs = recordDataRef.current.durationMs;
+      const durationMs = sampleRoomRecording(() => recorder.getStatus(), recordDataRef.current.durationMs, 0, recordPausedRef.current).durationMillis;
       let uri: string | null = null;
+      let stopFailed = false;
+      recordingNativeErrorRef.current = () => { stopFailed = true; };
       try {
-        try { await recorder.stop(); } catch { /* stop errors must not crash */ }
+        try { await recorder.stop(); } catch { stopFailed = true; }
         uri = recorder.uri;
       } finally {
+        recordingNativeErrorRef.current = null;
         setRecordingBoth(false);
         setRecordPaused(false);
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
@@ -6908,26 +6943,34 @@ export default function RoomChatScreen() {
         if (uri) deleteVoiceFile(uri);
         return;
       }
-      if (!uri) throw new Error('Voice note could not be recorded 🐣 Please try again.');
+      if (!isCapturedAccountCurrent(captured)) { if (uri) deleteVoiceFile(uri); return; }
+      if (stopFailed || !uri) { if (uri) deleteVoiceFile(uri); throw new Error('Voice note could not be recorded. Please try again.'); }
       if (durationMs < 700) {
         deleteVoiceFile(uri);
         throw new Error('Voice note is too short 🐣');
       }
       const waveform = voiceWaveformSummaryBars(recordDataRef.current.summary, 32);
-      if (sendAfter && roomId) {
+      if (!roomId) { deleteVoiceFile(uri); return; }
+      // Keep the recorded note recoverable until a durable queue copy
+      // exists. A failed direct send leaves the preview ready to retry.
+      const preview = { uri, durationMs, waveform, roomId };
+      setVoicePreviewBoth(preview);
+      if (sendAfter) {
         const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
         const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
           : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
-        await enqueueMessage({
+        const queued = await enqueueMessage({
           clientId: newClientMessageId(), roomId, kind: 'voice',
           text: '', replyTo: replyToId, mimeType, fileUri: uri,
           fileName: `voice.${ext || 'm4a'}`, durationMs,
           waveform, createdAt: Date.now(), attempts: 0,
-        });
-        setReplyTo(null);
-        return;
+        }, captured);
+        if (!queued || !isCapturedAccountCurrent(captured) || voiceSessionRef.current !== session
+          || activeRoomRef.current !== roomId || voicePreviewRef.current !== preview) return;
+        setVoicePreviewBoth(null);
+        deleteVoiceFile(uri);
+        setReplyTo(current => current?.id === replyToId ? null : current);
       }
-      if (roomId) setVoicePreviewBoth({ uri, durationMs, waveform, roomId });
     } finally {
       voiceStoppingRef.current = false;
     }
@@ -6963,6 +7006,7 @@ export default function RoomChatScreen() {
   };
 
   const deleteVoicePreview = () => {
+    if (busyRef.current || voiceStoppingRef.current) return;
     const uri = voicePreviewRef.current?.uri;
     setVoicePreviewBoth(null);
     if (uri) deleteVoiceFile(uri);
@@ -6971,20 +7015,25 @@ export default function RoomChatScreen() {
   const sendVoicePreview = () => {
     const preview = voicePreviewRef.current;
     // The preview only sends to the room it was recorded in.
-    if (!preview || activeRoomRef.current !== preview.roomId) return;
+    if (!preview || busyRef.current || voiceStoppingRef.current || activeRoomRef.current !== preview.roomId) return;
     const replyToId = replyTo?.id;
-    setVoicePreviewBoth(null);
+    const captured = captureAccount();
+    const session = voiceSessionRef.current;
     void act(async () => {
       const ext = preview.uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
       const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
         : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
-      await enqueueMessage({
+      const queued = await enqueueMessage({
         clientId: newClientMessageId(), roomId: preview.roomId, kind: 'voice',
         text: '', replyTo: replyToId, mimeType, fileUri: preview.uri,
         fileName: `voice.${ext || 'm4a'}`, durationMs: preview.durationMs,
         waveform: preview.waveform, createdAt: Date.now(), attempts: 0,
-      });
-      setReplyTo(null);
+      }, captured);
+      if (!queued || !isCapturedAccountCurrent(captured) || voiceSessionRef.current !== session
+        || activeRoomRef.current !== preview.roomId || voicePreviewRef.current !== preview) return;
+      setVoicePreviewBoth(null);
+      deleteVoiceFile(preview.uri);
+      setReplyTo(current => current?.id === replyToId ? null : current);
     });
   };
 
@@ -6995,7 +7044,8 @@ export default function RoomChatScreen() {
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
     const replyToId = replyTo?.id;
-    const caption = draftRef.current.trim();
+    const draftAtTap = draftRef.current;
+    const caption = draftAtTap.trim();
     await act(async () => {
       const picker = await import('expo-document-picker').catch(() => null);
       if (!picker || typeof picker.getDocumentAsync !== 'function') {
@@ -7036,8 +7086,8 @@ export default function RoomChatScreen() {
         });
         if (!isCapturedAccountCurrent(captured)) return;
         showToast('Video upload started. Keep the app open until it finishes.');
-        if (activeRoomRef.current === roomId) setDraft('');
-        setReplyTo(current => current?.id === replyToId ? null : current);
+        if (activeRoomRef.current === roomId && draftRef.current === draftAtTap) setDraft('');
+        if (activeRoomRef.current === roomId) setReplyTo(current => current?.id === replyToId ? null : current);
         return;
       }
       await enqueueMessage({
@@ -7051,8 +7101,8 @@ export default function RoomChatScreen() {
         createdAt: Date.now(), attempts: 0,
       }, captured);
       if (!isCapturedAccountCurrent(captured)) return;
-      if (activeRoomRef.current === roomId) setDraft('');
-      setReplyTo(current => current?.id === replyToId ? null : current);
+      if (activeRoomRef.current === roomId && draftRef.current === draftAtTap) setDraft('');
+      if (activeRoomRef.current === roomId) setReplyTo(current => current?.id === replyToId ? null : current);
     });
   };
 
@@ -7277,6 +7327,7 @@ export default function RoomChatScreen() {
   jumpToMessageRef.current = jumpToMessage;
 
   const takeCameraContext = () => {
+    if (busyRef.current) throw new Error('Please wait for the previous action to finish.');
     const context = cameraContextRef.current;
     cameraContextRef.current = null;
     setShowCamera(false);
@@ -7291,14 +7342,14 @@ export default function RoomChatScreen() {
       // Camera text follows the same command rule as chat text.
       if (await runChatToggleCommand(context.roomId, text, context)) {
         if (!isCapturedAccountCurrent(context)) return;
-        if (activeRoomRef.current === context.roomId) setDraft('');
-        setReplyTo(current => current?.id === context.replyToId ? null : current);
+        if (activeRoomRef.current === context.roomId && draftRef.current === context.sourceDraft) setDraft('');
+        if (activeRoomRef.current === context.roomId) setReplyTo(current => current?.id === context.replyToId ? null : current);
         return;
       }
       await enqueueMessage({ clientId: newClientMessageId(), roomId: context.roomId, kind: 'text', text: text.trim(), replyTo: context.replyToId, createdAt: Date.now(), attempts: 0 }, context);
       if (!isCapturedAccountCurrent(context)) return;
-      if (activeRoomRef.current === context.roomId) setDraft('');
-      setReplyTo(current => current?.id === context.replyToId ? null : current);
+      if (activeRoomRef.current === context.roomId && draftRef.current === context.sourceDraft) setDraft('');
+      if (activeRoomRef.current === context.roomId) setReplyTo(current => current?.id === context.replyToId ? null : current);
     });
   };
 
@@ -7316,8 +7367,8 @@ export default function RoomChatScreen() {
         createdAt: Date.now(), attempts: 0,
       }, context);
       if (!isCapturedAccountCurrent(context)) return;
-      if (activeRoomRef.current === context.roomId) setDraft('');
-      setReplyTo(current => current?.id === context.replyToId ? null : current);
+      if (activeRoomRef.current === context.roomId && draftRef.current === context.sourceDraft) setDraft('');
+      if (activeRoomRef.current === context.roomId) setReplyTo(current => current?.id === context.replyToId ? null : current);
     });
   };
 
@@ -7339,8 +7390,8 @@ export default function RoomChatScreen() {
         durationMs: result.durationMs,
       });
       if (!isCapturedAccountCurrent(context)) return;
-      if (activeRoomRef.current === context.roomId) setDraft('');
-      setReplyTo(current => current?.id === context.replyToId ? null : current);
+      if (activeRoomRef.current === context.roomId && draftRef.current === context.sourceDraft) setDraft('');
+      if (activeRoomRef.current === context.roomId) setReplyTo(current => current?.id === context.replyToId ? null : current);
       showToast('Video upload started. Keep the app open until it finishes.');
     });
   };
@@ -8234,7 +8285,7 @@ export default function RoomChatScreen() {
         </FeedbackPressable>
         {expanded && group.map(entry => (
           <View key={entry.id} style={[styles.systemChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line, marginVertical: 3 }]}>
-            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
+            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {chatClockLabel(entry.createdAt)}</Text>
           </View>
         ))}
       </View>
@@ -8269,6 +8320,7 @@ export default function RoomChatScreen() {
     || (albumMessages?.some(entry => entry.mentions?.includes(me)) ?? false);
   const day = item.day;
   const showDay = item.showDay;
+  const bareEmoji = message.kind === 'text' && !hasReply && !message.deleted && !message.forwarded && isEmojiOnly(message.text);
   const inlineTextMeta = message.kind === 'text' && !message.deleted && !isEmojiOnly(message.text) && !hasReactions;
   const metaColor = inlineTextMeta ? (own ? dm.ownMeta : dm.otherMeta)
     : wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
@@ -8276,7 +8328,7 @@ export default function RoomChatScreen() {
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: inlineTextMeta || own ? 'flex-end' : 'flex-start', marginTop: inlineTextMeta ? 1 : hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: !inlineTextMeta && showWallpaperPhoto ? 22 : 15, paddingHorizontal: inlineTextMeta ? 0 : showWallpaperPhoto ? 9 : 4, paddingVertical: !inlineTextMeta && showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: !inlineTextMeta && showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
       {(pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId))) && <Text style={{ fontSize: 10 }}>📌</Text>}
       {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 10 }}>edited</Text>}
-      <Text style={{ color: metaColor, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
+      <Text style={{ color: metaColor, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{chatClockLabel(message.createdAt)}</Text>
       {own && (() => {
         const tick = roomTickState(message);
         if (tick === 'queued') return <Check size={15} color={metaColor} accessibilityLabel="Queued. It will send when you are back online" />;
@@ -8336,10 +8388,10 @@ export default function RoomChatScreen() {
             own
               ? { borderTopRightRadius: firstOfRun ? 20 : 7, borderBottomRightRadius: lastOfRun ? 7 : 7 }
               : { borderTopLeftRadius: firstOfRun ? 20 : 7, borderBottomLeftRadius: lastOfRun ? 7 : 7 },
-            bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null,
+            bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : bareEmoji ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null,
             own
-              ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own }
-              : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other },
+              ? { backgroundColor: bareMedia || bareEmoji ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own }
+              : { backgroundColor: bareMedia || bareEmoji ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other },
             // Border space is always reserved and the highlight
             // color applies last. The own and other styles used
             // to override the highlight border away, and a border
@@ -8348,7 +8400,7 @@ export default function RoomChatScreen() {
               borderWidth: 2,
               borderColor: unreadHighlighted ? UNREAD_ACCENT
                 : jumpHighlighted || mentionHighlighted ? dm.accent
-                : !own && activeTheme && !bareMedia ? activeTheme.rxBorder
+                : !own && activeTheme && !bareMedia && !bareEmoji ? activeTheme.rxBorder
                 : 'transparent',
             },
           ]}>
@@ -9035,7 +9087,8 @@ export default function RoomChatScreen() {
 
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
-  const flatChatHeader = customChatChrome ? undefined : { backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 } as const;
+  const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
+  const flatChatHeader = { backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 } as const;
   // Overlay clearance for jump targets and the skeleton only.
   // List padding stays fixed so overlays never shift rows.
   const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
@@ -9092,15 +9145,8 @@ export default function RoomChatScreen() {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
       {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling} />}
       {chatListReady && !heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      {customChatChrome && <LinearGradient
-        pointerEvents="none"
-        colors={[activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, 'transparent']}
-        locations={[0, 0.78, 1]}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: floatingHeaderClearance + 26, zIndex: 30, elevation: 9 }}
-      />}
-      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal }, !customChatChrome && { backgroundColor: dm.bg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: dm.line, elevation: 0 }]}>
+      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, backgroundColor: headerBackground, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: floatingGlass.border, elevation: 0 }]}>
         <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
-          {!heavyChat && !!(activeTheme || presetWallpaper || showWallpaperPhoto) && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.circle} />}
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { const other = activeRoom.members.find(member => member.userId !== me); if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (other) setPfpView({ name: memberDisplayName(other) || other.displayName, userId: other.userId, avatarRef: other.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
@@ -9115,8 +9161,7 @@ export default function RoomChatScreen() {
             <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 10, paddingRight: floatingHeader.actionOverlap + 11, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }, !customChatChrome && { marginLeft: 2, marginRight: 0, paddingLeft: 6, paddingRight: 4 }, flatChatHeader]}>
-          {!heavyChat && !!(activeTheme || presetWallpaper || showWallpaperPhoto) && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.pill} />}
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: 2, marginRight: 0, paddingLeft: 6, paddingRight: 4, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }, flatChatHeader]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
             <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
             <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
@@ -9130,7 +9175,8 @@ export default function RoomChatScreen() {
               typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
             });
             return (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
+                {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 10, fontWeight: '600' }}>Secret</Text></View>}
                 <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                   {Platform.OS === 'android' && status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
                 </Text>
@@ -9139,18 +9185,12 @@ export default function RoomChatScreen() {
           })()}
         </FeedbackPressable>
         {windowWidth >= 700 && <View style={{ flex: 1 }} />}
-        <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} hidden={hideHeaderPresenceActions}>
-          <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: showRoomSearch ? dm.accent : floatingGlass.border }, flatChatHeader]}>
-            {!heavyChat && !!(activeTheme || presetWallpaper || showWallpaperPhoto) && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.circle} />}
-            <ChatSearchLottieIcon open={showRoomSearch} size={floatingHeader.actionIconSize} color={floatingGlass.text} />
-          </FeedbackPressable>
-        </HeaderPresenceActionSlot>
-        <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} leadingGap={floatingHeader.actionGap} hidden={hideHeaderPresenceActions}>
-          <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
-            {!heavyChat && !!(activeTheme || presetWallpaper || showWallpaperPhoto) && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.circle} />}
-            <MoreHorizontal size={floatingHeader.actionIconSize} color={floatingGlass.text} strokeWidth={2.4} />
-          </FeedbackPressable>
-        </HeaderPresenceActionSlot>
+        <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
+          {showRoomSearch ? <X size={21} color={floatingGlass.text} strokeWidth={2} /> : <Search size={21} color={floatingGlass.text} strokeWidth={2} />}
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
+          <MoreHorizontal size={23} color={floatingGlass.text} strokeWidth={2.2} />
+        </FeedbackPressable>
       </View>
       {Platform.OS === 'android' && lastSeenIsland?.roomId === activeRoom.id ? (
         <AndroidLastSeenIsland
@@ -9366,7 +9406,9 @@ export default function RoomChatScreen() {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           if (scrollToIndexRetryRef.current >= 2) return;
           scrollToIndexRetryRef.current += 1;
+          const token = openRoomTokenRef.current;
           requestAnimationFrame(() => {
+            if (activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== token || chatDraggingRef.current) return;
             try {
               listRef.current?.scrollToIndex({
                 index: info.index,
@@ -9597,9 +9639,8 @@ export default function RoomChatScreen() {
             : `${hiddenBelowItems} messages below. Tap to scroll to latest`}
           onPress={() => {
             void hapticButtonPress();
-            atBottomRef.current = true;
-            trulyAtEndRef.current = true;
-            setChatAtBottom(true);
+            // Scrolling has not happened yet: only measured offsets establish the end.
+            trulyAtEndRef.current = false;
             newBelowIdsRef.current.clear();
             setNewBelowCount(0);
             // Clear the heavy anchor too. A capped anchored
@@ -9607,8 +9648,11 @@ export default function RoomChatScreen() {
             // scrolling to its end never reached them.
             setHeavyAnchorKey(null);
             setHeavyDisplayLimit(25);
+            const token = openRoomTokenRef.current;
             requestAnimationFrame(() => {
-              requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+              requestAnimationFrame(() => {
+                if (activeRoomRef.current === activeRoom.id && openRoomTokenRef.current === token && !chatDraggingRef.current && !chatCoveredRef.current) listRef.current?.scrollToEnd({ animated: true });
+              });
             });
           }}
           style={{ position: 'absolute', alignSelf: 'center', bottom: roomUploadBarVisible ? 82 : 8, zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
@@ -9730,18 +9774,18 @@ export default function RoomChatScreen() {
                 {([
                   { label: 'Media', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
                   { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
-                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, replyToId: replyTo?.id }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId) setShowCamera(true); }, 350); } },
+                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { if (busyRef.current) return; setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, replyToId: replyTo?.id, sourceDraft: draftRef.current }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId && !busyRef.current) setShowCamera(true); }, 350); } },
                   { label: 'Steps', color: '#22C55E', Icon: Footprints, onPress: () => void sendSteps() },
                   { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
                 ] as const).map(({ label, color, Icon, onPress }) => (
                   <FeedbackPressable
                     key={label}
                     accessibilityLabel={label}
-                    accessibilityState={{ disabled: busy && label !== 'Camera', busy: busy && label !== 'Camera' }}
-                    disabled={busy && label !== 'Camera'}
+                    accessibilityState={{ disabled: busy, busy }}
+                    disabled={busy}
                     onPress={() => { void hapticStrongSelection(); onPress(); }}
                     style={{
-                      opacity: busy && label !== 'Camera' ? 0.45 : 1,
+                      opacity: busy ? 0.45 : 1,
                       flexBasis: '30%',
                       flexGrow: 1,
                       alignItems: 'center',
@@ -9803,12 +9847,6 @@ export default function RoomChatScreen() {
             )}
           </ScrollView>
         </Animated.View>
-      )}
-      {!!activeRoom.secret && (
-        <View accessibilityLabel="Secret chat on" style={{ alignSelf: 'center', marginBottom: keyboardOpen ? 3 : 7, minHeight: keyboardOpen ? 22 : 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Lock size={13} color={dm.accent} strokeWidth={2.6} />
-          <Text style={{ color: floatingGlass.text, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>Secret chat</Text>
-        </View>
       )}
       {!!activeRoom.silentSend && (
         <View accessibilityLabel="Silent mode on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -10123,13 +10161,14 @@ export default function RoomChatScreen() {
             size={104}
           />
         )}
-        onClose={() => setShowMembers(false)}
-        onSearch={() => { setShowMembers(false); setShowRoomSearch(true); }}
-        onMusic={() => { setShowMembers(false); setMusicExpanded(true); }}
-        onCustomize={() => { setShowMembers(false); setShowWallpaper(true); }}
-        onChangeIcon={() => setShowIcon(true)}
+        onClose={() => { profileHandoffRef.current = null; setShowMembers(false); }}
+        onDismiss={finishProfileHandoff}
+        onSearch={() => handoffRoomProfile(() => setShowRoomSearch(true))}
+        onMusic={() => handoffRoomProfile(() => setMusicExpanded(true))}
+        onCustomize={() => handoffRoomProfile(() => setShowWallpaper(true))}
+        onChangeIcon={() => handoffRoomProfile(() => setShowIcon(true))}
         onCopyInvite={() => void copyInviteCode()}
-        onOpenImage={message => { setShowMembers(false); openFullImage(message); }}
+        onOpenImage={message => handoffRoomProfile(() => openFullImage(message))}
         onNicknameSaved={(room, members) => {
           if (generationAccountRef.current !== accountId) return;
           const captured = captureAccount();
@@ -10498,7 +10537,7 @@ const styles = StyleSheet.create({
   floatingGlass: { borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: Platform.OS === 'android' ? 0 : 7 },
   floatingNamePill: { flex: 1, minWidth: 0, maxWidth: 340, borderRadius: 999, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
   iconButton: { width: 34, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
-  composerIcon: { width: 38, height: 42 },
+  composerIcon: { width: 44, height: 44 },
   headerCircle: { flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: Platform.OS === 'android' ? 0 : 7 },
   dayChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 4, marginVertical: 12 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
@@ -10518,7 +10557,7 @@ const styles = StyleSheet.create({
   replyClose: { width: 28, height: 28, borderRadius: 14, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   emojiRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 10, marginBottom: 6, borderWidth: 0, borderRadius: 22, padding: 8 },
   emojiButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, marginHorizontal: 12, marginBottom: 118, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 5 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, marginHorizontal: 12, marginBottom: 118, borderRadius: 999, paddingHorizontal: 3, paddingVertical: 2 },
   roundButton: { width: 42, height: 42, borderRadius: 21, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 13, minWidth: 0, overflow: 'hidden' },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },

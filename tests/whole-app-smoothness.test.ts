@@ -11,7 +11,9 @@ describe('whole app smoothness guards', () => {
     expect(roomChat).toContain('function RoomComposer');
     expect(roomChat).toContain('const draftRef = useRef');
     expect(roomChat).toContain('function RecordingComposer');
-    expect(roomChat).toContain('useAudioRecorderState(recorder, 80)');
+    expect(roomChat).toContain('sampleRoomRecording(');
+    expect(roomChat).toContain('setInterval(tick, ROOM_RECORDING_INTERVAL_MS)');
+    expect(roomChat).not.toContain('useAudioRecorderState(recorder');
     expect(roomChat).toContain('reportUploadProgress');
     expect(roomChat).toContain('RichMessageText');
     expect(roomChat).toContain('React.memo(function RichMessageText');

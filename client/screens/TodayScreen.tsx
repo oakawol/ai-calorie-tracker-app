@@ -111,45 +111,31 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const cardSurface = C.card;
   const metricSurface = C.cardInner;
   const borderColor = C.line;
-  return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={percent === null ? { text: 'Steps unknown. Percent of steps goal unknown.' } : { min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
+  return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={percent === null ? { text: 'Steps unknown. Percent of steps goal unknown. Goal ' + goal.toLocaleString() + ' steps.' } : { min: 0, max: 100, now: percent, text: steps?.toLocaleString() + ' of ' + goal.toLocaleString() + ' steps, ' + percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: borderColor, backgroundColor: cardSurface, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.99 : 1 }] })}>
-    <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: 'transparent' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
-        <View
-          style={{
-            width: compact ? 46 : 52,
-            height: compact ? 46 : 52,
-            borderRadius: 16,
-            backgroundColor: C.cardInner,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Footprints color={C.text} size={compact ? 22 : 25} strokeWidth={2.2} />
+    <View style={{ padding: compact ? 12 : 14, gap: 9, backgroundColor: 'transparent' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 8 : 10, minHeight: 44 }}>
+        <View style={{ width: 24, alignItems: 'center', justifyContent: 'center' }}>
+          <Footprints color={C.text} size={21} strokeWidth={2.2} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '600', letterSpacing: compact ? 0.3 : 0.5, includeFontPadding: true }}>TODAY’S STEPS</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.8 }}>
-            {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: C.muted, fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 24 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.8 }}>
+            {steps === null ? 'Unknown' : steps.toLocaleString()}<Text style={{ color: C.muted, fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
           </Text>
         </View>
-        <View style={{ minWidth: compact ? 50 : 58, paddingHorizontal: compact ? 7 : 10, paddingVertical: 7, alignItems: 'center' }}>
+        <View style={{ minWidth: 38, alignItems: 'flex-end' }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: percent === null ? (compact ? 12 : 13) : compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '800' }}>{percent === null ? 'Unknown' : percent + '%'}</Text>
-          <Text style={{ color: C.muted, fontSize: 9, fontWeight: '600', letterSpacing: 0.5 }}>GOAL</Text>
+          <Text style={{ color: C.muted, fontSize: 10, fontWeight: '600' }}>of goal</Text>
         </View>
+        <ChevronRight color={C.muted} size={16} strokeWidth={1.8} />
       </View>
 
-      <View>
-        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 9, borderRadius: 999, backgroundColor: metricSurface, overflow: 'hidden' }}>
-          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 100], outputRange: [0, 1], extrapolate: 'clamp' }) }] }}>
-            {shimmerActive && <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,255,255,0.32)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />}
-          </Animated.View>
-          {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
-        </View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
-          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent !== null && percent >= mark ? C.text : C.muted, fontSize: 10, fontWeight: '600' }}>{mark}%</Text>)}
-        </View>
+      <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 7, borderRadius: 999, backgroundColor: metricSurface, overflow: 'hidden' }}>
+        <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 100], outputRange: [0, 1], extrapolate: 'clamp' }) }] }}>
+          {shimmerActive && <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,255,255,0.32)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />}
+        </Animated.View>
       </View>
 
       <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -157,9 +143,9 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           [burnEstimated ? 'Est. burn' : 'Burn', burnKcal === null ? 'Unknown' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Est. distance', distanceKm === null ? 'Unknown' : formatDistanceKm(distanceKm, unitSystem), 1.05],
           ['Left', steps === null ? 'Unknown' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
-        ] as [string, string, number][]).map(([label, value, flex], index) => <View key={label} style={{ flex, minWidth: 0, paddingHorizontal: compact ? 6 : 8, paddingVertical: 6, borderLeftWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: C.line }}>
+        ] as [string, string, number][]).map(([label, value, flex], index) => <View key={label} style={{ flex, minWidth: 0, paddingHorizontal: index ? 6 : 0, paddingVertical: 2, borderLeftWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: C.line }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.muted, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }}>{label}</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13.5, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 2 }}>{value}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 1 }}>{value}</Text>
         </View>)}
       </View>
       {steps === null && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
@@ -433,6 +419,8 @@ export default function TodayScreen() {
         </View>
         <IndoreWeather />
       </View>
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
       <FestivalHomeDecoration />
 
       <Card style={{ alignItems: 'center', gap: 18, paddingTop: 20, borderRadius: 24 }}>
@@ -477,9 +465,6 @@ export default function TodayScreen() {
         </View>
         {n.dynamicExtraCalories > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Dynamic Calories added {n.dynamicExtraCalories.toLocaleString()} kcal from real extra steps.</Text>}
       </Card>
-
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <Deferred cacheKey="today-hydration-targets" minHeight={430}>
       <HydrationCard date={today} />

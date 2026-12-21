@@ -37,7 +37,7 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('borderLeftWidth: 4');
     expect(roomChat).toContain("message.replyTo.userId === me ? 'You'");
     expect(roomChat).not.toContain("'You replied'");
-    expect(roomChat).toContain("isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' }");
+    expect(roomChat).toContain("bareEmoji ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' }");
     expect(roomChat).not.toContain("borderBottomRightRadius: 5");
     expect(roomChat).toContain('<Ban size={15}');
   });

@@ -13,11 +13,11 @@ describe('social refresh and voice note quality', () => {
     expect(roomChat).toContain('const result = await listRooms();');
   });
 
-  it('records crisp mono voice notes with Android voice processing', () => {
+  it('records crisp mono voice notes with the standard Android microphone', () => {
     expect(roomChat).toContain('sampleRate: 48000');
     expect(roomChat).toContain('numberOfChannels: 1');
     expect(roomChat).toContain('bitRate: 128000');
-    expect(roomChat).toContain("audioSource: 'voice_communication'");
+    expect(roomChat).toContain("audioSource: 'mic'");
   });
 
   it('keeps cleaned voice notes at full speech bitrate', () => {

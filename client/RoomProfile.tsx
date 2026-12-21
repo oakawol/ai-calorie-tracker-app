@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -53,6 +53,7 @@ import ProfileAvatar from './ProfileAvatar';
 import FastImage from './FastImage';
 import RoomVideoModal from './RoomVideoModal';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
+import { activeChatMediaCacheAccount } from '../src/lib/chatMediaCache';
 
 type LibraryState = {
   items: RoomMessage[];
@@ -178,6 +179,7 @@ export default function RoomProfile({
   me,
   avatar,
   onClose,
+  onDismiss,
   onSearch,
   onMusic,
   onCustomize,
@@ -194,6 +196,8 @@ export default function RoomProfile({
   me: string;
   avatar: React.ReactNode;
   onClose: () => void;
+  // iOS must finish the native dismissal before another sheet presents.
+  onDismiss?: () => void;
   onSearch: () => void;
   onMusic: () => void;
   onCustomize: () => void;
@@ -222,6 +226,14 @@ export default function RoomProfile({
   const [openingDocument, setOpeningDocument] = useState('');
   const [videoMessage, setVideoMessage] = useState<RoomMessage | null>(null);
   const librarySeqRef = useRef<Record<RoomLibraryKind, number>>({ documents: 0, media: 0, links: 0 });
+  const libraryInFlightRef = useRef<Record<RoomLibraryKind, number | null>>({ documents: null, media: null, links: null });
+  const mountedRef = useRef(true);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const ownerRef = useRef(me);
+  ownerRef.current = me;
   const roomIdRef = useRef(room.id);
   roomIdRef.current = room.id;
   const visibleRef = useRef(visible);
@@ -235,10 +247,17 @@ export default function RoomProfile({
   libraryRevisionValueRef.current = libraryRevision;
 
   const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false, preserve = false) => {
+    if (!visibleRef.current || !mountedRef.current) return;
     const current = libraryRef.current[kind];
-    if (!reset && (current.loading || (current.loaded && !current.hasMore))) return;
+    if (!reset && (libraryInFlightRef.current[kind] !== null || current.loading || (current.loaded && !current.hasMore))) return;
     const seq = ++librarySeqRef.current[kind];
+    // FlatList can deliver repeated onEndReached before the loading render commits.
+    libraryInFlightRef.current[kind] = seq;
     const targetRoomId = room.id;
+    const targetAccount = activeChatMediaCacheAccount();
+    const isCurrent = () => mountedRef.current && visibleRef.current
+      && ownerRef.current === me && activeChatMediaCacheAccount() === targetAccount
+      && roomIdRef.current === targetRoomId && librarySeqRef.current[kind] === seq;
     setLibrary(state => ({
       ...state,
       [kind]: {
@@ -250,7 +269,7 @@ export default function RoomProfile({
     }));
     try {
       const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
-      if (librarySeqRef.current[kind] !== seq || roomIdRef.current !== targetRoomId) return;
+      if (!isCurrent()) return;
       if (kind === 'media' && reset) primeRoomMediaCache(targetRoomId, result.items);
       setLibrary(state => {
         const old = reset ? [] : state[kind].items;
@@ -268,7 +287,7 @@ export default function RoomProfile({
         };
       });
     } catch (error) {
-      if (librarySeqRef.current[kind] !== seq || roomIdRef.current !== targetRoomId) return;
+      if (!isCurrent()) return;
       setLibrary(state => ({
         ...state,
         [kind]: {
@@ -278,25 +297,30 @@ export default function RoomProfile({
           error: error instanceof Error ? error.message : 'Could not load this section.',
         },
       }));
+    } finally {
+      if (libraryInFlightRef.current[kind] === seq) libraryInFlightRef.current[kind] = null;
     }
-  }, [room.id]);
+  }, [me, room.id]);
 
-  useEffect(() => {
-    if (!visible) {
-      documentOpenSeqRef.current += 1;
-      openingDocumentRef.current = '';
-      setOpeningDocument('');
-      return;
+  // Closing or changing room/account must invalidate every pending library
+  // request and nested sheet before the next native modal can paint.
+  useLayoutEffect(() => {
+    const kinds: RoomLibraryKind[] = ['documents', 'media', 'links'];
+    for (const kind of kinds) {
+      librarySeqRef.current[kind] += 1;
+      libraryInFlightRef.current[kind] = null;
     }
-    libraryRevisionRef.current = libraryRevisionValueRef.current;
-    librarySeqRef.current.documents += 1;
-    librarySeqRef.current.links += 1;
+    documentOpenSeqRef.current += 1;
+    openingDocumentRef.current = '';
+    setOpeningDocument('');
     setTab('media');
     setShowNicknames(false);
     setVideoMessage(null);
     const empty = { documents: emptyLibrary(), media: emptyLibrary(), links: emptyLibrary() };
-    setLibrary(empty);
     libraryRef.current = empty;
+    setLibrary(empty);
+    if (!visible) return;
+    libraryRevisionRef.current = libraryRevisionValueRef.current;
     void loadLibrary('media', true);
   }, [loadLibrary, room.id, visible]);
 
@@ -363,6 +387,8 @@ export default function RoomProfile({
     }
     const targetRoomId = room.id;
     const previousDraft = nicknameDrafts[member.userId] ?? '';
+    const targetAccount = activeChatMediaCacheAccount();
+    const accountCurrent = () => ownerRef.current === me && activeChatMediaCacheAccount() === targetAccount;
     savingNicknameRef.current = member.userId;
     setSavingNickname(member.userId);
     if (forcedNickname !== undefined) {
@@ -370,20 +396,21 @@ export default function RoomProfile({
     }
     try {
       const result = await setRoomNickname(targetRoomId, member.userId, nickname);
+      if (!accountCurrent()) return;
       const saved = normalizeNickname(result.members.find(item => item.userId === member.userId)?.nickname ?? nickname);
-      if (roomIdRef.current === targetRoomId) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId) {
         nicknameBaseRef.current[member.userId] = saved;
         setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
           ? { ...state, [member.userId]: saved }
           : state);
       }
       onNicknameSaved(result.room, result.members);
-      if (roomIdRef.current === targetRoomId && visibleRef.current) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && visibleRef.current) {
         void hapticButtonPress();
         onToast(nickname ? 'Nickname saved' : 'Nickname removed');
       }
     } catch (error) {
-      if (roomIdRef.current === targetRoomId) {
+      if (mountedRef.current && accountCurrent() && roomIdRef.current === targetRoomId) {
         setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
           ? { ...state, [member.userId]: previousDraft }
           : state);
@@ -391,17 +418,19 @@ export default function RoomProfile({
       }
     } finally {
       if (savingNicknameRef.current === member.userId) savingNicknameRef.current = '';
-      setSavingNickname(current => current === member.userId ? '' : current);
+      if (mountedRef.current) setSavingNickname(current => current === member.userId ? '' : current);
     }
   };
 
   const openDocument = async (message: RoomMessage) => {
-    if (openingDocumentRef.current) return;
+    if (!visibleRef.current || !mountedRef.current || openingDocumentRef.current) return;
     const targetRoomId = room.id;
     const seq = ++documentOpenSeqRef.current;
+    const targetAccount = activeChatMediaCacheAccount();
     openingDocumentRef.current = message.id;
     setOpeningDocument(message.id);
-    const isCurrent = () => documentOpenSeqRef.current === seq
+    const isCurrent = () => mountedRef.current && documentOpenSeqRef.current === seq
+      && activeChatMediaCacheAccount() === targetAccount && ownerRef.current === me
       && roomIdRef.current === targetRoomId
       && visibleRef.current;
     try {
@@ -409,8 +438,11 @@ export default function RoomProfile({
       if (!isCurrent()) return;
       const Sharing = await import('expo-sharing').catch(() => null);
       if (!isCurrent()) return;
-      if (Sharing && await Sharing.isAvailableAsync()) {
-        if (!isCurrent()) return;
+      const sharingAvailable = Sharing && await Sharing.isAvailableAsync();
+      // Even the unsupported-native-sharing fallback may wait across a
+      // logout or dismissal; neither branch can present an old document.
+      if (!isCurrent()) return;
+      if (Sharing && sharingAvailable) {
         await Sharing.shareAsync(uri, {
           mimeType: message.originalMimeType || message.mimeType || 'application/octet-stream',
           dialogTitle: message.fileName || 'Document',
@@ -421,7 +453,7 @@ export default function RoomProfile({
     } catch {
       if (isCurrent()) onToast('Document could not be opened.');
     } finally {
-      if (documentOpenSeqRef.current === seq) {
+      if (mountedRef.current && documentOpenSeqRef.current === seq) {
         openingDocumentRef.current = '';
         setOpeningDocument('');
       }
@@ -429,9 +461,10 @@ export default function RoomProfile({
   };
 
   const openVideo = useCallback((message: RoomMessage) => {
+    if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me) return;
     void hapticButtonPress();
     setVideoMessage(message);
-  }, []);
+  }, [me, room.id]);
 
   const current = library[tab];
   const linkEntries = useMemo(() => current.items.flatMap(message =>
@@ -659,12 +692,16 @@ export default function RoomProfile({
       roomId={room.id}
       message={item}
       size={mediaSize}
-      onPress={() => item.kind === 'video' ? openVideo(item) : onOpenImage(item)}
+      onPress={() => {
+        if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me) return;
+        if (item.kind === 'video') openVideo(item);
+        else onOpenImage(item);
+      }}
     />
-  ), [mediaSize, onOpenImage, openVideo, room.id]);
+  ), [me, mediaSize, onOpenImage, openVideo, room.id]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} presentationStyle="fullScreen">
       <View style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}>
         {tab === 'media' ? (
           <FlatList
@@ -722,7 +759,7 @@ export default function RoomProfile({
         )}
       </View>
 
-      <Modal visible={showNicknames} animationType="slide" onRequestClose={() => setShowNicknames(false)} presentationStyle="fullScreen">
+      <Modal visible={visible && showNicknames} animationType="slide" onRequestClose={() => setShowNicknames(false)} presentationStyle="fullScreen">
         <KeyboardAvoidingView
           behavior={chatKeyboardBehavior(Platform.OS)}
           style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}
@@ -818,7 +855,7 @@ export default function RoomProfile({
 
       <RoomVideoModal
         roomId={room.id}
-        message={videoMessage}
+        message={visible ? videoMessage : null}
         onClose={() => setVideoMessage(null)}
         onSaved={() => onToast('Saved to Gallery')}
       />

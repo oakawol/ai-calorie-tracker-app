@@ -164,11 +164,11 @@ describe('secret chat wiring', () => {
     expect(screen).not.toContain('AsyncStorage.setItem(\'oakawol.secret');
   });
 
-  it('shows a Secret chip on revealed rows and a minimal pill inside chat', () => {
+  it('shows a Secret chip on revealed rows and an accessible lock in the header', () => {
     expect(screen).toContain('accessibilityLabel="Secret chat"');
     expect(screen).toContain('>Secret</Text>');
     expect(screen).toContain('accessibilityLabel="Secret chat on"');
-    expect(screen).toContain('>Secret chat</Text>');
-    expect(screen).toContain('<Lock size={13}');
+    expect(screen).toContain('<Lock accessibilityLabel="Secret chat on" size={11}');
+    expect(screen).not.toContain('>Secret chat</Text>');
   });
 });

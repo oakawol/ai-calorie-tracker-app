@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -36,6 +36,7 @@ import { localDate } from '../shared/dates';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../shared/roomMediaFormats';
 import { roomImageMimeType } from '../shared/roomImage';
 import { withSystemPicker } from '../shared/systemPicker';
+import { createChatMediaSession } from './chatMediaSession';
 
 export type ChatCameraMediaMeta = {
   width?: number;
@@ -277,11 +278,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
 
-  const cameraRef = useRef<CameraView>(null);
+  const cameraRef = useRef<CameraView | null>(null);
+  const recordingCameraRef = useRef<CameraView | null>(null);
+  const cameraReadyRef = useRef(false);
+  const [session] = useState(() => createChatMediaSession(visible));
   const countdownCancelRef = useRef(false);
   const recordingRef = useRef(false);
   const recordStartRef = useRef(0);
-  const pendingCloseRef = useRef(false);
+  const returnToPhotoAfterRecordRef = useRef(false);
   const suppressVideoRef = useRef(false);
   const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef(0);
@@ -318,14 +322,58 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
 
-  useEffect(() => {
-    if (!visible) return;
+  // Keep the actual recording camera through ref detachment on unmount.
+  const stopRecordingForExit = useCallback(() => {
+    suppressVideoRef.current = true;
+    const camera = recordingCameraRef.current;
+    recordingCameraRef.current = null;
+    recordingRef.current = false;
+    try { camera?.stopRecording(); } catch { /* camera already stopped */ }
+  }, []);
+
+  const resetCameraMotion = useCallback(() => {
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = null;
+    shutterFlash.stopAnimation();
+    shutterScale.stopAnimation();
+    focusScale.stopAnimation();
+  }, [focusScale, shutterFlash, shutterScale]);
+
+  useLayoutEffect(() => {
+    if (!visible) {
+      session.close();
+      cameraReadyRef.current = false;
+      setCameraReady(false);
+      setCountdown(null);
+      setPreview(null);
+      setBusy(false);
+      setRecording(false);
+      return;
+    }
+    session.open();
+    countdownCancelRef.current = false;
+    suppressVideoRef.current = false;
+    returnToPhotoAfterRecordRef.current = false;
+    sendingPreviewRef.current = false;
+    setSendingPreview(false);
     setCaption(initialCaption);
     setPreview(null);
     setMessage(null);
     setFocusPoint(null);
     setExposure(0);
-  }, [initialCaption, visible]);
+    return () => {
+      session.close();
+      countdownCancelRef.current = true;
+      cameraReadyRef.current = false;
+      longVideoRef.current = false;
+      pendingLongVideoRef.current = false;
+      stopRecordingForExit();
+      resetCameraMotion();
+    };
+    // Caption belongs to one open camera session; changing a parent draft
+    // while a camera is already open must not discard the captured preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, session, resetCameraMotion, stopRecordingForExit]);
 
   useEffect(() => {
     if (!recording) return;
@@ -336,26 +384,6 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     return () => clearInterval(id);
   }, [recording]);
 
-  useEffect(() => {
-    if (visible) return;
-    countdownCancelRef.current = true;
-    setCountdown(null);
-    setCameraReady(false);
-    setPreview(null);
-    if (recordingRef.current) {
-      suppressVideoRef.current = true;
-      try {
-        cameraRef.current?.stopRecording();
-      } catch {
-        // Already stopping or unmounted.
-      }
-    }
-  }, [visible]);
-
-  useEffect(() => () => {
-    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
-  }, []);
-
   const safeClose = useCallback(() => {
     try {
       onClose();
@@ -365,31 +393,32 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   }, [onClose]);
 
   const handleClose = useCallback(() => {
+    if (!session.isOpen()) return;
+    // Native stopRecording can be slow or fail to settle. Invalidate before
+    // closing so late permission/capture/metadata callbacks cannot reopen it.
+    session.close();
     void hapticButtonPress();
     countdownCancelRef.current = true;
+    longVideoRef.current = false;
+    pendingLongVideoRef.current = false;
+    stopRecordingForExit();
+    resetCameraMotion();
     setCountdown(null);
-    if (recordingRef.current) {
-      pendingCloseRef.current = true;
-      suppressVideoRef.current = true;
-      try {
-        cameraRef.current?.stopRecording();
-      } catch {
-        pendingCloseRef.current = false;
-        safeClose();
-      }
-      return;
-    }
+    setBusy(false);
+    setRecording(false);
     safeClose();
-  }, [safeClose]);
+  }, [resetCameraMotion, safeClose, session, stopRecordingForExit]);
 
   const askCameraPermission = useCallback(async () => {
+    const token = session.begin();
+    if (token === null) return;
     try {
-      const result = await requestCameraPermission();
-      setMessage(result.granted ? null : 'Allow camera permission to take photos and videos.');
+      const result = await withSystemPicker(() => requestCameraPermission());
+      if (session.isCurrent(token)) setMessage(result.granted ? null : 'Allow camera permission to take photos and videos.');
     } catch {
-      setMessage('The permission button got stuck. Please try again.');
-    }
-  }, [requestCameraPermission]);
+      if (session.isCurrent(token)) setMessage('The permission button got stuck. Please try again.');
+    } finally { session.finish(token); }
+  }, [requestCameraPermission, session]);
 
   const pulseShutter = useCallback(() => {
     shutterFlash.setValue(0.82);
@@ -403,7 +432,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const showFocus = useCallback((x: number, y: number) => {
     // Expo Camera has no focus point API. Autofocus is iOS only.
     // Android keeps continuous autofocus with no fake focus ring.
-    if (Platform.OS !== 'ios') return;
+    if (Platform.OS !== 'ios' || !session.isOpen() || !cameraReadyRef.current) return;
     setFocusPoint({ x, y });
     setExposure(0);
     setAutofocus('on');
@@ -415,14 +444,15 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       setFocusPoint(null);
       setAutofocus('off');
     }, 2600);
-  }, [focusScale]);
+  }, [focusScale, session]);
 
   const chooseMode = useCallback((next: Mode) => {
-    if (recordingRef.current || mode === next) return;
+    if (session.busy() || recordingRef.current || mode === next) return;
     void hapticTabSelect();
+    cameraReadyRef.current = false;
     setMode(next);
     setCameraReady(false);
-  }, [mode]);
+  }, [mode, session]);
 
   const viewfinderResponder = useMemo(
     () =>
@@ -494,28 +524,31 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       setCountdown(null);
       return;
     }
-    if (busy || recordingRef.current || preview) return;
+    if (recordingRef.current || preview || !cameraReadyRef.current) return;
+    const token = session.begin();
+    if (token === null) return;
     setBusy(true);
     setMessage(null);
     try {
       if (timerSeconds > 0) {
         countdownCancelRef.current = false;
         for (let left = timerSeconds; left > 0; left -= 1) {
-          if (countdownCancelRef.current) return;
+          if (countdownCancelRef.current || !session.isCurrent(token)) return;
           setCountdown(left);
           void hapticTabSelect();
           await sleep(1000);
         }
+        if (countdownCancelRef.current || !session.isCurrent(token)) return;
         setCountdown(null);
-        if (countdownCancelRef.current) return;
       }
-      if (!cameraRef.current) {
+      if (!cameraRef.current || !cameraReadyRef.current) {
         setMessage('Camera is not ready yet. Please wait a moment.');
         return;
       }
       pulseShutter();
       void hapticStrongSelection();
       const photo = await cameraRef.current.takePictureAsync({ quality: 1, exif: true });
+      if (!session.isCurrent(token)) return;
       if (!photo?.uri) {
         setMessage('Photo could not be taken. Press the shutter again.');
         return;
@@ -527,12 +560,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         fileSize: await localFileSize(photo.uri),
         fileName: correctChatCameraFileName(null, classifyRoomMediaFile(mimeType, null)?.extension || 'jpg', 'camera'),
       };
+      if (!session.isCurrent(token)) return;
       const problem = chatCameraPhotoProblem({ mimeType, ...meta });
       if (problem) {
         setMessage(problem);
         return;
       }
       const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 2048, quality: 0.94 }).catch(() => photo.uri);
+      if (!session.isCurrent(token)) return;
       setLastCaptureUri(displayUri);
       // Send the untouched original uri. displayUri is preview only.
       const captured = { uri: photo.uri, displayUri, mimeType, createdAt: localDate(), ...meta };
@@ -545,24 +580,28 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         setPreview({ kind: 'photo', ...captured });
       }
     } catch {
-      setMessage('Photo could not be taken. Press the shutter again.');
+      if (session.isCurrent(token)) setMessage('Photo could not be taken. Press the shutter again.');
     } finally {
-      setCountdown(null);
-      setBusy(false);
+      if (session.finish(token)) {
+        setCountdown(null);
+        setBusy(false);
+      }
     }
-  }, [busy, countdown, layoutPhotos, preview, pulseShutter, timerSeconds]);
+  }, [countdown, layoutPhotos, preview, pulseShutter, session, timerSeconds]);
 
   const stopVideo = useCallback(() => {
     void hapticStrongSelection();
     try {
-      cameraRef.current?.stopRecording();
+      recordingCameraRef.current?.stopRecording();
     } catch {
       setMessage('Video got stuck while stopping. Press again.');
     }
   }, []);
 
   const startVideo = useCallback(async () => {
-    if (busy || recordingRef.current || preview) return;
+    if (recordingRef.current || preview || !cameraReadyRef.current) return;
+    const token = session.begin();
+    if (token === null) return;
     const fromLongHold = longVideoRef.current;
     setBusy(true);
     setMessage(null);
@@ -570,28 +609,30 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       let micGranted = !!micPermission?.granted;
       if (!micGranted) {
         try {
-          const result = await requestMicPermission();
+          const result = await withSystemPicker(() => requestMicPermission());
+          if (!session.isCurrent(token)) return;
           micGranted = result.granted;
           if (micGranted) await sleep(80);
           else setMessage('Mic is off, so the video will have no sound.');
         } catch {
-          setMessage('Mic is off, so the video will have no sound.');
+          if (session.isCurrent(token)) setMessage('Mic is off, so the video will have no sound.');
         }
       }
-      if (fromLongHold && !longVideoRef.current) return;
-      if (!cameraRef.current) {
+      if (!session.isCurrent(token) || (fromLongHold && !longVideoRef.current)) return;
+      if (!cameraRef.current || !cameraReadyRef.current) {
         setMessage('Camera is not ready yet. Please wait a moment.');
         return;
       }
       suppressVideoRef.current = false;
       recordingRef.current = true;
+      recordingCameraRef.current = cameraRef.current;
       recordStartRef.current = Date.now();
       setRecordSeconds(0);
       setRecording(true);
       void hapticStrongSelection();
       const video = await cameraRef.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
       const durationMs = Math.max(0, Date.now() - recordStartRef.current);
-      if (suppressVideoRef.current) return;
+      if (suppressVideoRef.current || !session.isCurrent(token)) return;
       if (!video?.uri) {
         setMessage('Video could not be recorded. Please record again.');
         return;
@@ -601,6 +642,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         fileSize: await localFileSize(video.uri),
         fileName: correctChatCameraFileName(null, classifyRoomMediaFile(mimeType, null)?.extension || 'mp4', 'video'),
       };
+      if (!session.isCurrent(token)) return;
       const problem = chatCameraVideoProblem({ mimeType, durationMs, fileSize: meta.fileSize });
       if (problem) {
         setMessage(problem);
@@ -615,17 +657,22 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         ...meta,
       });
     } catch {
-      if (!suppressVideoRef.current) setMessage('Video could not be recorded. Please record again.');
+      if (!suppressVideoRef.current && session.isCurrent(token)) setMessage('Video could not be recorded. Please record again.');
     } finally {
-      recordingRef.current = false;
-      setRecording(false);
-      setBusy(false);
-      if (pendingCloseRef.current) {
-        pendingCloseRef.current = false;
-        safeClose();
+      if (session.finish(token)) {
+        recordingRef.current = false;
+        recordingCameraRef.current = null;
+        setRecording(false);
+        setBusy(false);
+        if (returnToPhotoAfterRecordRef.current) {
+          returnToPhotoAfterRecordRef.current = false;
+          cameraReadyRef.current = false;
+          setCameraReady(false);
+          setMode('photo');
+        }
       }
     }
-  }, [busy, micPermission?.granted, preview, requestMicPermission, safeClose]);
+  }, [micPermission?.granted, preview, requestMicPermission, session]);
 
   const onShutter = useCallback(() => {
     if (mode === 'photo') void capturePhoto();
@@ -634,26 +681,31 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   }, [capturePhoto, mode, startVideo, stopVideo]);
 
   const cycleFlash = useCallback(() => {
+    if (session.busy() && !recordingRef.current) return;
     setFlash((current) => FLASH_ORDER[(FLASH_ORDER.indexOf(current) + 1) % FLASH_ORDER.length] ?? 'off');
-  }, []);
+  }, [session]);
 
 
   const flipCamera = useCallback(() => {
-    if (recordingRef.current) return;
+    if (session.busy() || recordingRef.current) return;
     void hapticTabSelect();
+    cameraReadyRef.current = false;
     setCameraReady(false);
     setSelectedLens(undefined);
     setFacing((current) => (current === 'back' ? 'front' : 'back'));
-  }, []);
+  }, [session]);
 
 
   const openGallery = useCallback(async () => {
-    if (recordingRef.current || busy) return;
+    if (recordingRef.current) return;
+    const token = session.begin();
+    if (token === null) return;
+    setBusy(true);
     void hapticButtonPress();
     try {
       const picked = await withSystemPicker(async () => {
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) return null;
+        if (!permission.granted || !session.isCurrent(token)) return null;
           return ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images', 'videos'],
           quality: 1,
@@ -666,6 +718,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
         });
       });
+      if (!session.isCurrent(token)) return;
       if (!picked) {
         setMessage('Allow gallery permission to choose a photo or video.');
         return;
@@ -674,6 +727,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       if (picked.canceled || !asset) return;
       const isVideo = asset.type === 'video' || asset.type === 'pairedVideo';
       const fileSize = cleanFileSize(asset.fileSize) ?? await localFileSize(asset.uri);
+      if (!session.isCurrent(token)) return;
       const dimensions: ChatCameraMediaMeta = {
         width: cleanDimension(asset.width),
         height: cleanDimension(asset.height),
@@ -709,8 +763,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           return;
         }
         const displayUri = await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 2048, quality: 0.94 }).catch(() => asset.uri);
-        setLastCaptureUri(displayUri);
+        if (!session.isCurrent(token)) return;
         const createdAt = await galleryAssetCreationDate(asset);
+        if (!session.isCurrent(token)) return;
+        setLastCaptureUri(displayUri);
         setPreview({
           kind: 'photo',
           uri: asset.uri,
@@ -722,12 +778,12 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         });
       }
     } catch {
-      setMessage('Gallery got stuck while opening. Please try again.');
-    }
-  }, [busy]);
+      if (session.isCurrent(token)) setMessage('Gallery got stuck while opening. Please try again.');
+    } finally { if (session.finish(token)) setBusy(false); }
+  }, [session]);
 
   const sendPreview = useCallback(() => {
-    if (!preview || sendingPreviewRef.current) return;
+    if (!session.isOpen() || !preview || sendingPreviewRef.current) return;
     sendingPreviewRef.current = true;
     setSendingPreview(true);
     void hapticStrongSelection();
@@ -770,7 +826,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       setSendingPreview(false);
       setMessage('Media got stuck while sending. Please try again.');
     }
-  }, [caption, onPhoto, onPhotos, onText, onVideo, preview]);
+  }, [caption, onPhoto, onPhotos, onText, onVideo, preview, session]);
 
   const flashLabel = flash === 'on' ? 'Flash on' : flash === 'auto' ? 'Flash auto' : 'Flash off';
   const exposureOverlay = exposure === 0
@@ -844,6 +900,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                     void hapticButtonPress();
                     setPreview(null);
                     if (preview.kind === 'layout') setLayoutPhotos([]);
+                    cameraReadyRef.current = false;
                     setCameraReady(false);
                   }}
                   style={({ pressed }) => [styles.retakeButton, pressed && styles.pressed]}
@@ -890,7 +947,8 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         ) : (
           <>
             <View style={[styles.viewfinder, { marginTop: insets.top + 8 }]}>
-              <CameraView
+              {visible && <CameraView
+                key={`${facing}:${mode}`}
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing={facing}
@@ -905,6 +963,8 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 videoStabilizationMode="auto"
                 onAvailableLensesChanged={(event) => setAvailableLenses(event.lenses)}
                 onCameraReady={() => {
+                  if (!session.isOpen() || !cameraRef.current) return;
+                  cameraReadyRef.current = true;
                   setCameraReady(true);
                   if (pendingLongVideoRef.current) {
                     pendingLongVideoRef.current = false;
@@ -913,8 +973,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                     }
                   }
                 }}
-                onMountError={() => setMessage('Camera got stuck while opening. Close it and open it again.')}
-              />
+                onMountError={() => {
+                  if (!session.isOpen()) return;
+                  cameraReadyRef.current = false;
+                  setCameraReady(false);
+                  pendingLongVideoRef.current = false;
+                  setMessage('Camera got stuck while opening. Close it and open it again.');
+                }}
+              />}
               <View style={StyleSheet.absoluteFill} {...viewfinderResponder.panHandlers} />
               {exposureOverlay ? (
                 <View pointerEvents="none" style={[StyleSheet.absoluteFill, exposureOverlay]} />
@@ -990,10 +1056,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Open gallery"
-                  accessibilityState={{ disabled: recording }}
-                  disabled={recording}
+                  accessibilityState={{ disabled: recording || busy }}
+                  disabled={recording || busy}
                   onPress={() => void openGallery()}
-                  style={({ pressed }) => [styles.galleryButton, recording && styles.dimmed, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.galleryButton, (recording || busy) && styles.dimmed, pressed && styles.pressed]}
                 >
                   {lastCaptureUri ? (
                     <Image fadeDuration={0} source={{ uri: lastCaptureUri }} style={styles.galleryThumb} resizeMode="cover" />
@@ -1010,16 +1076,18 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                         ? countdown !== null ? 'Stop timer' : 'Take photo'
                         : recording ? 'Stop video' : 'Record video'
                     }
-                    accessibilityState={{ disabled: !cameraReady && !recording }}
-                    disabled={!cameraReady && !recording}
+                    accessibilityState={{ disabled: !cameraReady && !recording && !longVideoRef.current }}
+                    disabled={!cameraReady && !recording && !longVideoRef.current}
                     onPress={onShutter}
                     onLongPress={() => {
-                      if (!recordingRef.current) {
+                      if (!session.busy() && !recordingRef.current && cameraReadyRef.current) {
                         longVideoRef.current = true;
                         if (mode === 'video') {
                           void startVideo();
                         } else {
                           pendingLongVideoRef.current = true;
+                          cameraReadyRef.current = false;
+                          setCameraReady(false);
                           setMode('video');
                         }
                       }
@@ -1028,8 +1096,20 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                       if (longVideoRef.current) {
                         longVideoRef.current = false;
                         pendingLongVideoRef.current = false;
-                        if (recordingRef.current) stopVideo();
-                        setMode('photo');
+                        if (recordingRef.current) {
+                          // Keep native CameraView in video mode until stop completes.
+                          returnToPhotoAfterRecordRef.current = true;
+                          stopVideo();
+                        } else if (mode !== 'photo') {
+                          cameraReadyRef.current = false;
+                          setCameraReady(false);
+                          setMode('photo');
+                        } else {
+                          // A release before the mode update commits leaves the already-ready photo view.
+                          cameraReadyRef.current = true;
+                          setCameraReady(true);
+                          setMode('photo');
+                        }
                       }
                     }}
                     delayLongPress={350}
@@ -1051,10 +1131,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Flip camera"
-                  accessibilityState={{ disabled: recording }}
-                  disabled={recording}
+                  accessibilityState={{ disabled: recording || busy }}
+                  disabled={recording || busy}
                   onPress={flipCamera}
-                  style={({ pressed }) => [styles.flipButton, recording && styles.dimmed, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.flipButton, (recording || busy) && styles.dimmed, pressed && styles.pressed]}
                 >
                   <SwitchCamera size={27} color="#FFFFFF" />
                 </FeedbackPressable>

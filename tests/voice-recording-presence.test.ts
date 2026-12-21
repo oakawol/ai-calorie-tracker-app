@@ -42,9 +42,11 @@ describe('voice recording presence', () => {
     expect(roomChat).toContain('<RecordingMicPulse size={14} />');
     expect(roomChat).toContain('voiceRecordingLabel(roomRecorders)');
     expect(roomChat).toContain('<RecordingBubble recorders={shownRecorders} members={members} colors={colors} />');
-    expect(roomChat).toContain('<LiveRecordingWaveform samples={recordSamples} paused={paused} />');
+    expect(roomChat).toContain('<LiveRecordingWaveform samples={recordSamples} paused={paused} color={dm.text} />');
     expect(roomChat).toContain('function RecordingComposer');
-    expect(roomChat).toContain('useAudioRecorderState(recorder, 80)');
+    expect(roomChat).toContain('sampleRoomRecording(');
+    expect(roomChat).toContain('setInterval(tick, ROOM_RECORDING_INTERVAL_MS)');
+    expect(roomChat).not.toContain('useAudioRecorderState(recorder');
     expect(roomChat).toContain('meteringToLevel(recorderState.metering)');
     expect(roomChat).not.toContain('[0.25, 0.35, 0.3, 0.45');
     expect(server).toContain("event?.type === 'recording'");
@@ -53,10 +55,10 @@ describe('voice recording presence', () => {
 });
 
 describe('approved voice waveform preview layout', () => {
-  it('keeps the purple pill and controls in preview order', () => {
-    const pill = roomChat.indexOf("colors={['#5B21D6', '#7C3AED', '#9333EA']}");
+  it('keeps compact neutral recording controls in preview order', () => {
+    const pill = roomChat.indexOf("minHeight: 44, backgroundColor: dm.surfaceStrong", roomChat.indexOf("function RecordingComposer"));
     const timer = roomChat.indexOf('durationLabel(recordElapsedMs)', pill);
-    const waveform = roomChat.indexOf('<LiveRecordingWaveform samples={recordSamples} paused={paused} />', pill);
+    const waveform = roomChat.indexOf('<LiveRecordingWaveform samples={recordSamples} paused={paused} color={dm.text} />', pill);
     const stop = roomChat.indexOf('Stop and preview voice note', pill);
     const trash = roomChat.indexOf('Cancel voice note', pill);
     const pause = roomChat.indexOf("paused ? 'Resume recording' : 'Pause recording'", pill);

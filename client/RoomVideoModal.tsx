@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -33,6 +33,7 @@ import { roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from '../sr
 import { startRoomVideoSave, type RoomVideoSaveTask } from '../src/lib/roomVideoActions';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
+import { createChatMediaSession } from './chatMediaSession';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
 type VideoModule = typeof import('expo-video');
@@ -74,6 +75,16 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   const trackWidthRef = useRef(1);
   const lastSeekAtRef = useRef(0);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerLifecycleRef = useRef(0);
+  const retryingRef = useRef(false);
+  useLayoutEffect(() => {
+    playerLifecycleRef.current += 1;
+    retryingRef.current = false;
+    return () => {
+      playerLifecycleRef.current += 1;
+      retryingRef.current = false;
+    };
+  }, [player]);
 
   const showFlash = useCallback((nextSpeed: RoomVideoSpeed | null, icon: 'play' | 'pause' | null) => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -168,16 +179,26 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   }, [updateScrub]);
 
   const retryPlayback = useCallback(() => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
+    const lifecycle = playerLifecycleRef.current;
+    const isCurrent = () => playerLifecycleRef.current === lifecycle;
     void hapticStrongSelection();
     setStatus('loading');
-    void onRetrySource()
-      .catch(() => source)
-      .then(nextSource => player.replaceAsync(nextSource))
-      .then(() => {
+    void (async () => {
+      try {
+        const nextSource = await onRetrySource().catch(() => source);
+        if (!isCurrent()) return;
+        await player.replaceAsync(nextSource);
+        if (!isCurrent()) return;
         player.playbackRate = speedRef.current;
         player.play();
-      })
-      .catch(() => setStatus('error'));
+      } catch {
+        if (isCurrent()) setStatus('error');
+      } finally {
+        if (isCurrent()) retryingRef.current = false;
+      }
+    })();
   }, [onRetrySource, player, source]);
 
   const shownTime = scrubbing ? scrubTime : currentTime;
@@ -314,6 +335,9 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const scheme = useColorScheme();
   const dark = scheme !== 'light';
   const insets = useSafeAreaInsets();
+  const messageKey = message ? JSON.stringify([roomId, message.id]) : '';
+  const sourceKey = message ? JSON.stringify([roomId, message.id, message.localUri ?? '']) : '';
+  const [loadedSourceKey, setLoadedSourceKey] = useState('');
   const [source, setSource] = useState<VideoSource | null>(null);
   const [videoModule, setVideoModule] = useState<VideoModule | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -324,16 +348,44 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const autoSavedForRef = useRef('');
   const messageRef = useRef<RoomMessage | null>(message);
   messageRef.current = message;
+  const keyRef = useRef(messageKey);
+  keyRef.current = messageKey;
+  const [session] = useState(createChatMediaSession);
+  const viewGenerationRef = useRef(0);
+  const dragY = useStableAnimatedValue(0);
+
+  const invalidateViewer = useCallback(() => {
+    // Invalidate before stopAnimation: RN also invokes interrupted animation callbacks.
+    session.close();
+    viewGenerationRef.current += 1;
+    dragY.stopAnimation();
+    const task = saveTaskRef.current;
+    saveTaskRef.current = null;
+    void task?.cancel().catch(() => undefined);
+  }, [dragY, session]);
+
+  useLayoutEffect(() => {
+    if (!messageKey) return;
+    session.open();
+    viewGenerationRef.current += 1;
+    dragY.setValue(0);
+    autoSavedForRef.current = '';
+    return invalidateViewer;
+  }, [dragY, invalidateViewer, messageKey, session]);
 
   const startSave = useCallback(async () => {
     const current = messageRef.current;
     if (!current || saveTaskRef.current) return;
+    const token = session.begin();
+    if (token === null) return;
+    const key = keyRef.current;
+    const isCurrent = () => keyRef.current === key && session.isCurrent(token);
     void hapticStrongSelection();
     setSaveState('saving');
     setSaveError('');
     setProgress({ writtenBytes: 0, totalBytes: current.bytes, fraction: 0 });
     const task = startRoomVideoSave(roomId, current, next => {
-      if (messageRef.current?.id !== current.id) return;
+      if (!isCurrent()) return;
       setProgress(currentProgress => {
         const percentChanged = Math.round(currentProgress.fraction * 100) !== Math.round(next.fraction * 100);
         const sizeChanged = Math.abs(currentProgress.writtenBytes - next.writtenBytes) >= 262144;
@@ -343,7 +395,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     saveTaskRef.current = task;
     try {
       const result = await task.promise;
-      if (messageRef.current?.id !== current.id) return;
+      if (!isCurrent()) return;
       if (result === 'saved') {
         setProgress({ writtenBytes: current.bytes, totalBytes: current.bytes, fraction: 1 });
         setSaveState('saved');
@@ -355,16 +407,18 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         setSaveState('idle');
       }
     } catch (error) {
-      if (messageRef.current?.id !== current.id) return;
+      if (!isCurrent()) return;
       setSaveError(error instanceof Error ? error.message : 'Video could not be saved. Please try again.');
       setSaveState('error');
     } finally {
       if (saveTaskRef.current === task) saveTaskRef.current = null;
+      session.finish(token);
     }
-  }, [onSaved, roomId]);
+  }, [onSaved, roomId, session]);
 
   useEffect(() => {
     if (!message) {
+      setLoadedSourceKey('');
       setSource(null);
       setLoadError('');
       setSaveState('idle');
@@ -374,11 +428,14 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     }
     let alive = true;
     const savedUri = message.localUri ?? roomMediaCachedUriSync(roomId, message);
+    setLoadedSourceKey(sourceKey);
     setSource(savedUri ? { uri: savedUri, headers: {} } : null);
     setLoadError('');
-    setSaveState('idle');
-    setSaveError('');
-    setProgress({ writtenBytes: 0, totalBytes: message.bytes, fraction: 0 });
+    if (!session.busy()) {
+      setSaveState('idle');
+      setSaveError('');
+      setProgress({ writtenBytes: 0, totalBytes: message.bytes, fraction: 0 });
+    }
     if (savedUri) {
       void import('expo-video')
         .then(mod => {
@@ -395,13 +452,13 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     }
     return () => { alive = false; };
-  }, [message?.id, message?.localUri, roomId]);
+  }, [message?.id, message?.localUri, roomId, sourceKey, session]);
 
   useEffect(() => {
-    if (!message || !autoSave || autoSavedForRef.current === message.id) return;
-    autoSavedForRef.current = message.id;
+    if (!message || !autoSave || autoSavedForRef.current === messageKey) return;
+    autoSavedForRef.current = messageKey;
     void startSave();
-  }, [autoSave, message, startSave]);
+  }, [autoSave, message, messageKey, startSave]);
 
   useEffect(() => {
     if (saveState !== 'saved') return;
@@ -410,34 +467,36 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   }, [saveState]);
 
   const close = useCallback(() => {
+    if (!session.isOpen()) return;
+    invalidateViewer();
     void hapticButtonPress();
-    void saveTaskRef.current?.cancel();
-    saveTaskRef.current = null;
     onClose();
-  }, [onClose]);
+  }, [invalidateViewer, onClose, session]);
 
-  const dragY = useStableAnimatedValue(0);
   const closeRef = useRef(close);
   closeRef.current = close;
-  useEffect(() => {
-    if (message) dragY.setValue(0);
-  }, [dragY, message]);
+  const dragGenerationRef = useRef(-1);
   const dismissPan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) =>
-      gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
+      session.isOpen() && gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
+    onPanResponderGrant: () => { dragGenerationRef.current = viewGenerationRef.current; },
     onPanResponderMove: (_event, gesture) => {
+      if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
       if (gesture.dy > 0) dragY.setValue(gesture.dy);
     },
     onPanResponderRelease: (_event, gesture) => {
+      if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
       if (gesture.dy > 110 || gesture.vy > 0.9) {
-        Animated.timing(dragY, { toValue: 420, duration: 180, useNativeDriver: true }).start(() => {
-          closeRef.current();
+        const generation = viewGenerationRef.current;
+        Animated.timing(dragY, { toValue: 420, duration: 180, useNativeDriver: true }).start(({ finished }) => {
+          if (finished && generation === viewGenerationRef.current && session.isOpen()) closeRef.current();
         });
         return;
       }
       Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
+      if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
       Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
     },
   })).current;
@@ -447,6 +506,8 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     void saveTaskRef.current?.cancel();
   }, []);
 
+  const sourceIsCurrent = loadedSourceKey === sourceKey;
+  const shownSaveState = sourceIsCurrent && message ? saveState : 'idle';
   const percent = Math.round(progress.fraction * 100);
   const overlayBottom = insets.bottom + 116;
 
@@ -461,8 +522,9 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           opacity: dragY.interpolate({ inputRange: [0, 260], outputRange: [1, 0.35], extrapolate: 'clamp' }),
         }}
       >
-        {message && source && videoModule ? (
+        {message && sourceIsCurrent && source && videoModule ? (
           <VideoPlayer
+            key={sourceKey}
             source={source}
             module={videoModule}
             durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
@@ -471,9 +533,9 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>
-            {!loadError && <ActivityIndicator color={dark ? '#FFFFFF' : '#111111'} />}
+            {(!sourceIsCurrent || !loadError) && <ActivityIndicator color={dark ? '#FFFFFF' : '#111111'} />}
             <Text style={{ color: dark ? '#FFFFFF' : '#111111', fontSize: 15, lineHeight: 21, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
-              {loadError || 'Loading video'}
+              {(sourceIsCurrent && loadError) || 'Loading video'}
             </Text>
           </View>
         )}
@@ -488,14 +550,14 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         </FeedbackPressable>
         <FeedbackPressable
           accessibilityLabel="Save video to Gallery"
-          disabled={!message || saveState === 'saving'}
+          disabled={!message || shownSaveState === 'saving'}
           onPress={() => void startSave()}
-          style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', opacity: saveState === 'saving' ? 0.65 : 1 }}
+          style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', opacity: shownSaveState === 'saving' ? 0.65 : 1 }}
         >
           <Download size={23} color="#2D1E05" strokeWidth={2.6} />
         </FeedbackPressable>
 
-        {!!message && saveState === 'saving' && (
+        {!!message && shownSaveState === 'saving' && (
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, overflow: 'hidden', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', backgroundColor: 'rgba(18,18,26,0.72)', padding: 16, gap: 10 }}>
             <GuardedBlurView intensity={60} tint="dark" fallbackColor="rgba(18,18,26,0.86)" />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
@@ -520,14 +582,14 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           </View>
         )}
 
-        {saveState === 'saved' && (
+        {shownSaveState === 'saved' && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, bottom: overlayBottom, borderRadius: 999, backgroundColor: '#23B469', paddingHorizontal: 18, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Check size={21} color="#FFFFFF" strokeWidth={3} />
             <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Saved to Gallery</Text>
           </View>
         )}
 
-        {saveState === 'permission' && (
+        {shownSaveState === 'permission' && (
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, alignItems: 'center', gap: 12 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
@@ -549,7 +611,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           </View>
         )}
 
-        {saveState === 'error' && (
+        {shownSaveState === 'error' && (
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, gap: 12 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{saveError}</Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>

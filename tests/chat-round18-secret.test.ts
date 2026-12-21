@@ -271,7 +271,7 @@ describe('round 18 secret unread badge disguise', () => {
     expect(screen).toContain('setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));');
     // Revealed secret list and inside chat labels stay.
     expect(screen).toContain('accessibilityLabel="Secret chat"');
-    expect(screen).toContain('>Secret chat</Text>');
+    expect(screen).toContain('<Lock accessibilityLabel="Secret chat on" size={11}');
     // Bridge lookup is revision guarded.
     expect(bridge).toContain('const revision = getSocialUnreadRevision();');
     expect(bridge).toContain('setSocialUnread(socialUnreadTotal(result.rooms), revision, secretUnreadCount(result.rooms));');

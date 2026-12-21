@@ -7,8 +7,16 @@ const steps = source.slice(source.indexOf('const StepsPremiumCard ='), source.in
 const routines = source.slice(source.indexOf('const RoutinesCard ='), source.indexOf('const RewardsSheetContent ='));
 
 describe('premium Home dashboard', () => {
-  it('puts the calorie hero first and keeps a large accessible route to today’s nutrition', () => {
-    expect(dashboard.indexOf('<CalorieRing')).toBeLessThan(dashboard.indexOf('<StepsPremiumCard'));
+  it('puts compact steps first after greeting and keeps the calorie and Nutrition access underneath', () => {
+    expect(dashboard.indexOf('<IndoreWeather')).toBeLessThan(dashboard.indexOf('<StepsPremiumCard'));
+    expect(dashboard.indexOf('<StepsPremiumCard')).toBeLessThan(dashboard.indexOf('<CalorieRing'));
+    expect(dashboard.indexOf('<StepsPremiumCard')).toBeLessThan(dashboard.indexOf('<FestivalHomeDecoration'));
+    expect(dashboard).toContain('onPress={openSteps}');
+    expect(steps).toContain('accessibilityLabel="Open steps detail"');
+    expect(steps).toContain('padding: compact ? 12 : 14, gap: 9');
+    expect(steps).toContain('height: 7, borderRadius: 999');
+    expect(steps).not.toContain('[0, 25, 50, 75, 100]');
+    for (const label of ['Est. burn', 'Est. distance', 'Left']) expect(steps).toContain(label);
     expect(dashboard).toContain('accessibilityLabel="Open Nutrition for today" onPress={() => go(\'/log\')}');
     expect(dashboard).toContain('minHeight: 44, minWidth: 44');
     expect(dashboard.indexOf('<StepsPremiumCard')).toBeLessThan(dashboard.indexOf('<Deferred cacheKey="today-hydration-targets"'));

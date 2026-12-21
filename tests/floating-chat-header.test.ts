@@ -45,11 +45,12 @@ describe('floating chat header', () => {
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance');
     expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
     expect(roomChat).toContain('viewOffset: chatTopClearance');
-    expect(roomChat).toContain('height: floatingHeaderClearance + 26');
+    expect(roomChat).toContain('backgroundColor: headerBackground');
   });
 
-  it('hides right actions during typing or recording presence', () => {
-    expect(roomChat.match(/hidden=\{hideHeaderPresenceActions\}/g)).toHaveLength(2);
+  it('keeps right actions accessible during typing or recording presence', () => {
+    expect(roomChat).not.toContain('hideHeaderPresenceActions');
+    expect(roomChat).toContain('width: 44, height: 44');
     expect(roomChat).toContain("status.kind === 'typing' ? '#4ADE80'");
     expect(floatingChatHeaderLayout(420).statusFontSize).toBe(13.5);
     expect(floatingChatHeaderLayout(390).statusFontSize).toBe(13);
