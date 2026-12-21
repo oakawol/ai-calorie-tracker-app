@@ -71,6 +71,21 @@ const PIECE_WORDS = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|
 
 function pieceValue(text: string): number | null {
   const lower = text.toLowerCase();
+  // Packs and boxes of pieces multiply.
+  // Two packs of six pieces name twelve pieces.
+  // Three boxes with four pieces each name twelve too.
+  const container = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
+  const grouped = lower.match(new RegExp(`(${QUANTITY})\\s*${container}\\s+of\\s+(${QUANTITY})\\s*${PIECE_WORDS}\\b`))
+    ?? lower.match(new RegExp(`(${QUANTITY})\\s*${container}\\b[^0-9]{0,24}(${QUANTITY})\\s*${PIECE_WORDS}\\s+(?:each|per\\s+${container})\\b`))
+    ?? lower.match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\s+(?:per|in\\s+each|in\\s+a|in\\s+one)\\s+${container}\\b[^0-9]{0,24}(${QUANTITY})\\s*${container}\\b`))
+    ?? lower.match(new RegExp(`(${QUANTITY})\\s*${container}\\s+of\\s+(${QUANTITY})(?=\\s*(?:\\(|,|$))`));
+  if (grouped) {
+    const first = quantityValue(grouped[1]!);
+    const second = quantityValue(grouped[2]!);
+    if (first !== null && second !== null) {
+      return valid(Math.round(first * second * 100) / 100, 200);
+    }
+  }
   const match = lower.match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\b`))
     // A pack of 6 and a 6-pack both name six pieces.
     ?? lower.match(new RegExp(`\\b(?:pack|box|set) of\\s*(${QUANTITY})\\b`))
@@ -111,6 +126,23 @@ export interface MultipackGrams {
  */
 export function multipackGrams(text: string): MultipackGrams | null {
   const lower = String(text || '').toLowerCase();
+  // Boxes and packs around a multipack multiply too.
+  // Two boxes of six bars at fifteen grams name twelve bars.
+  const container = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
+  const groupedForms = [
+    new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${container}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`),
+    new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${container}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`),
+  ];
+  for (const pattern of groupedForms) {
+    const match = lower.match(pattern);
+    if (!match) continue;
+    const count = Number(match[1]) * Number(match[2]);
+    const per = weightGrams(Number(match[3]), match[4]!);
+    if (!Number.isInteger(count) || count < 2 || count > 200 || !(per > 0)) continue;
+    const totalGrams = Math.round(count * per * 10) / 10;
+    if (totalGrams > 50000) continue;
+    return { count, perGrams: Math.round(per * 10) / 10, totalGrams };
+  }
   const forms: [RegExp, boolean][] = [
     [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`), true],
     [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\b`), false],

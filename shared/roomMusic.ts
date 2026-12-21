@@ -465,3 +465,28 @@ export function isMusicSessionPastEnd(
   if (state.status !== 'playing' || durationMs <= 0) return false;
   return expectedMusicPositionMs(state, deviceNow, clockOffsetMs) >= durationMs + 2000;
 }
+
+// Two loaded durations agree when they sit inside a small
+// rounding band. The server uses the same band for a guest
+// correction that needs a second member to agree.
+export function musicDurationsAgree(firstMs: number, secondMs: number): boolean {
+  if (!Number.isFinite(firstMs) || !Number.isFinite(secondMs)) return false;
+  if (firstMs < 1000 || secondMs < 1000) return false;
+  return Math.abs(firstMs - secondMs) <= Math.max(2000, Math.round(Math.max(firstMs, secondMs) * 0.01));
+}
+
+// The loaded stream length worth reporting. An unknown room
+// length takes the loaded length. A known room length only
+// changes when the loaded length disagrees past the rounding
+// band and passes a plain sanity check. A loaded length far
+// outside the known length looks like a broken stream report
+// and never rewrites the room clock on its own.
+export function musicDurationCorrectionMs(knownMs: number, loadedMs: number): number {
+  const loaded = Math.round(Number(loadedMs) || 0);
+  if (loaded < 1000 || loaded > 12 * 60 * 60 * 1000) return 0;
+  const known = Math.round(Number(knownMs) || 0);
+  if (known <= 0) return loaded;
+  if (musicDurationsAgree(known, loaded)) return 0;
+  if (loaded < known / 8 || loaded > known * 8) return 0;
+  return loaded;
+}

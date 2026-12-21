@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { boundedStepMilestoneSeen, crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
+import { boundedStepMilestoneSeen, crossedStepMilestoneSeenKeys, highestFreshStepMilestone, stepMilestoneSeenKey } from '../../shared/stepMilestones';
 import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
@@ -751,7 +751,7 @@ const STEP_COPY: Record<string, { title: string; body: string }> = {
 let milestoneQueue: Promise<unknown> = Promise.resolve();
 
 /**
- * Cute step milestone notification, once per milestone per day.
+ * Cute step milestone notification once per goal each day.
  * Called when steps sync on app open or foreground, from the Android
  * background task, and from the iOS HealthKit background wake. Only the
  * highest newly crossed milestone is shown so a late first sync never
@@ -777,14 +777,14 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         body: `${steps.toLocaleString()} steps today. Great work. Keep going.`,
       };
       await module.scheduleNotificationAsync({
-        identifier: `oakawol-steps-${accountId || 'guest'}-${day}-${highest}`,
+        identifier: `oakawol-steps-${accountId || 'guest'}-${day}-${stepMilestoneSeenKey(highest, goal)}`,
         content: {
           title: copy.title, body: copy.body, sound: 'default',
           data: { url: '/', stepMilestone: highest }, categoryIdentifier: 'oakawol-health',
         },
         trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
       });
-      for (const item of crossedStepMilestones(steps, goal)) seen.add(item);
+      for (const item of crossedStepMilestoneSeenKeys(steps, goal)) seen.add(item);
       await AsyncStorage.setItem(key, JSON.stringify(boundedStepMilestoneSeen(seen)));
       return highest;
     } catch {

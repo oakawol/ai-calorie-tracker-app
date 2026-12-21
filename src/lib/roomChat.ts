@@ -6,11 +6,13 @@ import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
 import { chatMediaCacheAccountFolder, chatMediaCacheKind, chatMediaCacheRoomFolder, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
 import {
   activeChatMediaCacheAccount,
+  cachedChatMediaLastAccessSync,
   cachedChatMediaThumbUriSync,
   cachedChatMediaUriSync,
   loadCachedChatMedia,
   loadCachedChatMediaThumb,
   registerChatMemoryCacheClear,
+  registerChatMemoryRoomCacheClear,
   removeCachedChatMedia,
   removeCachedChatMediaThumb,
 } from './chatMediaCache';
@@ -401,6 +403,28 @@ export async function copyClipboardText(text: string): Promise<boolean> {
 }
 
 const linkPreviewImageCache = new Map<string, Promise<string | null>>();
+let linkPreviewImageGeneration = 0;
+const linkPreviewRoomGenerations = new Map<string, number>();
+
+// Sign out and account switch clear every link image with the
+// rest of the chat memory caches. Leaving a room clears only
+// that room. The generation stamps stop a load that started
+// before the clear from filling the cache again after it.
+export function clearRoomLinkPreviewImageCache(): void {
+  linkPreviewImageGeneration += 1;
+  linkPreviewRoomGenerations.clear();
+  linkPreviewImageCache.clear();
+}
+
+export function evictRoomLinkPreviewImageCache(roomId: string): void {
+  linkPreviewRoomGenerations.set(roomId, (linkPreviewRoomGenerations.get(roomId) ?? 0) + 1);
+  for (const key of [...linkPreviewImageCache.keys()]) {
+    if (key.includes(`:${roomId}:`)) linkPreviewImageCache.delete(key);
+  }
+}
+
+registerChatMemoryCacheClear(clearRoomLinkPreviewImageCache);
+registerChatMemoryRoomCacheClear(evictRoomLinkPreviewImageCache);
 
 // Preview images stay on the private server. The phone loads them
 // with the signed in session and keeps a small memory cache so a
@@ -414,7 +438,10 @@ export function roomLinkPreviewImageUri(
   // Editing a message to a new link keeps the same message id.
   // Without the preview identity in the key the cache served the
   // old link image and favicon for the new card.
-  const key = `${activeChatMediaCacheAccount() || 'guest'}:${roomId}:${messageId}:${kind}:${previewVersion}`;
+  const accountId = activeChatMediaCacheAccount() || 'guest';
+  const generation = linkPreviewImageGeneration;
+  const roomGeneration = linkPreviewRoomGenerations.get(roomId) ?? 0;
+  const key = `${accountId}:${roomId}:${messageId}:${kind}:${previewVersion}`;
   const cached = linkPreviewImageCache.get(key);
   if (cached) {
     linkPreviewImageCache.delete(key);
@@ -437,6 +464,9 @@ export function roomLinkPreviewImageUri(
     if (!bytes.length) return null;
     const mimeType = contentType?.split(';')[0] || 'image/jpeg';
     if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
+    if (generation !== linkPreviewImageGeneration
+      || roomGeneration !== (linkPreviewRoomGenerations.get(roomId) ?? 0)
+      || accountId !== (activeChatMediaCacheAccount() || 'guest')) return null;
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })().catch(() => null);
   while (linkPreviewImageCache.size >= 40) {
@@ -446,8 +476,13 @@ export function roomLinkPreviewImageUri(
   }
   linkPreviewImageCache.set(key, load);
   void load.then(result => {
-    // Do not retain large previews as base64 in memory.
-    if ((!result || result.length > 700_000) && linkPreviewImageCache.get(key) === load) {
+    // Do not retain large previews as base64 in memory. A clear
+    // during the load also drops the entry so the old account
+    // image never rides into the next session.
+    if ((!result || result.length > 700_000
+      || generation !== linkPreviewImageGeneration
+      || roomGeneration !== (linkPreviewRoomGenerations.get(roomId) ?? 0))
+      && linkPreviewImageCache.get(key) === load) {
       linkPreviewImageCache.delete(key);
     }
   });
@@ -1530,8 +1565,9 @@ function cachedThumb(
   message?: RoomMessage,
   messageId = message?.id || '',
   accountId: string | null | undefined = activeChatMediaCacheAccount(),
+  touchSaved = false,
 ): Promise<string> {
-  if (message) {
+  if (message && !touchSaved) {
     const kind = chatMediaCacheKind(message.kind);
     const saved = kind
       ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
@@ -1539,7 +1575,7 @@ function cachedThumb(
     if (saved) return Promise.resolve(saved);
   }
   const key = `${accountId || 'guest'}:${roomId}:${messageId}`;
-  const hit = thumbCache.get(key);
+  const hit = touchSaved ? undefined : thumbCache.get(key);
   if (hit) {
     // A settled file URI whose file was pruned or cleared (Settings
     // clear, LRU eviction) must not be served forever as a broken
@@ -1768,6 +1804,7 @@ export async function cacheRoomMediaFile(roomId: string, message: RoomMessage, f
   });
 }
 
+const AUTO_MEDIA_PRIME_MAX_BYTES = 3 * 1024 * 1024;
 const mediaPrimeQueue: { accountId: string; roomId: string; message: RoomMessage; phase: 'thumb' | 'media' }[] = [];
 const mediaPrimeKeys = new Set<string>();
 let mediaPrimeRunning = false;
@@ -1787,14 +1824,24 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
         const kind = chatMediaCacheKind(next.message.kind);
         if (!kind) continue;
         if (next.phase === 'thumb') {
-          if (!cachedChatMediaThumbUriSync(next.roomId, next.message.id, kind, next.accountId)) {
-            await cachedThumb(next.roomId, next.message, next.message.id, next.accountId).catch(() => undefined);
-          }
+          // A saved window thumbnail gets a touch so the newest
+          // window wins the prune. A missing one downloads with
+          // the same fresh stamp and cannot prune itself.
+          await cachedThumb(next.roomId, next.message, next.message.id, next.accountId, true).catch(() => undefined);
           continue;
         }
         const displayCacheId = kind === 'photo' ? roomImageDisplayCacheId(next.message) : next.message.id;
-        if (!cachedChatMediaUriSync(next.roomId, displayCacheId, kind, next.accountId)) {
+        const savedNow = cachedChatMediaUriSync(next.roomId, displayCacheId, kind, next.accountId);
+        const primeBytes = kind === 'photo'
+          ? roomImageUsesSafePreview(next.message)
+            ? next.message.previewBytes || next.message.originalBytes || next.message.bytes || 0
+            : next.message.originalBytes || next.message.bytes || 0
+          : next.message.previewBytes || next.message.originalBytes || next.message.bytes || 0;
+        // A large saved file only gets the touch. A large missing
+        // file still waits for a tap from the person.
+        if (savedNow || (primeBytes > 0 && primeBytes <= AUTO_MEDIA_PRIME_MAX_BYTES)) {
           await loadCachedChatMedia({
+            touch: true,
             roomId: next.roomId,
             messageId: displayCacheId,
             kind,
@@ -1807,7 +1854,7 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
                   roomImageUsesSafePreview(next.message) ? null : next.message.fileName,
                 )
               : 'mp4',
-            expectedBytes: kind === 'video'
+            expectedBytes: savedNow ? 0 : kind === 'video'
               ? next.message.previewBytes || next.message.bytes
               : roomImageUsesSafePreview(next.message)
                 // Same trusted size the viewer uses. The raw previewBytes
@@ -1861,7 +1908,6 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
 // first. Original files wait, stay one at a time, and large originals only
 // download when the person opens them.
 const mediaPrimeTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const AUTO_MEDIA_PRIME_MAX_BYTES = 3 * 1024 * 1024;
 export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], options?: { media?: boolean }): void {
   const accountId = activeChatMediaCacheAccount();
   if (!accountId) return;
@@ -1877,33 +1923,46 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
     }
   }
   const enqueue = (phase: 'thumb' | 'media') => {
-    for (const message of window) {
-      const kind = chatMediaCacheKind(message.kind);
-      if (!kind) continue;
-      if (phase === 'media') {
-        const bytes = kind === 'photo'
-          ? roomImageUsesSafePreview(message)
-            ? message.previewBytes || message.originalBytes || message.bytes || 0
-            : message.originalBytes || message.bytes || 0
-          : message.previewBytes || message.originalBytes || message.bytes || 0;
-        // Unknown size is not zero size. Skip auto prime, tap loads it.
-        if (!bytes || bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
-      }
-      const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
-      const saved = phase === 'thumb'
-        ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
-        : cachedChatMediaUriSync(roomId, mediaCacheId, kind, accountId);
-      if (saved) continue;
-      const key = `${accountId}:${roomId}:${message.id}:${phase}`;
-      if (mediaPrimeKeys.has(key)) continue;
-      mediaPrimeKeys.add(key);
-      mediaPrimeQueue.push({ accountId, roomId, message, phase });
-      // FIFO across every room ever opened was unbounded and starved
-      // the current room behind stale rooms. Oldest prime is dropped;
-      // reopening that room re-primes it.
-      while (mediaPrimeQueue.length > 80) {
-        const dropped = mediaPrimeQueue.shift()!;
-        mediaPrimeKeys.delete(`${dropped.accountId}:${dropped.roomId}:${dropped.message.id}:${dropped.phase}`);
+    // Saved window files touch first. Missing window files then
+    // download with a fresh stamp. The newest window wins the
+    // prune as one set and no member downloads again next prime.
+    for (const pass of ['saved', 'missing'] as const) {
+      for (const message of window) {
+        const kind = chatMediaCacheKind(message.kind);
+        if (!kind) continue;
+        const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
+        const saved = phase === 'thumb'
+          ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
+          : cachedChatMediaUriSync(roomId, mediaCacheId, kind, accountId);
+        if (pass === 'saved' && !saved) continue;
+        if (pass === 'missing' && saved) continue;
+        if (saved) {
+          const accessAt = cachedChatMediaLastAccessSync(
+            roomId,
+            phase === 'thumb' ? message.id : mediaCacheId,
+            kind,
+            phase === 'thumb',
+            accountId,
+          );
+          if (accessAt && Date.now() - accessAt < 60000) continue;
+        }
+        if (phase === 'media' && !saved) {
+          const bytes = kind === 'photo'
+            ? roomImageUsesSafePreview(message)
+              ? message.previewBytes || message.originalBytes || message.bytes || 0
+              : message.originalBytes || message.bytes || 0
+            : message.previewBytes || message.originalBytes || message.bytes || 0;
+          // Unknown size is not zero size. Skip auto prime and tap loads it.
+          if (!bytes || bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
+        }
+        const key = `${accountId}:${roomId}:${message.id}:${phase}`;
+        if (mediaPrimeKeys.has(key)) continue;
+        mediaPrimeKeys.add(key);
+        mediaPrimeQueue.push({ accountId, roomId, message, phase });
+        while (mediaPrimeQueue.length > 80) {
+          const dropped = mediaPrimeQueue.shift()!;
+          mediaPrimeKeys.delete(`${dropped.accountId}:${dropped.roomId}:${dropped.message.id}:${dropped.phase}`);
+        }
       }
     }
     void runRoomMediaPrimeQueue();

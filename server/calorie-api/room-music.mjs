@@ -328,6 +328,16 @@ function clampPositionMs(value) {
   return Math.min(MUSIC_POSITION_MAX_MS, Math.max(0, Math.round(parsed)));
 }
 
+// Two loaded durations agree inside a small rounding band.
+// The client uses the same band before it reports a fix.
+export function musicDurationsAgree(firstMs, secondMs) {
+  const first = Number(firstMs);
+  const second = Number(secondMs);
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return false;
+  if (first < 1000 || second < 1000) return false;
+  return Math.abs(first - second) <= Math.max(2000, Math.round(Math.max(first, second) * 0.01));
+}
+
 // Pure playback transition used by the server and covered by unit tests.
 // queueIds is the ordered queue. The caller persists and broadcasts.
 export function applyMusicControl(state, action, serverNowMs, queueIds, durationByQueueId = null) {
@@ -347,12 +357,16 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
       : queue[0] || null;
     if (!target) return { state: { ...current, status: 'idle', positionMs: 0, updatedAt: serverNowMs }, changed: current.status !== 'idle' };
     const sameSong = target === current.currentQueueId;
+    const resumeMs = sameSong ? musicPositionAt(current, serverNowMs) : 0;
+    // Play at the exact end restarts the song.
+    // A paused end position has nothing left to play.
+    const restart = sameSong && current.durationMs > 0 && resumeMs >= current.durationMs;
     return {
       state: {
         ...current,
         currentQueueId: target,
         status: 'playing',
-        positionMs: sameSong ? musicPositionAt(current, serverNowMs) : 0,
+        positionMs: restart ? 0 : resumeMs,
         updatedAt: serverNowMs,
         durationMs: sameSong ? current.durationMs : (clampPositionMs(durationByQueueId?.[target]) ?? 0),
       },
@@ -361,8 +375,13 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
   }
   if (type === 'pause') {
     if (!current.currentQueueId) return { state: current, changed: false };
+    // Pause clamps to the known duration.
+    // The room clock can run past the song end.
+    const positionMs = current.durationMs > 0
+      ? Math.min(musicPositionAt(current, serverNowMs), current.durationMs)
+      : musicPositionAt(current, serverNowMs);
     return {
-      state: { ...current, status: 'paused', positionMs: musicPositionAt(current, serverNowMs), updatedAt: serverNowMs },
+      state: { ...current, status: 'paused', positionMs, updatedAt: serverNowMs },
       changed: true,
     };
   }
@@ -421,11 +440,24 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
   if (type === 'duration') {
     const durationMs = clampPositionMs(action?.durationMs);
     if (!current.currentQueueId || action?.queueId !== current.currentQueueId || !durationMs || durationMs < 1000) return null;
-    if (current.durationMs > 0 || durationMs === current.durationMs) return { state: current, changed: false };
+    if (current.durationMs > 0) {
+      // A known length can be wrong and the loaded stream is
+      // the truth. A rounding band needs no change. A wild
+      // report needs no change either. A guest correction
+      // needs a second member with an agreeing loaded length
+      // while a controller correction stands on its own.
+      if (musicDurationsAgree(current.durationMs, durationMs)) return { state: current, changed: false };
+      if (durationMs < current.durationMs / 8 || durationMs > current.durationMs * 8) {
+        return { state: current, changed: false };
+      }
+      const trusted = action?.durationTrusted === true;
+      const agreement = Math.floor(Number(action?.durationAgreementCount) || 0);
+      if (!trusted && agreement < 2) return { state: current, changed: false };
+    }
     return {
       state: {
         ...current,
-        positionMs: musicPositionAt(current, serverNowMs),
+        positionMs: Math.min(musicPositionAt(current, serverNowMs), durationMs),
         updatedAt: serverNowMs,
         durationMs,
       },

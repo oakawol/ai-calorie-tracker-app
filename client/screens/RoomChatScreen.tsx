@@ -86,7 +86,7 @@ import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
-import { eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
+import { cachedReadyChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -3455,7 +3455,10 @@ export default function RoomChatScreen() {
       clientMessageId: entry.clientId,
       waveform: entry.waveform,
       steps: entry.steps,
-      linkPreview: entry.kind === 'text' ? loadingChatLinkPreview(entry.text) : undefined,
+      linkPreview: entry.kind === 'text'
+        ? cachedReadyChatLinkPreview(entry.text, messagesRef.current.map(item => item.linkPreview))
+          ?? loadingChatLinkPreview(entry.text)
+        : undefined,
       voiceNote: entry.kind === 'voice' && !entry.audioFile ? true : undefined,
       queued: true,
       queueSeq: entry.queueSeq,
@@ -7592,8 +7595,11 @@ export default function RoomChatScreen() {
     : activeRoom.members
       .filter(member => member.userId !== me
         && mentionMemberMatchesQuery(member, mentionQuery))
-      .map(member => ({ member, name: mentionSuggestionName(activeRoom.members, member) }))
-      .filter((entry): entry is { member: typeof entry.member; name: string } => Boolean(entry.name))
+      .map((member, index) => ({ member, index, name: mentionSuggestionName(activeRoom.members, member) }))
+      .filter((entry): entry is { member: typeof entry.member; index: number; name: string } => Boolean(entry.name))
+      .sort((a, b) => mentionSuggestionRank(a.member, a.name, mentionQuery)
+        - mentionSuggestionRank(b.member, b.name, mentionQuery)
+        || a.index - b.index)
       .slice(0, 5), [activeRoom, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;

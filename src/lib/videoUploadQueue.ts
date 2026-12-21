@@ -16,6 +16,7 @@ import {
   removeQueuedFile,
 } from './roomOfflineQueue';
 import { hasBackgroundVideoUploadNative } from '../services/appVersion';
+import { SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 import { activeChatMediaCacheAccount } from './chatMediaCache';
 
 // A permanent failure stays saved on the record so automatic retry
@@ -178,16 +179,24 @@ async function nativeModule(): Promise<NativeModule> {
           maxParallelDownloads: 4,
           allowsCellularAccess: true,
           showNotificationsEnabled: true,
+          showCompletionNotification: false,
+          showCancelAction: false,
           isLogsEnabled: false,
           notificationsGrouping: {
             enabled: false,
             texts: {
-              downloadTitle: 'Video upload',
-              downloadStarting: 'Starting video upload',
-              downloadProgress: 'Uploading video {progress}%',
-              downloadPaused: 'Video upload paused',
-              downloadFinished: 'Video uploaded',
-              downloadCancel: 'Cancel',
+              // The native texts are global for every parallel
+              // upload. One generic text for all of them keeps
+              // a secret room upload from naming a video while
+              // a normal upload runs beside it.
+              downloadTitle: SECRET_NOTIFICATION_TEXT,
+              downloadStarting: SECRET_NOTIFICATION_TEXT,
+              downloadProgress: SECRET_NOTIFICATION_TEXT,
+              downloadPaused: SECRET_NOTIFICATION_TEXT,
+              downloadFinished: SECRET_NOTIFICATION_TEXT,
+              downloadCancel: SECRET_NOTIFICATION_TEXT,
+              groupTitle: SECRET_NOTIFICATION_TEXT,
+              groupText: SECRET_NOTIFICATION_TEXT,
             },
           },
         });

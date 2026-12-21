@@ -34,7 +34,7 @@ import {
 } from './ntfy.mjs';
 import {
   MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchSaavnSearch,
-  fetchSaavnSongById, musicPositionAt, parseSaavnSongId,
+  fetchSaavnSongById, musicDurationsAgree, musicPositionAt, parseSaavnSongId,
   repairMusicStateAfterRemoval, repairStaleMusicState,
 } from './room-music.mjs';
 import {
@@ -4621,18 +4621,68 @@ let linkPreviewRecoveryPending = false;
 function linkPreviewUrlHash(url) {
   return sha(normalizeLinkUrl(url) || String(url || ''));
 }
+function linkPreviewAssetFileExists(fileName) {
+  const filePath = linkPreviewFilePath(fileName);
+  return Boolean(filePath && fs.existsSync(filePath));
+}
+function linkPreviewCacheAssetsReady(cached, preview) {
+  if (!cached || !preview || preview.status !== 'ready') return true;
+  const imageReady = !preview.hasImage || linkPreviewAssetFileExists(cached.image_file);
+  const faviconReady = !preview.hasFavicon || linkPreviewAssetFileExists(cached.favicon_file);
+  return imageReady && faviconReady;
+}
+// A ready card in the cache serves a send and an edit and a
+// resend at once. The card keeps its ready height instead of
+// resetting to loading while the same link fetches again. A
+// stale card keeps its title and a rebuild runs behind it. A
+// missing image file clears only the image flag until then.
+function cachedReadyLinkPreview(openUrl, urlHash) {
+  const cached = db.prepare('SELECT * FROM link_preview_cache WHERE url_hash = ?').get(urlHash);
+  if (!cached) return null;
+  const stored = parseJsonColumn(cached.preview_json);
+  if (!stored || stored.status !== 'ready') return null;
+  const { imageUrl, faviconUrl, ...safe } = stored;
+  if (imageUrl && safe.hasImage === undefined) safe.hasImage = true;
+  if (faviconUrl && safe.hasFavicon === undefined) safe.hasFavicon = true;
+  const imageReady = !safe.hasImage || linkPreviewAssetFileExists(cached.image_file);
+  const faviconReady = !safe.hasFavicon || linkPreviewAssetFileExists(cached.favicon_file);
+  const preview = mergeLinkPreviewForMessage({ url: openUrl }, {
+    ...safe,
+    hasImage: Boolean(safe.hasImage && imageReady),
+    hasFavicon: Boolean(safe.hasFavicon && faviconReady),
+  });
+  return {
+    preview,
+    fresh: cached.expires_at > now(),
+    assetsReady: imageReady && faviconReady,
+  };
+}
 function initialLinkPreview(text, userId) {
   const url = extractFirstLinkUrl(text);
   if (!url || !linkUrlMayBePublic(url)) return null;
   const normalized = normalizeLinkUrl(url);
   if (!normalized) return null;
+  const openUrl = normalizeLinkOpenUrl(url) || normalized;
+  const urlHash = linkPreviewUrlHash(normalized);
+  const cachedReady = cachedReadyLinkPreview(openUrl, urlHash);
+  if (cachedReady) {
+    const needsRebuild = !cachedReady.fresh || !cachedReady.assetsReady;
+    const allowed = !needsRebuild || rateLimit(`room-link-preview:${userId}`, 60, 3600000);
+    return {
+      preview: cachedReady.preview,
+      urlHash,
+      queue: needsRebuild && allowed,
+      rebuildReady: true,
+    };
+  }
   const allowed = rateLimit(`room-link-preview:${userId}`, 60, 3600000);
   return {
     preview: allowed
-      ? loadingLinkPreview(normalizeLinkOpenUrl(url) || normalized)
-      : fallbackLinkPreview(normalizeLinkOpenUrl(url) || normalized),
-    urlHash: linkPreviewUrlHash(normalized),
+      ? loadingLinkPreview(openUrl)
+      : fallbackLinkPreview(openUrl),
+    urlHash,
     queue: allowed,
+    rebuildReady: false,
   };
 }
 function publicLinkPreview(row) {
@@ -4678,14 +4728,29 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
     try { fs.unlinkSync(sourcePath); } catch {}
   }
 }
-function applyLinkPreview(urlHash, preview) {
-  const rows = db.prepare(`SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0
-    AND link_preview_json LIKE '%"status":"loading"%'`).all(urlHash);
+function applyLinkPreview(urlHash, preview, rebuildReady = false) {
+  const rows = rebuildReady
+    ? db.prepare(`SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0
+      AND (link_preview_json LIKE '%"status":"loading"%'
+        OR link_preview_json LIKE '%"status":"ready"%')`).all(urlHash)
+    : db.prepare(`SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0
+      AND link_preview_json LIKE '%"status":"loading"%'`).all(urlHash);
   const membersByRoom = new Map();
   for (const row of rows) {
     const current = parseJsonColumn(row.link_preview_json);
-    if (!current || current.status !== 'loading') continue;
-    const previewJson = JSON.stringify(mergeLinkPreviewForMessage(current, preview));
+    if (!current || (current.status !== 'loading' && current.status !== 'ready')) continue;
+    if (current.status === 'ready' && !rebuildReady) continue;
+    let nextPreview;
+    if (current.status === 'ready' && preview.status !== 'ready') {
+      // A failed rebuild keeps the ready title. Only the image
+      // flags clear so the card stops holding a broken image.
+      if (!current.hasImage && !current.hasFavicon) continue;
+      nextPreview = { ...current, hasImage: false, hasFavicon: false };
+    } else {
+      nextPreview = mergeLinkPreviewForMessage(current, preview);
+    }
+    const previewJson = JSON.stringify(nextPreview);
+    if (previewJson === row.link_preview_json) continue;
     db.prepare('UPDATE room_messages SET link_preview_json = ? WHERE id = ?')
       .run(previewJson, row.id);
     const updated = { ...row, link_preview_json: previewJson };
@@ -4755,7 +4820,7 @@ async function buildLinkPreview(url, urlHash) {
   const cached = db.prepare('SELECT * FROM link_preview_cache WHERE url_hash = ?').get(urlHash);
   if (cached && cached.expires_at > now()) {
     const preview = parseJsonColumn(cached.preview_json);
-    if (preview) return preview;
+    if (preview && linkPreviewCacheAssetsReady(cached, preview)) return preview;
   }
   const deadlineAt = now() + 20000;
   let data = null;
@@ -4815,9 +4880,9 @@ function pumpLinkPreviewQueue() {
     const job = linkPreviewQueue.shift();
     linkPreviewActive += 1;
     buildLinkPreview(job.url, job.urlHash)
-      .then(preview => applyLinkPreview(job.urlHash, preview))
+      .then(preview => applyLinkPreview(job.urlHash, preview, job.rebuildReady === true))
       .catch(() => {
-        try { applyLinkPreview(job.urlHash, fallbackLinkPreview(job.url)); } catch {}
+        try { applyLinkPreview(job.urlHash, fallbackLinkPreview(job.url), job.rebuildReady === true); } catch {}
       })
       .finally(() => {
         linkPreviewActive -= 1;
@@ -4827,26 +4892,38 @@ function pumpLinkPreviewQueue() {
       });
   }
 }
-function queueLinkPreview(url) {
+function queueLinkPreview(url, rebuildReady = false) {
   const normalized = normalizeLinkUrl(url);
   if (!normalized || !linkUrlMayBePublic(normalized)) return false;
   const urlHash = linkPreviewUrlHash(normalized);
-  if (linkPreviewJobs.has(urlHash)) return true;
+  const existing = linkPreviewJobs.get(urlHash);
+  if (existing) {
+    if (rebuildReady && existing !== true) existing.rebuildReady = true;
+    return true;
+  }
   if (linkPreviewQueue.length + linkPreviewActive >= LINK_PREVIEW_QUEUE_MAX) {
     linkPreviewRecoveryPending = true;
     scheduleLinkPreviewRecovery(1000);
     return false;
   }
-  linkPreviewJobs.set(urlHash, true);
-  linkPreviewQueue.push({ url: normalized, urlHash });
+  const job = { url: normalized, urlHash, rebuildReady: rebuildReady === true };
+  linkPreviewJobs.set(urlHash, job);
+  linkPreviewQueue.push(job);
   pumpLinkPreviewQueue();
   return true;
 }
 function maybeQueueStaleLinkPreview(row) {
   if (!row || row.deleted || !row.link_preview_json) return false;
-  if (now() - (Number(row.created_at) || 0) < LINK_PREVIEW_STALE_MS) return false;
   const preview = parseJsonColumn(row.link_preview_json);
-  if (preview?.status !== 'loading' || !preview.url) return false;
+  if (!preview?.url) return false;
+  if (preview.status === 'ready') {
+    if (!preview.hasImage && !preview.hasFavicon) return false;
+    const fetchedAt = Number(preview.fetchedAt) || Number(row.created_at) || 0;
+    if (now() - fetchedAt < LINK_PREVIEW_READY_TTL_MS) return false;
+    return queueLinkPreview(preview.url, true);
+  }
+  if (now() - (Number(row.created_at) || 0) < LINK_PREVIEW_STALE_MS) return false;
+  if (preview.status !== 'loading') return false;
   return queueLinkPreview(preview.url);
 }
 function scheduleLinkPreviewRecovery(delayMs = 30000) {
@@ -4900,7 +4977,14 @@ async function linkPreviewAsset(row, kind) {
   const filePath = linkPreviewFilePath(fileName);
   if (filePath && fs.existsSync(filePath)) return filePath;
   const sourceUrl = kind === 'favicon' ? preview.faviconUrl : preview.imageUrl;
-  if (!sourceUrl) return null;
+  if (!sourceUrl) {
+    // The ready card outlived its image file. A rebuild either
+    // restores the image or clears the flag on the card.
+    if (preview.status === 'ready' && (kind === 'favicon' ? preview.hasFavicon : preview.hasImage)) {
+      queueLinkPreview(preview.url, true);
+    }
+    return null;
+  }
   const fetched = await fetchLinkPreviewImage(sourceUrl, { favicon: kind === 'favicon', deadlineAt: now() + 8000 });
   const stored = await storeLinkPreviewImage(urlHash, kind, fetched);
   if (!stored) return null;
@@ -6718,6 +6802,34 @@ function broadcastMusic(room) {
 }
 function canControlMusic(room, state, userId) {
   return !state.hostUserId || userId === room.owner_id || userId === state.hostUserId;
+}
+
+// Guest duration fixes wait for agreement. One member report
+// stays here for a short window and a second member with an
+// agreeing loaded length lets the fix land. A controller fix
+// needs no agreement since that member already runs playback.
+const musicDurationReports = new Map();
+function musicDurationAgreementCount(roomId, queueId, userId, durationMs) {
+  const at = now();
+  for (const [key, entries] of musicDurationReports) {
+    const fresh = entries.filter(entry => at - entry.at < 10 * 60 * 1000);
+    if (fresh.length) musicDurationReports.set(key, fresh);
+    else musicDurationReports.delete(key);
+  }
+  while (musicDurationReports.size > 200) {
+    const oldest = musicDurationReports.keys().next().value;
+    if (oldest === undefined) break;
+    musicDurationReports.delete(oldest);
+  }
+  const key = `${roomId}:${queueId}`;
+  const entries = (musicDurationReports.get(key) || [])
+    .filter(entry => entry.userId !== userId && musicDurationsAgree(entry.durationMs, durationMs));
+  entries.push({ userId, durationMs, at });
+  musicDurationReports.set(key, entries);
+  return entries.length;
+}
+function clearMusicDurationReports(roomId, queueId) {
+  musicDurationReports.delete(`${roomId}:${queueId}`);
 }
 function cleanupRoomUserExit(room, userId) {
   const members = roomMembers(room.id).filter(member => member.user_id !== userId);
@@ -12055,15 +12167,25 @@ const server = http.createServer(async (req, res) => {
           const type = typeof body.type === 'string' ? body.type : '';
           const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
           const nearTrackEnd = state.durationMs > 0 && musicPositionAt(state, now()) >= state.durationMs - 2000;
+          // A controller report stands alone. A report while the
+          // host is offline also stands alone so a guest only
+          // party can fix the length. Other guest reports wait
+          // for a second agreeing member below.
+          const durationTrusted = canControlMusic(room, state, user.id) || hostOffline;
           const allowed = canControlMusic(room, state, user.id)
             || (type === 'ended' && (hostOffline || nearTrackEnd))
-            || (type === 'duration' && hostOffline);
+            || (type === 'duration' && (hostOffline || state.durationMs > 0));
           if (!allowed) return json(res, 403, { error: 'Only the host can control playback.' });
           if (!rateLimit(`room-music-control:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many playback controls too quickly.' });
           const queueRows = musicQueueRows(musicRoomId);
           const queueIds = queueRows.map(row => row.id);
           const durationByQueueId = Object.fromEntries(queueRows.map(row => [row.id, row.duration_ms || 0]));
-          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds, durationByQueueId);
+          const durationAgreementCount = type === 'duration' && state.durationMs > 0 && !durationTrusted
+            && typeof body.queueId === 'string' && Number(body.durationMs) >= 1000
+            ? musicDurationAgreementCount(musicRoomId, body.queueId, user.id, Number(body.durationMs))
+            : 0;
+          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs, durationTrusted, durationAgreementCount }, now(), queueIds, durationByQueueId);
+          if (type === 'duration' && result?.changed) clearMusicDurationReports(musicRoomId, body.queueId);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
           // A no op control, like a late ended on a paused or idle
           // room, must not claim host either.
@@ -12698,7 +12820,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastRoomMessage(roomId, message, user.id);
         void sendRoomPush(room, message);
-        if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
+        if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url, linkPreviewState.rebuildReady);
         if (kind === 'voice' && mediaSourcePath) void queueFinishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
         return json(res, 201, { message });
       }
@@ -13124,6 +13246,11 @@ const server = http.createServer(async (req, res) => {
           broadcastRoomMessage(targetRoomId, message, user.id);
           void sendRoomPush(targetRoom, message);
           if (message.linkPreview?.status === 'loading') queueLinkPreview(message.linkPreview.url);
+          else if (message.linkPreview?.status === 'ready'
+            && (message.linkPreview.hasImage || message.linkPreview.hasFavicon)
+            && now() - (Number(message.linkPreview.fetchedAt) || 0) >= LINK_PREVIEW_READY_TTL_MS) {
+            queueLinkPreview(message.linkPreview.url, true);
+          }
           return json(res, 201, { message });
           } finally {
             releasePendingHolds(forwardHolds);
@@ -13271,7 +13398,7 @@ const server = http.createServer(async (req, res) => {
             .run(text, editedAt, mentionsJson, linkPreviewJson, linkPreviewUrlHash, messageId);
           const message = serializeRoomMessage({ ...freshEditRow, text, edited_at: editedAt, mentions_json: mentionsJson, link_preview_json: linkPreviewJson, link_preview_url_hash: linkPreviewUrlHash }, roomMembers(roomId));
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
-          if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
+          if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url, linkPreviewState.rebuildReady);
           return json(res, 200, { message });
         }
       }

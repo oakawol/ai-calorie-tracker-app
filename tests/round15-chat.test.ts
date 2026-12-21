@@ -47,6 +47,7 @@ vi.mock('../src/lib/chatMediaCache', () => ({
   loadCachedChatMedia: async () => '',
   loadCachedChatMediaThumb: async () => '',
   registerChatMemoryCacheClear: () => undefined,
+  registerChatMemoryRoomCacheClear: () => undefined,
   removeCachedChatMedia: () => undefined,
 }));
 

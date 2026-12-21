@@ -52,6 +52,7 @@ const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
 const roomGenerations = new Map<string, number>();
 const removedGenerations = new Map<string, number>();
+const chatMemoryRoomCacheClears = new Set<(roomId: string) => void>();
 const MEMORY_MAX = 400;
 const MISSES_MAX = 1000;
 
@@ -319,7 +320,7 @@ function touchFile(
   messageId: string,
   file: File,
   thumb = false,
-): File {
+): File | null {
   const parsed = parseChatMediaCacheFileName(file.name);
   if (!parsed) return file;
   const now = Date.now();
@@ -336,7 +337,10 @@ function touchFile(
       setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), survivor.uri);
       return survivor;
     }
-    return file;
+    // The touch lost the prune. The caller must fetch the file
+    // again instead of serving the deleted path from memory.
+    forgetMemory(memoryKey(accountId, roomId, kind, messageId, thumb));
+    return null;
   } catch {
     return file;
   }
@@ -382,6 +386,26 @@ export function cachedChatMediaThumbUriSync(
   return file.uri;
 }
 
+// The saved access stamp for one cached file. Prime uses it to
+// touch an old saved window file before a missing window file
+// downloads and prunes it. A fresh stamp needs no touch job.
+export function cachedChatMediaLastAccessSync(
+  roomId: string,
+  messageId: string,
+  kind: ChatMediaCacheKind,
+  thumb = false,
+  accountId: string | null | undefined = activeAccountId,
+): number | null {
+  if (!accountId || !roomId || !messageId) return null;
+  const remembered = memory.get(memoryKey(accountId, roomId, kind, messageId, thumb));
+  const rememberedName = remembered?.split('/').pop() || '';
+  const rememberedAccess = parseChatMediaCacheFileName(rememberedName)?.lastAccessAt;
+  if (rememberedAccess) return rememberedAccess;
+  const file = storedFile(accountId, roomId, kind, messageId, thumb);
+  if (!file) return null;
+  return parseChatMediaCacheFileName(file.name)?.lastAccessAt ?? null;
+}
+
 async function loadCachedFile(options: {
   roomId: string;
   messageId: string;
@@ -417,9 +441,13 @@ async function loadCachedFile(options: {
     const ready = options.touch || thumb
       ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired, thumb)
       : repaired;
-    setMemory(key, ready.uri);
-    misses.delete(key);
-    return ready.uri;
+    if (ready) {
+      setMemory(key, ready.uri);
+      misses.delete(key);
+      return ready.uri;
+    }
+    // The touch was pruned so the download below runs once and
+    // lands with a fresh access stamp that survives the prune.
   }
   const running = pending.get(key);
   if (running) {
@@ -599,7 +627,11 @@ export function clearChatMediaRoomCache(
   roomId: string,
   accountId: string | null | undefined = activeAccountId,
 ): void {
-  if (!accountId || !roomId) return;
+  if (!roomId) return;
+  for (const clear of chatMemoryRoomCacheClears) {
+    try { clear(roomId); } catch { /* best effort */ }
+  }
+  if (!accountId) return;
   roomGenerations.set(`${accountId}|${roomId}`, (roomGenerations.get(`${accountId}|${roomId}`) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) forgetMemory(key);
@@ -669,6 +701,10 @@ const chatMemoryCacheClears = new Set<() => void>();
 
 export function registerChatMemoryCacheClear(clear: () => void): void {
   chatMemoryCacheClears.add(clear);
+}
+
+export function registerChatMemoryRoomCacheClear(clear: (roomId: string) => void): void {
+  chatMemoryRoomCacheClears.add(clear);
 }
 
 export function clearChatMemoryCaches(): void {

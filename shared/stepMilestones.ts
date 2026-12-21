@@ -11,12 +11,37 @@ export function cappedStepMilestoneSteps(steps: number): number {
   return Math.min(MAX_STEP_MILESTONE_STEPS, Math.floor(steps));
 }
 
+function goalScope(goal: number): number | null {
+  if (!Number.isFinite(goal) || goal <= 0) return null;
+  const scope = Math.ceil(goal);
+  return scope <= MAX_STEP_MILESTONE_STEPS ? scope : null;
+}
+
+// Seen goal complete entries carry the goal they belong to.
+// Raising the goal lets goal complete fire again.
+// Other percent entries stay shared across every goal.
+export function stepMilestoneSeenKey(milestone: string, goal: number): string {
+  const scope = goalScope(goal);
+  return milestone === 'pct-100' && scope !== null
+    ? `${milestone}@${scope}`
+    : milestone;
+}
+
 export function boundedStepMilestoneSeen(seen: Iterable<unknown>): string[] {
   const bounded = new Set<string>();
   for (const item of seen) {
     if (typeof item !== 'string') continue;
-    if (item === 'pct-25' || item === 'pct-50' || item === 'pct-75' || item === 'pct-100') {
-      bounded.add(item);
+    const pct = /^(pct-(?:25|50|75|100))$|^(pct-100)@(\d+)$/.exec(item);
+    if (pct) {
+      if (pct[1] !== undefined) {
+        bounded.add(pct[1]);
+      } else {
+        const scope = Number(pct[3]);
+        if (Number.isSafeInteger(scope) && scope >= 1
+          && scope <= MAX_STEP_MILESTONE_STEPS) {
+          bounded.add(`${pct[2]}@${scope}`);
+        }
+      }
       continue;
     }
     const match = /^steps-(\d+)$/.exec(item);
@@ -26,9 +51,12 @@ export function boundedStepMilestoneSeen(seen: Iterable<unknown>): string[] {
       && mark <= MAX_STEP_MILESTONE_STEPS && mark % 2000 === 0) {
       bounded.add(`steps-${mark}`);
     }
-    if (bounded.size >= 129) break;
   }
-  return [...bounded];
+  const entries = [...bounded];
+  const pctEntries = entries.filter(item => item.startsWith('pct-'));
+  if (pctEntries.length <= 64) return entries;
+  const keptPct = new Set(pctEntries.slice(-64));
+  return entries.filter(item => !item.startsWith('pct-') || keptPct.has(item));
 }
 
 export function crossedStepMilestones(steps: number, goal: number): string[] {
@@ -44,6 +72,11 @@ export function crossedStepMilestones(steps: number, goal: number): string[] {
   return crossed;
 }
 
+export function crossedStepMilestoneSeenKeys(steps: number, goal: number): string[] {
+  return crossedStepMilestones(steps, goal)
+    .map(item => stepMilestoneSeenKey(item, goal));
+}
+
 /**
  * The single milestone worth notifying about now. It is the highest
  * crossed milestone that has not been notified yet today. Returning
@@ -57,7 +90,8 @@ export function highestFreshStepMilestone(
   seen: ReadonlySet<string> | readonly string[],
 ): string | null {
   const seenSet = new Set(boundedStepMilestoneSeen(seen));
-  const fresh = crossedStepMilestones(steps, goal).filter(item => !seenSet.has(item));
+  const fresh = crossedStepMilestones(steps, goal)
+    .filter(item => !seenSet.has(item) && !seenSet.has(stepMilestoneSeenKey(item, goal)));
   let best: string | null = null;
   let bestThreshold = -1;
   for (const item of fresh) {

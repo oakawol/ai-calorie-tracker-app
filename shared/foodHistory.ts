@@ -95,6 +95,27 @@ export function sameGeneratedFoodIdentity(a: Food, b: Food): boolean {
     && samePer100;
 }
 
+// A barcode or catalogue identity can stay the same while
+// the edited name or nutrition changes. The saved copy then
+// needs the edited values instead of the old snapshot.
+export function savedFoodNeedsUpdate(saved: Food, item: Food): boolean {
+  const sameList = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return !sameGeneratedFoodIdentity(saved, item)
+    || normalize(saved.category ?? '') !== normalize(item.category ?? '')
+    || !sameOptionalNumber(saved.waterMl, item.waterMl)
+    || Boolean(saved.needsPackWeight) !== Boolean(item.needsPackWeight)
+    || (saved.image ?? '') !== (item.image ?? '')
+    || (saved.photoId ?? '') !== (item.photoId ?? '')
+    || (saved.generatedSpriteKey ?? '') !== (item.generatedSpriteKey ?? '')
+    || normalize(saved.sourceName ?? '') !== normalize(item.sourceName ?? '')
+    || (saved.sourceUrl ?? '') !== (item.sourceUrl ?? '')
+    || !sameList(saved.ingredients, item.ingredients)
+    || !sameList(saved.micronutrients, item.micronutrients)
+    || !sameList(saved.missingNutrients, item.missingNutrients)
+    || !sameList(saved.nutritionWarnings, item.nutritionWarnings)
+    || !sameList(saved.scanSourceBadges, item.scanSourceBadges);
+}
+
 export function findSavedFoodRoutine(savedFoods: readonly SavedFood[], food: Food): SavedFood | undefined {
   return savedFoods.find(routine => routine.foods.length === 1 && routine.foods[0] !== undefined && sameSavedFood(routine.foods[0], food));
 }

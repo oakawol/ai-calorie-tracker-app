@@ -37,7 +37,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
-import { combineFoods, findSavedFoodRoutine, sameSavedFood } from '../../shared/foodHistory';
+import { combineFoods, findSavedFoodRoutine, foodHistoryKey, sameSavedFood, savedFoodNeedsUpdate } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
@@ -992,6 +992,21 @@ export default function LogScreen() {
       return;
     }
     if (exact) {
+      const savedItem = exact.foods.length === 1 ? exact.foods[0] : undefined;
+      if (savedItem && savedFoodNeedsUpdate(savedItem, item)) {
+        // Bookmark and heart replace the saved copy with
+        // the edited barcode or catalogue values. Saving
+        // first keeps the old copy if the save fails. A
+        // reused routine id is the updated copy itself.
+        const reusedRoutine = n.savedFoods.find(routine => {
+          if (routine.name !== item.name.trim() || routine.foods.length !== 1 || !routine.foods[0]) return false;
+          try { return foodHistoryKey(routine.foods[0]) === foodHistoryKey(item); } catch { return false; }
+        });
+        await n.saveRoutine(item.name, [item], exact.meal);
+        const staleIds = new Set([exact.id, original?.id].filter((id): id is string => Boolean(id) && id !== reusedRoutine?.id));
+        for (const staleId of staleIds) await n.removeSavedFood(staleId);
+        return;
+      }
       if (original && original.id !== exact.id) await n.removeSavedFood(original.id);
       return;
     }

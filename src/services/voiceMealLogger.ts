@@ -380,7 +380,7 @@ function statedPacketCount(transcript: string): { count: number } | { ambiguous:
   const eatenValues: number[] = [];
   const neutralValues: number[] = [];
   for (const clause of clauses) {
-    const values = [...clause.matchAll(/\b(\d+(?:\.\d+)?|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|five)\s*(?:packs?|packets?|bars?)\b/g)]
+    const values = [...clause.matchAll(/\b(\d+(?:\.\d+)?|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)\s*(?:packs?|packets?|bars?)\b/g)]
       .map(match => words[match[1]!] ?? Number(match[1]));
     if (!values.length) continue;
     if (values.some(value => !Number.isFinite(value) || value <= 0 || value > 20)) return { ambiguous: true };
@@ -451,8 +451,8 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
           gated = unknown as unknown as ScannerEstimate;
         }
         const text = `${matched.serving_description} ${matched.ingredients?.[0]?.quantity ?? ''} ${transcript}`.toLowerCase();
-        const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|five|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
-        const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5, aadha: 0.5, aadhi: 0.5, half: 0.5 };
+        const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
+        const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5 };
         const count = stated && 'count' in stated ? stated.count
           : countMatch ? (words[countMatch[1]!] ?? Number(countMatch[1])) : 1;
         if (!gated.needs_pack_weight && Number.isFinite(count) && count > 0 && count <= 20 && count !== 1) {

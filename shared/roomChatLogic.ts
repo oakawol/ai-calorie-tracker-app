@@ -521,6 +521,26 @@ export function mentionMemberMatchesQuery(
     || (!!member.nickname?.trim() && mentionNameMatchesQuery(member.nickname, query));
 }
 
+// Suggestion rank for one member. An exact name wins first and
+// a name prefix wins next. A later word prefix beats a plain
+// substring match. The caller sorts by this rank before it cuts
+// the list so a strong match late in the room still shows.
+export function mentionSuggestionRank(
+  member: { displayName: string; nickname?: string },
+  insertedName: string,
+  query: string,
+): number {
+  const foldedQuery = foldMentionText(query.trim());
+  if (!foldedQuery) return 1;
+  const names = [insertedName, member.displayName, member.nickname || '']
+    .map(name => foldMentionText(name.replace(/\s+/g, ' ').trim()))
+    .filter(Boolean);
+  if (names.some(name => name === foldedQuery)) return 0;
+  if (names.some(name => name.startsWith(foldedQuery))) return 1;
+  if (names.some(name => name.split(' ').some(word => word.startsWith(foldedQuery)))) return 2;
+  return 3;
+}
+
 // Picking a suggestion replaces exactly the typed query.
 // Text after the cursor stays. A typed tail with no space
 // in it belongs to the same typed word and goes with the

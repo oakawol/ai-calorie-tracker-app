@@ -37,33 +37,38 @@ const PLAIN_UNIT_FACTORS: Record<string, Record<string, number>> = {
     'fluid ounce': 29.5735295625, 'fluid ounces': 29.5735295625,
     lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237,
     mg: 0.001, milligram: 0.001, milligrams: 0.001,
+    'ग्राम': 1, 'ग्रा': 1, 'मिलीलीटर': 1, 'मिली': 1,
+    'किलोग्राम': 1000, 'किलो': 1000, 'लीटर': 1000, 'मिलीग्राम': 0.001,
   },
   mg: {
-    mg: 1, milligram: 1, milligrams: 1,
+    mg: 1, milligram: 1, milligrams: 1, 'मिलीग्राम': 1,
     g: 1000, gm: 1000, gms: 1000, gram: 1000, grams: 1000, gramme: 1000, grammes: 1000,
-    kg: 1000000, kilogram: 1000000, kilograms: 1000000,
+    'ग्राम': 1000, 'ग्रा': 1000,
+    kg: 1000000, kilogram: 1000000, kilograms: 1000000, 'किलोग्राम': 1000000, 'किलो': 1000000,
   },
-  kcal: { kcal: 1, cal: 1, calorie: 1, calories: 1, kj: 1 / 4.184, kilojoule: 1 / 4.184, kilojoules: 1 / 4.184 },
-  rupee: { rs: 1, inr: 1, rupee: 1, rupees: 1 },
+  kcal: { kcal: 1, cal: 1, calorie: 1, calories: 1, kj: 1 / 4.184, kilojoule: 1 / 4.184, kilojoules: 1 / 4.184, 'किलो कैलोरी': 1, 'कैलोरी': 1 },
+  rupee: { rs: 1, inr: 1, rupee: 1, rupees: 1, 'रुपये': 1, 'रुपया': 1, 'रु': 1 },
 };
 // One plain unit beside one number is one exact value. A
 // range or approx or bound or negated string stays unknown.
 export function parseScannerNumber(value: unknown, unit: ScannerNumberUnit = 'plain'): number {
   if (typeof value === 'number') return value;
   if (typeof value !== 'string') return NaN;
-  let text = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  let text = value.trim().toLowerCase()
+    .replace(/[\u0966-\u096f]/g, digit => String(digit.charCodeAt(0) - 0x0966))
+    .replace(/\s+/g, ' ');
   if (!text) return NaN;
   if (/^(?:~|≈|±|<|>|≤|≥)/.test(text)) return NaN;
-  if (/\b(?:approx\.?|approximately|about|around|roughly|nearly|almost|at least|at most|more than|less than|up to|not|never|lagbhag|or more|or less|onwards)\b/.test(text)) return NaN;
+  if (/\b(?:approx\.?|approximately|about|around|roughly|nearly|almost|at least|at most|more than|less than|up to|not|never|lagbhag|or more|or less|onwards)\b|लगभग|करीब/.test(text)) return NaN;
   if (/^\d[\d.,]*\s*(?:-|\u2013|\u2014|\bto\b|\/)\s*\d/.test(text)) return NaN;
   text = text.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/, '');
   let prefixUnit = '';
-  const prefix = /^(rs\.?|inr|₹)\s*/.exec(text);
+  const prefix = /^(rs\.?|inr|₹|रुपये|रुपया|रु\.?)(?=\s|\d)\s*/.exec(text);
   if (prefix) {
     prefixUnit = 'rs';
     text = text.slice(prefix[0].length);
   }
-  const match = /^(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z][a-z ]*|\/-|₹)?$/.exec(text);
+  const match = /^(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z\u0900-\u097f][a-z\u0900-\u097f ]*|\/-|₹)?$/.exec(text);
   if (!match) return NaN;
   const token = match[1]!;
   const number = GROUPED_NUMBER.test(token)

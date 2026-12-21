@@ -108,6 +108,22 @@ export function normalizePacketText(value: unknown) {
 function foldTrailingS(token: string) {
   if (token === 'mms') return 'mm';
   if (token === '7ups') return '7up';
+  // Plural endings fold to the singular identity.
+  // Strawberries and strawberry name one flavour.
+  // Tomatoes and tomato name one flavour.
+  // Cookies and brownies keep their ie singular form.
+  const iePlurals: Record<string, string> = {
+    cookies: 'cookie', brownies: 'brownie', movies: 'movie',
+    calories: 'calorie', smoothies: 'smoothie', veggies: 'veggie',
+    aunties: 'auntie', foodies: 'foodie', rookies: 'rookie',
+    genies: 'genie', pies: 'pie', ties: 'tie', lies: 'lie',
+  };
+  if (iePlurals[token]) return iePlurals[token]!;
+  if (token.length >= 6 && token.endsWith('ies')
+    && token !== 'series' && token !== 'species') {
+    return `${token.slice(0, -3)}y`;
+  }
+  if (token.length >= 6 && token.endsWith('oes')) return token.slice(0, -2);
   return token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
     ? token.slice(0, -1)
     : token;
@@ -404,12 +420,12 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
 // fat after the plural fold in normalizePacketText.
 const CLAIM_FREE_SUBJECTS = [
   'added sugar', 'refined sugar', 'added salt', 'sugar alcohol',
-  'palm oil', 'refined oil', 'tran fat',
+  'palm oil', 'refined oil', 'tran fat', 'saturated fat', 'added fat',
   'artificial flavoring', 'artificial coloring',
   'artificial flavor', 'artificial color', 'artificial preservative',
   'flavoring', 'coloring', 'flavor', 'color',
   'sugar', 'maida', 'onion', 'garlic', 'gluten', 'preservative', 'cholesterol', 'lactose',
-  'dairy', 'caffeine', 'alcohol', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
+  'dairy', 'caffeine', 'alcohol', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg', 'fat',
 ];
 export function canonicalPacketClaim(claim: unknown) {
   let text = normalizePacketText(claim)
@@ -418,6 +434,14 @@ export function canonicalPacketClaim(claim: unknown) {
     .replace(/\bcolours?\b/g, 'color')
     .replace(/\bfibres?\b/g, 'fiber')
     .replace(/\bwholegrain\b/g, 'whole grain')
+    .replace(/\bwholewheat\b/g, 'whole wheat')
+    // A hundred percent claim and the plain claim name one
+    // printed claim. All natural lands on natural too.
+    // Whole wheat flour lands on whole wheat.
+    .replace(/\b(?:100(?: percent)?|all) (organic|natural)\b/g, '$1')
+    .replace(/\b(?:100(?: percent)?|made (?:with|from)) whole wheat(?: flour)?\b/g, 'whole wheat')
+    .replace(/\bwhole wheat flour\b/g, 'whole wheat')
+    .replace(/\b(?:100(?: percent)?|made (?:with|from)) whole grains?\b/g, 'whole grain')
     .replace(/\bmultigrain\b/g, 'multi grain')
     .replace(/\bstoneground\b/g, 'stone ground')
     .replace(/\beggless\b/g, 'no egg')
@@ -430,9 +454,7 @@ export function canonicalPacketClaim(claim: unknown) {
     // Claim plurals fold, no preservatives beside no
     // preservative. This is claim text only, never variant.
     .split(' ')
-    .map(token => token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
+    .map(token => foldTrailingS(token))
     .join(' ');
   for (const subject of CLAIM_FREE_SUBJECTS) {
     const joinedFree = `${subject.replace(/ /g, '')}free`;
@@ -442,7 +464,8 @@ export function canonicalPacketClaim(claim: unknown) {
     const escaped = subject.replace(/ /g, '\\s+');
     text = text
       .replace(new RegExp(`\\b${escaped} free\\b`, 'g'), `no ${subject}`)
-      .replace(new RegExp(`\\b(?:free from|without|zero|0|contains no|with no) ${escaped}\\b`, 'g'), `no ${subject}`);
+      .replace(new RegExp(`\\b(?:free from|without|zero|0|contains no|with no)(?: any)?(?: g| gram| mg)? ${escaped}\\b`, 'g'), `no ${subject}`)
+      .replace(new RegExp(`\\b${escaped}\\s*0(?:\\s*(?:g|gram|mg))?\\b`, 'g'), `no ${subject}`);
   }
   // No sugar added is the no added sugar claim. The same word
   // order for any subject is no added that subject, never the
@@ -507,6 +530,9 @@ const FLAVOUR_TOKENS = new Set([
   'peach', 'apple', 'milk', 'malai', 'kulfi', 'falooda', 'thandai',
   'badam', 'kaju', 'cashew', 'walnut', 'raisin', 'fig',
   'jaggery', 'gur', 'paan', 'supari',
+  'paneer', 'tikka', 'aloo', 'bhujia', 'barbeque', 'vinegar',
+  'butter', 'ghee', 'korean', 'mexican', 'hakka', 'punjabi',
+  'tadka', 'biryani', 'fiery', 'hot',
 ]);
 const FLAVOUR_SYNONYMS = new Map(Object.entries({
   pudina: 'mint', imli: 'tamarind', chilli: 'chili', bbq: 'barbecue',
@@ -514,7 +540,7 @@ const FLAVOUR_SYNONYMS = new Map(Object.entries({
   choco: 'chocolate', cocoa: 'chocolate', pista: 'pistachio',
   kesar: 'saffron', elaichi: 'cardamom', badam: 'almond',
   kaju: 'cashew', gur: 'jaggery', paan: 'pan', cheesy: 'cheese',
-  piri: 'peri',
+  piri: 'peri', barbeque: 'barbecue',
 }));
 function flavourTokensIn(text: unknown) {
   return new Set(normalizePacketText(text).split(' ')
@@ -551,7 +577,9 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
       && ['chip', 'biscuit', 'cookie', 'noodle', 'snack', 'bar', 'drink', 'juice'].includes(estimateWords[index - 1] || '')));
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6
     && categoryIdentity.every(word => candidateWords.has(word));
-  const variantTokens = (value: unknown) => new Set([...tokens(value)].filter(token => !['flavour', 'flavor', 'taste'].includes(token)));
+  const variantTokens = (value: unknown) => new Set([...tokens(value)]
+    .filter(token => !['flavour', 'flavor', 'flavoured', 'flavored', 'taste'].includes(token))
+    .map(token => FLAVOUR_SYNONYMS.get(token) || token));
   const estimateVariant = variantTokens(estimate.product_variant);
   const candidateVariant = variantTokens(candidate.variant);
   // A known printed variant is exact identity. A candidate with
@@ -859,7 +887,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   // unknown and never falls back to one whole pack.
   if (/\b(?:paune|paun|sawa)\b/.test(counted)
     && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|servings?|serves?|portions?|scoops?|cups?)\b/.test(counted)) return null;
-  const countPattern = '(\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|ek|one|do|two|teen|three|char|chaar|four|paanch|five)';
+  const countPattern = '(\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
   const containers = [...counted.matchAll(new RegExp(`\\b${countPattern}\\s+(?:whole\\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\\b`, 'g'))]
     .map(match => countWords[match[1]!] ?? Number(match[1]));
   if (containers.length) {

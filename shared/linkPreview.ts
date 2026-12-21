@@ -219,3 +219,40 @@ export function linkPreviewStatus(preview?: ChatLinkPreview | null): 'loading' |
   if (preview.status) return preview.status;
   return preview.title ? 'ready' : 'fallback';
 }
+
+// A ready card already shown for the same link can serve a
+// queued resend of that link. The queued bubble then keeps the
+// ready height instead of resetting to the loading height. The
+// shared address keeps its fragment on the reused card.
+export function cachedReadyChatLinkPreview(
+  text: string,
+  candidates: Iterable<ChatLinkPreview | null | undefined>,
+): ChatLinkPreview | undefined {
+  const shared = firstChatLinkUrl(text);
+  if (!shared) return undefined;
+  const baseOf = (value: string): string => {
+    const parsed = new URL(value);
+    parsed.hash = '';
+    return parsed.toString();
+  };
+  const sharedBase = baseOf(shared);
+  for (const candidate of candidates) {
+    if (!candidate || linkPreviewStatus(candidate) !== 'ready') continue;
+    const bases = [candidate.url, candidate.finalUrl]
+      .map(value => eligibleChatLinkUrl(value || ''))
+      .filter((value): value is string => Boolean(value))
+      .map(baseOf);
+    if (!bases.includes(sharedBase)) continue;
+    const reused: ChatLinkPreview = { ...candidate, status: 'ready', url: shared };
+    if (reused.finalUrl) {
+      const finalUrl = eligibleChatLinkUrl(reused.finalUrl);
+      if (finalUrl) {
+        const parsed = new URL(finalUrl);
+        if (!parsed.hash) parsed.hash = new URL(shared).hash;
+        reused.finalUrl = parsed.toString();
+      }
+    }
+    return reused;
+  }
+  return undefined;
+}

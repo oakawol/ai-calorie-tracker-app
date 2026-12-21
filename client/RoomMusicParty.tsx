@@ -54,6 +54,7 @@ import {
   MUSIC_SYNC_MIN_GAP_MS,
   musicClockOffsetMs,
   musicDriftDecision,
+  musicDurationCorrectionMs,
   musicJoinedScopeFor,
   musicRequestNotice,
   musicSeekTouchShouldFire,
@@ -426,23 +427,26 @@ function RoomMusicPartyInner({
     syncRetry,
   ]);
 
-  // Report track duration once loaded if server has 0.
+  // Report the loaded track length once it is known.
   useEffect(() => {
-    // Server also accepts a duration report when the host is offline.
-    // Without it a guest-only party never learns the track length and
-    // the queue cannot advance past an unknown-duration song.
-    if (!music || !currentSong || music.status === 'idle' || (!canControl && music.hostOnline)) return;
+    // An unknown room length takes a controller report or a
+    // report while the host is offline. A wrong known length
+    // takes a correction report from any joined member and the
+    // server waits for agreement before a guest fix lands.
+    if (!music || !currentSong || music.status === 'idle' || !joined) return;
+    if (music.durationMs <= 0 && !canControl && music.hostOnline) return;
     const loadedMs = playerStatus.duration > 0 ? Math.round(playerStatus.duration * 1000) : 0;
-    if (loadedMs <= 0 || music.durationMs > 0) return;
-    const key = `${currentSong.id}:${loadedMs}`;
+    const reportMs = musicDurationCorrectionMs(music.durationMs, loadedMs);
+    if (!reportMs) return;
+    const key = `${currentSong.id}:${music.durationMs}:${reportMs}`;
     if (reportedDurationRef.current === key) return;
     reportedDurationRef.current = key;
-    void controlRoomMusic(roomId, { type: 'duration', queueId: currentSong.id, durationMs: loadedMs })
+    void controlRoomMusic(roomId, { type: 'duration', queueId: currentSong.id, durationMs: reportMs })
       .then(onMusic)
       .catch(() => {
         if (reportedDurationRef.current === key) reportedDurationRef.current = '';
       });
-  }, [canControl, currentSong, music, onMusic, playerStatus.duration, roomId]);
+  }, [canControl, currentSong, joined, music, onMusic, playerStatus.duration, roomId]);
 
   // Advance queue when song finishes.
   useEffect(() => {
