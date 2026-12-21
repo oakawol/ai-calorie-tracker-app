@@ -27,10 +27,10 @@ import {
   evictPhotoBubbleByMessageId, evictPhotoBubbleForMessage,
 } from '../../shared/photoBubbleCache';
 import {
-  claimQueueEntry, clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue,
-  nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs,
+  claimQueueEntryWithToken, clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue,
+  nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueEntryFailure, releaseQueueEntryClaim,
-  saveRoomQueue, type QueuedRoomEntry,
+  removeRoomQueueEntries, saveRoomQueue, type QueuedRoomEntry,
 } from './roomOfflineQueue';
 
 export type { FaceLensSpec, FaceLensTrack };
@@ -2553,12 +2553,11 @@ export async function roomMessagesAround(roomId: string, messageId: string): Pro
 // foreground through this path.
 //
 // Safety with the screen flush running at the same time: the server
-// dedupes by client message id, this path never deletes queued
-// files (the screen may be uploading that exact file), and it never
-// drops an entry on failure. It only removes a sent entry from the
-// saved snapshot and backs failures off in the shared registry.
-// The screen still sees its in memory copy, sends the deduped
-// message, and cleans up.
+// dedupes by client message id and this path never deletes queued
+// files, because the screen owns file cleanup. Retryable failures
+// back off in the shared registry. A poison client error burns a
+// persisted attempt and drops after two, like the screen flush,
+// so it cannot block its room head through every cold start.
 //
 // Cancelled and parked state is shared with the screen flush
 // through the roomOfflineQueue registry. This path rechecks it
@@ -2663,11 +2662,16 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   const job = (async (): Promise<number> => {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return 0;
+    // The owner token this flush started under. An account
+    // switch mid send stops the flush before it records,
+    // drops or removes anything: entries stay saved under the
+    // old account and server dedupe covers a send that landed.
+    const ownerTokenCurrent = async () => (
+      await oracleSessionToken().catch(() => null) === token
+    );
     let sent = 0;
     for (;;) {
-      // Account switch mid flush: stop. Entries stay saved under
-      // the old account and never ride the new session.
-      if (await oracleSessionToken().catch(() => null) !== token) break;
+      if (!await ownerTokenCurrent()) break;
       const entries = await loadRoomQueue(ownerId);
       if (!entries.length) break;
       // Shared park registry: an album the screen parked after
@@ -2686,51 +2690,69 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       // between the load and this pick.
       if (isQueueEntryCancelled(entry)) {
         clearQueueEntryRetry(entry.clientId);
-        const fresh = await loadRoomQueue(ownerId);
-        await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+        await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
         continue;
       }
       // Claim the entry so the screen flush does not upload the
       // same file at the same time. A live claim means the
       // screen owns this room head, so stop instead of spinning:
       // the next foreground or socket flush picks it up, and an
-      // orphan claim is pruned past its window.
-      if (!claimQueueEntry(entry.clientId)) break;
+      // orphan claim is pruned past its window. Only this claim
+      // owner token releases the claim in the finally.
+      const claimToken = claimQueueEntryWithToken(entry.clientId, ownerId);
+      if (!claimToken) break;
       try {
+      if (!await ownerTokenCurrent()) break;
       let landedId: string;
       try {
         landedId = await sendQueuedEntryHeadless(entry);
       } catch (error) {
+        if (!await ownerTokenCurrent()) break;
         if (isQueueEntryCancelled(entry)) {
           clearQueueEntryRetry(entry.clientId);
-          const fresh = await loadRoomQueue(ownerId);
-          await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+          await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
           continue;
         }
-        const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
+        // Poison entries burn a persisted attempt and drop
+        // after two, exactly like the screen flush. Retryable
+        // failures keep the entry and only back off.
         const status = (error as { status?: number } | null)?.status;
+        const failure = queueSendFailure(
+          entry,
+          status,
+          error instanceof Error ? error.message : '',
+        );
+        if (failure.drop) {
+          clearQueueEntryRetry(entry.clientId);
+          await removeRoomQueueEntries(ownerId, [entry.clientId], 'dropped');
+          continue;
+        }
+        if (failure.attempts !== entry.attempts) {
+          await saveRoomQueue(ownerId, [{ ...entry, attempts: failure.attempts }]);
+        }
+        const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
         const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
         recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);
         if (status === 429) break;
         continue;
       }
+      if (!await ownerTokenCurrent()) break;
       clearQueueEntryRetry(entry.clientId);
       if (isQueueEntryCancelled(entry)) {
         // Cancelled while this upload was in flight. The upload
         // cannot be recalled, so unsend the landed message
         // instead of letting a cancelled album photo appear.
         await deleteRoomMessage(entry.roomId, landedId).catch(() => undefined);
-        const fresh = await loadRoomQueue(ownerId);
-        await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+        await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
         continue;
       }
       sent += 1;
-      // Reload before removing so entries the screen added or
-      // cancelled while this send ran are never overwritten.
-      const fresh = await loadRoomQueue(ownerId);
-      await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+      // Serialized removal merges around entries the screen
+      // added while this send ran, and the done stamp stops a
+      // stale screen snapshot writing this entry back.
+      await removeRoomQueueEntries(ownerId, [entry.clientId], 'done');
       } finally {
-        releaseQueueEntryClaim(entry.clientId);
+        releaseQueueEntryClaim(entry.clientId, claimToken);
       }
     }
     return sent;

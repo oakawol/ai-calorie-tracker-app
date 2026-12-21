@@ -27,7 +27,7 @@ import { sha256 } from '../shared/sha256';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
-import { diaryValuesEqual, mergeDiaryData, type DiarySectionEdits } from '../shared/diaryMerge';
+import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, type DiarySectionEdits } from '../shared/diaryMerge';
 import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
 export { pickNutritionFields };
@@ -142,14 +142,16 @@ function isSessionExpiredError(error: unknown): boolean {
   const status = (error as { status?: number })?.status;
   return status === 401 || (error instanceof Error && error.message === 'Sign in again.');
 }
-const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
-const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
+const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], completedDayStates: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
+const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], completedDayStates: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 function normalizeDiaryData(input: unknown): AccountData | null {
   try {
     const value = input as AccountData & Record<string, unknown> & { workouts?: unknown; savedSessions?: unknown; workoutPlan?: unknown };
     if (value && typeof value === 'object' && Array.isArray(value.logs) && Array.isArray(value.weights) && value.goals && value.profile) {
-      value.completedDays = Array.isArray(value.completedDays) ? value.completedDays.filter((date: unknown) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) : [];
+      const completedDayData = normalizeCompletedDayData(value.completedDays, value.completedDayStates);
+      value.completedDays = completedDayData.completedDays;
+      value.completedDayStates = completedDayData.completedDayStates;
       value.foodHistory = buildFoodHistory(value.logs, Array.isArray(value.foodHistory) ? value.foodHistory : []);
       value.savedFoods = Array.isArray(value.savedFoods) ? value.savedFoods : [];
       value.waterLogs = Array.isArray(value.waterLogs) ? value.waterLogs : [];
@@ -342,10 +344,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (entry.logCount <= 1) return [];
         return [{ ...entry, logCount: entry.logCount - 1 }];
       });
-      const completedDays = info.wasCompletedDay && !next.completedDays.includes(info.date)
-        ? [...next.completedDays, info.date].sort()
-        : next.completedDays;
-      next = { ...next, logs, foodHistory, completedDays };
+      const completedDayData = info.wasCompletedDay && !next.completedDays.includes(info.date)
+        ? withCompletedDayState(next, info.date, true)
+        : { completedDays: next.completedDays, completedDayStates: next.completedDayStates };
+      next = { ...next, logs, foodHistory, ...completedDayData };
     }
     return next;
   }, []);
@@ -1522,7 +1524,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       void hapticStrongSelection();
       setMealAddStatus(makeMealAddStatus('saving', log.id, meal, date, log.name, now));
       // mutate applies the next diary synchronously. Only storage waits here.
-      const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.includes(date) ? current.completedDays.filter(day => day !== date) : current.completedDays }));
+      const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), ...withCompletedDayState(current, date, false) }));
       recentMealAddsRef.current.set(fingerprint, { fingerprint, logId: log.id, log, at: now, pending });
       for (const [key, entry] of recentMealAddsRef.current) {
         if (now - entry.at > 10_000) recentMealAddsRef.current.delete(key);
@@ -1624,7 +1626,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           ...current,
           logs,
           foodHistory: historyChanged ? foodHistory : current.foodHistory,
-          completedDays: current.completedDays.includes(deleted.date) ? current.completedDays.filter(day => day !== deleted.date) : current.completedDays,
+          ...withCompletedDayState(current, deleted.date, false),
         };
       });
       const clearedAdds = [...recentMealAddsRef.current.entries()].filter(([, entry]) => entry.logId === logId);
@@ -1721,7 +1723,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           ...current,
           logs,
           foodHistory: updateFoodHistoryForEdit(current.foodHistory, existing, updated, logs),
-          completedDays: current.completedDays.includes(existing.date) ? current.completedDays.filter(day => day !== existing.date) : current.completedDays,
+          ...withCompletedDayState(current, existing.date, false),
         };
       });
       if (!result || !updated) throw new Error('Your food could not be updated. Please try again.');
@@ -1758,7 +1760,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       parseLocalDate(date);
       if (date >= diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour)) throw new Error('Only past days can be confirmed complete.');
       if (complete && !dataRef.current.logs.some(log => log.date === date)) throw new Error('Log your full day of food before confirming it.');
-      await mutate(current => current.completedDays.includes(date) === complete ? current : ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }));
+      await mutate(current => current.completedDays.includes(date) === complete ? current : ({ ...current, ...withCompletedDayState(current, date, complete) }));
     },
     async addWeight(weight, date = today) {
       parseLocalDate(date);

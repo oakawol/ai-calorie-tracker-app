@@ -157,12 +157,17 @@ function isSecretPush(message) {
 const SECRET_PUSH_TEXT = 'Check your steps.';
 
 // The visible secret payload is Home plus the flag and nothing
-// else. Room, message, music, thumbnail and time identifiers are
-// dropped here even if a caller still passes them, and the copy is
-// forced to the steps line.
+// else. Room, message, music, thumbnail, time and seq
+// identifiers are dropped here even if a caller still passes
+// them, and the copy is forced to the steps line. A normal
+// visible alert carries its exact seq in data, beside room and
+// time, so the background ack task can mark that one message
+// delivered and no later same millisecond message.
 function visiblePushData(message) {
   if (isSecretPush(message)) return { url: '/', type: SECRET_PUSH_TYPE, secret: true };
-  return message.data || {};
+  const data = message.data || {};
+  const seq = pushAckData(message).seq;
+  return seq !== undefined && data.seq === undefined ? { ...data, seq } : data;
 }
 
 function visiblePushTitle(message) {
@@ -178,10 +183,16 @@ function visiblePushBody(message) {
 // the double tick still lands while the tappable alert names no
 // room and no message.
 function pushAckData(message) {
+  const rawSeq = Number(message.ackSeq ?? message.data?.seq);
   return {
     roomId: message.ackRoomId || message.data?.roomId || '',
     messageId: message.ackMessageId || message.data?.messageId,
     createdAt: message.ackCreatedAt ?? message.data?.createdAt ?? '',
+    // Exact message sequence beside the time. Two messages in
+    // one millisecond share a createdAt, so a time only ack
+    // marked the later one delivered too. The client already
+    // parses seq from the wake and sends it back exact.
+    seq: Number.isFinite(rawSeq) && rawSeq > 0 ? Math.floor(rawSeq) : undefined,
   };
 }
 
@@ -206,6 +217,7 @@ export function fcmDeliveredPayload(message) {
         roomId,
         messageId: ack.messageId,
         createdAt,
+        seq: ack.seq,
       }),
       android: {
         priority: 'HIGH',
@@ -310,6 +322,7 @@ export function apnsDeliveredPayload(message) {
       roomId: ack.roomId,
       messageId: ack.messageId,
       createdAt: ack.createdAt,
+      seq: ack.seq,
     }),
   };
 }
@@ -458,10 +471,13 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ackRoomId, ackMessageId, ackCreatedAt, ...message }) => {
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ackRoomId, ackMessageId, ackCreatedAt, ackSeq, ...message }) => {
           // Ack identifiers never leave in the Expo payload, and a
           // secret alert is reduced to Home plus the flag with the
-          // steps copy, same as the direct routes.
+          // steps copy, same as the direct routes. A normal alert
+          // keeps its seq inside data, where the background ack
+          // task reads it. A secret alert data carries no seq at
+          // all: visiblePushData strips the whole ack identity.
           const visible = {
             ...message,
             title: visiblePushTitle(message),
@@ -472,7 +488,7 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
           const capped = visible.badge === undefined || message.ackOnly
             ? { ...visible, badge: undefined }
             : { ...visible, badge: cappedPushBadge(visible.badge) };
-          const ack = pushAckData({ ...message, ackRoomId, ackMessageId, ackCreatedAt });
+          const ack = pushAckData({ ...message, ackRoomId, ackMessageId, ackCreatedAt, ackSeq });
           return ack.roomId && ack.createdAt ? { ...capped, _contentAvailable: true } : capped;
         })),
       });

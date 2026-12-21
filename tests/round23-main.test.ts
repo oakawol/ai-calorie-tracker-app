@@ -51,8 +51,9 @@ describe('round 23 main fixes', () => {
     expect(store).not.toContain(
       'diaryValuesEqual(updated, existing) && !current.completedDays.includes(existing.date)',
     );
-    // A real edit still reopens the day exactly once in this path.
-    expect(store.match(/completedDays\.filter\(day => day !== existing\.date\)/g)).toHaveLength(1);
+    // A real edit still reopens the day exactly once in this path,
+    // with a versioned tombstone so a stale copy cannot union it back.
+    expect(store.match(/withCompletedDayState\(current, existing\.date, false\)/g)).toHaveLength(1);
   });
 
   it('widget fiber goal uses the shared resolver and fiberKnown needs every entry', () => {

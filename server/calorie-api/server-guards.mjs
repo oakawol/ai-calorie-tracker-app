@@ -41,6 +41,19 @@ export function validateDiaryData(data) {
       return { ok: false, field: 'completedDays' };
     }
   }
+  if (data.completedDayStates !== undefined) {
+    // Versioned complete state with reopen tombstones. A malformed
+    // state stored today would poison every later diary merge.
+    if (!Array.isArray(data.completedDayStates)
+      || data.completedDayStates.some(state => !isObject(state)
+        || !isValidDateString(state.date)
+        || typeof state.completed !== 'boolean'
+        || !Number.isInteger(state.version)
+        || state.version < 0
+        || state.version > 1000000000)) {
+      return { ok: false, field: 'completedDayStates' };
+    }
+  }
   for (const section of DIARY_ARRAY_SECTIONS) {
     const value = data[section];
     if (value === undefined) continue;

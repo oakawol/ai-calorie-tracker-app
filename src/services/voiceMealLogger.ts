@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
-import { getScannerCredentials } from '../lib/scannerSettings';
+import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
@@ -11,6 +11,14 @@ export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
 
 export const VOICE_MEAL_PROMPT = buildVoiceParsePrompt('char roti aur thoda sa chawal');
+
+/**
+ * An OpenAI compatible setup holds a vision model for photos and typed
+ * meals. It has no transcription model, so a recording can never be
+ * sent to that provider safely and must never fall back to the server
+ * scanner in silence. The recording stays on this device.
+ */
+export const OPENAI_VOICE_RECORDING_ERROR = 'Voice recording needs Server scanner or your Gemini key. Your OpenAI compatible provider can check typed meals and scan photos. Nothing was sent to the server. Type your meal below or change scanner settings in Profile.';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const GEMINI_TRANSCRIBE_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${TRANSCRIBE_RECORDED_MODEL}:generateContent`;
@@ -225,6 +233,99 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
   }
 }
 
+interface OpenAiVoiceConfig { key: string; baseUrl: string; model: string }
+
+async function openAiJson(prompt: string, config: OpenAiVoiceConfig, signal: AbortSignal): Promise<unknown> {
+  const baseUrl = validOpenAiBaseUrl(config.baseUrl);
+  const model = config.model.trim().slice(0, 120);
+  if (!baseUrl) throw new Error('Check the OpenAI compatible base URL in Profile. It must use https.');
+  if (!model) throw new Error('Enter a model name for your OpenAI compatible provider in Profile.');
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens: 2048,
+        response_format: { type: 'json_object' },
+      }),
+    });
+  } catch {
+    throw new Error(signal.aborted ? 'Meal estimation timed out. Please try again.' : 'Could not reach your AI provider. Check the base URL and connection.');
+  }
+  if (!response.ok) {
+    // Upstream bodies can echo request details. They are never shown.
+    if ([400, 401, 403, 404].includes(response.status)) throw new Error('Your AI provider rejected this meal. Check key, model and base URL in Profile.');
+    if (response.status === 429) throw new Error('Your AI provider quota is unavailable. Try again later.');
+    throw new Error('Your AI provider is temporarily unavailable. Please try again.');
+  }
+  let payload: unknown;
+  try {
+    const result = await response.text();
+    if (result.length > 262144) throw new Error('Response too large');
+    payload = JSON.parse(result);
+  } catch {
+    throw new Error(signal.aborted ? 'Meal estimation timed out. Please try again.' : 'Your AI provider returned an unreadable result. Please try again.');
+  }
+  const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
+  const first: unknown = choices[0];
+  const message = isRecord(first) && isRecord(first.message) ? first.message : null;
+  const content = typeof message?.content === 'string'
+    ? message.content
+    : Array.isArray(message?.content)
+      ? message.content.map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('')
+      : '';
+  const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try { return JSON.parse(jsonText); } catch { throw new Error('No meal was understood. Try describing the foods and quantities again.'); }
+}
+
+/**
+ * Typed meals go only to the user provider, with the same transcript
+ * match, ingredient and unknown nutrient checks as the Gemini key
+ * path. A branded item is gated for pack weight because this provider
+ * has no packet search, so printed or searched values are never faked.
+ */
+async function estimateWithOpenAiCompatible(
+  input: VoiceMealInput,
+  config: OpenAiVoiceConfig,
+  signal: AbortSignal,
+): Promise<ScannerEstimate> {
+  const transcript = cleanTranscript(input.text ?? '');
+  if (!input.correction) {
+    const reference = referenceVoiceMeal(transcript);
+    if (reference) return reference;
+  }
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const estimate = await openAiJson(buildVoiceParsePrompt(transcript, attempt > 0), config, signal);
+      if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
+      const validated = validateEstimate(estimate, { requireIngredients: true });
+      const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      if (matched.food_type === 'home_meal') {
+        const homeMeal = preserveHomeMealEstimate(matched);
+        assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
+        return homeMeal;
+      }
+      const branded = Boolean(matched.brand || matched.product_variant || matched.needs_pack_weight);
+      const gated = branded || isMixedPacketEstimate(matched, 'voice')
+        ? gateUnsearchedPacket(matched, 'voice')
+        : matched;
+      assertFiberSugarKnownOrHonestlyUnknown(gated);
+      return { ...gated, transcript };
+    } catch (error) {
+      lastError = error;
+      if (signal.aborted) throw error;
+      // A rejected key, quota or connection answer will not change on
+      // an instant retry, and each retry would bill the user again.
+      if (error instanceof Error && /provider rejected|quota|Could not reach|temporarily unavailable|base URL|model name/.test(error.message)) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please try again.');
+}
+
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
   if (!input.correction) {
@@ -286,13 +387,22 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
     if (reference) return reference;
   }
-  const { mode, apiKey } = await getScannerCredentials();
+  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const abortFromCaller = () => controller.abort();
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
+    if (mode === 'openai') {
+      if (normalized.audioBase64 !== undefined) throw new Error(OPENAI_VOICE_RECORDING_ERROR);
+      if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to estimate a typed meal.');
+      return await estimateWithOpenAiCompatible(
+        normalized,
+        { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel },
+        controller.signal,
+      );
+    }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to estimate a voice meal.');
       return await estimateWithOwnKey(normalized, apiKey, controller.signal);
@@ -313,6 +423,7 @@ export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?
   const normalized = normalizeInput(input);
   if (normalized.audioBase64 === undefined) throw new Error('Record a meal first.');
   const { mode, apiKey } = await getScannerCredentials();
+  if (mode === 'openai') throw new Error(OPENAI_VOICE_RECORDING_ERROR);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const abortFromCaller = () => controller.abort();

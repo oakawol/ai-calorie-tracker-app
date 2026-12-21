@@ -78,31 +78,42 @@ export async function getScannerCredentials(): Promise<{ mode: ScannerMode; apiK
 /** A blank key preserves a previously stored key; clearing is an explicit action. */
 export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, openAi?: { key?: string; baseUrl?: string; model?: string }): Promise<void> {
   if (mode !== 'proxy' && mode !== 'byok' && mode !== 'openai') throw new Error('Choose a valid meal scanner mode.');
-  const newKey = apiKey?.trim();
+  // Only the selected mode fields are validated and saved. The settings
+  // screen keeps typed drafts for the hidden modes, and a stale or half
+  // typed hidden field must never block saving the mode the user picked
+  // or overwrite the stored setup for a mode they did not pick.
+  const newKey = mode === 'byok' ? apiKey?.trim() : undefined;
   if (newKey && !isApiKey(newKey)) throw new Error('Enter a valid Google AI Studio API key.');
+  const newOpenAiKey = mode === 'openai' ? openAi?.key?.trim() : undefined;
+  if (newOpenAiKey && !validOpenAiKey(newOpenAiKey)) throw new Error('Enter a valid OpenAI compatible API key.');
   await writeInOrder(async () => {
     const previous = await readConfiguration();
     const nextKey = newKey || previous.apiKey;
     if (mode === 'byok' && !nextKey) throw new Error('Add your Google AI Studio API key to use your own scanner.');
-    const nextOpenAiKey = openAi?.key?.trim() || previous.openAiKey;
-    if (openAi?.key?.trim() && !validOpenAiKey(openAi.key.trim())) throw new Error('Enter a valid OpenAI compatible API key.');
-    const nextBase = openAi?.baseUrl !== undefined ? validOpenAiBaseUrl(openAi.baseUrl) : previous.openAiBaseUrl;
-    if (!nextBase) throw new Error('Enter an https OpenAI compatible base URL.');
-    const nextModel = (openAi?.model ?? previous.openAiModel).trim().slice(0, 120);
+    const nextOpenAiKey = newOpenAiKey || previous.openAiKey;
+    const nextBase = mode === 'openai' && openAi?.baseUrl !== undefined
+      ? validOpenAiBaseUrl(openAi.baseUrl)
+      : previous.openAiBaseUrl;
+    if (mode === 'openai' && !nextBase) throw new Error('Enter an https OpenAI compatible base URL.');
+    const nextModel = mode === 'openai'
+      ? (openAi?.model ?? previous.openAiModel).trim().slice(0, 120)
+      : previous.openAiModel;
     if (mode === 'openai' && !nextOpenAiKey) throw new Error('Add your OpenAI compatible API key.');
     if (mode === 'openai' && !nextModel) throw new Error('Enter a vision model name.');
     if (Platform.OS === 'web') {
       browserApiKey = nextKey;
-      browserOpenAi = { key: nextOpenAiKey, baseUrl: nextBase, model: nextModel || DEFAULT_OPENAI_MODEL };
+      browserOpenAi = { key: nextOpenAiKey, baseUrl: nextBase || DEFAULT_OPENAI_BASE, model: nextModel || DEFAULT_OPENAI_MODEL };
       browserMode = mode;
       browserModeChosen = true;
       return;
     }
     try {
       if (newKey) await SecureStore.setItemAsync(API_KEY, newKey, KEY_OPTIONS);
-      if (openAi?.key?.trim()) await SecureStore.setItemAsync(OPENAI_KEY, openAi.key.trim(), KEY_OPTIONS);
-      await SecureStore.setItemAsync(OPENAI_BASE, nextBase, KEY_OPTIONS);
-      await SecureStore.setItemAsync(OPENAI_MODEL, nextModel || DEFAULT_OPENAI_MODEL, KEY_OPTIONS);
+      if (newOpenAiKey) await SecureStore.setItemAsync(OPENAI_KEY, newOpenAiKey, KEY_OPTIONS);
+      if (mode === 'openai') {
+        await SecureStore.setItemAsync(OPENAI_BASE, nextBase!, KEY_OPTIONS);
+        await SecureStore.setItemAsync(OPENAI_MODEL, nextModel || DEFAULT_OPENAI_MODEL, KEY_OPTIONS);
+      }
       await SecureStore.setItemAsync(MODE_KEY, mode, KEY_OPTIONS);
       await SecureStore.setItemAsync(MODE_SOURCE_KEY, 'manual', KEY_OPTIONS);
     } catch {

@@ -327,7 +327,7 @@ describe('round 23 finding 5 pending read hole and failed retry', () => {
     expect(screen).toContain('const retryPendingRead = useCallback(() => {');
     expect(screen).toContain('pendingReadBatchRef.current.retryFailed()');
     expect(screen).toContain('retryPendingReadRef.current();');
-    const foreground = screen.slice(screen.indexOf("state !== 'active' || showRoomSearchRef.current"));
+    const foreground = screen.slice(screen.indexOf("state !== 'active' || chatCoveredRef.current"));
     expect(foreground).toContain('retryPendingReadRef.current();');
   });
 });

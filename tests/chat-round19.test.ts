@@ -38,9 +38,9 @@ describe('round 19 finding 1 android wobble', () => {
 
   it('MessageSwipe keeps one outer tree and guards disabled inside', () => {
     expect(swipe).not.toContain('if (disabled) return');
-    expect(swipe).toContain('if (disabledRef.current) return false;');
-    expect(swipe).toContain('if (disabledRef.current) return;');
-    expect(swipe).toContain('if (!disabledRef.current && !heldBeforeDrag)');
+    expect(swipe).toContain('if (disabledRef.current || touchGuardRef.current.cancelled()) return false;');
+    expect(swipe).toContain('touchGuardRef.current.setDisabled(disabled);');
+    expect(swipe).toContain('if (!disabledRef.current && !touchGuardRef.current.cancelled()');
     // Finger right is Reply, finger left is Reactions, 18px trigger.
     expect(swipe).toContain('export const MESSAGE_SWIPE_TRIGGER = 18;');
     expect(swipe).toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
@@ -206,14 +206,14 @@ describe('round 19 finding 3 read receipts batch', () => {
   });
 
   it('socket at bottom queues through the batch and skips own, system, deleted', () => {
-    expect(screen).toContain('queuePendingRead(event.roomId, event.message.createdAt, event.message.seq);');
+    expect(screen).toContain('applyViewedChangeRef.current(event.roomId, mergedMessages);');
     expect(screen).not.toContain('void markRoomRead(event.roomId');
     expect(screen).toContain("event.message.userId !== meRef.current");
     expect(screen).toContain("event.message.kind !== 'system'");
     expect(screen).toContain('!event.message.deleted');
     // Hole guard unchanged.
     expect(screen).toContain('countNotViewed(anchorIds, viewedIdsRef.current)');
-    expect(screen).toContain('hole === 0');
+    expect(screen).toContain('seenAtBottom && !hasUnviewedHole');
     expect(screen).toContain('pendingReadBatchRef.current.clearIfRoom(roomId);');
     // Viewed marks share the same batch.
     expect(screen).toContain('queuePendingRead(roomId, mark.at, mark.seq);');

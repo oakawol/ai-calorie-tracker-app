@@ -23,9 +23,9 @@ describe('round fourteen main screens track', () => {
     expect(store).toContain('const deleted = current.logs.find(log => log.id === logId);');
     expect(store).not.toContain('day !== current.logs.find(log => log.id === logId)?.date');
     expect(store).toContain('foodHistory: historyChanged ? foodHistory : current.foodHistory,');
-    expect(store).toContain('current.completedDays.includes(deleted.date) ? current.completedDays.filter(day => day !== deleted.date) : current.completedDays');
-    expect(store).toContain('current.completedDays.includes(date) ? current.completedDays.filter(day => day !== date) : current.completedDays');
-    expect(store).toContain('current.completedDays.includes(existing.date) ? current.completedDays.filter(day => day !== existing.date) : current.completedDays');
+    expect(store).toContain('...withCompletedDayState(current, deleted.date, false)');
+    expect(store).toContain('...withCompletedDayState(current, date, false)');
+    expect(store).toContain('...withCompletedDayState(current, existing.date, false)');
   });
 
   it('generated image attach keeps history and saved identity when only the log changes', () => {

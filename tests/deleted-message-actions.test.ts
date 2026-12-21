@@ -6,8 +6,8 @@ const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
 
 describe('deleted room messages', () => {
   it('swipe gestures stay guarded off for deleted messages', () => {
-    expect(roomChat).toContain('disabled={message.deleted || !!message.queued}');
-    expect(swipe).toContain('if (disabledRef.current) return false;');
+    expect(roomChat).toContain('disabled={message.deleted || !!message.queued || chatCovered}');
+    expect(swipe).toContain('if (disabledRef.current || touchGuardRef.current.cancelled()) return false;');
     expect(swipe).not.toContain('if (disabled) return');
   });
 

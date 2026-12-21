@@ -169,7 +169,8 @@ describe('round 24 finding 4 heavy anchor identity disappear reanchor', () => {
     expect(screen).toContain('const effectiveHeavyAnchorKey = useMemo(() => {');
     expect(screen).toContain('heavyReanchorKey(previous.items, displayItems, heavyAnchorKey, chatDisplayItemKey, displayItemMessageIds)');
     expect(screen).toContain('roomSearch.trim() ? null : effectiveHeavyAnchorKey');
-    expect(screen).toContain('if (effectiveHeavyAnchorKey !== heavyAnchorKey) setHeavyAnchorKey(effectiveHeavyAnchorKey);');
+    expect(screen).toContain('if (effectiveHeavyAnchorKey !== heavyAnchorKey) {');
+    expect(screen).toContain('setHeavyAnchorKey(effectiveHeavyAnchorKey);');
   });
 });
 
@@ -223,13 +224,13 @@ describe('round 24 finding 7 headless queue orphan claim cleanup', () => {
   });
 
   it('both flushers claim and the headless job claim expires', () => {
-    expect(roomChat).toContain('if (!claimQueueEntry(entry.clientId)) break;');
-    expect(roomChat).toContain('releaseQueueEntryClaim(entry.clientId);');
+    expect(roomChat).toContain('const claimToken = claimQueueEntryWithToken(entry.clientId, ownerId);');
+    expect(roomChat).toContain('releaseQueueEntryClaim(entry.clientId, claimToken);');
     expect(roomChat).toContain('Date.now() - existing.startedAt < QUEUE_CLAIM_ORPHAN_MS');
     expect(roomChat).toContain('pruneOrphanQueueClaims();');
-    expect(screen).toContain('if (!claimQueueEntry(entry.clientId)) break;');
+    expect(screen).toContain('const claimToken = claimQueueEntryWithToken(entry.clientId, owner);');
     expect(screen).toContain('pruneOrphanQueueClaims();');
-    expect(screen).toContain('if (claimedEntryId) releaseQueueEntryClaim(claimedEntryId);');
+    expect(screen).toContain('releaseQueueEntryClaim(claimedEntry.clientId, claimedEntry.token);');
   });
 });
 

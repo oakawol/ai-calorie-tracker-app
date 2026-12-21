@@ -6,7 +6,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import Check from 'lucide-react-native/icons/check';
 import Mic from 'lucide-react-native/icons/mic';
 import Pencil from 'lucide-react-native/icons/pencil';
-import { audioUriToPayload, estimateVoiceMeal, transcribeVoiceMeal, type VoiceAudioPayload } from '../src/services/voiceMealLogger';
+import { audioUriToPayload, estimateVoiceMeal, OPENAI_VOICE_RECORDING_ERROR, transcribeVoiceMeal, type VoiceAudioPayload } from '../src/services/voiceMealLogger';
 import { CALORIE_API_URL, oracleSessionToken } from '../src/lib/oracleAuth';
 import { getScannerSettings } from '../src/lib/scannerSettings';
 import {
@@ -509,6 +509,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     startTimer(generation);
     try {
       const settings = await getScannerSettings().catch(() => null);
+      // An OpenAI compatible provider has no transcription model here.
+      // Stop before recording instead of sending the voice to the
+      // server scanner in silence. Typed meals still use the provider.
+      if (settings?.mode === 'openai') throw new Error(OPENAI_VOICE_RECORDING_ERROR);
       const canLive = Platform.OS !== 'web' && settings?.mode === 'proxy';
       let liveStarted = false;
       if (canLive) {

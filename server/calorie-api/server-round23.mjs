@@ -32,12 +32,22 @@ export function voicePacketSearchHealth(sources = []) {
 // key, never a fake zero that would match a real printed value.
 export function identityRescueKey(identity = {}) {
   // Punctuation never splits an identity: Haldiram's beside
-  // Haldirams and No palm-oil beside No Palm Oil are one key.
-  // Printed claims are part of the key, so a claim variant is
-  // never skipped as a duplicate of the regular pack.
+  // Haldirams beside Haldiram and No palm-oil beside No Palm
+  // Oil are one key. The possessive brand ending folds exactly
+  // as normalizePacketText folds it, so one logo read three
+  // ways is one rescue identity. Printed claims are part of
+  // the key, so a claim variant is never skipped as a
+  // duplicate of the regular pack.
   const text = value => String(value || '').toLowerCase().normalize('NFKD')
-    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i').replace(/['’](?=[a-z0-9])/g, '')
-    .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i')
+    .replace(/['’]s(?![a-z0-9])/g, '')
+    .replace(/['’](?=[a-z0-9])/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+    .filter(token => token && token !== 's')
+    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+      ? token.slice(0, -1)
+      : token)
+    .join(' ');
   const number = value => {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0

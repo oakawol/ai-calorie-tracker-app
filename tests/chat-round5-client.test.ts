@@ -74,7 +74,7 @@ describe('fresh page truth inside its window', () => {
 
 describe('viewable guard wiring', () => {
   it('blocks read marking in background and search and reruns later', () => {
-    expect(screen).toContain("if (AppState.currentState !== 'active' || showRoomSearchRef.current) return;");
+    expect(screen).toContain("if (AppState.currentState !== 'active' || chatCoveredRef.current) return;");
     expect(screen).toContain('lastViewableRef.current = { roomId, info };');
     expect(screen).toContain('handleViewableItems(current.info)');
     expect(screen).toContain('handleViewableItems(stored.info)');

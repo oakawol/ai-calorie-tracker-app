@@ -32,7 +32,7 @@ describe('overnight audit fixes', () => {
     const intelligence = read('client/IntelligenceSettings.tsx');
     expect(intelligence).toContain('savedMode');
     expect(intelligence).toContain('(unsaved)');
-    expect(intelligence).toContain('setSavedMode(mode)');
+    expect(intelligence).toContain('setSavedMode(saved.mode)');
   });
 
   it('persists coach voice choices per account', () => {

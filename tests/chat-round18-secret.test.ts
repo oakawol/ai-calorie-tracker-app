@@ -147,7 +147,7 @@ describe('round 18 secret push', () => {
     expect(push).toContain("'thread-id': isSecretPush(message) ? 'oakawol-health'");
     expect(push).toContain('...stringData(visiblePushData(message))');
     expect(push).toContain('data: visiblePushData(message)');
-    expect(push).toContain('ackRoomId, ackMessageId, ackCreatedAt, ...message');
+    expect(push).toContain('ackRoomId, ackMessageId, ackCreatedAt, ackSeq, ...message');
     expect(push).not.toContain("'thread-id': message.data?.roomId || 'oakawol-chat',\n    },\n    ...stringData(message.data)");
   });
 });

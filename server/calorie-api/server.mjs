@@ -53,7 +53,7 @@ import {
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
   cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
-  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt,
+  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
 import {
@@ -1713,7 +1713,10 @@ async function googleProgrammablePacketSearch(estimate, kind) {
 async function openFoodFactsPacketSearch(estimate) {
   const query = [estimate.brand, estimate.food_name, estimate.product_variant].filter(Boolean).join(' ').trim();
   if (!query) return { candidate: null, providerError: false };
-  const fields = 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries_tags';
+  // Labels ride along so controlled label tags can prove a
+  // printed claim. No variant field exists, so variant stays
+  // unknown unless the product name itself carries it.
+  const fields = 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries_tags,labels_tags,labels';
   const urls = [
     `${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${new URLSearchParams({ q: query, page_size: '20', fields })}`,
     `${process.env.OPEN_FOOD_FACTS_SEARCH_BASE ? OPEN_FOOD_FACTS_SEARCH_BASE : 'https://world.openfoodfacts.org'}/cgi/search.pl?${new URLSearchParams({ search_terms: query, search_simple: '1', action: 'process', json: '1', page_size: '20', fields })}`,
@@ -1849,7 +1852,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // Search and cache by the packet component identity. The combined mixed
   // meal name would pollute the query and fragment the exact SKU cache.
   const componentName = mixed
-    ? estimate.ingredients?.find(item => normalizePacketText(item.name).includes(normalizePacketText(estimate.brand)))?.name
+    ? estimate.ingredients?.find(item => packetTextIncludes(item.name, estimate.brand))?.name
     : undefined;
   const searchEstimate = componentName ? { ...estimate, food_name: componentName } : estimate;
   const cacheKey = packetSearchCacheKey(searchEstimate);
@@ -9278,6 +9281,13 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
     tokensByUser: fanout.tokensByUser,
   }));
   const badgeFor = memberId => badgeCache.get(memberId) ?? unreadBadgeFor(memberId);
+  // The game message row gives the exact delivered ack time and
+  // seq. A now time ack marked every later message delivered
+  // too, even ones this push never carried.
+  const gameRow = db.prepare('SELECT rowid AS seq, created_at FROM room_messages WHERE id = ? AND room_id = ?')
+    .get(messageId, room.id);
+  const ackCreatedAt = gameRow?.created_at || now();
+  const ackSeq = gameRow?.seq || undefined;
   const messages = [];
   for (const member of visibleTargets) {
     for (const row of fanout.tokensByUser.get(member.user_id) || []) {
@@ -9287,12 +9297,13 @@ async function sendGamePush(room, notice, messageId, actorId = null) {
         body: secret ? SECRET_NOTIFICATION_TEXT : notice.text,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: secret ? 'oakawol-health' : 'oakawol-chat',
         channelId: secret ? 'oakawol-steps' : 'oakawol-chat', badge: badgeFor(member.user_id), mutableContent: true,
-        // Secret data is Home plus the flag only. Ack identifiers
-        // stay outside the visible data and ride the silent wake.
-        ...(secret ? { ackRoomId: room.id, ackMessageId: messageId, ackCreatedAt: now() } : {}),
+        // Secret data is Home plus the flag only. Ack identifiers,
+        // seq included, stay outside the visible data and ride
+        // the silent wake.
+        ...(secret ? { ackRoomId: room.id, ackMessageId: messageId, ackCreatedAt, ackSeq } : {}),
         data: secret
           ? { url: '/', type: 'secret_steps', secret: true }
-          : { url: '/chat', roomId: room.id, messageId, createdAt: now() },
+          : { url: '/chat', roomId: room.id, messageId, createdAt: ackCreatedAt, seq: ackSeq },
       });
     }
   }
@@ -9342,6 +9353,12 @@ async function sendRoomPush(room, message) {
     tokensByUser: fanout.tokensByUser,
   }));
   const badgeFor = memberId => badgeCache.get(memberId) ?? unreadBadgeFor(memberId);
+  // Exact delivered ack seq beside the time, from the serialized
+  // message or the row itself. A time only ack marked a later
+  // same millisecond message delivered too.
+  const ackSeq = message.seq
+    || db.prepare('SELECT rowid AS seq FROM room_messages WHERE id = ?').get(message.id)?.seq
+    || undefined;
   const messages = [];
   for (const member of members) {
     const inForeground = isRoomOpenInForeground(member.user_id, room.id);
@@ -9361,13 +9378,14 @@ async function sendRoomPush(room, message) {
         // Badge is computed and sent only for a visible alert.
         // A silent ack wake never moves the badge by itself.
         badge: visible ? badgeFor(member.user_id) : undefined, mutableContent: true,
-        // Secret data is Home plus the flag only. Ack identifiers
-        // stay outside the visible data and ride the silent wake,
-        // so the double tick still lands with no room named.
-        ...(secret ? { ackRoomId: room.id, ackMessageId: message.id, ackCreatedAt: message.createdAt || message.created_at || now() } : {}),
+        // Secret data is Home plus the flag only. Ack identifiers,
+        // seq included, stay outside the visible data and ride
+        // the silent wake, so the double tick still lands exact
+        // with no room named. A normal alert carries seq in data.
+        ...(secret ? { ackRoomId: room.id, ackMessageId: message.id, ackCreatedAt: message.createdAt || message.created_at || now(), ackSeq } : {}),
         data: secret
           ? { url: '/', type: 'secret_steps', secret: true }
-          : { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now() },
+          : { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now(), seq: ackSeq },
       });
     }
   }

@@ -27,6 +27,54 @@ export interface SwipeScrollLock {
   count: () => number;
 }
 
+// One touch guard per swipe row. A touch that starts while the
+// row is disabled, a row disabled mid swipe, and a second
+// finger landing during the swipe all cancel that touch for
+// good: re enabling the row, lifting the second finger, or the
+// long press menu opening under the first finger must never
+// let the release fire Reply or Reactions afterwards. The
+// cancel clears only when every finger has left the row.
+export interface MessageSwipeTouchGuard {
+  begin: (disabled: boolean, activeTouches: number) => boolean;
+  noteTouches: (activeTouches: number) => void;
+  setDisabled: (disabled: boolean) => void;
+  cancelled: () => boolean;
+  end: (remainingTouches: number) => void;
+}
+
+export function createMessageSwipeTouchGuard(): MessageSwipeTouchGuard {
+  let active = false;
+  let cancelled = false;
+  return {
+    begin(disabled, activeTouches) {
+      if (active) {
+        if (activeTouches > 1) cancelled = true;
+        return false;
+      }
+      active = true;
+      cancelled = disabled || activeTouches > 1;
+      return true;
+    },
+    noteTouches(activeTouches) {
+      if (active && activeTouches > 1) cancelled = true;
+    },
+    setDisabled(disabled) {
+      if (active && disabled) cancelled = true;
+    },
+    cancelled() {
+      return cancelled;
+    },
+    end(remainingTouches) {
+      if (remainingTouches > 0) {
+        cancelled = true;
+        return;
+      }
+      active = false;
+      cancelled = false;
+    },
+  };
+}
+
 export function createSwipeScrollLock(): SwipeScrollLock {
   let held = 0;
   return {

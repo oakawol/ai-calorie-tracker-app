@@ -21,12 +21,27 @@ import type {
  * JSON document in the cloud. Kept in shared/ so the merge below stays pure
  * and unit testable without React Native imports.
  */
+/**
+ * Versioned complete state for one diary day. A false state is a
+ * tombstone: the day was reopened by an edit or an explicit unconfirm,
+ * so a stale diary copy that still lists the day complete cannot union
+ * it back. Confirming the day again writes a higher version, so an old
+ * tombstone cannot block a later completion either. Legacy diaries have
+ * no states and their completedDays read as version 0 completions.
+ */
+export interface CompletedDayState {
+  date: string;
+  completed: boolean;
+  version: number;
+}
+
 export interface DiaryData {
   logs: FoodLog[];
   weights: WeightLog[];
   goals: Goals;
   profile: Profile;
   completedDays: string[];
+  completedDayStates?: CompletedDayState[];
   foodHistory: FoodHistoryEntry[];
   savedFoods: SavedFood[];
   waterLogs: WaterLog[];
@@ -110,6 +125,175 @@ export function diaryValuesEqual(a: unknown, b: unknown): boolean {
   // any text. Anything the fast path cannot prove equal falls back to
   // the stable text compare so the meaning never changes.
   return fastValuesEqual(a, b) || stableStringify(a) === stableStringify(b);
+}
+
+const MAX_COMPLETED_DAY_VERSION = 1000000000;
+
+function isCompletedDayDate(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function cleanCompletedDayState(value: unknown): CompletedDayState | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const state = value as Record<string, unknown>;
+  if (!isCompletedDayDate(state.date) || typeof state.completed !== 'boolean') return null;
+  if (typeof state.version !== 'number' || !Number.isInteger(state.version)
+    || state.version < 0 || state.version > MAX_COMPLETED_DAY_VERSION) return null;
+  return { date: state.date, completed: state.completed, version: state.version };
+}
+
+/**
+ * Reconcile the visible completedDays list with the versioned states.
+ * The list stays the readable copy for older builds and the server
+ * report. When the two disagree, an older build edited only the list,
+ * so the list wins and the state version moves one step past the stale
+ * state it contradicts. A missing list derives from the states alone.
+ */
+export function normalizeCompletedDayData(
+  completedDays: unknown,
+  completedDayStates: unknown,
+): { completedDays: string[]; completedDayStates: CompletedDayState[] } {
+  const byDate = new Map<string, CompletedDayState>();
+  if (Array.isArray(completedDayStates)) {
+    for (const raw of completedDayStates) {
+      const state = cleanCompletedDayState(raw);
+      if (!state) continue;
+      const existing = byDate.get(state.date);
+      if (!existing || state.version > existing.version
+        || (state.version === existing.version && !state.completed && existing.completed)) {
+        byDate.set(state.date, state);
+      }
+    }
+  }
+  if (Array.isArray(completedDays)) {
+    const listed = new Set(completedDays.filter(isCompletedDayDate));
+    for (const date of listed) {
+      const state = byDate.get(date);
+      if (!state) byDate.set(date, { date, completed: true, version: 0 });
+      else if (!state.completed) {
+        byDate.set(date, { date, completed: true, version: Math.min(MAX_COMPLETED_DAY_VERSION, state.version + 1) });
+      }
+    }
+    for (const [date, state] of byDate) {
+      if (state.completed && !listed.has(date)) {
+        byDate.set(date, { date, completed: false, version: Math.min(MAX_COMPLETED_DAY_VERSION, state.version + 1) });
+      }
+    }
+  }
+  const states = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    completedDays: states.filter(state => state.completed).map(state => state.date),
+    completedDayStates: states,
+  };
+}
+
+/**
+ * Apply one complete or reopen change with a version bump. A change
+ * that matches the current visible state keeps both slice identities,
+ * so a no change edit never rewrites the diary.
+ */
+export function withCompletedDayState(
+  current: { completedDays: readonly string[]; completedDayStates?: readonly CompletedDayState[] },
+  date: string,
+  completed: boolean,
+): { completedDays: string[]; completedDayStates: CompletedDayState[] } {
+  const normalized = normalizeCompletedDayData(current.completedDays, current.completedDayStates);
+  if (!isCompletedDayDate(date) || normalized.completedDays.includes(date) === completed) {
+    return {
+      completedDays: current.completedDays as string[],
+      completedDayStates: (current.completedDayStates as CompletedDayState[] | undefined)
+        ?? normalized.completedDayStates,
+    };
+  }
+  const existing = normalized.completedDayStates.find(state => state.date === date);
+  const next: CompletedDayState = {
+    date,
+    completed,
+    version: existing
+      ? Math.min(MAX_COMPLETED_DAY_VERSION, existing.version + 1)
+      : 1,
+  };
+  const states = [
+    ...normalized.completedDayStates.filter(state => state.date !== date),
+    next,
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    completedDays: states.filter(state => state.completed).map(state => state.date),
+    completedDayStates: states,
+  };
+}
+
+function mergeCompletedDayData(
+  local: DiaryData,
+  remote: DiaryData,
+  ancestor: DiaryData | undefined,
+): { completedDays: string[]; completedDayStates: CompletedDayState[] } {
+  const toMap = (data: DiaryData | undefined) => new Map(
+    normalizeCompletedDayData(data?.completedDays, data?.completedDayStates)
+      .completedDayStates.map(state => [state.date, state]),
+  );
+  const localByDate = toMap(local);
+  const remoteByDate = toMap(remote);
+  const ancestorByDate = toMap(ancestor);
+  const dates = new Set([
+    ...localByDate.keys(), ...remoteByDate.keys(), ...ancestorByDate.keys(),
+  ]);
+  const states: CompletedDayState[] = [];
+  for (const date of dates) {
+    const localState = localByDate.get(date);
+    const remoteState = remoteByDate.get(date);
+    const ancestorState = ancestorByDate.get(date);
+    if (localState && remoteState) {
+      if (localState.version !== remoteState.version) {
+        states.push(localState.version > remoteState.version ? localState : remoteState);
+      } else if (localState.completed === remoteState.completed) {
+        states.push(localState);
+      } else if (ancestorState && localState.completed === ancestorState.completed) {
+        // Only the remote side changed since the shared version.
+        states.push(remoteState);
+      } else if (ancestorState && remoteState.completed === ancestorState.completed) {
+        states.push(localState);
+      } else {
+        // Same version, opposite answers, no shared base to judge by.
+        // Reopened wins: an edited diary must not read as confirmed
+        // complete, and the user can confirm the day again.
+        states.push({ date, completed: false, version: localState.version });
+      }
+      continue;
+    }
+    const candidate = localState ?? remoteState;
+    if (!candidate) {
+      // Both sides dropped the state. Keep a tombstone so a third stale
+      // copy cannot bring a completed day back.
+      if (ancestorState) {
+        states.push(ancestorState.completed
+          ? { date, completed: false, version: Math.min(MAX_COMPLETED_DAY_VERSION, ancestorState.version + 1) }
+          : ancestorState);
+      }
+      continue;
+    }
+    if (ancestorState?.completed && candidate.completed
+      && candidate.version === ancestorState.version) {
+      // One side still holds the shared completion untouched and the
+      // other side removed it, which is a reopen by a build with no
+      // tombstone of its own. Honour the reopen and record it.
+      states.push({ date, completed: false, version: Math.min(MAX_COMPLETED_DAY_VERSION, ancestorState.version + 1) });
+    } else {
+      states.push(candidate);
+    }
+  }
+  states.sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    completedDays: states.filter(state => state.completed).map(state => state.date),
+    completedDayStates: states,
+  };
 }
 
 function indexBy<T>(items: readonly T[] | undefined, keyOf: (item: T) => string): Map<string, T> {
@@ -245,10 +429,13 @@ export function mergeDiaryData(local: DiaryData, remote: DiaryData, options: Mer
     weights,
     goals: mergeSection(local.goals, remote.goals, ancestor?.goals, sectionEdited('goals')),
     profile: mergeSection(local.profile, remote.profile, ancestor?.profile, sectionEdited('profile')),
-    // Completed days only ever union: confirming a day on either device
-    // must not be undone by a stale copy. Unconfirming a day therefore does
-    // not propagate over a copy that still has it.
-    completedDays: [...new Set([...(remote.completedDays ?? []), ...(local.completedDays ?? [])])].sort(),
+    // Completed days merge by versioned state, never by plain union.
+    // Editing a completed day reopens it with a tombstone version, so a
+    // stale copy still listing the day complete cannot union it back.
+    // Confirming again writes a higher version and wins over the old
+    // tombstone. Legacy copies without states still union, and an
+    // ancestor proves a reopen even when that side has no tombstone.
+    ...mergeCompletedDayData(local, remote, ancestor),
     foodHistory: mergeCollection(local.foodHistory, remote.foodHistory, ancestor?.foodHistory, byId, mergeFoodHistory),
     savedFoods: mergeCollection(local.savedFoods, remote.savedFoods, ancestor?.savedFoods, byId),
     waterLogs: mergeCollection(local.waterLogs, remote.waterLogs, ancestor?.waterLogs, byId),

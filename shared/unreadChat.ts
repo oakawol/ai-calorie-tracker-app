@@ -11,7 +11,9 @@ export interface UnreadMessageLike {
   deleted?: boolean;
   kind?: string;
   mentions?: string[];
+  albumId?: string;
   albumIndex?: number;
+  albumCount?: number;
 }
 
 export interface UnreadAnchor {
@@ -184,6 +186,61 @@ export function shownAlbumMessages<T extends UnreadMessageLike>(messages: T[], s
   return messages.slice(0, safeMode ? 4 : 5);
 }
 
+// One arriving album photo is only seen at the bottom when its
+// tile is in the grid. Photos past the shown tiles hide behind
+// the +N overlay, so a socket arrival for one must stay unread
+// exactly like the viewable handler already treats the row.
+export function albumPhotoIsShown(
+  message: Pick<UnreadMessageLike, 'albumId' | 'albumIndex' | 'albumCount'>,
+  safeMode = false,
+): boolean {
+  if (!message.albumId || (message.albumCount ?? 0) <= 1) return true;
+  return (message.albumIndex ?? 0) < (safeMode ? 4 : 5);
+}
+
+// The first unread message can sit inside a grouped row that
+// started earlier: a later photo of an album whose first tiles
+// were read, or a later system message in a stack. Placing the
+// divider at that message put it after the album row, or split
+// the stack, so the unread part rendered above the divider.
+// Name the grouped row instead and place the divider before it.
+export type UnreadDividerGroup =
+  | { kind: 'album'; identity: string }
+  | { kind: 'stack'; startId: string };
+
+export function unreadDividerGroup(
+  messages: readonly UnreadMessageLike[],
+  me: string,
+  anchor: UnreadAnchor | null,
+): UnreadDividerGroup | null {
+  if (!anchor) return null;
+  const index = messages.findIndex(message => (
+    message.userId !== me && !message.deleted && isAtOrAfterUnreadAnchor(message, anchor)
+  ));
+  if (index < 0) return null;
+  const first = messages[index]!;
+  if (first.kind === 'image' && first.albumId && (first.albumCount ?? 0) > 1) {
+    return { kind: 'album', identity: `${first.userId}|${first.albumId}` };
+  }
+  if (first.kind === 'system') {
+    let start = index;
+    while (start > 0 && messages[start - 1]!.kind === 'system') start -= 1;
+    return { kind: 'stack', startId: messages[start]!.id };
+  }
+  return null;
+}
+
+export function messageStartsUnreadDividerGroup(
+  message: UnreadMessageLike,
+  group: UnreadDividerGroup | null,
+): boolean {
+  if (!group) return false;
+  if (group.kind === 'stack') return message.id === group.startId;
+  return message.kind === 'image' && !message.deleted && !!message.albumId
+    && (message.albumCount ?? 0) > 1
+    && `${message.userId}|${message.albumId}` === group.identity;
+}
+
 // Mention badge left after some unread messages were viewed. Known
 // unviewed mentions count exactly. Unloaded unread messages may hold
 // mentions we cannot see yet, so the previous badge caps that part
@@ -235,8 +292,10 @@ export function anchorAfterLoadingOlder<T extends UnreadAnchor & { unloadedCount
 }
 
 // The new below pill counts only arrivals the user missed while
-// scrolled up. Arrivals at the bottom, in search, in background, or
-// from me never join it; unread above the divider is separate.
+// scrolled up, or while a sheet, viewer, search or another tab
+// covered the chat at the bottom. Arrivals seen at the bottom,
+// in search, in background, or from me never join it; unread
+// above the divider is separate.
 export function shouldCountNewBelow(options: {
   atBottom: boolean;
   appActive: boolean;
@@ -245,8 +304,9 @@ export function shouldCountNewBelow(options: {
   deleted: boolean;
   duplicate: boolean;
   stale: boolean;
+  covered?: boolean;
 }): boolean {
-  return !options.atBottom && options.appActive && !options.searchOpen
+  return (!options.atBottom || !!options.covered) && options.appActive && !options.searchOpen
     && !options.own && !options.deleted && !options.duplicate && !options.stale;
 }
 

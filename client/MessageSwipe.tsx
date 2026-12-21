@@ -3,7 +3,7 @@ import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import Reply from 'lucide-react-native/icons/reply';
 import Smile from 'lucide-react-native/icons/smile';
 import { hapticStrongSnap } from '../src/utils/haptics';
-import { messageSwipeAxis } from '../src/lib/messageSwipeAxis';
+import { createMessageSwipeTouchGuard, messageSwipeAxis } from '../src/lib/messageSwipeAxis';
 import type { MessageSwipeAxis } from '../src/lib/messageSwipeAxis';
 
 export const MESSAGE_SWIPE_TRIGGER = 18;
@@ -29,6 +29,40 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   disabledRef.current = disabled;
   const touchStartAtRef = useRef(0);
   const firstMoveAtRef = useRef(0);
+  // Disable mid swipe, a touch that began disabled, and a
+  // second finger all cancel this touch in the guard. The
+  // cancel survives re enabling and the second finger lifting,
+  // so a long press menu opened by either finger can never
+  // have Reply or Reactions fire behind it on release.
+  const touchGuardRef = useRef(createMessageSwipeTouchGuard());
+  const beginTouch = (activeTouches: number) => {
+    if (touchGuardRef.current.begin(disabledRef.current, activeTouches)) {
+      axis.current = 'none';
+      touchStartAtRef.current = Date.now();
+      firstMoveAtRef.current = 0;
+    }
+  };
+  // Track touch identifiers so the guard clears only when the
+  // last finger leaves, whatever the touches array holds at
+  // touch end on each platform.
+  const activeTouchIdsRef = useRef(new Set<string | number>());
+  type TouchEventLike = {
+    nativeEvent: {
+      touches?: readonly { identifier: string | number }[];
+      changedTouches?: readonly { identifier: string | number }[];
+    };
+  };
+  const noteTouchStart = (event: TouchEventLike) => {
+    const changed = event.nativeEvent.changedTouches ?? event.nativeEvent.touches ?? [];
+    changed.forEach(touch => activeTouchIdsRef.current.add(touch.identifier));
+    beginTouch(activeTouchIdsRef.current.size || event.nativeEvent.touches?.length || 1);
+  };
+  const noteTouchEnd = (event: TouchEventLike) => {
+    const changed = event.nativeEvent.changedTouches ?? [];
+    changed.forEach(touch => activeTouchIdsRef.current.delete(touch.identifier));
+    touchGuardRef.current.end(activeTouchIdsRef.current.size);
+    if (axis.current === 'vertical') axis.current = 'none';
+  };
   // One release per acquire. Release, terminate, disable and
   // unmount can all fire for the same touch, and an unguarded
   // second release decremented the counted list lock another
@@ -41,21 +75,31 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   const pan = useRef(PanResponder.create({
     // A vertical scroll never grants this responder, so release/terminate
     // never run and the axis would stay latched vertical forever.
-    onStartShouldSetPanResponderCapture: () => { axis.current = 'none'; touchStartAtRef.current = Date.now(); firstMoveAtRef.current = 0; return false; },
+    // A second finger start must not reset the first finger
+    // timing: that erased the long press hold and let the drag
+    // after the menu fire behind it.
+    onStartShouldSetPanResponderCapture: event => {
+      noteTouchStart(event);
+      return false;
+    },
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
-      if (disabledRef.current) return false;
+      touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
+      if (disabledRef.current || touchGuardRef.current.cancelled()) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
     onMoveShouldSetPanResponder: (_event, gesture) => {
-      if (disabledRef.current) return false;
+      touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
+      if (disabledRef.current || touchGuardRef.current.cancelled()) return false;
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
       return axis.current === 'horizontal';
     },
     // Once locked horizontal the list must not steal the touch back.
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
+    onPanResponderGrant: (_event, gesture) => {
+      touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
+      if (disabledRef.current || touchGuardRef.current.cancelled()) return;
       axis.current = 'horizontal';
       // One lock per row. A second grant without a release must
       // not take a second counted lock the release never frees.
@@ -66,7 +110,11 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       callbacks.current.onLockChange?.(true);
     },
     onPanResponderMove: (_event, gesture) => {
-      if (disabledRef.current) return;
+      touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
+      if (disabledRef.current || touchGuardRef.current.cancelled()) {
+        translateX.setValue(0);
+        return;
+      }
       if (!firstMoveAtRef.current && Math.abs(gesture.dx) >= 8) firstMoveAtRef.current = Date.now();
       const distance = Math.abs(gesture.dx);
       const resisted = Math.sign(gesture.dx) * (distance <= MESSAGE_SWIPE_TRIGGER ? distance * 0.94 : Math.min(MESSAGE_SWIPE_MAX, MESSAGE_SWIPE_TRIGGER * 0.94 + (distance - MESSAGE_SWIPE_TRIGGER) * 0.34));
@@ -83,7 +131,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       const heldBeforeDrag = firstMoveAtRef.current > 0
         && touchStartAtRef.current > 0
         && firstMoveAtRef.current - touchStartAtRef.current >= MESSAGE_LONG_PRESS_DELAY;
-      if (!disabledRef.current && !heldBeforeDrag) {
+      touchGuardRef.current.noteTouches(gesture.numberActiveTouches);
+      if (!disabledRef.current && !touchGuardRef.current.cancelled()
+        && gesture.numberActiveTouches <= 1 && !heldBeforeDrag) {
         if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
         else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
       }
@@ -104,6 +154,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   // runs and the chat list would stay scroll locked forever.
   useEffect(() => () => releaseLock(), []);
   useEffect(() => {
+    // Disabling mid swipe cancels the touch in the guard, so
+    // re enabling before the finger lifts cannot revive it.
+    touchGuardRef.current.setDisabled(disabled);
     if (disabled) {
       releaseLock();
       axis.current = 'none';
@@ -128,9 +181,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   return (
     <View
       style={styles.wrap}
-      onTouchStart={() => { axis.current = 'none'; touchStartAtRef.current = Date.now(); firstMoveAtRef.current = 0; }}
-      onTouchEnd={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
-      onTouchCancel={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
+      onTouchStart={noteTouchStart}
+      onTouchEnd={noteTouchEnd}
+      onTouchCancel={noteTouchEnd}
     >
       <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: swipeMotion.replyOpacity, transform: [{ translateX: swipeMotion.replyShift }, { scale: swipeMotion.replyScale }] }]}>
         <Reply size={21} color="#FF7A1A" strokeWidth={2.3} />

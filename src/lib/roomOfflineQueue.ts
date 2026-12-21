@@ -17,6 +17,16 @@ function queueKey(userId: string): string {
 // after every send, and by every queue load and save.
 const cancelledClientIds = new Set<string>();
 const cancelledAlbumIds = new Set<string>();
+// Terminal stamps for entries that already landed or were
+// dropped as poison. A stale snapshot from the other flusher
+// still holding one must never write it back into storage:
+// the sent copy would upload again and the poison copy would
+// block its room head forever. Dropped is separate from done
+// so the screen can clean its queued bubble and file for a
+// poison entry the headless flush gave up on, while a sent
+// entry keeps its bubble until the confirmation replaces it.
+const doneClientIds = new Set<string>();
+const droppedClientIds = new Set<string>();
 const queueRetryByClientId = new Map<string, { failures: number; retryAt: number }>();
 
 function trimRegistry(set: Set<string>, max: number): void {
@@ -43,6 +53,32 @@ export function markQueueAlbumCancelled(albumId: string): void {
 export function isQueueEntryCancelled(entry: Pick<QueuedRoomEntry, 'clientId' | 'albumId'>): boolean {
   return cancelledClientIds.has(entry.clientId)
     || Boolean(entry.albumId && cancelledAlbumIds.has(entry.albumId));
+}
+
+export function markQueueEntryDone(clientId: string): void {
+  if (!clientId) return;
+  doneClientIds.add(clientId);
+  trimRegistry(doneClientIds, 1000);
+  queueRetryByClientId.delete(clientId);
+}
+
+export function markQueueEntryDropped(clientId: string): void {
+  if (!clientId) return;
+  droppedClientIds.add(clientId);
+  trimRegistry(droppedClientIds, 1000);
+  queueRetryByClientId.delete(clientId);
+}
+
+export function isQueueEntryDropped(entry: Pick<QueuedRoomEntry, 'clientId'>): boolean {
+  return droppedClientIds.has(entry.clientId);
+}
+
+// Cancelled, landed and dropped entries are all terminal for
+// storage: no load, merge or save may bring one back.
+export function isQueueEntryTerminal(entry: Pick<QueuedRoomEntry, 'clientId' | 'albumId'>): boolean {
+  return isQueueEntryCancelled(entry)
+    || doneClientIds.has(entry.clientId)
+    || droppedClientIds.has(entry.clientId);
 }
 
 export function recordQueueEntryFailure(clientId: string, failures: number, retryAt: number): void {
@@ -73,14 +109,19 @@ export function clearAllQueueEntryRetries(): void {
 // older than the orphan window is pruned before the next pick:
 // a hung upload or a killed flusher must not block that entry
 // forever. Server dedupe by client id still covers the prune
-// racing a send that was only slow, never dead.
+// racing a send that was only slow, never dead. Every claim
+// carries an owner token and only that token releases it: a
+// slow flusher whose claim was pruned and reclaimed by the
+// other flusher used to release the new owner claim from its
+// finally, letting a third send start over the live upload.
 export const QUEUE_CLAIM_ORPHAN_MS = 10 * 60 * 1000;
-const queueClaimByClientId = new Map<string, number>();
+const queueClaimByClientId = new Map<string, { claimedAt: number; token: string }>();
+let queueClaimCounter = 0;
 
 export function pruneOrphanQueueClaims(now: number = Date.now()): number {
   let pruned = 0;
-  for (const [clientId, claimedAt] of [...queueClaimByClientId.entries()]) {
-    if (now - claimedAt >= QUEUE_CLAIM_ORPHAN_MS) {
+  for (const [clientId, claim] of [...queueClaimByClientId.entries()]) {
+    if (now - claim.claimedAt >= QUEUE_CLAIM_ORPHAN_MS) {
       queueClaimByClientId.delete(clientId);
       pruned += 1;
     }
@@ -88,16 +129,30 @@ export function pruneOrphanQueueClaims(now: number = Date.now()): number {
   return pruned;
 }
 
-export function claimQueueEntry(clientId: string, now: number = Date.now()): boolean {
-  if (!clientId) return false;
+export function claimQueueEntryWithToken(
+  clientId: string,
+  ownerId = '',
+  now: number = Date.now(),
+): string | null {
+  if (!clientId) return null;
   pruneOrphanQueueClaims(now);
-  if (queueClaimByClientId.has(clientId)) return false;
-  queueClaimByClientId.set(clientId, now);
-  return true;
+  if (queueClaimByClientId.has(clientId)) return null;
+  queueClaimCounter = (queueClaimCounter + 1) % Number.MAX_SAFE_INTEGER;
+  const token = `${ownerId || 'queue'}:${queueClaimCounter.toString(36)}:${Math.random().toString(36).slice(2, 10)}`;
+  queueClaimByClientId.set(clientId, { claimedAt: now, token });
+  return token;
 }
 
-export function releaseQueueEntryClaim(clientId: string): void {
+export function claimQueueEntry(clientId: string, now: number = Date.now()): boolean {
+  return claimQueueEntryWithToken(clientId, '', now) !== null;
+}
+
+export function releaseQueueEntryClaim(clientId: string, token?: string): boolean {
+  const claim = queueClaimByClientId.get(clientId);
+  if (!claim) return false;
+  if (token !== undefined && claim.token !== token) return false;
   queueClaimByClientId.delete(clientId);
+  return true;
 }
 
 export function isQueueEntryClaimed(clientId: string, now: number = Date.now()): boolean {
@@ -105,40 +160,142 @@ export function isQueueEntryClaimed(clientId: string, now: number = Date.now()):
   return queueClaimByClientId.has(clientId);
 }
 
-export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
+// Serialized merge save. Both flushers hold snapshots that go
+// stale while a send runs: the screen adds an entry while the
+// headless flush removes a sent one, or the headless flush
+// records poison attempts while the screen saves its older
+// copy. Replacing storage with either snapshot lost the other
+// side change. Every queue storage operation now runs one at
+// a time on one chain, and a save merges its snapshot into
+// the stored queue by client id instead of replacing it.
+// Removals travel through the terminal stamps above and
+// removeRoomQueueEntries, never through a missing row in a
+// snapshot, so a stale snapshot can neither lose a newer
+// entry nor bring a finished one back. Attempts only move
+// forward, so a stale copy cannot reset a poison count.
+export function mergeQueuedSnapshots(
+  stored: readonly QueuedRoomEntry[],
+  incoming: readonly QueuedRoomEntry[],
+): QueuedRoomEntry[] {
+  const byClientId = new Map<string, QueuedRoomEntry>();
+  for (const entry of stored) {
+    if (!isQueueEntryTerminal(entry)) byClientId.set(entry.clientId, entry);
+  }
+  for (const entry of incoming) {
+    if (isQueueEntryTerminal(entry)) {
+      byClientId.delete(entry.clientId);
+      continue;
+    }
+    const previous = byClientId.get(entry.clientId);
+    byClientId.set(entry.clientId, previous
+      ? { ...entry, attempts: Math.max(previous.attempts, entry.attempts) }
+      : entry);
+  }
+  // Keep the oldest 500. The queue sends oldest first, so those
+  // are the entries a restart must not lose. Newer entries
+  // enter storage as the queue drains and each save merges.
+  return sortQueuedEntries([...byClientId.values()]).slice(0, 500);
+}
+
+let queueOperationChain: Promise<unknown> = Promise.resolve();
+function enqueueQueueOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const run = queueOperationChain.then(operation, operation);
+  queueOperationChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+async function readStoredQueue(key: string): Promise<QueuedRoomEntry[]> {
   try {
-    return parseQueuedRoomEntries(await AsyncStorage.getItem(queueKey(userId)))
-      .filter(entry => !isQueueEntryCancelled(entry));
+    return parseQueuedRoomEntries(await AsyncStorage.getItem(key))
+      .filter(entry => !isQueueEntryTerminal(entry));
   } catch {
     return [];
   }
 }
 
-// Coalesce to the newest snapshot per account. The old promise chain
-// retained every intermediate snapshot (up to 500 entries each) for as
-// long as AsyncStorage lagged behind a burst of sends.
-const pendingSaves = new Map<string, string>();
-let saveDrain: Promise<void> | null = null;
+export function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
+  const key = queueKey(userId);
+  // Loads join the same chain, so a load never reads storage
+  // from before a save that was already asked for.
+  return enqueueQueueOperation(() => readStoredQueue(key));
+}
+
+// Pending merge batches coalesce per account: a burst of saves
+// keeps one entry map, not every intermediate snapshot.
+interface PendingQueueSave {
+  entries: Map<string, QueuedRoomEntry>;
+  // Terminal rows named by a snapshot. The stored copy can
+  // have lost the album fields that made it terminal when it
+  // was parsed back, so the merge deletes it by client id.
+  removals: Set<string>;
+  waiters: (() => void)[];
+  scheduled: boolean;
+}
+const pendingQueueSaves = new Map<string, PendingQueueSave>();
+
 export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
-  // Keep the oldest 500. The queue sends oldest first, so those are the
-  // entries a restart must not lose. Newer entries enter storage as the
-  // queue drains and each save rewrites the snapshot.
-  // A stale snapshot from either flusher can never write a
-  // cancelled entry back into storage.
-  const live = entries.filter(entry => !isQueueEntryCancelled(entry));
-  pendingSaves.set(queueKey(userId), JSON.stringify(sortQueuedEntries(live).slice(0, 500)));
-  saveDrain ??= (async () => {
-    try {
-      while (pendingSaves.size) {
-        const [key, snapshot] = pendingSaves.entries().next().value as [string, string];
-        pendingSaves.delete(key);
-        try { await AsyncStorage.setItem(key, snapshot); } catch { /* best effort */ }
-      }
-    } finally {
-      saveDrain = null;
+  const key = queueKey(userId);
+  let pending = pendingQueueSaves.get(key);
+  if (!pending) {
+    pending = { entries: new Map(), removals: new Set(), waiters: [], scheduled: false };
+    pendingQueueSaves.set(key, pending);
+  }
+  for (const entry of entries) {
+    if (isQueueEntryTerminal(entry)) {
+      pending.entries.delete(entry.clientId);
+      pending.removals.add(entry.clientId);
+      continue;
     }
-  })();
-  return saveDrain;
+    const previous = pending.entries.get(entry.clientId);
+    pending.entries.set(entry.clientId, previous
+      ? { ...entry, attempts: Math.max(previous.attempts, entry.attempts) }
+      : entry);
+  }
+  const done = new Promise<void>(resolve => { pending!.waiters.push(resolve); });
+  if (!pending.scheduled) {
+    pending.scheduled = true;
+    const batch = pending;
+    void enqueueQueueOperation(async () => {
+      // Take the batch first: saves arriving while this merge
+      // runs form the next batch on the chain behind it.
+      if (pendingQueueSaves.get(key) === batch) pendingQueueSaves.delete(key);
+      try {
+        const stored = await readStoredQueue(key);
+        const merged = mergeQueuedSnapshots(stored, [...batch.entries.values()])
+          .filter(entry => !batch.removals.has(entry.clientId));
+        await AsyncStorage.setItem(key, JSON.stringify(merged));
+      } catch { /* best effort */ }
+      batch.waiters.forEach(resolve => resolve());
+    });
+  }
+  return done;
+}
+
+// Explicit serialized removal for a landed, cancelled or
+// dropped entry. The terminal stamp lands at once, so a save
+// already queued or a stale snapshot arriving later filters
+// the entry out of its merge.
+export function removeRoomQueueEntries(
+  userId: string,
+  clientIds: readonly string[],
+  stamp: 'done' | 'dropped' | 'cancelled' = 'done',
+): Promise<void> {
+  const key = queueKey(userId);
+  const removed = new Set(clientIds);
+  for (const clientId of removed) {
+    if (stamp === 'dropped') markQueueEntryDropped(clientId);
+    else if (stamp === 'cancelled') markQueueClientCancelled(clientId);
+    else markQueueEntryDone(clientId);
+    pendingQueueSaves.get(key)?.entries.delete(clientId);
+  }
+  return enqueueQueueOperation(async () => {
+    try {
+      const stored = await readStoredQueue(key);
+      await AsyncStorage.setItem(key, JSON.stringify(
+        stored.filter(entry => !removed.has(entry.clientId)),
+      ));
+    } catch { /* best effort */ }
+  });
 }
 
 // One failing entry backs off on its own. Later entries in other
@@ -164,6 +321,7 @@ export function nextQueuedEntry(
   // from either flusher can hold a later entry first, and the
   // first array row of a room used to block its earlier rows.
   for (const entry of sortQueuedEntries(entries)) {
+    if (isQueueEntryTerminal(entry)) continue;
     if (seenRooms.has(entry.roomId)) continue;
     seenRooms.add(entry.roomId);
     if ((retryAtByClientId.get(entry.clientId) ?? 0) > now) continue;
@@ -173,12 +331,38 @@ export function nextQueuedEntry(
 }
 
 // Saved entries and entries sent before the load finished merge by
-// client id. The live copy wins and time order returns.
+// client id. The live copy wins, attempts only move forward,
+// terminal entries never return, and time order returns.
 export function mergeLoadedQueue(saved: QueuedRoomEntry[], live: QueuedRoomEntry[]): QueuedRoomEntry[] {
-  const byClientId = new Map<string, QueuedRoomEntry>();
-  for (const entry of saved) byClientId.set(entry.clientId, entry);
-  for (const entry of live) byClientId.set(entry.clientId, entry);
-  return sortQueuedEntries([...byClientId.values()]);
+  return mergeQueuedSnapshots(saved, live);
+}
+
+// One send failure rule for both flushers. Retryable failures
+// never burn an attempt: offline, a 429, a timeout or a 5xx
+// used to delete a queued photo after a few tries. A real
+// client error is poison: it burns one persisted attempt and
+// drops after two, so a 400, 403, 404 or 413 entry cannot
+// block its room head forever. The headless flush used to
+// retry poison entries with only an in memory park, resetting
+// on every cold start and never dropping the entry.
+export interface QueueSendFailure {
+  retryable: boolean;
+  attempts: number;
+  drop: boolean;
+}
+
+export function queueSendFailure(
+  entry: Pick<QueuedRoomEntry, 'attempts'>,
+  status: number | undefined,
+  message: string,
+): QueueSendFailure {
+  const isClientHttpError = typeof status === 'number'
+    && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  const retryable = status === 429 || status === 408
+    || (typeof status === 'number' && status >= 500)
+    || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(message));
+  const attempts = retryable ? entry.attempts : entry.attempts + 1;
+  return { retryable, attempts, drop: !retryable && attempts >= 2 };
 }
 
 let clientIdCounter = 0;

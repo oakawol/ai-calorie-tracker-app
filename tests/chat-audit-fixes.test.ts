@@ -81,7 +81,7 @@ describe('album canonical message and aggregate reactions', () => {
 
 describe('queued swipe disabled and overlay cancel sending', () => {
   it('swipe is disabled while a message is queued', () => {
-    expect(roomChat).toContain('disabled={message.deleted || !!message.queued}');
+    expect(roomChat).toContain('disabled={message.deleted || !!message.queued || chatCovered}');
     expect(roomChat).toContain('if (!message.deleted && !message.queued) setReactionFor(reactionTarget);');
   });
 
@@ -127,6 +127,7 @@ describe('unread contiguous viewedReadAt', () => {
 
   it('viewable handler passes me and socket mark respects the hole', () => {
     expect(roomChat).toContain('gatedViewedReadMark(');
-    expect(roomChat).toContain("!showRoomSearchRef.current && hole === 0");
+    expect(roomChat).toContain("!chatCoveredRef.current && arrivalShown");
+    expect(roomChat).toContain("seenAtBottom && !hasUnviewedHole");
   });
 });

@@ -24,11 +24,12 @@ describe('heavy chat media audit', () => {
   });
 
   it('never drops retryable queue entries and backs off on 429', () => {
-    expect(screen).toContain('const attempts = retryable ? entry.attempts : entry.attempts + 1;');
-    expect(screen).toContain('if (!retryable && attempts >= 2)');
+    expect(screen).toContain('const failure = queueSendFailure(entry, status, text);');
+    expect(queue).toContain('const attempts = retryable ? entry.attempts : entry.attempts + 1;');
+    expect(queue).toContain('drop: !retryable && attempts >= 2');
     expect(screen).not.toContain('attempts >= 12');
     expect(screen).toContain('queueRetryAtRef.current = Date.now() + 60000');
-    expect(screen).toContain('status >= 500');
+    expect(queue).toContain('status >= 500');
   });
 
   it('stops the queue flush on account switch and guards enqueue', () => {
@@ -60,7 +61,7 @@ describe('heavy chat media audit', () => {
   });
 
   it('persists the oldest queue entries first', () => {
-    expect(queue).toContain('sortQueuedEntries(live).slice(0, 500)');
+    expect(queue).toContain('sortQueuedEntries([...byClientId.values()]).slice(0, 500)');
   });
 
   it('shows a fetched older page in heavy chat', () => {

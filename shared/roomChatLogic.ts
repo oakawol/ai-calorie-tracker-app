@@ -649,6 +649,61 @@ export function heavyReanchorKey<T>(
   return null;
 }
 
+// Heavy safe mode changes every album grid from five tiles to
+// four and drops its reserved height. Crossing the image
+// threshold in either direction while the room is open, by an
+// arrival or a delete, resized every album row at once and the
+// list jumped. Latch heavy for the open room: once heavy it
+// stays heavy until the room closes or changes, so album
+// heights and the shown tile count never flip mid scroll.
+export interface HeavyChatLatch {
+  roomId: string | null;
+  heavy: boolean;
+}
+
+export function latchedHeavyChat(
+  previous: HeavyChatLatch,
+  roomId: string | null,
+  computed: boolean,
+): HeavyChatLatch {
+  if (!roomId) return { roomId: null, heavy: false };
+  if (previous.roomId !== roomId) return { roomId, heavy: computed };
+  return { roomId, heavy: previous.heavy || computed };
+}
+
+// Following the newest message: at the bottom everything
+// follows, and my own new send follows from anywhere. My own
+// queued message confirming is not a new send. Its server copy
+// carries the same client id, and when the confirmation lands
+// last after I scrolled up waiting for the upload, treating
+// the id change as an append yanked the list to the bottom.
+export interface FollowMessageLike {
+  id: string;
+  userId: string;
+  clientMessageId?: string;
+  queued?: boolean;
+}
+
+export function shouldFollowAppendedMessage(
+  previous: readonly FollowMessageLike[],
+  current: readonly FollowMessageLike[],
+  me: string,
+  atBottom: boolean,
+): boolean {
+  const last = current[current.length - 1];
+  const previousLast = previous[previous.length - 1];
+  if (!last || !previousLast) return false;
+  const identity = (message: FollowMessageLike) => (message.clientMessageId
+    ? `${message.userId}|client|${message.clientMessageId}`
+    : `${message.userId}|id|${message.id}`);
+  if (identity(last) === identity(previousLast)) return false;
+  const confirmation = last.userId === me && !last.queued && !!last.clientMessageId
+    && previous.some(message => message.queued && message.userId === me
+      && message.clientMessageId === last.clientMessageId);
+  if (confirmation) return atBottom;
+  return atBottom || last.userId === me;
+}
+
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;
