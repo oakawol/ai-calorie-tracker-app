@@ -66,7 +66,8 @@ export function r2ConfigFromEnv(env = process.env) {
 }
 
 export function r2AlertLevel(usedBytes) {
-  const used = Math.max(0, Number(usedBytes) || 0);
+  if (!Number.isSafeInteger(usedBytes) || usedBytes < 0) return { level: 'stop', bytes: R2_STOP_BYTES, label: 'Storage usage unknown' };
+  const used = usedBytes;
   let alert = null;
   for (const threshold of R2_ALERT_THRESHOLDS) {
     if (used >= threshold.bytes) alert = threshold;
@@ -75,10 +76,8 @@ export function r2AlertLevel(usedBytes) {
 }
 
 export function r2CanStore(usedBytes, reservedBytes, nextBytes) {
-  const used = Math.max(0, Number(usedBytes) || 0);
-  const reserved = Math.max(0, Number(reservedBytes) || 0);
-  const next = Math.max(0, Number(nextBytes) || 0);
-  return next > 0 && used + reserved + next <= R2_STOP_BYTES;
+  if (![usedBytes, reservedBytes, nextBytes].every(value => Number.isSafeInteger(value) && value >= 0)) return false;
+  return nextBytes > 0 && usedBytes + reservedBytes + nextBytes <= R2_STOP_BYTES;
 }
 
 export function makeR2VideoKey(date = new Date(), randomHex = crypto.randomBytes(16).toString('hex')) {
@@ -120,11 +119,11 @@ export function encodeS3Path(value) {
 
 function canonicalQuery(query = {}) {
   return Object.entries(query)
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .filter(([, value]) => value !== undefined && value !== null)
     .map(([name, value]) => [encodeS3Component(name), encodeS3Component(value)])
     .sort(([aName, aValue], [bName, bValue]) => aName === bName
-      ? aValue.localeCompare(bValue)
-      : aName.localeCompare(bName))
+      ? (aValue < bValue ? -1 : aValue > bValue ? 1 : 0)
+      : (aName < bName ? -1 : 1))
     .map(([name, value]) => `${name}=${value}`)
     .join('&');
 }

@@ -14,7 +14,7 @@ import path from 'node:path';
 export function isBackupCrashLeftover(name) {
   const base = path.basename(String(name || ''));
   if (/^\.staging-[A-Za-z0-9_-]+$/.test(base)) return true;
-  return /^calorie-api-\d{8}T\d{6}Z(-\d+)?\.tar\.gz\.tmp-\d+$/.test(base);
+  return /^calorie-api-\d{8}T\d{6}Z(-\d+)?\.tar\.gz(?:\.sha256)?\.tmp-\d+$/.test(base);
 }
 
 export function sweepBackupCrashLeftovers(backupDir) {

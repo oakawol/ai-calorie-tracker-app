@@ -5,6 +5,15 @@
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+// Resource limits are integer counts, byte sizes or millisecond budgets.
+// Invalid deployments must retain the documented default rather than
+// silently disabling comparisons with NaN or Infinity.
+export function finiteResourceLimit(raw, fallback, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  if ((typeof raw !== 'string' && typeof raw !== 'number') || (typeof raw === 'string' && !raw.trim())) return fallback;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
 export function isValidDateString(value) {
   if (typeof value !== 'string') return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -205,6 +214,22 @@ function validateDiaryNested(value, field, depth = 0) {
 // Unknown top level sections are allowed for forward compatibility.
 export function validateDiaryData(data) {
   if (!isObject(data)) return { ok: false, field: 'data' };
+  // Unknown sections are allowed, but none may carry keys that mutate
+  // object prototypes when a stored diary is later merged.
+  const pending = [data];
+  while (pending.length) {
+    const item = pending.pop();
+    if (Array.isArray(item)) {
+      for (const entry of item) if (entry && typeof entry === 'object') pending.push(entry);
+      continue;
+    }
+    for (const key in item) {
+      if (!Object.hasOwn(item, key)) continue;
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') return { ok: false, field: 'data.' + key };
+      const entry = item[key];
+      if (entry && typeof entry === 'object') pending.push(entry);
+    }
+  }
   for (const section of DIARY_OBJECT_SECTIONS) {
     if (data[section] !== undefined && !isObject(data[section])) {
       return { ok: false, field: section };

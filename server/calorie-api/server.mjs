@@ -64,7 +64,7 @@ import {
   WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame, readClientWsFrameHeader, validateWsClosePayload,
 } from './ws-fragments.mjs';
 import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
-import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from './server-guards.mjs';
+import { containsInlinePhoto, decodeScannerMediaBytes, finiteResourceLimit, validateDiaryData } from './server-guards.mjs';
 import { startAttemptRace } from './scanner-race.mjs';
 import {
   DIARY_BODY_MAX_BYTES, PACKET_NEGATIVE_CACHE_TTL_MS,
@@ -158,18 +158,18 @@ const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const emailConfigured = Boolean(RESEND_API_KEY || SMTP_HOST);
 const PHOTO_DIR = process.env.PHOTO_DIR || './data/photos';
-const PHOTO_MAX_BYTES = Number(process.env.PHOTO_MAX_BYTES || 1024 * 1024);
-const PHOTO_MAX_DIMENSION = Number(process.env.PHOTO_MAX_DIMENSION || 1600);
-const PHOTO_USER_MAX_BYTES = Number(process.env.PHOTO_USER_MAX_BYTES || 250 * 1024 * 1024);
-const PHOTO_USER_MAX_COUNT = Number(process.env.PHOTO_USER_MAX_COUNT || 2000);
+const PHOTO_MAX_BYTES = finiteResourceLimit(process.env.PHOTO_MAX_BYTES, 1024 * 1024, 0);
+const PHOTO_MAX_DIMENSION = finiteResourceLimit(process.env.PHOTO_MAX_DIMENSION, 1600, 1);
+const PHOTO_USER_MAX_BYTES = finiteResourceLimit(process.env.PHOTO_USER_MAX_BYTES, 250 * 1024 * 1024, 0);
+const PHOTO_USER_MAX_COUNT = finiteResourceLimit(process.env.PHOTO_USER_MAX_COUNT, 2000, 0);
 // Server scanner: the Gemini key lives only in this process environment on
 // Oracle. It is never sent to the app and must never be committed.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
 const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/google/gemma-4-26b-a4b-it';
-const SCANNER_ATTEMPT_TIMEOUT_MS = Number(process.env.SCANNER_ATTEMPT_TIMEOUT_MS || 20000);
-const SCANNER_CLOUDFLARE_TIMEOUT_MS = Number(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS || 25000);
+const SCANNER_ATTEMPT_TIMEOUT_MS = finiteResourceLimit(process.env.SCANNER_ATTEMPT_TIMEOUT_MS, 20000, 1, 2147483647);
+const SCANNER_CLOUDFLARE_TIMEOUT_MS = finiteResourceLimit(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS, 25000, 1, 2147483647);
 const OPEN_FOOD_FACTS_SEARCH_BASE = (process.env.OPEN_FOOD_FACTS_SEARCH_BASE || 'https://search.openfoodfacts.org').replace(/\/+$/, '');
 const EXA_API_KEY = process.env.EXA_API_KEY || '';
 const EXA_SEARCH_API_BASE = (process.env.EXA_SEARCH_API_BASE || 'https://api.exa.ai/search').replace(/\/+$/, '');
@@ -191,16 +191,16 @@ const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelangu
 // 3.5 Flash Lite is next. Gemini 3.1 Flash Lite is last. The user never chooses.
 const SCANNER_BODY_MAX_BYTES = 12 * 1024 * 1024;
 const SCANNER_MEDIA_MAX_BYTES = 8 * 1024 * 1024;
-const SCANNER_USER_HOURLY_LIMIT = Number(process.env.SCANNER_USER_HOURLY_LIMIT || 40);
-const SCANNER_USER_DAILY_LIMIT = Number(process.env.SCANNER_USER_DAILY_LIMIT || 200);
-const SCANNER_IP_HOURLY_LIMIT = Number(process.env.SCANNER_IP_HOURLY_LIMIT || 80);
+const SCANNER_USER_HOURLY_LIMIT = finiteResourceLimit(process.env.SCANNER_USER_HOURLY_LIMIT, 40, 0);
+const SCANNER_USER_DAILY_LIMIT = finiteResourceLimit(process.env.SCANNER_USER_DAILY_LIMIT, 200, 0);
+const SCANNER_IP_HOURLY_LIMIT = finiteResourceLimit(process.env.SCANNER_IP_HOURLY_LIMIT, 80, 0);
 const FOOD_SPRITE_DIR = process.env.FOOD_SPRITE_DIR || './data/food-sprites';
 const FOOD_IMAGE_MODEL = process.env.FOOD_IMAGE_MODEL || '@cf/black-forest-labs/flux-2-klein-4b';
 const FOOD_IMAGE_STYLE_VERSION = 'flux-food-v1';
-const FOOD_SPRITE_USER_DAILY_LIMIT = Number(process.env.FOOD_SPRITE_USER_DAILY_LIMIT || 30);
-const FOOD_SPRITE_MAX_COUNT = Math.max(10, Number(process.env.FOOD_SPRITE_MAX_COUNT || 2000));
-const FOOD_SPRITE_MAX_BYTES = Math.max(10 * 1024 * 1024, Number(process.env.FOOD_SPRITE_MAX_BYTES || 500 * 1024 * 1024));
-const FOOD_SPRITE_ACTIVE_MAX = Math.max(1, Number(process.env.FOOD_SPRITE_ACTIVE_MAX || 8));
+const FOOD_SPRITE_USER_DAILY_LIMIT = finiteResourceLimit(process.env.FOOD_SPRITE_USER_DAILY_LIMIT, 30, 0);
+const FOOD_SPRITE_MAX_COUNT = Math.max(10, finiteResourceLimit(process.env.FOOD_SPRITE_MAX_COUNT, 2000, 0));
+const FOOD_SPRITE_MAX_BYTES = Math.max(10 * 1024 * 1024, finiteResourceLimit(process.env.FOOD_SPRITE_MAX_BYTES, 500 * 1024 * 1024, 0));
+const FOOD_SPRITE_ACTIVE_MAX = Math.max(1, finiteResourceLimit(process.env.FOOD_SPRITE_ACTIVE_MAX, 8, 0));
 const ENV_FILE = process.env.ENV_FILE || './.env';
 // AI Chat runs on Cloudflare Workers AI. The token and account id live only
 // in this server environment. They are never sent to the app or logged.
@@ -211,10 +211,10 @@ const CHAT_API_BASE = (process.env.CLOUDFLARE_AI_BASE_URL || 'https://api.cloudf
 // Workers AI free allowance is 10000 Neurons per day shared with Indore
 // Life. Chat may use at most 3000 estimated Neurons per day in total and
 // 700 per user. The game keeps the larger share.
-const CHAT_DAILY_NEURON_BUDGET = Number(process.env.CHAT_DAILY_NEURON_BUDGET || 3000);
-const CHAT_USER_DAILY_NEURON_BUDGET = Number(process.env.CHAT_USER_DAILY_NEURON_BUDGET || 700);
-const CHAT_USER_MINUTE_LIMIT = Number(process.env.CHAT_USER_MINUTE_LIMIT || 12);
-const CHAT_USER_HOURLY_LIMIT = Number(process.env.CHAT_USER_HOURLY_LIMIT || 80);
+const CHAT_DAILY_NEURON_BUDGET = finiteResourceLimit(process.env.CHAT_DAILY_NEURON_BUDGET, 3000, 0);
+const CHAT_USER_DAILY_NEURON_BUDGET = finiteResourceLimit(process.env.CHAT_USER_DAILY_NEURON_BUDGET, 700, 0);
+const CHAT_USER_MINUTE_LIMIT = finiteResourceLimit(process.env.CHAT_USER_MINUTE_LIMIT, 12, 0);
+const CHAT_USER_HOURLY_LIMIT = finiteResourceLimit(process.env.CHAT_USER_HOURLY_LIMIT, 80, 0);
 const CHAT_MAX_OUTPUT_TOKENS = 450;
 const CHAT_DEFAULT_TITLE = 'New chat';
 // Full context coach: the app may send up to 7000 chars of real app context.
@@ -243,29 +243,29 @@ const FCM_SERVICE_ACCOUNT_TARGET = process.env.FCM_SERVICE_ACCOUNT_FILE || './da
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 // Room message photos keep original bytes up to this limit.
 // Wallpaper and group icon photos keep the smaller asset limit below.
-const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 25 * 1024 * 1024);
-const ROOM_ASSET_IMAGE_MAX_BYTES = Number(process.env.ROOM_ASSET_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
+const ROOM_IMAGE_MAX_BYTES = finiteResourceLimit(process.env.ROOM_IMAGE_MAX_BYTES, 25 * 1024 * 1024, 0);
+const ROOM_ASSET_IMAGE_MAX_BYTES = finiteResourceLimit(process.env.ROOM_ASSET_IMAGE_MAX_BYTES, 5 * 1024 * 1024, 0);
 const ROOM_VOICE_MAX_BYTES = 8 * 1024 * 1024;
-const ROOM_AUDIO_MAX_BYTES = Number(process.env.ROOM_AUDIO_MAX_BYTES || 50 * 1024 * 1024);
-const ROOM_AUDIO_MAX_DURATION_MS = Number(process.env.ROOM_AUDIO_MAX_DURATION_MS || 30 * 60 * 1000);
+const ROOM_AUDIO_MAX_BYTES = finiteResourceLimit(process.env.ROOM_AUDIO_MAX_BYTES, 50 * 1024 * 1024, 0);
+const ROOM_AUDIO_MAX_DURATION_MS = finiteResourceLimit(process.env.ROOM_AUDIO_MAX_DURATION_MS, 30 * 60 * 1000, 1);
 const ROOM_TEXT_MAX_CHARS = 2000;
-const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 100 * 1024 * 1024);
-const ROOM_VIDEO_SOURCE_MAX_BYTES = Number(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES || 500 * 1024 * 1024);
+const ROOM_VIDEO_MAX_BYTES = finiteResourceLimit(process.env.ROOM_VIDEO_MAX_BYTES, 100 * 1024 * 1024, 0);
+const ROOM_VIDEO_SOURCE_MAX_BYTES = finiteResourceLimit(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES, 500 * 1024 * 1024, 0);
 const ROOM_VIDEO_UPLOAD_PART_BYTES = 8 * 1024 * 1024;
-const ROOM_VIDEO_UPLOAD_TTL_MS = Math.max(86400000, Number(process.env.ROOM_VIDEO_UPLOAD_TTL_MS || 14 * 86400000));
-const ROOM_VIDEO_MAX_DURATION_MS = Number(process.env.ROOM_VIDEO_MAX_DURATION_MS || 10 * 60 * 1000);
-const ROOM_DOCUMENT_MAX_BYTES = Number(process.env.ROOM_DOCUMENT_MAX_BYTES || 25 * 1024 * 1024);
+const ROOM_VIDEO_UPLOAD_TTL_MS = Math.max(86400000, finiteResourceLimit(process.env.ROOM_VIDEO_UPLOAD_TTL_MS, 14 * 86400000, 1));
+const ROOM_VIDEO_MAX_DURATION_MS = finiteResourceLimit(process.env.ROOM_VIDEO_MAX_DURATION_MS, 10 * 60 * 1000, 1);
+const ROOM_DOCUMENT_MAX_BYTES = finiteResourceLimit(process.env.ROOM_DOCUMENT_MAX_BYTES, 25 * 1024 * 1024, 0);
 const R2_CONFIG = r2ConfigFromEnv(process.env);
 const r2VideoStorage = new R2VideoStorage(R2_CONFIG);
 const VOICE_NOISE_PLAN = voiceNoisePlan();
 const INDORE_WEATHER = createIndoreWeatherCache({ url: process.env.INDORE_WEATHER_URL || undefined });
 const VIDEO_ENCODE_QUEUE = new VideoEncodeQueue({
-  maxJobs: Math.min(4, Math.max(1, Number(process.env.VIDEO_ENCODE_JOBS || 2))),
+  maxJobs: Math.min(4, Math.max(1, finiteResourceLimit(process.env.VIDEO_ENCODE_JOBS, 2, 0))),
   batchWindowMs: 250,
 });
-const VIDEO_R2_LOCAL_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_LOCAL_GRACE_MS || 60 * 60 * 1000));
-const VIDEO_R2_MIGRATION_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_MIGRATION_GRACE_MS || 24 * 60 * 60 * 1000));
-const IMAGE_R2_LOCAL_GRACE_MS = Math.max(0, Number(process.env.IMAGE_R2_LOCAL_GRACE_MS || 60 * 60 * 1000));
+const VIDEO_R2_LOCAL_GRACE_MS = Math.max(0, finiteResourceLimit(process.env.VIDEO_R2_LOCAL_GRACE_MS, 60 * 60 * 1000, 0));
+const VIDEO_R2_MIGRATION_GRACE_MS = Math.max(0, finiteResourceLimit(process.env.VIDEO_R2_MIGRATION_GRACE_MS, 24 * 60 * 60 * 1000, 0));
+const IMAGE_R2_LOCAL_GRACE_MS = Math.max(0, finiteResourceLimit(process.env.IMAGE_R2_LOCAL_GRACE_MS, 60 * 60 * 1000, 0));
 // Optional lawful YouTube Data API key for song search. Server only.
 // Without it the app offers paste link only and says so in the UI.
 const SAAVN_API_BASE_URL = process.env.SAAVN_API_BASE_URL || '';
@@ -1168,13 +1168,13 @@ function voiceEstimateMismatch(transcript, estimate) {
 class ScannerError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
-const SCANNER_PHOTO_DEADLINE_MS = Number(process.env.SCANNER_PHOTO_DEADLINE_MS || 85000);
-const SCANNER_IDENTITY_DEADLINE_MS = Number(process.env.SCANNER_IDENTITY_DEADLINE_MS || 14000);
+const SCANNER_PHOTO_DEADLINE_MS = finiteResourceLimit(process.env.SCANNER_PHOTO_DEADLINE_MS, 85000, 1, 2147483647);
+const SCANNER_IDENTITY_DEADLINE_MS = finiteResourceLimit(process.env.SCANNER_IDENTITY_DEADLINE_MS, 14000, 1, 2147483647);
 // Long photo and voice scans cap below the global limit so the
 // short identity lane always has reserved slots. See round 21.
 const scannerSemaphore = new ScannerPrioritySemaphore({
-  globalMax: Number(process.env.SCANNER_GLOBAL_CONCURRENCY || 12),
-  perUserMax: Number(process.env.SCANNER_USER_CONCURRENCY || 3),
+  globalMax: finiteResourceLimit(process.env.SCANNER_GLOBAL_CONCURRENCY, 12, 1),
+  perUserMax: finiteResourceLimit(process.env.SCANNER_USER_CONCURRENCY, 3, 1),
 });
 const scannerContextStorage = new AsyncLocalStorage();
 // Background Luna refinement: Gemini fast answer returns first,
@@ -1182,7 +1182,7 @@ const scannerContextStorage = new AsyncLocalStorage();
 // wait here for the app to poll. One record per scan, owner
 // scoped, short lived. Packet exact and printed label results
 // never refine, so exact pack rules stay untouched.
-const SCANNER_REFINEMENT_MS = Number(process.env.SCANNER_REFINEMENT_MS || 20000);
+const SCANNER_REFINEMENT_MS = finiteResourceLimit(process.env.SCANNER_REFINEMENT_MS, 20000, 0, 2147483647);
 const scannerRefinements = new Map();
 function pruneScannerRefinements(now = Date.now()) {
   for (const [id, record] of scannerRefinements) {
@@ -4817,8 +4817,8 @@ const LINK_PREVIEW_DIR = path.join(CHAT_MEDIA_DIR, 'link-previews');
 fs.mkdirSync(LINK_PREVIEW_DIR, { recursive: true, mode: 0o700 });
 const LINK_PREVIEW_READY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const LINK_PREVIEW_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
-const LINK_PREVIEW_CACHE_MAX_COUNT = Math.max(100, Number(process.env.LINK_PREVIEW_CACHE_MAX_COUNT || 2000));
-const LINK_PREVIEW_CACHE_MAX_BYTES = Math.max(10 * 1024 * 1024, Number(process.env.LINK_PREVIEW_CACHE_MAX_BYTES || 200 * 1024 * 1024));
+const LINK_PREVIEW_CACHE_MAX_COUNT = Math.max(100, finiteResourceLimit(process.env.LINK_PREVIEW_CACHE_MAX_COUNT, 2000, 0));
+const LINK_PREVIEW_CACHE_MAX_BYTES = Math.max(10 * 1024 * 1024, finiteResourceLimit(process.env.LINK_PREVIEW_CACHE_MAX_BYTES, 200 * 1024 * 1024, 0));
 const linkPreviewJobs = new Map();
 const linkPreviewQueue = [];
 let linkPreviewActive = 0;
@@ -5524,7 +5524,7 @@ function parseR2ImageObjects(row) {
     const objects = {};
     for (const variant of ['original', 'preview', 'thumb']) {
       const item = parsed?.[variant];
-      if (!item || !validR2ImageKey(item.key || '') || !(Number(item.bytes) > 0) || !/^[a-f0-9]{64}$/.test(item.sha256 || '')) return null;
+      if (!item || !validR2ImageKey(item.key || '') || !(Number.isSafeInteger(Number(item.bytes)) && Number(item.bytes) > 0) || !/^[a-f0-9]{64}$/.test(item.sha256 || '')) return null;
       objects[variant] = { key: item.key, bytes: Number(item.bytes), sha256: item.sha256, mimeType: String(item.mimeType || 'image/jpeg'), version: Number(item.version) || 1 };
     }
     return objects;
@@ -5534,13 +5534,15 @@ let r2EntriesCache = null;
 function r2ImageObjectEntries() {
   if (r2EntriesCache) return r2EntriesCache;
   const entries = [];
+  let invalid = false;
   for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
     const objects = parseR2ImageObjects(row);
     if (objects) entries.push(...Object.values(objects));
+    else invalid = true;
   }
-  r2EntriesCache = entries;
+  r2EntriesCache = { entries, invalid };
   queueMicrotask(() => { r2EntriesCache = null; });
-  return entries;
+  return r2EntriesCache;
 }
 function r2UsedBytes() {
   const objects = new Map();
@@ -5549,9 +5551,13 @@ function r2UsedBytes() {
     FROM room_messages
     WHERE kind = 'video' AND deleted = 0 AND media_r2_key IS NOT NULL
     GROUP BY media_r2_key`).all()) {
-    if (validR2VideoKey(row.key || '')) objects.set(row.key, Math.max(objects.get(row.key) || 0, Number(row.bytes) || 0));
+    const bytes = Number(row.bytes);
+    if (!validR2VideoKey(row.key || '') || !Number.isSafeInteger(bytes) || bytes <= 0) return NaN;
+    objects.set(row.key, Math.max(objects.get(row.key) || 0, bytes));
   }
-  for (const item of r2ImageObjectEntries()) {
+  const images = r2ImageObjectEntries();
+  if (images.invalid) return NaN;
+  for (const item of images.entries) {
     objects.set(item.key, Math.max(objects.get(item.key) || 0, item.bytes));
   }
   return [...objects.values()].reduce((sum, bytes) => sum + bytes, 0);
@@ -5563,13 +5569,14 @@ function imageStorageStatus() {
       SUM(CASE WHEN (media_storage != 'r2' OR media_r2_image_json IS NULL) AND deleted = 0 AND media_status = 'ready' THEN 1 ELSE 0 END) AS server_images
     FROM room_messages WHERE kind = 'image'`).get();
   const distinct = new Map();
-  for (const item of r2ImageObjectEntries()) distinct.set(item.key, Math.max(distinct.get(item.key) || 0, item.bytes));
+  const images = r2ImageObjectEntries();
+  for (const item of images.entries) distinct.set(item.key, Math.max(distinct.get(item.key) || 0, item.bytes));
   return {
     configured: R2_CONFIG.configured,
     cloudImages: Math.max(0, Number(counts?.cloud_images) || 0),
     serverImages: Math.max(0, Number(counts?.server_images) || 0),
     cloudObjects: distinct.size,
-    usedBytes: [...distinct.values()].reduce((sum, bytes) => sum + bytes, 0),
+    usedBytes: images.invalid ? null : [...distinct.values()].reduce((sum, bytes) => sum + bytes, 0),
     totalR2UsedBytes: r2UsedBytes(),
     migrationEnabled: R2_CONFIG.migrationEnabled,
   };
@@ -5740,7 +5747,15 @@ function referencedR2Keys(keys, exceptMessageId = null) {
   for (const row of db.prepare(`SELECT id, media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL AND (${needleSql})`).all(...needles.map(needle => `%${needle}%`))) {
     if (exceptMessageId && row.id === exceptMessageId) continue;
     const objects = parseR2ImageObjects(row);
-    if (!objects) continue;
+    if (!objects) {
+      // A damaged manifest is not proof of no reference. Its matching
+      // filename is enough to keep the object until metadata is repaired.
+      for (const key of wanted) {
+        const needle = r2ReferenceNeedles([key])[0];
+        if (needle && row.media_r2_image_json.includes(needle)) referenced.add(key);
+      }
+      continue;
+    }
     for (const item of Object.values(objects)) {
       if (wanted.has(item.key)) referenced.add(item.key);
     }
@@ -9296,7 +9311,12 @@ async function runR2OrphanCleanup() {
     .all().map(row => row.media_r2_key));
   for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
     const objects = parseR2ImageObjects(row);
-    if (objects) for (const item of Object.values(objects)) referenced.add(item.key);
+    if (!objects) {
+      // Never treat an unreadable manifest as an orphan inventory.
+      console.log('R2 orphan cleanup deferred: damaged image reference');
+      return;
+    }
+    for (const item of Object.values(objects)) referenced.add(item.key);
   }
   let removed = 0;
   for (const prefix of ['videos/', 'images/']) {
@@ -9331,11 +9351,11 @@ async function runR2OrphanCleanup() {
 // AI Coach live voice. The phone talks only to this private server. The
 // Gemini key stays in the server environment and raw voice is forwarded in
 // memory only. Transcripts join the same AI Coach conversation history.
-const COACH_VOICE_MAX_SECONDS = Math.max(0, Number(process.env.COACH_VOICE_MAX_SECONDS || 0));
+const COACH_VOICE_MAX_SECONDS = Math.max(0, finiteResourceLimit(process.env.COACH_VOICE_MAX_SECONDS, 0, 0));
 const coachVoiceSockets = new Map();
 const coachVoicePreAuthGate = new PreAuthGate(
-  Math.max(4, Number(process.env.COACH_VOICE_PREAUTH_GLOBAL_MAX || COACH_VOICE_PREAUTH_GLOBAL_MAX)),
-  Math.max(1, Number(process.env.COACH_VOICE_PREAUTH_IP_MAX || COACH_VOICE_PREAUTH_IP_MAX)),
+  Math.max(4, finiteResourceLimit(process.env.COACH_VOICE_PREAUTH_GLOBAL_MAX, COACH_VOICE_PREAUTH_GLOBAL_MAX, 0)),
+  Math.max(1, finiteResourceLimit(process.env.COACH_VOICE_PREAUTH_IP_MAX, COACH_VOICE_PREAUTH_IP_MAX, 0)),
 );
 function closeCoachVoiceSockets(userId, sessionHash = null) {
   for (const socket of [...(coachVoiceSockets.get(userId) || [])]) {
@@ -9954,8 +9974,8 @@ function handleCoachVoiceSocket(req, socket) {
 
 const roomPreAuthSockets = new Set();
 const roomPreAuthByIp = new Map();
-const ROOM_PREAUTH_GLOBAL_MAX = Math.max(10, Number(process.env.ROOM_PREAUTH_GLOBAL_MAX || 100));
-const ROOM_PREAUTH_IP_MAX = Math.max(2, Number(process.env.ROOM_PREAUTH_IP_MAX || 10));
+const ROOM_PREAUTH_GLOBAL_MAX = Math.max(10, finiteResourceLimit(process.env.ROOM_PREAUTH_GLOBAL_MAX, 100, 0));
+const ROOM_PREAUTH_IP_MAX = Math.max(2, finiteResourceLimit(process.env.ROOM_PREAUTH_IP_MAX, 10, 0));
 function handleRoomSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
@@ -10387,9 +10407,9 @@ function decodeRoomMedia(base64, maxBytes) {
 const transcribeLiveSockets = new Map();
 const transcribePreAuthSockets = new Set();
 const transcribePreAuthByIp = new Map();
-const TRANSCRIBE_PREAUTH_GLOBAL_MAX = Number(process.env.TRANSCRIBE_PREAUTH_GLOBAL_MAX || 20);
-const TRANSCRIBE_PREAUTH_IP_MAX = Number(process.env.TRANSCRIBE_PREAUTH_IP_MAX || 3);
-const TRANSCRIBE_AUTH_GLOBAL_MAX = Number(process.env.TRANSCRIBE_AUTH_GLOBAL_MAX || 12);
+const TRANSCRIBE_PREAUTH_GLOBAL_MAX = finiteResourceLimit(process.env.TRANSCRIBE_PREAUTH_GLOBAL_MAX, 20, 0);
+const TRANSCRIBE_PREAUTH_IP_MAX = finiteResourceLimit(process.env.TRANSCRIBE_PREAUTH_IP_MAX, 3, 0);
+const TRANSCRIBE_AUTH_GLOBAL_MAX = finiteResourceLimit(process.env.TRANSCRIBE_AUTH_GLOBAL_MAX, 12, 0);
 function closeTranscribeLiveSockets(userId, sessionHash = null) {
   const socket = transcribeLiveSockets.get(userId);
   if (socket && (!sessionHash || socket.oakawolSessionHash === sessionHash)) {

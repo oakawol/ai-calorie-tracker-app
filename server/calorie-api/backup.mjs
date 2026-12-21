@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { backupPathExcluded } from './server-round8.mjs';
-import { backupRetentionDeletes, clampBackupRetentionDays } from './server-round10.mjs';
+import { BACKUP_KEEP_NEWEST, backupRetentionDeletes, clampBackupRetentionDays } from './server-round10.mjs';
 import {
   acquireFileLock, backupArchiveName, fsyncDirectorySync, fsyncFileSync,
 } from './server-round12.mjs';
@@ -34,8 +34,11 @@ function rootStat(target) {
   let linkStat;
   try {
     linkStat = fs.lstatSync(target);
-  } catch {
-    return null;
+  } catch (error) {
+    // ENOENT is the only genuinely absent optional root. Permission,
+    // invalid-path and I/O failures must not produce an empty archive.
+    if (error?.code === 'ENOENT') return null;
+    throw error;
   }
   if (!linkStat.isSymbolicLink()) return linkStat;
   try {
@@ -61,8 +64,9 @@ function includedBytes(target, isRoot = true) {
   let linkStat;
   try {
     linkStat = fs.lstatSync(target);
-  } catch {
-    return 0;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 0;
+    throw error;
   }
   if (!backupEntryCounted({ isSymbolicLink: linkStat.isSymbolicLink() }, false)) return 0;
   if (linkStat.isFile()) return linkStat.size;
@@ -91,8 +95,9 @@ function copyIncluded(source, target) {
     filter: candidate => {
       if (backupPathExcluded(candidate)) return false;
       if (candidate === realSource) return true;
-      try { return backupEntryCounted({ isSymbolicLink: fs.lstatSync(candidate).isSymbolicLink() }); }
-      catch { return false; }
+      // Failing to read a candidate after the DB snapshot must abort
+      // rather than silently omit a possibly referenced original.
+      return backupEntryCounted({ isSymbolicLink: fs.lstatSync(candidate).isSymbolicLink() });
     },
   });
 }
@@ -106,7 +111,15 @@ function runRetention() {
       entries.push({ name: entry, mtimeMs: fs.statSync(path.join(BACKUP_DIR, entry)).mtimeMs });
     } catch {}
   }
+  // Keep the configured newest backups as before, but never let an
+  // interrupted archive lacking its checksum displace a complete pair.
+  const names = new Set(entries.map(entry => entry.name));
+  const complete = entries.filter(entry => entry.name.endsWith('.tar.gz') && names.has(entry.name + '.sha256'))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  const keepComplete = new Set(complete.slice(0, BACKUP_KEEP_NEWEST).map(entry => entry.name));
   for (const entry of backupRetentionDeletes(entries, cutoff)) {
+    const archiveName = entry.endsWith('.sha256') ? entry.slice(0, -7) : entry;
+    if (keepComplete.has(archiveName)) continue;
     try { fs.unlinkSync(path.join(BACKUP_DIR, entry)); } catch {}
   }
 }
@@ -121,9 +134,9 @@ if (!releaseLock) {
 // Under the lock no live backup can own a staging folder or a
 // partial archive, so crash leftovers from a killed backup are
 // swept here before this backup makes its own.
-sweepBackupCrashLeftovers(BACKUP_DIR);
 let name;
 try {
+  sweepBackupCrashLeftovers(BACKUP_DIR);
   name = backupArchiveName(`calorie-api-${stamp()}`, entry => fs.existsSync(path.join(BACKUP_DIR, entry)));
 } catch (error) {
   releaseLock();
@@ -131,6 +144,9 @@ try {
 }
 const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
 const tempArchive = `${archive}.tmp-${process.pid}`;
+const tempDigest = `${archive}.sha256.tmp-${process.pid}`;
+let archivePublished = false;
+let digestPublished = false;
 let staging = null;
 let backupComplete = false;
 try {
@@ -157,21 +173,29 @@ try {
   await execFileAsync('/usr/bin/tar', ['-czf', tempArchive, '-C', staging, '.'], { timeout: 10 * 60 * 1000 });
   fs.chmodSync(tempArchive, 0o600);
   fsyncFileSync(tempArchive);
-  fs.renameSync(tempArchive, archive);
-  fsyncDirectorySync(BACKUP_DIR);
   const hasher = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(archive)) hasher.update(chunk);
+  for await (const chunk of fs.createReadStream(tempArchive)) hasher.update(chunk);
   const digest = hasher.digest('hex');
-  fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600 });
-  fsyncFileSync(`${archive}.sha256`);
+  fs.writeFileSync(tempDigest, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600, flag: 'wx' });
+  fsyncFileSync(tempDigest);
+  fs.renameSync(tempArchive, archive);
+  archivePublished = true;
+  fs.renameSync(tempDigest, `${archive}.sha256`);
+  digestPublished = true;
   fsyncDirectorySync(BACKUP_DIR);
   backupComplete = true;
   console.log(`backup complete ${path.basename(archive)}`);
 } finally {
-  try { fs.unlinkSync(tempArchive); } catch {}
-  if (staging) fs.rmSync(staging, { recursive: true, force: true });
-  if (backupRetentionAllowed(backupComplete)) {
-    try { runRetention(); } catch {}
-  }
-  releaseLock();
+  try {
+    try { fs.unlinkSync(tempArchive); } catch {}
+    try { fs.unlinkSync(tempDigest); } catch {}
+    if (!backupComplete) {
+      if (archivePublished) { try { fs.unlinkSync(archive); } catch {} }
+      if (digestPublished) { try { fs.unlinkSync(`${archive}.sha256`); } catch {} }
+    }
+    if (staging) fs.rmSync(staging, { recursive: true, force: true });
+    if (backupRetentionAllowed(backupComplete)) {
+      try { runRetention(); } catch {}
+    }
+  } finally { releaseLock(); }
 }
