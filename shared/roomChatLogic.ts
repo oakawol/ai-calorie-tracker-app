@@ -633,6 +633,37 @@ export function formatFileSize(bytes: number): string {
 
 export const ROOM_ALBUM_MAX_PHOTOS = 30;
 
+// One Media pick sends photos and videos together, at most 30
+// items in total. Selection order is kept: each run of photos
+// beside each other is one album (a lone photo stays single)
+// and every video goes on its own between those runs.
+export const ROOM_MEDIA_MAX_ITEMS = 30;
+
+export type MixedMediaGroup<T> =
+  | { kind: 'album'; items: T[] }
+  | { kind: 'photo'; items: [T] }
+  | { kind: 'video'; items: [T] };
+
+export function mixedMediaGroups<T extends { type?: string | null }>(assets: readonly T[]): MixedMediaGroup<T>[] {
+  const groups: MixedMediaGroup<T>[] = [];
+  let photos: T[] = [];
+  const flushPhotos = () => {
+    if (photos.length === 1) groups.push({ kind: 'photo', items: [photos[0]!] });
+    else if (photos.length > 1) groups.push({ kind: 'album', items: photos });
+    photos = [];
+  };
+  for (const asset of assets.slice(0, ROOM_MEDIA_MAX_ITEMS)) {
+    if (asset.type === 'video') {
+      flushPhotos();
+      groups.push({ kind: 'video', items: [asset] });
+    } else {
+      photos.push(asset);
+    }
+  }
+  flushPhotos();
+  return groups;
+}
+
 export function cleanAlbumFields(value: { albumId?: unknown; albumIndex?: unknown; albumCount?: unknown }): { albumId?: string; albumIndex?: number; albumCount?: number } {
   const albumId = typeof value.albumId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(value.albumId) ? value.albumId : undefined;
   const albumCount = typeof value.albumCount === 'number' && Number.isInteger(value.albumCount) && value.albumCount >= 2 && value.albumCount <= ROOM_ALBUM_MAX_PHOTOS ? value.albumCount : undefined;

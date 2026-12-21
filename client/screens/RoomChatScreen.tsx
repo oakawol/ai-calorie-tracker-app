@@ -96,7 +96,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -6142,59 +6142,98 @@ export default function RoomChatScreen() {
     const replyToId = replyTo?.id;
     const caption = draftRef.current.trim();
     await act(async () => {
-      const assets = await pickGalleryAssets(mediaTypes.length === 1 && mediaTypes[0] === 'videos' ? 1 : ROOM_ALBUM_MAX_PHOTOS, mediaTypes);
+      const assets = await pickGalleryAssets(ROOM_MEDIA_MAX_ITEMS, mediaTypes);
       if (!assets.length || !isCapturedAccountCurrent(captured)) return;
       if (!secretPickerStillOpen(roomId, wasSecret)) return;
-      const videos = assets.filter(asset => asset.type === 'video');
-      if (videos.length > 0 && assets.length > 1) throw new Error('Videos go one at a time. Select one video or up to 30 photos.');
-      const asset = assets[0]!;
-      if (asset.type === 'video') {
-        if ((asset.fileSize ?? 0) > 500 * 1024 * 1024) throw new Error('This video is larger than 500 MB. Please send a smaller video.');
-        if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
-        const videoFormat = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
-        if (!videoFormat || videoFormat.kind !== 'video') throw new Error('This video format is not supported. Use the file button to send it.');
-        const mimeType = videoFormat.mimeType;
-        // A command caption runs first and sends no caption.
-        const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
+      // Photos only with two or more keeps the album tray, where
+      // caption and order can still be checked before sending.
+      if (assets.length > 1 && assets.every(asset => asset.type !== 'video')) {
+        const photos = assets.slice(0, ROOM_ALBUM_MAX_PHOTOS).map(toPickedPhoto);
+        const displayPhotos = await withAlbumDisplayUris(photos);
         if (!isCapturedAccountCurrent(captured)) return;
-        await startVideoUpload({
-          accountId: captured.accountId,
-          roomId,
-          clientMessageId: newClientMessageId(),
-          fileUri: asset.uri,
-          fileSize: asset.fileSize ?? undefined,
-          mimeType,
-          fileName: asset.fileName || `video.${videoFormat.extension}`,
-          caption: mediaCaption,
-          replyTo: replyToId,
-          durationMs: asset.duration ?? 0,
-        });
-        if (!isCapturedAccountCurrent(captured)) return;
-        if (activeRoomRef.current === roomId) setDraft('');
-        setReplyTo(current => current?.id === replyToId ? null : current);
-        showToast('Video upload started. It will continue in the background.');
+        if (!secretPickerStillOpen(roomId, wasSecret)) return;
+        setAlbumDraft({ photos: displayPhotos, caption, accountId: captured.accountId, generation: captured.generation, roomId, replyToId });
         return;
       }
-      const photos = assets.slice(0, ROOM_ALBUM_MAX_PHOTOS).map(toPickedPhoto);
-      if (photos.length === 1) {
-        const photo = photos[0]!;
-        const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
-        if (!isCapturedAccountCurrent(captured)) return;
-        await enqueueMessage({
-          clientId: newClientMessageId(), roomId, kind: 'image',
-          text: mediaCaption, replyTo: replyToId, mimeType: photo.mimeType, fileUri: photo.uri,
-          fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
-          original: true, createdAt: Date.now(), attempts: 0,
-        }, captured);
-        if (!isCapturedAccountCurrent(captured)) return;
-        if (activeRoomRef.current === roomId) setDraft('');
-        setReplyTo(current => current?.id === replyToId ? null : current);
-        return;
+      // Mixed pick, many videos, or one item: validate every
+      // item first so a bad file never leaves a half sent set,
+      // then send in selection order. Photo runs form one
+      // album each, videos go one by one between them, and
+      // caption plus reply ride on the first item only.
+      type ReadyVideo = { asset: ImagePicker.ImagePickerAsset; mimeType: string; fileName: string };
+      const ready = new Map<ImagePicker.ImagePickerAsset, PickedAlbumPhoto | ReadyVideo>();
+      for (const asset of assets) {
+        if (asset.type === 'video') {
+          if ((asset.fileSize ?? 0) > 500 * 1024 * 1024) throw new Error('One video is larger than 500 MB. Remove it and try again.');
+          if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('One video is longer than 10 minutes. Remove it and try again.');
+          const videoFormat = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
+          if (!videoFormat || videoFormat.kind !== 'video') throw new Error('One video format is not supported. Use the file button to send it.');
+          ready.set(asset, { asset, mimeType: videoFormat.mimeType, fileName: asset.fileName || `video.${videoFormat.extension}` });
+        } else {
+          ready.set(asset, toPickedPhoto(asset));
+        }
       }
-      const displayPhotos = await withAlbumDisplayUris(photos);
+      const mediaCaption = await runChatToggleCommand(roomId, caption, captured) ? '' : caption;
       if (!isCapturedAccountCurrent(captured)) return;
       if (!secretPickerStillOpen(roomId, wasSecret)) return;
-      setAlbumDraft({ photos: displayPhotos, caption, accountId: captured.accountId, generation: captured.generation, roomId, replyToId });
+      const baseAt = Date.now();
+      let position = 0;
+      let videosStarted = 0;
+      for (const group of mixedMediaGroups(assets)) {
+        if (!isCapturedAccountCurrent(captured)) return;
+        const first = position === 0;
+        if (group.kind === 'video') {
+          const video = ready.get(group.items[0]) as ReadyVideo;
+          await startVideoUpload({
+            accountId: captured.accountId,
+            roomId,
+            clientMessageId: newClientMessageId(),
+            fileUri: video.asset.uri,
+            fileSize: video.asset.fileSize ?? undefined,
+            mimeType: video.mimeType,
+            fileName: video.fileName,
+            caption: first ? mediaCaption : '',
+            replyTo: first ? replyToId : undefined,
+            durationMs: video.asset.duration ?? 0,
+          });
+          videosStarted += 1;
+          position += 1;
+        } else if (group.kind === 'photo') {
+          const photo = ready.get(group.items[0]) as PickedAlbumPhoto;
+          await enqueueMessage({
+            clientId: newClientMessageId(), roomId, kind: 'image',
+            text: first ? mediaCaption : '', replyTo: first ? replyToId : undefined,
+            mimeType: photo.mimeType, fileUri: photo.uri,
+            fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
+            original: true, createdAt: baseAt + position, attempts: 0,
+          }, captured);
+          position += 1;
+        } else {
+          const albumId = `album-${newClientMessageId()}`;
+          const entries: QueuedRoomEntry[] = group.items.map((asset, index) => {
+            const photo = ready.get(asset) as PickedAlbumPhoto;
+            return {
+              clientId: newClientMessageId(), roomId, kind: 'image',
+              text: first && index === 0 ? mediaCaption : '',
+              replyTo: first && index === 0 ? replyToId : undefined,
+              mimeType: photo.mimeType, fileUri: photo.uri,
+              fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
+              original: true, albumId, albumIndex: index, albumCount: group.items.length,
+              createdAt: baseAt + position + index, attempts: 0,
+            };
+          });
+          await enqueueAlbum(entries, captured);
+          position += group.items.length;
+        }
+      }
+      if (!isCapturedAccountCurrent(captured)) return;
+      if (activeRoomRef.current === roomId) setDraft('');
+      setReplyTo(current => current?.id === replyToId ? null : current);
+      if (videosStarted > 0) {
+        showToast(videosStarted === 1
+          ? 'Video upload started. It will continue in the background.'
+          : `${videosStarted} video uploads started. They will continue in the background.`);
+      }
     });
   };
 
@@ -6204,9 +6243,11 @@ export default function RoomChatScreen() {
     await act(async () => {
       const remaining = ROOM_ALBUM_MAX_PHOTOS - albumDraft.photos.length;
       if (remaining <= 0) return;
-      const assets = await pickGalleryAssets(remaining);
+      // The album tray holds photos only, so its picker shows
+      // photos only. Mixed photo and video picks go through
+      // the Media button instead.
+      const assets = await pickGalleryAssets(remaining, ['images']);
       if (!assets.length) return;
-      if (assets.some(asset => asset.type === 'video')) throw new Error('Videos go one at a time. Add photos only to this album.');
       const additions = await withAlbumDisplayUris(assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri)));
       if (!isCapturedAccountCurrent(captured)) return;
       const draftRoomSecret = roomsRef.current.find(room => room.id === albumDraft.roomId)?.secret === true;

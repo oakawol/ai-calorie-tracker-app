@@ -328,6 +328,9 @@ test('scanner copy spec is 768 webp quality 82 and reused once', async () => {
   assert.deepEqual(SCANNER_IMAGE_COPY, { maxSide: 768, mimeType: 'image/webp', quality: 82 });
   const args = scannerImageCopyArgs('in.jpg', 'out.webp');
   assert.ok(args.includes('libwebp'));
+  // Server ffmpeg 6.1 needs the value, bare autorotate eats -i.
+  assert.equal(args[args.indexOf('-autorotate') + 1], '1');
+  assert.equal(args[args.indexOf('-autorotate') + 2], '-i');
   assert.equal(args[args.indexOf('-quality') + 1], '82');
   assert.match(args.join(' '), /min\(768,iw\)/);
   assert.match(args.join(' '), /min\(768,ih\)/);
@@ -374,6 +377,19 @@ test('scanner copy spec is 768 webp quality 82 and reused once', async () => {
   assert.match(serverSource, /scanner_image_copy_failed/);
 });
 
+// Mirror runFfmpeg in server.mjs: server ffmpeg 6.1 wants the
+// autorotate value, newer ffmpeg rejects it and the retry drops
+// the value. Either way the same copy must come out.
+async function runScannerCopy(input, output) {
+  const args = scannerImageCopyArgs(input, output);
+  try {
+    await runFile('ffmpeg', args);
+  } catch {
+    const i = args.indexOf('-autorotate');
+    await runFile('ffmpeg', [...args.slice(0, i + 1), ...args.slice(i + 2)]);
+  }
+}
+
 function runFile(file, args) {
   return new Promise((resolve, reject) => {
     execFile(file, args, { timeout: 30000 }, error => (error ? reject(error) : resolve()));
@@ -390,7 +406,7 @@ test('real scanner transcode makes a 768 webp from a 1280 jpeg', async t => {
     '-i', 'gradients=s=1280x960:c0=0x8a5a2b:c1=0xe8b04b:c2=0x4a7c59:c3=0xf3e5c3:speed=0.01',
     '-frames:v', '1', '-q:v', '3', input,
   ]);
-  await runFile('ffmpeg', scannerImageCopyArgs(input, output));
+  await runScannerCopy(input, output);
   const copy = fs.readFileSync(output);
   assert.equal(copy.toString('ascii', 0, 4), 'RIFF');
   assert.equal(copy.toString('ascii', 8, 12), 'WEBP');
@@ -402,7 +418,7 @@ test('real scanner transcode makes a 768 webp from a 1280 jpeg', async t => {
     '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=400x300',
     '-frames:v', '1', smallIn,
   ]);
-  await runFile('ffmpeg', scannerImageCopyArgs(smallIn, smallOut));
+  await runScannerCopy(smallIn, smallOut);
   assert.deepEqual(webpDimensions(fs.readFileSync(smallOut)), { width: 400, height: 300 });
 });
 

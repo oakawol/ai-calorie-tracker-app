@@ -139,7 +139,10 @@ export const SCANNER_IMAGE_COPY = {
 export function scannerImageCopyArgs(inputPath, outputPath) {
   const { maxSide, quality } = SCANNER_IMAGE_COPY;
   return [
-    '-y', '-v', 'error', '-autorotate', '-i', inputPath,
+    // Server ffmpeg 6.1 reads a value after autorotate, so the
+    // bare flag swallowed the input flag and every scan failed
+    // while newer local ffmpeg accepted it. Keep the value.
+    '-y', '-v', 'error', '-autorotate', '1', '-i', inputPath,
     '-frames:v', '1',
     '-vf', `scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':force_original_aspect_ratio=decrease:flags=lanczos,format=yuva420p`,
     '-map_metadata', '-1',

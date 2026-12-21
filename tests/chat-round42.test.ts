@@ -41,9 +41,11 @@ describe('round42 toggle command captions', () => {
       screen.indexOf('const sendCameraText'),
       screen.indexOf('const copyInviteCode'),
     );
-    expect(gallery.match(/runChatToggleCommand\(roomId, caption, captured\)/g)).toHaveLength(2);
-    expect(gallery).toContain('caption: mediaCaption');
-    expect(gallery).toContain('text: mediaCaption');
+    // One mixed pick runs the command once and the caption
+    // rides on the first photo or video only.
+    expect(gallery.match(/runChatToggleCommand\(roomId, caption, captured\)/g)).toHaveLength(1);
+    expect(gallery).toContain('caption: first ? mediaCaption :');
+    expect(gallery).toContain('text: first ? mediaCaption :');
     expect(album).toContain('runChatToggleCommand(roomId, mediaCaption, captured)');
     expect(album).toContain('text: index === 0 ? mediaCaption :');
     expect(documentSend).toContain('runChatToggleCommand(roomId, caption, captured)');
