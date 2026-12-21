@@ -9,6 +9,7 @@ export interface RoomFileDownload {
   byteLength: number;
   header: Uint8Array;
   mimeType: string | null;
+  temporary?: boolean;
 }
 
 interface LegacyDownloadResult {
@@ -66,6 +67,7 @@ export async function downloadRoomFile(
       const contentType = result.headers?.['content-type'] || result.headers?.['Content-Type'] || null;
       return {
         fileUri,
+        temporary: true,
         byteLength,
         header,
         mimeType: contentType ? contentType.split(';')[0] || null : null,

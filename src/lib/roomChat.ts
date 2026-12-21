@@ -905,7 +905,10 @@ async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage, ac
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const downloaded = await roomMediaDownload(roomId, message.id, 'original');
     const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
-    if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
+      if (downloaded.fileUri) { try { new fs.File(downloaded.fileUri).delete(); } catch { /* temp cleanup only */ } }
+      throw new Error('This message was deleted.');
+    }
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
       deleteEntry(new fs.File(uri));
@@ -2092,7 +2095,10 @@ async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage, accoun
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const downloaded = await roomMediaDownload(roomId, message.id, 'preview');
     const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
-    if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
+      if (downloaded.fileUri) { try { new fs.File(downloaded.fileUri).delete(); } catch { /* temp cleanup only */ } }
+      throw new Error('This message was deleted.');
+    }
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
       deleteEntry(new fs.File(uri));

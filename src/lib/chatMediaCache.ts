@@ -29,6 +29,7 @@ export interface ChatMediaDownload {
   byteLength?: number;
   header?: Uint8Array;
   mimeType?: string | null;
+  temporary?: boolean;
 }
 
 export interface ChatMediaCacheFormat {
@@ -469,13 +470,20 @@ async function loadCachedFile(options: {
     const download = await options.download();
     const bytes = download.bytes ?? download.header ?? new Uint8Array();
     const byteLength = download.byteLength ?? download.bytes?.length ?? 0;
+    const discardTemporary = () => {
+      if (download.temporary && download.fileUri) {
+        try { new File(download.fileUri).delete(); } catch { /* temp cleanup only */ }
+      }
+    };
     if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
       || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
       || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
+      discardTemporary();
       throw new Error('Chat media cache was cleared.');
     }
-    if (!byteLength) throw new Error('This media is no longer available.');
+    if (!byteLength) { discardTemporary(); throw new Error('This media is no longer available.'); }
     if (options.expectedBytes && options.expectedBytes > 0 && byteLength !== options.expectedBytes) {
+      discardTemporary();
       throw new Error('This media could not be saved on this phone. Please try again.');
     }
     const format = options.resolveFormat?.(download) ?? null;
@@ -505,7 +513,9 @@ async function loadCachedFile(options: {
     try {
       if (download.fileUri) {
         new File(download.fileUri).copy(tempFile);
-        try { new File(download.fileUri).delete(); } catch { /* temp cleanup only */ }
+        if (download.temporary) {
+          try { new File(download.fileUri).delete(); } catch { /* temp cleanup only */ }
+        }
       } else {
         tempFile.create();
         tempFile.write(download.bytes ?? bytes);
