@@ -38,7 +38,7 @@ describe('round 37 secret picker background guard recheck', () => {
     expect(state.revealed).toBe(true);
     expect(SECRET_REVEAL_GRACE_MS).toBe(10 * 60 * 1000);
     expect(hiddenSecretRevealTapState().revealed).toBe(false);
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();");
   });
 
   it('every system picker rechecks the secret guard on return', () => {

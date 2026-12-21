@@ -94,11 +94,11 @@ describe('round 16 album reactions', () => {
 
 describe('round 16 list and header', () => {
   it('android list tuning with ios unchanged and clipped subviews off', () => {
-    expect(screen).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
+    expect(screen).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
     expect(screen).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
-    expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
+    expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
     expect(screen).toContain("updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}");
-    expect(screen).toContain("windowSize={Platform.OS === 'android' ? 3 : 7}");
+    expect(screen).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
     expect(screen).toContain("bounces={Platform.OS !== 'android'}");
     expect(screen).not.toContain('        bounces\n');
     expect(screen.match(/removeClippedSubviews=\{false\}/g)?.length).toBeGreaterThanOrEqual(2);
@@ -132,7 +132,7 @@ describe('round 16 presence secret and commands', () => {
   });
 
   it('secret hides on background only and reveal resets filters', () => {
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();");
     expect(screen).not.toContain("if (state !== 'active') hideSecretReveal();");
     expect(screen).toContain("if (!secretRevealed && roomFilter === 'unread' && room.unread <= 0) return false;");
     expect(screen).toContain("if (!secretRevealed) setSearch('');");

@@ -62,13 +62,13 @@ describe('wallpaper momentum pause', () => {
 
 describe('Android message and coach list tuning', () => {
   it('matches the Android audit values on both message lists', () => {
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
-    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
+    expect(roomChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
     expect(roomChat).toContain("updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}");
     expect(aiChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
     expect(aiChat).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
     expect(aiChat).toContain("updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}");
-    expect(roomChat).toContain("windowSize={Platform.OS === 'android' ? 3 : 7}");
+    expect(roomChat).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
     expect(aiChat).toContain("windowSize={Platform.OS === 'android' ? 3 : 5}");
   });
 });

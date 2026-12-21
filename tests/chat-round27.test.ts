@@ -71,7 +71,7 @@ describe('round 27 finding 3 secret background normal cleanup only secret surfac
     );
     expect(hide).toContain('if ((wasRevealed || closeSecretRoom) && secretSurfaceRef.current) {');
     expect(screen).toContain('secretSurfaceRef.current = secretActiveRoomRef.current');
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();");
   });
 });
 

@@ -125,6 +125,7 @@ import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chat
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
+import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
 
 
 // Nested pressables inside a message bubble render plain, with no
@@ -2818,13 +2819,11 @@ export default function RoomChatScreen() {
     }
   }, []);
   const roomsRef = useRef<ChatRoom[]>([]);
-  // A system picker backgrounds the app, and background hides
-  // the secret reveal and closes an open secret room at once.
-  // The picker result must recheck that guard when it returns:
-  // without it the picked photo still sent into the hidden
-  // secret room, or the album draft reopened over the normal
-  // list naming photos meant for that room. A normal room is
-  // untouched, its picker work survives background as before.
+  // A system picker is part of sending media, not closing the
+  // app, so the background handler below leaves secret chat
+  // open while a picker is active. The result still rechecks
+  // the room on return in case account or room changed while
+  // the picker was in front.
   const secretPickerStillOpen = useCallback((roomId: string, wasSecret: boolean) => (
     !wasSecret
     || (activeRoomRef.current === roomId && secretActiveRoomRef.current)
@@ -4170,7 +4169,7 @@ export default function RoomChatScreen() {
       // chat to the normal list. Inactive is a banner, call screen
       // or app switcher peek over the app and never hides.
       if (state === 'background') flushRoomMessageCache();
-      if (state === 'background') hideSecretReveal();
+      if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();
       // No debounced rooms change stays behind on background,
       // where the app may be killed before the timer lands.
       if (state === 'background' && generationAccountRef.current) {
@@ -4949,14 +4948,19 @@ export default function RoomChatScreen() {
         setChatAtBottom(true);
       }
       const ownLast = last?.userId === meRef.current;
-      const timer = setTimeout(() => {
+      const ownMedia = ownLast && !!last && last.kind !== 'text';
+      const timers = [80, ...(ownMedia ? [260] : [])].map(delay => setTimeout(() => {
         // Recheck at scroll time. A drag that began after
         // the arrival still wins over the follow scroll.
         if (chatDraggingRef.current) return;
         if (!ownLast && !trulyAtEndRef.current) return;
-        listRef.current?.scrollToEnd({ animated: true });
-      }, 80);
-      return () => clearTimeout(timer);
+        // A tall photo or video row may not be measured yet.
+        // Animated scroll into that unmeasured area showed a
+        // blank chat on Android. Land directly, then settle
+        // once more after the row has its real height.
+        listRef.current?.scrollToEnd({ animated: !ownMedia });
+      }, delay));
+      return () => timers.forEach(clearTimeout);
     }
   }, [messages, activeRoomId, chatListReady]);
 
@@ -6119,7 +6123,7 @@ export default function RoomChatScreen() {
     setShowAttach(false);
   });
 
-  const pickGalleryAssets = async (limit: number, mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => {
+  const pickGalleryAssets = async (limit: number, mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => withSystemPicker(async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = await ImagePicker.launchImageLibraryAsync({
@@ -6132,7 +6136,7 @@ export default function RoomChatScreen() {
       preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     });
     return picked.canceled ? [] : picked.assets;
-  };
+  });
 
   const toPickedPhoto = (asset: ImagePicker.ImagePickerAsset): PickedAlbumPhoto => {
     if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('One photo is larger than 25 MB. Remove it and try again.');
@@ -6817,7 +6821,7 @@ export default function RoomChatScreen() {
       }
       let picked;
       try {
-        picked = await picker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+        picked = await withSystemPicker(() => picker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false }));
       } catch {
         throw new Error('You need the latest app update to send files. This is a native feature, so it cannot arrive through an OTA update alone.');
       }
@@ -6899,9 +6903,11 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) throw new Error('Photo permission was not granted.');
-    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
+    const picked = await withSystemPicker(async () => {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error('Photo permission was not granted.');
+      return ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
+    });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
     if (!secretPickerStillOpen(roomId, wasSecret)) return;
@@ -6934,13 +6940,15 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
-    const permission = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) throw new Error('Photo permission was not granted.');
-    const picked = fromCamera
-      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
+    const picked = await withSystemPicker(async () => {
+      const permission = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error('Photo permission was not granted.');
+      return fromCamera
+        ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
+        : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
+    });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
     if (!secretPickerStillOpen(roomId, wasSecret)) return;
@@ -9145,10 +9153,10 @@ export default function RoomChatScreen() {
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={64}
         bounces={Platform.OS !== 'android'}
-        initialNumToRender={Platform.OS === 'android' ? 6 : 12}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
-        windowSize={Platform.OS === 'android' ? 3 : 7}
+        initialNumToRender={Platform.OS === 'android' ? 10 : 12}
+        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}
+        updateCellsBatchingPeriod={Platform.OS === 'android' ? 16 : 16}
+        windowSize={Platform.OS === 'android' ? 5 : 7}
         maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           const distanceBefore = chatDistanceFromEnd(

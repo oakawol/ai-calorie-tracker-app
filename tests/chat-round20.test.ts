@@ -177,7 +177,7 @@ describe('round 20 finding 3 secret grace expiry scope', () => {
       screen.indexOf('const [expandedRoomActionsId'),
     );
     expect(schedule).toContain('expireSecretGrace();');
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();");
     expect(screen).toContain(
       'secretListShowingRef.current = secretRevealed && !activeRoomId && !showAiChat;',
     );

@@ -34,6 +34,7 @@ import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { localDate } from '../shared/dates';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../shared/roomMediaFormats';
 import { roomImageMimeType } from '../shared/roomImage';
+import { withSystemPicker } from '../shared/systemPicker';
 
 export type ChatCameraMediaMeta = {
   width?: number;
@@ -649,22 +650,25 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     if (recordingRef.current || busy) return;
     void hapticButtonPress();
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
+      const picked = await withSystemPicker(async () => {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) return null;
+          return ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images', 'videos'],
+          quality: 1,
+          allowsEditing: false,
+          allowsMultipleSelection: false,
+          selectionLimit: 1,
+          exif: true,
+          // Current keeps the original file, for example HEIC stays HEIC
+          // instead of becoming a converted copy with a wrong name.
+          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+        });
+      });
+      if (!picked) {
         setMessage('Allow gallery permission to choose a photo or video.');
         return;
       }
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images', 'videos'],
-        quality: 1,
-        allowsEditing: false,
-        allowsMultipleSelection: false,
-        selectionLimit: 1,
-        exif: true,
-        // Current keeps the original file, for example HEIC stays HEIC
-        // instead of becoming a converted copy with a wrong name.
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
-      });
       const asset = picked.assets?.[0];
       if (picked.canceled || !asset) return;
       const isVideo = asset.type === 'video' || asset.type === 'pairedVideo';

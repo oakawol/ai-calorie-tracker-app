@@ -51,7 +51,7 @@ describe('round 18 secret unlock and grace', () => {
   });
 
   it('background hides and closes, inactive does not hide', () => {
-    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).toContain("if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();");
     expect(screen).not.toContain("if (state !== 'active') hideSecretReveal();");
     const hide = screen.slice(
       screen.indexOf('const hideSecretReveal = useCallback'),

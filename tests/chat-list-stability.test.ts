@@ -12,9 +12,9 @@ describe('chat list stability', () => {
   it('renders enough cells to avoid blank overlapping rows while scrolling', () => {
     // iOS keeps the wide window; Android uses the round 16 tuning
     // (10 initial, batch 8, window 5, 16ms cells).
-    expect(room).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
-    expect(room).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
-    expect(room).toContain("windowSize={Platform.OS === 'android' ? 3 : 7}");
+    expect(room).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
+    expect(room).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
+    expect(room).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
     expect(room).toContain("updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}");
   });
 

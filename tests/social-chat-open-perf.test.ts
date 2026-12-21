@@ -67,7 +67,7 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('heavyWindowSlice(');
     expect(roomChat).toContain('<MessageSwipe');
     expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
   });
 });
 

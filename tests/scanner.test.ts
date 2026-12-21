@@ -61,7 +61,7 @@ describe('scanner key storage and transports',()=>{
     await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Google could not authorize this scan');expect(request).toHaveBeenCalledTimes(1);
     await settings.saveScannerSettings('proxy');await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Sign in');
     state.oracle.mockResolvedValue(estimate);expect(await scanner.scanMealPhoto(image,'image/jpeg','  less oil ')).toEqual(estimate);
-    expect(state.oracle).toHaveBeenCalledWith('/scanner/photo',{imageBase64:image,mimeType:'image/jpeg',hint:'less oil'},expect.any(AbortSignal));
+    expect(state.oracle).toHaveBeenCalledWith('/scanner/photo',{imageBase64:image,mimeType:'image/jpeg',hint:'less oil',backgroundRefine:true},expect.any(AbortSignal));
   });
   it('repairs invalid calories from ingredients and rejects truly incomplete estimates',async()=>{const {validateEstimate}=await import('../src/services/aiMealScanner');for(const value of [-1,Infinity,20001])expect(validateEstimate({...estimate,estimated_calories:value}).estimated_calories).toBe(450);expect(validateEstimate({...estimate,food_name:''}).food_name).toBe('Dal and Rice');expect(()=>validateEstimate({food_name:'',estimated_calories:0,protein_g:0,carbs_g:0,fat_g:0,confidence:'low'})).toThrow();});
 });
