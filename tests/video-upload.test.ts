@@ -46,6 +46,12 @@ describe('large foreground video upload', () => {
     expect(queue).toContain('runForegroundUpload');
     expect(queue).toContain('session.partUrls[partNumber - 1]');
     expect(queue).toContain('VIDEO_UPLOAD_PART_BYTES');
+    // Regression: Expo File.slice builds a Blob from bytes and
+    // React Native rejects that on Android, so no part was sent.
+    expect(queue).not.toContain('.slice(start, end, record.mimeType).arrayBuffer()');
+    expect(queue).toContain('handle.offset = start');
+    expect(queue).toContain('handle.readBytes(length)');
+    expect(queue).toContain('bytes.byteLength !== length');
     expect(queue).toContain('reconcileVideoUploads');
     expect(bridge).toContain("state === 'active'");
     expect(chat).toContain('Pause video upload');

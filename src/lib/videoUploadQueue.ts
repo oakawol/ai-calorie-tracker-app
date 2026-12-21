@@ -413,14 +413,34 @@ function receivedVideoBytes(record: VideoUploadRecord, receivedParts: number[]):
 
 async function readVideoPart(record: VideoUploadRecord, partNumber: number): Promise<ArrayBuffer> {
   const start = (partNumber - 1) * VIDEO_UPLOAD_PART_BYTES;
-  const end = start + videoPartBytes(record, partNumber);
+  const length = videoPartBytes(record, partNumber);
+  const end = start + length;
   if (record.sourceUri.startsWith('file://')) {
     const { File } = await import('expo-file-system');
-    return new File(record.sourceUri).slice(start, end, record.mimeType).arrayBuffer();
+    // Do not use File.slice here. Expo implements it by creating
+    // a Blob from a Uint8Array, and React Native Blob rejects
+    // ArrayBuffer parts. That made every Android part fail
+    // before any byte reached the server, leaving retry at 0%.
+    // FileHandle reads only this part at its real offset.
+    const handle = new File(record.sourceUri).open();
+    try {
+      handle.offset = start;
+      const bytes = handle.readBytes(length);
+      if (bytes.byteLength !== length) {
+        throw new Error('That video file could not be read safely.');
+      }
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    } finally {
+      handle.close();
+    }
   }
   const response = await fetch(record.sourceUri);
   if (!response.ok) throw new Error('That video file could not be read safely.');
-  return (await response.blob()).slice(start, end, record.mimeType).arrayBuffer();
+  const bytes = (await response.arrayBuffer()).slice(start, end);
+  if (bytes.byteLength !== length) {
+    throw new Error('That video file could not be read safely.');
+  }
+  return bytes;
 }
 
 function uploadVideoPart(

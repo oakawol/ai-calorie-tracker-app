@@ -11126,7 +11126,10 @@ const server = http.createServer(async (req, res) => {
       }
       const expectedBytes = Math.min(upload.part_bytes, upload.total_bytes - (partNumber - 1) * upload.part_bytes);
       const declaredBytes = safeDeclaredBytes(req.headers['content-length']);
-      if (declaredBytes !== expectedBytes) return json(res, 400, { error: 'Video upload part size is not valid.' });
+      if (declaredBytes !== expectedBytes) {
+        console.log(`video upload part rejected upload=${upload.id} part=${partNumber} reason=size declared=${declaredBytes} expected=${expectedBytes}`);
+        return json(res, 400, { error: 'Video upload part size is not valid.' });
+      }
       if (!rateLimit(`room-video-part:${upload.user_id}`, 600, 3600000)) {
         return json(res, 429, { error: 'Too many video parts. Please wait a moment.' });
       }
@@ -11187,6 +11190,7 @@ const server = http.createServer(async (req, res) => {
       db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
         .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
       res.setHeader('ETag', `"${partHash}"`);
+      console.log(`video upload part received upload=${upload.id} part=${partNumber}/${upload.part_count} bytes=${receivedBytes}`);
       return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash });
     }
     if (req.method === 'POST' && url.pathname === '/auth/otp/request') {
