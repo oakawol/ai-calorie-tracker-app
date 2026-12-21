@@ -22,6 +22,11 @@ export function crossedStepMilestones(steps: number, goal: number): string[] {
  * keeps a late first sync (or a background wake after a long walk)
  * from spamming a pile of notifications. All crossed milestones are
  * still marked seen by the caller.
+ *
+ * Rank is the real step threshold, not list order. A goal percent and
+ * a step mark can share one threshold, for example 100 percent of an
+ * 8000 step goal and the 8000 step mark. The goal percent wins that
+ * tie because its copy says more than the generic step copy.
  */
 export function highestFreshStepMilestone(
   steps: number,
@@ -30,5 +35,17 @@ export function highestFreshStepMilestone(
 ): string | null {
   const seenSet = seen instanceof Set ? seen : new Set(seen);
   const fresh = crossedStepMilestones(steps, goal).filter(item => !seenSet.has(item));
-  return fresh.length ? fresh[fresh.length - 1]! : null;
+  let best: string | null = null;
+  let bestThreshold = -1;
+  for (const item of fresh) {
+    const threshold = item.startsWith('pct-')
+      ? Math.ceil(goal * Number(item.slice(4)) / 100)
+      : Number(item.slice('steps-'.length));
+    if (threshold > bestThreshold
+      || (threshold === bestThreshold && item.startsWith('pct-') && best?.startsWith('steps-'))) {
+      best = item;
+      bestThreshold = threshold;
+    }
+  }
+  return best;
 }

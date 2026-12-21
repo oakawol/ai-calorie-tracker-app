@@ -17,9 +17,12 @@ describe('step milestones', () => {
   });
 
   it('notifies only the highest fresh milestone', () => {
-    expect(highestFreshStepMilestone(7600, 10000, [])).toBe('steps-6000');
-    expect(highestFreshStepMilestone(7600, 10000, ['pct-25', 'pct-50', 'steps-2000', 'steps-4000'])).toBe('steps-6000');
-    expect(highestFreshStepMilestone(10100, 10000, crossedStepMilestones(7600, 10000))).toBe('steps-10000');
+    // Rank is the real threshold. 75 percent of 10000 is 7500
+    // steps, above the 6000 step mark.
+    expect(highestFreshStepMilestone(7600, 10000, [])).toBe('pct-75');
+    expect(highestFreshStepMilestone(7600, 10000, ['pct-25', 'pct-50', 'steps-2000', 'steps-4000'])).toBe('pct-75');
+    // 100 percent and the 10000 step mark tie at 10000. Goal wins.
+    expect(highestFreshStepMilestone(10100, 10000, crossedStepMilestones(7600, 10000))).toBe('pct-100');
   });
 
   it('dedupes milestones already seen today', () => {

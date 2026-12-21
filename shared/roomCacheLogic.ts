@@ -120,17 +120,34 @@ export function insertMessageInOrder<T extends CacheMessageLike>(current: T[], m
   return next;
 }
 
-export function mergeMissingMessages<T extends CacheMessageLike>(current: T[], incoming: T[]): T[] {
+// Load older and around windows merge through here. The
+// snapshot is the list as it stood when the fetch started,
+// exactly like mergeFetchedMessages: a row whose object changed
+// since then took a socket reaction, link preview, edit or
+// delete while the page was in flight, and that newer local
+// copy wins over the stale fetched copy. Without it the page
+// silently rolled the reaction or preview back. A row in the
+// snapshot but gone from the current list was hidden for me
+// during the fetch and must not come back either.
+export function mergeMissingMessages<T extends CacheMessageLike>(
+  current: T[],
+  incoming: T[],
+  atFetchStart: T[] = [],
+): T[] {
+  const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
   const knownIds = new Set(current.map(message => message.id));
   let merged: T[] | null = null;
   for (const message of incoming) {
+    if (!knownIds.has(message.id) && snapshotById.has(message.id)) continue;
     if (knownIds.has(message.id)) {
+      const index = (merged ?? current).findIndex(item => item.id === message.id);
+      const local = (merged ?? current)[index];
+      const snapshot = snapshotById.get(message.id);
+      if (local && snapshot && snapshot !== local && !local.queued) continue;
       // A fetched copy of a row already on screen can be newer
       // than the cached copy, above all a deleted placeholder
       // for a photo the cache still shows alive. Keeping the
       // old copy brought deleted content back on load older.
-      const index = (merged ?? current).findIndex(item => item.id === message.id);
-      const local = (merged ?? current)[index];
       if (local && fresherMessage(local, message) === message
         && !plainValuesEqual(local, message)) {
         merged ??= [...current];

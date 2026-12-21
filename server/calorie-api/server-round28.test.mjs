@@ -19,6 +19,7 @@ import { photoExactPackProof } from './server-round21.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverSource = fs.readFileSync(path.join(here, 'server.mjs'), 'utf8');
+const packetSource = fs.readFileSync(path.join(here, 'packet-search.mjs'), 'utf8');
 
 const candidateInput = {
   exact_match: true,
@@ -110,7 +111,7 @@ test('round28 server printed trans added schema prompts completeness', () => {
 test('round28 server Exa query and snippet terms carry trans and added', () => {
   assert.match(serverSource, /saturated fat trans fat added sugar exact pack weight/);
   assert.match(serverSource, /saturated fat trans fat added sugar serving size/);
-  assert.match(serverSource, /fiber\|fibre\|sugar\|saturated\|trans fat\|added sugar/);
+  assert.match(packetSource, /fiber\|fibre\|sugar\|saturated\|trans fat\|added sugar/);
 });
 
 test('round28 server optional evidence is labeled, not a number coincidence', () => {

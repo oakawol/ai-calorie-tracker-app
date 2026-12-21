@@ -93,6 +93,10 @@ export default function ReminderPrompt() {
           return;
         }
         if (!shouldShowReminderPrompt(state, settings.enabled)) { markChecked(); return; }
+        // No time fits in this day, so there is nothing honest to
+        // offer. Stay unchecked so a waking time change can offer
+        // the prompt later in this session.
+        if (reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime).length === 0) return;
         const delay = pathname === '/onboarding'
           ? 180
           : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
@@ -290,7 +294,7 @@ export default function ReminderPrompt() {
             Turn on reminders?
           </Text>
           <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 330 }}>
-            {rows.length} gentle {rows.length === 1 ? 'reminder' : 'reminders'} a day.
+            {rows.length ? `${rows.length} gentle ${rows.length === 1 ? 'reminder' : 'reminders'} a day.` : 'No reminder time fits in your day. Change your waking time in Settings first.'}
           </Text>
 
           {(['Food', 'Water'] as const).map(group => (
@@ -335,7 +339,7 @@ export default function ReminderPrompt() {
           <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Yes, turn on reminders"
-            disabled={busy}
+            disabled={busy || rows.length === 0}
             onPress={() => { void accept(); }}
             style={{
               width: '100%',

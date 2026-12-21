@@ -459,7 +459,11 @@ export function mentionNameMatchesQuery(name: string, query: string): boolean {
 // the draft in front of the inserted mention.
 export function replaceMentionQuery(draft: string, name: string): string {
   if (mentionQueryForDraft(draft) === null) return draft;
-  return draft.replace(MENTION_REPLACE_PATTERN, `@${name} `);
+  // A replacer function, never a replacement string: a name
+  // carrying a dollar sign, like A$&B or $$Boss, was read as a
+  // replace pattern and the matched query or a dollar pair
+  // landed in the draft instead of the name itself.
+  return draft.replace(MENTION_REPLACE_PATTERN, () => `@${name} `);
 }
 
 export function normalizeWaveform(samples: number[], bars = 32): number[] {

@@ -2808,6 +2808,18 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
   return message.id;
 }
 
+// Every terminal headless path sweeps the entry files, exactly
+// like the screen flush. Sent, dropped and pre send cancelled
+// entries used to leave their durable photo, document and lens
+// files in the queue folder forever: only the cancelled in
+// flight paths deleted anything, and only the deferred list.
+function removeHeadlessQueueFiles(entry: QueuedRoomEntry): void {
+  void removeQueuedFile(entry.fileUri);
+  void removeQueuedFile(entry.lensOverlayUri);
+  takeDeferredQueueFileCleanup(entry.clientId)
+    .forEach(uri => void removeQueuedFile(uri));
+}
+
 export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   if (!ownerId) return Promise.resolve(0);
   const existing = offlineFlushInFlight.get(ownerId);
@@ -2890,6 +2902,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       if (isQueueEntryCancelled(entry)) {
         clearQueueEntryRetry(entry.clientId);
         await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+        removeHeadlessQueueFiles(entry);
         continue;
       }
       // Claim the entry so the screen flush does not upload the
@@ -2922,9 +2935,8 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
           // settling, not a send failure. Deferred file
           // cleanup the cancel held back runs now.
           clearQueueEntryRetry(entry.clientId);
-          takeDeferredQueueFileCleanup(entry.clientId)
-            .forEach(uri => void removeQueuedFile(uri));
           await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+          removeHeadlessQueueFiles(entry);
           continue;
         }
         // Poison entries burn a persisted attempt and drop
@@ -2939,6 +2951,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         if (failure.drop) {
           clearQueueEntryRetry(entry.clientId);
           await removeRoomQueueEntries(ownerId, [entry.clientId], 'dropped');
+          removeHeadlessQueueFiles(entry);
           continue;
         }
         if (failure.attempts !== entry.attempts) {
@@ -2976,9 +2989,8 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
             noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
           }
         }
-        takeDeferredQueueFileCleanup(entry.clientId)
-          .forEach(uri => void removeQueuedFile(uri));
         await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+        removeHeadlessQueueFiles(entry);
         if (!await ownerTokenCurrent()) break;
         continue;
       }
@@ -2988,6 +3000,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       // added while this send ran, and the done stamp stops a
       // stale screen snapshot writing this entry back.
       await removeRoomQueueEntries(ownerId, [entry.clientId], 'done');
+      removeHeadlessQueueFiles(entry);
       } finally {
         releaseQueueEntryClaim(entry.clientId, claimToken);
       }

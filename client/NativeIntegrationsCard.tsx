@@ -166,7 +166,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           title="Meal and water reminders"
           pill={<StatusPill label={reminders?.enabled ? 'On' : 'Off'} tone={reminders?.enabled ? 'good' : 'neutral'} />}
         />
-        <Text style={s.sub}>{reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime).map(item => `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`).join(', ')}. Based on waking time and frequency.</Text>
+        <Text style={s.sub}>{(() => { const plan = reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime); return plan.length ? `${plan.map(item => `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`).join(', ')}. Based on waking time and frequency.` : 'No reminder time fits in your day. Change your waking time in Settings first.'; })()}</Text>
         <Button
           title={reminders?.enabled ? 'Turn off reminders' : 'Turn on reminders'}
           secondary

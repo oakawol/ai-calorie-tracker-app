@@ -356,7 +356,12 @@ export default function TodayScreen() {
         }
         seen.add(next);
         await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
-        if (scopeChanged() || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
+        if (scopeChanged() || !celebrationMountedRef.current || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
+          // Seen means shown. This celebration never showed, so
+          // remove it from seen before the retry or it is lost
+          // for the whole day.
+          seen.delete(next);
+          await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
           retryNeeded = true;
           return;
         }

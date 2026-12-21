@@ -53,7 +53,7 @@ import {
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
   canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
-  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetComponentName, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, parseGroupedNumber,
+  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetComponentName, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, packetSearchSnippet, parseGroupedNumber,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate, rankPacketSearchItems,
 } from './packet-search.mjs';
 import {
@@ -1772,18 +1772,6 @@ const PACKET_SEARCH_DOMAINS = [
   'openfoodfacts.org', 'in.openfoodfacts.org', 'world.openfoodfacts.org',
 ];
 
-function packetSearchSnippet(text) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (clean.length <= 2500) return clean;
-  const windows = [clean.slice(0, 700)];
-  const pattern = /nutrition|protein|carbohydrate|carbs|sodium|energy|calories|serving|pack weight|net qty|price|fiber|fibre|sugar|saturated|trans fat|added sugar/gi;
-  let match;
-  while ((match = pattern.exec(clean)) && windows.join(' ').length < 2500) {
-    windows.push(clean.slice(Math.max(0, match.index - 250), match.index + 650));
-  }
-  return windows.join(' ... ').slice(0, 2500);
-}
-
 function packetSearchCacheKey(estimate) {
   const identity = [
     normalizePacketText(estimate.brand),
@@ -1956,7 +1944,7 @@ async function openFoodFactsPacketSearch(estimate) {
   // Labels ride along so controlled label tags can prove a
   // printed claim. No variant field exists, so variant stays
   // unknown unless the product name itself carries it.
-  const fields = 'code,product_name,brands,brands_tags,quantity,product_quantity,product_quantity_unit,serving_size,serving_quantity,serving_quantity_unit,nutriments,url,countries,countries_tags,labels_tags,labels';
+  const fields = 'code,product_name,product_name_en,generic_name_en,brands,brands_en,brands_tags,quantity,product_quantity,product_quantity_unit,serving_size,serving_quantity,serving_quantity_unit,nutriments,url,countries,countries_tags,labels_tags,labels';
   const urls = [
     `${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${new URLSearchParams({ q: query, page_size: '20', fields })}`,
     `${process.env.OPEN_FOOD_FACTS_SEARCH_BASE ? OPEN_FOOD_FACTS_SEARCH_BASE : 'https://world.openfoodfacts.org'}/cgi/search.pl?${new URLSearchParams({ search_terms: query, search_simple: '1', action: 'process', json: '1', page_size: '20', fields })}`,
@@ -2051,10 +2039,18 @@ function gateUnsearchedPacket(estimate, kind) {
   if (printedBackLabel) {
     const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
       .some(field => estimate[field] === undefined);
-    const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+    const badges = new Set((estimate.source_badges || []).filter(badge =>
+      badge !== 'unknown'
+      && !['google_search', 'web_search', 'open_food_facts'].includes(badge)));
     badges.add('back_label');
     if (missingOptional || !(estimate.pack_weight_grams > 0)) badges.add('unknown');
+    // Printed values surviving a failed search carry no
+    // searched origin or searched badge. Search filled
+    // nothing, so no source name or link rides along.
     const kept = { ...estimate, source_badges: [...badges] };
+    delete kept.source_name;
+    delete kept.source_url;
+    delete kept.source_confidence;
     if (estimate.pack_weight_grams > 0) delete kept.needs_pack_weight;
     else kept.needs_pack_weight = true;
     return kept;
@@ -2062,6 +2058,23 @@ function gateUnsearchedPacket(estimate, kind) {
   // Typed and voice words never print a label: a back_label
   // badge or food type there is a packaged claim that still
   // gates to unknown when search finds no exact pack.
+  if ((kind === 'packet' || kind === 'label') && estimate.pack_weight_grams > 0
+    && estimate.needs_pack_weight !== true) {
+    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
+      .some(field => estimate[field] === undefined);
+    const badges = new Set((estimate.source_badges || []).filter(badge =>
+      badge !== 'unknown'
+      && !['google_search', 'web_search', 'open_food_facts'].includes(badge)));
+    if (kind === 'packet') badges.add('front');
+    badges.add('back_label');
+    if (missingOptional) badges.add('unknown');
+    const kept = { ...estimate, source_badges: [...badges] };
+    delete kept.source_name;
+    delete kept.source_url;
+    delete kept.source_confidence;
+    delete kept.needs_pack_weight;
+    return kept;
+  }
   const searched = estimate.source_badges?.some(badge =>
     ['google_search', 'web_search', 'open_food_facts'].includes(badge)
     || (badge === 'back_label' && kind !== 'voice'));
@@ -2583,16 +2596,26 @@ function cleanPhotoEstimate(estimate, kind) {
       delete clean.source_name;
       delete clean.source_url;
       delete clean.source_confidence;
-      clean.serving_description = '1 pack';
-      delete clean.quantity;
+      // Printed back label values survive a failed search
+      // in the packet flow too. A known printed serving
+      // keeps its serving grams and optional values, only
+      // the pack weight is still needed. No printed
+      // serving at all means the optional values are
+      // invented and strip as before.
+      if (!(clean.serving_grams > 0)
+        || (clean.pack_weight_grams > 0
+          && clean.serving_grams >= clean.pack_weight_grams * 0.99)) {
+        clean.serving_description = '1 pack';
+        delete clean.quantity;
+        delete clean.serving_grams;
+        delete clean.fiber_g;
+        delete clean.sugar_g;
+        delete clean.sodium_mg;
+        delete clean.saturated_fat_g;
+        delete clean.trans_fat_g;
+        delete clean.added_sugar_g;
+      }
       delete clean.pack_weight_grams;
-      delete clean.serving_grams;
-      delete clean.fiber_g;
-      delete clean.sugar_g;
-      delete clean.sodium_mg;
-      delete clean.saturated_fat_g;
-      delete clean.trans_fat_g;
-      delete clean.added_sugar_g;
       if (clean.confidence === 'high') clean.confidence = 'medium';
     }
     clean.source_badges = [...badges];
@@ -2602,7 +2625,10 @@ function cleanPhotoEstimate(estimate, kind) {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined ||
       estimate.trans_fat_g === undefined || estimate.added_sugar_g === undefined;
-    const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown' && badge !== 'front')]);
+    const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge =>
+      badge !== 'unknown' && badge !== 'front'
+      && (!estimate.needs_pack_weight
+        || !['google_search', 'web_search', 'open_food_facts'].includes(badge)))]);
     if (missingOptional || estimate.needs_pack_weight) badges.add('unknown');
     const { ingredients, unknown_nutrients, ...clean } = estimate;
     if (clean.needs_pack_weight) {

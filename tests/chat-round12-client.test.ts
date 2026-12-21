@@ -32,7 +32,7 @@ describe('round 12 chat client', () => {
     expect(roomChat).toContain('expanded={item.kind === \'stack\' && expandedStacks.has(item.key)}');
     expect(roomChat).toContain('item.messages.some(entry => entry.id === highlightId)');
     expect(roomChat).toContain('item.messages.some(entry => pinnedIdSet.has(entry.id))');
-    expect(roomChat).toContain('gameBusy={(item.kind === \'message\' || item.kind === \'album\') && item.message.kind === \'game\' && (busy || gameBusyId !== null)}');
+    expect(roomChat).toContain('gameBusy={(item.kind === \'message\' || item.kind === \'album\') && item.message.kind === \'game\' && (busy || gameBusyIds.has(item.message.id))}');
     expect(roomChat).not.toContain('expandedStacks.size');
     expect(roomChat).not.toContain('pinnedIds.join');
     expect(roomChat).toContain('activeRoom?.memberCount ?? 0');

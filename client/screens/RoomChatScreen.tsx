@@ -2475,7 +2475,10 @@ export default function RoomChatScreen() {
   const [showAttach, setShowAttach] = useState(false);
   const [attachMounted, setAttachMounted] = useState(false);
   const [attachPanel, setAttachPanel] = useState<'main' | 'games'>('main');
-  const [gameBusyId, setGameBusyId] = useState<string | null>(null);
+  // Busy is per game message, never room wide: one slow move
+  // used to grey every game card in the chat and block a move
+  // on any other game until it landed.
+  const [gameBusyIds, setGameBusyIds] = useState<ReadonlySet<string>>(new Set());
   const gameInFlightRef = useRef<Set<string>>(new Set());
   const attachAnim = useRef(new Animated.Value(0)).current;
   const coachVolume = useRef(new Animated.Value(0)).current;
@@ -2772,6 +2775,17 @@ export default function RoomChatScreen() {
     }
   }, []);
   const roomsRef = useRef<ChatRoom[]>([]);
+  // A system picker backgrounds the app, and background hides
+  // the secret reveal and closes an open secret room at once.
+  // The picker result must recheck that guard when it returns:
+  // without it the picked photo still sent into the hidden
+  // secret room, or the album draft reopened over the normal
+  // list naming photos meant for that room. A normal room is
+  // untouched, its picker work survives background as before.
+  const secretPickerStillOpen = useCallback((roomId: string, wasSecret: boolean) => (
+    !wasSecret
+    || (activeRoomRef.current === roomId && secretActiveRoomRef.current)
+  ), []);
   const meRef = useRef('');
   const prefetchAtRef = useRef(0);
   const cacheSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3830,6 +3844,7 @@ export default function RoomChatScreen() {
       reactionSeqRef.current.clear();
       pinSeqRef.current += 1;
       gameInFlightRef.current.clear();
+      setGameBusyIds(new Set());
       draftsByRoomRef.current.clear();
       queueRef.current = [];
       busyRef.current = false;
@@ -3876,7 +3891,7 @@ export default function RoomChatScreen() {
       setShowAttach(false);
       setAttachMounted(false);
       setAttachPanel('main');
-      setGameBusyId(null);
+      setGameBusyIds(new Set());
       setShowCreate(false);
       setNotificationRoomId(null);
       notificationBusyRef.current = false;
@@ -5793,7 +5808,7 @@ export default function RoomChatScreen() {
   });
 
   const handleGameAction = useCallback(async (message: RoomMessage, action: ChatGameAction) => {
-    if (!message.game || gameBusyId || gameInFlightRef.current.has(message.id)) return;
+    if (!message.game || gameInFlightRef.current.has(message.id)) return;
     const captured = captureAccount();
     const roomId = message.roomId;
     const expectedVersion = message.game.version;
@@ -5805,7 +5820,7 @@ export default function RoomChatScreen() {
         ? { ...item, game: optimistic }
         : item));
     } else {
-      setGameBusyId(message.id);
+      setGameBusyIds(current => new Set(current).add(message.id));
     }
     setError('');
     try {
@@ -5835,9 +5850,16 @@ export default function RoomChatScreen() {
       setError(e instanceof Error ? e.message : 'That move did not work. Please try again.');
     } finally {
       gameInFlightRef.current.delete(message.id);
-      if (!optimistic && isCapturedAccountCurrent(captured)) setGameBusyId(null);
+      if (!optimistic && isCapturedAccountCurrent(captured)) {
+        setGameBusyIds(current => {
+          if (!current.has(message.id)) return current;
+          const next = new Set(current);
+          next.delete(message.id);
+          return next;
+        });
+      }
     }
-  }, [gameBusyId, me, captureAccount, isCapturedAccountCurrent]);
+  }, [me, captureAccount, isCapturedAccountCurrent]);
 
   const sendStickerEmoji = (emoji: string) => act(async () => {
     if (!activeRoom) return;
@@ -5951,11 +5973,13 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
+    const wasSecret = activeRoom.secret === true;
     const replyToId = replyTo?.id;
     const caption = draftRef.current.trim();
     await act(async () => {
       const assets = await pickGalleryAssets(mediaTypes.length === 1 && mediaTypes[0] === 'videos' ? 1 : ROOM_ALBUM_MAX_PHOTOS, mediaTypes);
       if (!assets.length || !isCapturedAccountCurrent(captured)) return;
+      if (!secretPickerStillOpen(roomId, wasSecret)) return;
       const videos = assets.filter(asset => asset.type === 'video');
       if (videos.length > 0 && assets.length > 1) throw new Error('Videos go one at a time. Select one video or up to 30 photos.');
       const asset = assets[0]!;
@@ -5999,6 +6023,7 @@ export default function RoomChatScreen() {
       }
       const displayPhotos = await withAlbumDisplayUris(photos);
       if (!isCapturedAccountCurrent(captured)) return;
+      if (!secretPickerStillOpen(roomId, wasSecret)) return;
       setAlbumDraft({ photos: displayPhotos, caption, accountId: captured.accountId, generation: captured.generation, roomId, replyToId });
     });
   };
@@ -6014,6 +6039,8 @@ export default function RoomChatScreen() {
       if (assets.some(asset => asset.type === 'video')) throw new Error('Videos go one at a time. Add photos only to this album.');
       const additions = await withAlbumDisplayUris(assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri)));
       if (!isCapturedAccountCurrent(captured)) return;
+      const draftRoomSecret = roomsRef.current.find(room => room.id === albumDraft.roomId)?.secret === true;
+      if (!secretPickerStillOpen(albumDraft.roomId, draftRoomSecret)) return;
       setAlbumDraft(current => current && current.generation === captured.generation ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
       void hapticButtonPress();
     });
@@ -6504,6 +6531,7 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
+    const wasSecret = activeRoom.secret === true;
     const replyToId = replyTo?.id;
     const caption = draftRef.current.trim();
     await act(async () => {
@@ -6519,6 +6547,7 @@ export default function RoomChatScreen() {
       }
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
+      if (!secretPickerStillOpen(roomId, wasSecret)) return;
       const size = asset.size ?? 0;
       const format = classifyRoomMediaFile(asset.mimeType, asset.name);
       if (!format) {
@@ -6591,13 +6620,16 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
+    const wasSecret = activeRoom.secret === true;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
+    if (!secretPickerStillOpen(roomId, wasSecret)) return;
     const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1600, asset.exif);
     if (!isCapturedAccountCurrent(captured)) return;
+    if (!secretPickerStillOpen(roomId, wasSecret)) return;
     const result = await setRoomWallpaperPhoto(roomId, 'image/jpeg', base64);
     if (!isCapturedAccountCurrent(captured)) return;
     applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['wallpaper']) : room), undefined, { captured });
@@ -6623,6 +6655,7 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
+    const wasSecret = activeRoom.secret === true;
     const permission = fromCamera
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -6632,8 +6665,10 @@ export default function RoomChatScreen() {
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
+    if (!secretPickerStillOpen(roomId, wasSecret)) return;
     const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif);
     if (!isCapturedAccountCurrent(captured)) return;
+    if (!secretPickerStillOpen(roomId, wasSecret)) return;
     const result = await setRoomIconPhoto(roomId, 'image/jpeg', base64);
     if (!isCapturedAccountCurrent(captured)) return;
     applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['icon']) : room), undefined, { captured });
@@ -6650,6 +6685,7 @@ export default function RoomChatScreen() {
   const applyAroundMessages = useCallback((
     roomId: string,
     result: { messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean },
+    atFetchStart: RoomMessage[] = [],
   ): RoomMessage[] => {
     const current = messagesRef.current;
     recordHistoryGaps(roomId, current, result.messages, {
@@ -6665,7 +6701,7 @@ export default function RoomChatScreen() {
     if (!oldestCurrent || (oldestAround && compareMessageOrder(oldestAround, oldestCurrent) < 0)) {
       setHasMore(result.hasMore);
     }
-    const merged = mergeMissingMessages(current, result.messages);
+    const merged = mergeMissingMessages(current, result.messages, atFetchStart);
     setMessages(merged);
     return merged;
   }, [recordHistoryGaps]);
@@ -6749,6 +6785,7 @@ export default function RoomChatScreen() {
     const roomId = activeRoomRef.current;
     if (!roomId) return;
     const captured = captureAccount();
+    const atFetchStart = messagesRef.current;
     void roomMessagesAround(roomId, messageId).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
       const knownIds = new Set(messagesRef.current.map(item => item.id));
@@ -6758,7 +6795,7 @@ export default function RoomChatScreen() {
         setUnreadAnchor(anchorRef.current);
       }
       if (pinPendingRef.current === 0 && result.pinnedMessageIds) setPinnedIds(result.pinnedMessageIds);
-      const merged = applyAroundMessages(roomId, result);
+      const merged = applyAroundMessages(roomId, result, atFetchStart);
       const mergedIndex = merged.findIndex(item => item.id === messageId);
       if (mergedIndex >= 0) {
         setHeavyAnchorKey(null);
@@ -7049,9 +7086,10 @@ export default function RoomChatScreen() {
     if (sortedAlbum && message.albumId && (message.albumCount ?? 0) > sortedAlbum.length && !message.queued) {
       const roomId = activeRoom.id;
       const albumId = message.albumId;
+      const atFetchStart = messagesRef.current;
       void roomMessagesAround(roomId, message.id).then(result => {
         if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-        const merged = applyAroundMessages(roomId, result);
+        const merged = applyAroundMessages(roomId, result, atFetchStart);
         const fullAlbum = merged
           .filter(item => sameAlbum(item, message) && item.kind === 'image' && !item.deleted)
           .sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
@@ -7078,9 +7116,10 @@ export default function RoomChatScreen() {
     const roomId = activeRoomRef.current;
     if (!roomId) return;
     const captured = captureAccount();
+    const atFetchStart = messagesRef.current;
     void roomMessagesAround(roomId, target.id).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-      const merged = applyAroundMessages(roomId, result);
+      const merged = applyAroundMessages(roomId, result, atFetchStart);
       if (!openFrom(merged)) setError('That photo could not be opened.');
     }).catch(() => setError('That photo could not be opened.'));
   };
@@ -7827,7 +7866,7 @@ export default function RoomChatScreen() {
             <ChatGameCard
               game={message.game}
               me={me}
-              busy={gameBusyId !== null || busy}
+              busy={gameBusyIds.has(message.id) || busy}
               namesByUserId={Object.fromEntries(room.members.map(member => [member.userId, memberDisplayName(member)]))}
               onReopen={() => void startChatGame(message.game!.gameType)}
               onAction={action => void handleGameAction(message, action)}
@@ -7888,7 +7927,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat, isLiveMessage, busy, replyTo]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, busy, replyTo]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
   const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
@@ -7919,11 +7958,11 @@ export default function RoomChatScreen() {
             ? item.messages.some(entry => pinnedIdSet.has(entry.id))
               || (!!item.message.albumCanonicalId && pinnedIdSet.has(item.message.albumCanonicalId))
             : false}
-        gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && (busy || gameBusyId !== null)}
+        gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && (busy || gameBusyIds.has(item.message.id))}
         renderRowRef={renderChatRowRef}
       />
     ),
-    [busy, chatRowContextKey, expandedStacks, freshIds, gameBusyId, highlightId, pinnedIdSet, unreadHighlight],
+    [busy, chatRowContextKey, expandedStacks, freshIds, gameBusyIds, highlightId, pinnedIdSet, unreadHighlight],
   );
   const socialRowRenderRef = useRef<SocialRowRender>(() => null);
   const renderSocialItem = useCallback(
@@ -8866,6 +8905,7 @@ export default function RoomChatScreen() {
             const first = messages[0];
             const roomId = activeRoom.id;
             if (!first || first.queued) return;
+            const atFetchStart = messagesRef.current;
             const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
             if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
             const knownIds = new Set(messagesRef.current.map(old => old.id));
@@ -8883,7 +8923,7 @@ export default function RoomChatScreen() {
             // placeholder instead of returning.
             setMessages(current => withReceiptState(
               current,
-              mergeMissingMessages(current, result.messages),
+              mergeMissingMessages(current, result.messages, atFetchStart),
             ));
             if (anchorRef.current?.roomId === roomId && older.length) {
               anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };

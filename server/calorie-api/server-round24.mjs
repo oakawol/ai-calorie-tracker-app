@@ -149,7 +149,8 @@ function clauseEatenGrams(clause) {
     // Serving size grams name the serving, never the amount
     // eaten beside a serving count: serving size 28 gram,
     // 2 servings khaye is two servings, not 28 grams eaten.
-    if (/\b(?:serving|serve|portion)\s+(?:size|weight)\s*[:\-=]?\s*$/.test(before)) continue;
+    if (/\b(?:serving|serve|portion|scoop|cup)\s+(?:size|weight)\s*[:\-=]?\s*$/.test(before)) continue;
+    if (/\b(?:1|one|each)\s+(?:scoop|cup)\s*(?:is\s+|of\s+|=\s*|\(\s*)?$/.test(before)) continue;
     grams.push(Math.round(value * 10) / 10);
   }
   return [...new Set(grams)];
@@ -164,7 +165,7 @@ function amountIsApproximate(clause) {
   if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\b/.test(clause)) return true;
   const approx = /\b(?:lagbhag|approx\.?|approximately|about|around|karib|takreeban)\b|~/.exec(clause);
   if (!approx) return false;
-  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?|servings?|serves?|portions?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
+  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?|servings?|serves?|portions?|scoops?|cups?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
   return amountAt >= 0 && Math.abs(amountAt - approx.index) <= 28;
 }
 
@@ -195,7 +196,7 @@ export function voicePackCountFromTranscript(transcript) {
 // and never exact, so the caller gates it to unknown instead
 // of scaling exact nutrition by a guessed amount.
 function servingCountsFromText(text) {
-  const servingWord = '(?:servings?|serves?|portions?)';
+  const servingWord = '(?:servings?|serves?|portions?|scoops?|cups?|tablespoons?|tbsp|teaspoons?|tsp)';
   const patterns = [
     [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
@@ -281,9 +282,9 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams, servi
   if (chosenServings.length === 1) {
     const servingCount = chosenServings[0];
     const statedServingGrams = distinct([...text.matchAll(
-      /\b(?:serving|serve|portion)\s+(?:size|weight)\s*[:\-=]?\s*(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|g|ml|ounces?|oz)\b/g,
-    )].map(match => Math.round(Number(match[1])
-      * (match[2] === 'kg' ? 1000 : match[2] === 'oz' || match[2].startsWith('ounce') ? 28.349523125 : 1) * 10) / 10));
+      /\b(?:serving|serve|portion|scoop|cup)\s+(?:size|weight)\s*[:\-=]?\s*(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|g|ml|ounces?|oz)\b|\b(?:1|one|each)\s+(?:scoop|cup)\s*(?:is\s+|of\s+|=\s*|\(\s*)(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|g|ml|ounces?|oz)\b/g,
+    )].map(match => Math.round(Number(match[1] || match[3])
+      * ((match[2] || match[4]) === 'kg' ? 1000 : (match[2] || match[4]) === 'oz' || (match[2] || match[4]).startsWith('ounce') ? 28.349523125 : 1) * 10) / 10));
     if (statedServingGrams.length > 1) return ambiguous;
     const knownServingGrams = Number(servingGrams) > 0
       ? Number(servingGrams) : statedServingGrams[0] || null;

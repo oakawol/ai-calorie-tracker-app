@@ -85,7 +85,12 @@ async function readSettings(accountId?: string, settings?: ReminderScheduleSetti
   const [permission, pending, optedIn] = await Promise.all([module.getPermissionsAsync(), module.getAllScheduledNotificationsAsync(), AsyncStorage.getItem(settingsKey(accountId))]);
   const own = pending.filter(item => item.identifier.startsWith(accountPrefix(accountId)));
   const state = permissionState(module, permission);
-  return { enabled: optedIn === 'true' && own.length === planFor(settings).length && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
+  const plan = planFor(settings);
+  // A zero length plan schedules nothing, so it can never read as on.
+  // Zero scheduled matching a zero plan used to report enabled with
+  // no reminder ever coming. The device opt in stays saved, so a
+  // waking time that fits again restores the schedule on reschedule.
+  return { enabled: optedIn === 'true' && plan.length > 0 && own.length === plan.length && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
 }
 /** Reads existing permission; never opens the system permission prompt. */
 export async function getReminderSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
@@ -130,6 +135,11 @@ export function setRemindersEnabled(enabled: boolean, accountId?: string, settin
       await cancelOwned(module, accountId);
       await AsyncStorage.setItem(settingsKey(accountId), 'false');
       return readSettings(accountId, settings);
+    }
+    // Turning on with no time that fits would schedule nothing and
+    // still claim reminders are on. Say so before asking permission.
+    if (planFor(settings).length === 0) {
+      throw new Error('No reminder time fits in your day. Change your waking time first.');
     }
     if (Platform.OS === 'android') await module.setNotificationChannelAsync(CHANNEL, { name: 'Meals and hydration', importance: module.AndroidImportance.DEFAULT, sound: null });
     let permission = await module.getPermissionsAsync();

@@ -529,7 +529,10 @@ function RoomMusicPartyInner({
     const q = searchQuery.trim();
     if (!q) return;
     const songId = parseSaavnSongId(q);
-    if (songId && q.includes('saavn.com')) {
+    // A pasted link can shout: HTTPS://WWW.JIOSAAVN.COM/... parses
+    // fine, but the plain includes test missed it and the link
+    // went to song search as text instead of adding the song.
+    if (songId && q.toLowerCase().includes('saavn.com')) {
       void runAction('add', async isCurrent => {
         const updated = await addRoomMusicSong(roomId, q);
         onMusic(updated);

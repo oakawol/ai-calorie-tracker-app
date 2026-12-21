@@ -205,7 +205,7 @@ describe('round 23 finding 3 cached hidden and deleted tombstones', () => {
     expect(screen).toContain('void recordRoomTombstones(generationAccountRef.current, roomId, [messageId]);');
     expect(screen).toContain('void clearRoomTombstones(captured.accountId, event.roomId, [event.messageId]);');
     expect(screen).toContain('void clearRoomTombstones(captured.accountId, roomId, [target.id]);');
-    expect(screen).toContain('mergeMissingMessages(current, result.messages)');
+    expect(screen).toContain('mergeMissingMessages(current, result.messages, atFetchStart)');
   });
 });
 

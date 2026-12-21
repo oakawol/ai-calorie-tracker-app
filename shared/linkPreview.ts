@@ -83,9 +83,14 @@ export function firstChatLinkUrl(text: string): string | null {
       // test blocked real hostnames: fda.gov and fcbarcelona.com
       // start with the IPv6 unique local fc and fd prefixes, and
       // 10.example.com is a name, not a 10.x address.
+      // CGNAT shared space and every IPv4 mapped form stay out
+      // too, matching the server gate: a mapped CGNAT or loopback
+      // address normalised to ::ffff:6440:1 or ::ffff:7f00:1 and
+      // used to earn a loading preview card here.
       if (/^(0|10|127)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host) ||
+          /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(host) ||
           /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host) ||
-          host === '::1' || host.startsWith('fe80:') ||
+          host === '::1' || host.startsWith('::ffff:') || host.startsWith('fe80:') ||
           (host.includes(':') && /^f[cd][0-9a-f]{0,2}:/.test(host))) continue;
       parsed.hash = '';
       return parsed.toString();
