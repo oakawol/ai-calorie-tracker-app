@@ -69,7 +69,11 @@ function gramValue(text: string): number | null {
 
 const PIECE_WORDS = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
 
-function pieceValue(text: string): number | null {
+const RANGE = '(?:-|–|—|to|se)';
+const COUNT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:(?:${PIECE_WORDS}|servings?)\\s*)?${RANGE}\\s*${QUANTITY}\\s*(?:(?:${PIECE_WORDS}|servings?)\\b|[x×*])`, 'i');
+const WEIGHT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:${WEIGHT_UNIT}\\s*)?${RANGE}\\s*${QUANTITY}\\s*${WEIGHT_UNIT}\\b`);
+
+function groupedPieces(text: string): number | null {
   const lower = text.toLowerCase();
   // Packs and boxes of pieces multiply.
   // Two packs of six pieces name twelve pieces.
@@ -86,12 +90,30 @@ function pieceValue(text: string): number | null {
       return valid(Math.round(first * second * 100) / 100, 200);
     }
   }
+  return null;
+}
+
+function pieceValue(text: string): number | null {
+  if (COUNT_RANGE.test(text)) return null;
+  const grouped = groupedPieces(text);
+  if (grouped !== null) return grouped;
+  const lower = text.toLowerCase();
   const match = lower.match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\b`))
     // A pack of 6 and a 6-pack both name six pieces.
     ?? lower.match(new RegExp(`\\b(?:pack|box|set) of\\s*(${QUANTITY})\\b`))
     ?? lower.match(new RegExp(`(${QUANTITY})\\s*[- ]pack\\b`));
   return match ? valid(quantityValue(match[1]!), 200) : null;
 }
+
+const COUNT_UNIT = new RegExp(`^(?:${PIECE_WORDS}|each|servings?)$`, 'i');
+
+export function isServingCountUnit(unit: string): boolean {
+  return COUNT_UNIT.test(unit.replace(/[^a-z]/gi, ''));
+}
+
+const PER_SERVING = /(?:\bper\s+|\/\s*|\beach\s+)serving\b/;
+const PER_PIECE_AFTER = new RegExp(`^\\s*(?:each\\b|(?:/\\s*|per\\s+)${PIECE_WORDS}\\b)`);
+const PER_PIECE_BEFORE = new RegExp(`\\b(?:each|per\\s+${PIECE_WORDS})\\b[^0-9]{0,16}$`);
 
 /**
  * The weight of one piece when the text says so: 15 g each,
@@ -100,15 +122,14 @@ function pieceValue(text: string): number | null {
  */
 export function perPieceGrams(text: string): number | null {
   const lower = ` ${String(text || '').toLowerCase()} `;
+  if (ambiguousWeight(lower) || PER_SERVING.test(lower)) return null;
   const pattern = new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`, 'g');
   for (const match of lower.matchAll(pattern)) {
     const value = quantityValue(match[1]!);
     if (value === null) continue;
     const after = lower.slice(match.index + match[0].length, match.index + match[0].length + 24);
     const before = lower.slice(Math.max(0, match.index - 28), match.index);
-    const perAfter = /^\s*(?:each\b|\/\s*(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b)/.test(after);
-    const perBefore = /\b(?:each|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving))\b[^0-9]{0,16}$/.test(before);
-    if (perAfter || perBefore) return valid(weightGrams(value, match[2]!));
+    if (PER_PIECE_AFTER.test(after) || PER_PIECE_BEFORE.test(before)) return valid(weightGrams(value, match[2]!));
   }
   return null;
 }
@@ -126,6 +147,7 @@ export interface MultipackGrams {
  */
 export function multipackGrams(text: string): MultipackGrams | null {
   const lower = String(text || '').toLowerCase();
+  if (ambiguousWeight(lower) || COUNT_RANGE.test(lower) || PER_SERVING.test(lower)) return null;
   // Boxes and packs around a multipack multiply too.
   // Two boxes of six bars at fifteen grams name twelve bars.
   const container = '(?:packs?|packets?|boxes|box|cartons?|sets?|trays?|bags?)';
@@ -163,6 +185,13 @@ export function multipackGrams(text: string): MultipackGrams | null {
   return null;
 }
 
+function ambiguousWeight(lower: string): boolean {
+  if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b|\bat least\b|\bat most\b|\bmore than\b|\bless than\b|\bup to\b|\bkam se kam\b|\bzyada se zyada\b|\bse zyada\b|\bse kam\b|\blagbhag\b|\baas\s*paas\b)/.test(lower)) return true;
+  if (WEIGHT_RANGE.test(lower)) return true;
+  if (new RegExp(`\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\s+(?:tak|or more|or less)\\b`).test(lower)) return true;
+  return false;
+}
+
 /**
  * Total serving grams named in serving text. A per piece
  * weight counts only with its piece count: 2 cookies at
@@ -173,9 +202,19 @@ export function multipackGrams(text: string): MultipackGrams | null {
 export function servingTextGrams(text: string): number | null {
   const lower = String(text || '').toLowerCase();
   if (!lower.trim()) return null;
-  if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b|\bat least\b|\bat most\b|\bmore than\b|\bless than\b|\bup to\b|\bkam se kam\b|\bzyada se zyada\b|\bse zyada\b|\bse kam\b|\blagbhag\b|\baas\s*paas\b)/.test(lower)) return null;
-  if (new RegExp(`\\d\\s*(?:-|\\u2013|\\u2014|to|se)\\s*\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\b`).test(lower)) return null;
-  if (new RegExp(`\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\s+(?:tak|or more|or less)\\b`).test(lower)) return null;
+  if (ambiguousWeight(lower)) return null;
+  // "2 cookies, 30 g per serving" describes one serving. Only an
+  // explicit serving count can multiply this weight.
+  if (PER_SERVING.test(lower)) {
+    const count = lower.match(new RegExp(`(${QUANTITY})\\s*servings?\\b`));
+    const grams = gramValue(lower);
+    if (!count || !grams) return grams;
+    if (COUNT_RANGE.test(lower)) return null;
+    return valid(Math.round((quantityValue(count[1]!) ?? 0) * grams * 100) / 100);
+  }
+  // A range of pieces can still have a precise total weight. A range
+  // of multipliers, on the other hand, has no single total.
+  if (COUNT_RANGE.test(lower) && /[x×*]\s*\d/.test(lower)) return null;
   const multipack = multipackGrams(lower);
   if (multipack) return valid(multipack.totalGrams);
   const perPiece = perPieceGrams(lower);
@@ -208,26 +247,28 @@ export function quantityBase(food: Food): QuantityBase {
   // keeps a plain inner weight as the already scaled result.
   let grams = valid(food.servingGrams);
   if (!grams && scaled && scale !== null) {
-    const innerGrams = gramValue(inner);
-    if (innerGrams && perPieceGrams(inner) === null) grams = innerGrams;
+    const innerGrams = servingTextGrams(inner);
+    if (innerGrams) grams = innerGrams;
     else {
       const base = servingTextGrams(`${outer} ${inner}`);
-      grams = base ? valid(Math.round(base * scale * 100) / 100) : scaledOuter(gramValue(outer), 5000);
+      grams = base ? valid(Math.round(base * scale * 100) / 100) : null;
     }
   } else if (!grams) {
     grams = servingTextGrams(servingText);
   }
   if (!grams && food.ingredients?.length) {
-    const ingredientGrams = food.ingredients.map(item => gramValue(item.quantity || ''));
+    const ingredientGrams = food.ingredients.map(item => servingTextGrams(item.quantity || ''));
     if (ingredientGrams.length >= 2 && ingredientGrams.every(value => value !== null)) {
       const total = (ingredientGrams as number[]).reduce((sum, value) => sum + value, 0);
       if (total >= 20) grams = valid(Math.round(total * 10) / 10);
     }
   }
 
-  let pieces = pieceValue(inner);
-  if (!pieces) pieces = scaledOuter(pieceValue(outer), 200);
-  if (!pieces && !scaled && food.ingredients?.length === 1) {
+  // An explicit "each" can link a parenthesized count to outer packs.
+  const countRange = COUNT_RANGE.test(servingText);
+  let pieces = countRange ? null : (inner && !scaled ? groupedPieces(servingText) : null) ?? pieceValue(inner);
+  if (!pieces && !countRange) pieces = scaledOuter(pieceValue(outer), 200);
+  if (!pieces && !countRange && !scaled && food.ingredients?.length === 1) {
     const item = food.ingredients[0]!;
     pieces = pieceValue(`${item.quantity} ${item.name}`);
   }

@@ -253,13 +253,22 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
   limit = CHAT_MEDIA_CACHE_LIMIT,
 ): T[] {
   const cap = Math.max(0, Math.floor(limit) || 0);
-  // Duplicate ids (socket echo plus fetched page) must not waste window slots.
-  const seen = new Set<string>();
-  const unique = messages.filter(message => {
-    if (seen.has(message.id)) return false;
-    seen.add(message.id);
-    return true;
-  });
+  // A socket echo and a fetched page can overlap in either order. Deletion
+  // wins over any stale copy, and only downloadable copies claim a slot.
+  const deleted = new Set<string>();
+  const available = new Map<string, T>();
+  for (const message of messages) {
+    if (message.deleted) {
+      deleted.add(message.id);
+      available.delete(message.id);
+      continue;
+    }
+    if (deleted.has(message.id) || message.queued || available.has(message.id)) continue;
+    if (!chatMediaCacheKind(message.kind)) continue;
+    if (message.kind === 'video' && (message.mediaStatus === 'processing' || message.mediaStatus === 'failed')) continue;
+    available.set(message.id, message);
+  }
+  const unique = [...available.values()];
   // Sequence names the newest row when times tie.
   // It also wins when two server rows carry one.
   const newestFirst = (a: T, b: T) => {
@@ -271,11 +280,11 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
     return 0;
   };
   const photos = unique
-    .filter(message => chatMediaCacheKind(message.kind) === 'photo' && !message.deleted && !message.queued)
+    .filter(message => message.kind === 'image')
     .sort(newestFirst)
     .slice(0, cap);
   const videos = unique
-    .filter(message => chatMediaCacheKind(message.kind) === 'video' && !message.deleted && !message.queued && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed')
+    .filter(message => message.kind === 'video')
     .sort(newestFirst)
     .slice(0, cap);
   return [...photos, ...videos].sort(newestFirst);

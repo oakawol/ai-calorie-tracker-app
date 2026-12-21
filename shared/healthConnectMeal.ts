@@ -37,12 +37,13 @@ export function healthConnectMealExtras(
     if (missingNames.some(name => missing.has(missingKey(name)))) return;
     out[field] = { value, unit: 'grams' };
   };
+  // Reject null and other non-numbers before division can coerce them to zero.
   const fromMg = (field: string, value: number | undefined, missingNames: string[]) => {
-    if (value === undefined) return;
+    if (typeof value !== 'number') return;
     grams(field, value / 1000, missingNames, 100);
   };
   const fromMcg = (field: string, value: number | undefined, missingNames: string[]) => {
-    if (value === undefined) return;
+    if (typeof value !== 'number') return;
     grams(field, value / 1000000, missingNames, 100);
   };
 

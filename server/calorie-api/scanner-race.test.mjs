@@ -100,3 +100,44 @@ test('background refinement route and exact pack guard are wired', () => {
   assert.match(serverSource, /cleaned\.food_type !== fastType/);
   assert.match(serverSource, /record\.userId !== user\.id/);
 });
+
+test('a delayed reader gets already settled providers in completion order', async () => {
+  const slow = Promise.withResolvers();
+  const fast = Promise.withResolvers();
+  const race = startAttemptRace([slow, fast], attempt => attempt.promise);
+  await new Promise(resolve => setImmediate(resolve));
+  fast.resolve('first');
+  slow.resolve('second');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await race.next()).estimate, 'first');
+  assert.equal((await race.next()).estimate, 'second');
+  assert.equal(await race.next(), null);
+});
+
+test('refinement timeout releases a waiting reader even when the provider ignores abort', async () => {
+  const provider = Promise.withResolvers();
+  const race = startAttemptRace(['luna'], () => provider.promise);
+  const waiting = race.next();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(race.abortAttempt('luna'), true);
+  assert.equal(race.pendingCount, 0);
+  const result = await Promise.race([waiting, new Promise(resolve => setImmediate(resolve, null))]);
+  assert.equal(result?.attempt, 'luna');
+  assert.match(result.error.message, /timeout/);
+  provider.resolve('too late');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await race.next(), null);
+});
+
+test('concurrent reads consume each attempt once and finish when exhausted', async () => {
+  const race = startAttemptRace(['a', 'b'], attempt => attempt);
+  const results = await Promise.all([race.next(), race.next(), race.next()]);
+  assert.deepEqual(results.map(result => result?.estimate), ['a', 'b', undefined]);
+});
+
+test('abortAll releases outstanding readers without reporting losers as results', async () => {
+  const race = startAttemptRace(['a', 'b'], () => new Promise(() => {}));
+  const waiting = race.next();
+  assert.deepEqual(race.abortAll(), ['a', 'b']);
+  assert.equal(await Promise.race([waiting, new Promise(resolve => setImmediate(resolve, 'stuck'))]), null);
+});

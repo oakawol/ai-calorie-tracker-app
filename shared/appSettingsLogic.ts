@@ -208,14 +208,20 @@ export function normalizeDayCutoffHour(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(6, Math.round(value))) : 0;
 }
 export function diaryDateFor(now: Date = new Date(), cutoffHour = 0): string {
-  const shifted = new Date(now.getTime() - normalizeDayCutoffHour(cutoffHour) * 60 * 60 * 1000);
-  return localDate(shifted);
+  // The cutoff is a local clock time, even on 23- and 25-hour days.
+  const boundary = new Date(now);
+  boundary.setHours(normalizeDayCutoffHour(cutoffHour), 0, 0, 0);
+  const today = localDate(now);
+  return now < boundary ? shiftDate(today, -1) : today;
 }
 export function diaryDayWindow(date: string, cutoffHour = 0): { start: Date; end: Date } {
   const start = parseLocalDate(date);
-  start.setHours(normalizeDayCutoffHour(cutoffHour), 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
+  // Resolve each boundary independently. A skipped hour on the first
+  // morning must not shift the next morning's cutoff.
+  const end = parseLocalDate(shiftDate(date, 1));
+  const hour = normalizeDayCutoffHour(cutoffHour);
+  start.setHours(hour, 0, 0, 0);
+  end.setHours(hour, 0, 0, 0);
   return { start, end };
 }
 export interface PersonalInfo { phone: string; dob: string }

@@ -431,11 +431,17 @@ function mergeSection<T extends object>(
   return result as T;
 }
 
-function mergeRoutine(local: Routine, remote: Routine): Routine {
-  // Same routine edited on both sides: local fields win, done days union so
-  // a tick on either device survives.
+function mergeRoutine(local: Routine, remote: Routine, ancestor?: Routine): Routine {
+  // A previously checked day removed on either device stays unchecked.
+  // Without a shared version we can only preserve the union.
+  const previous = new Set(ancestor?.doneDates);
+  const localDays = new Set(local.doneDates);
+  const remoteDays = new Set(remote.doneDates);
+  const doneDates = [...new Set([...remoteDays, ...localDays])]
+    .filter(date => !previous.has(date) || (localDays.has(date) && remoteDays.has(date)))
+    .sort();
   const createdDates = [local.createdDate, remote.createdDate].filter((date): date is string => Boolean(date)).sort();
-  return { ...local, ...(createdDates[0] ? { createdDate: createdDates[0] } : {}), doneDates: [...new Set([...remote.doneDates, ...local.doneDates])].sort() };
+  return { ...local, ...(createdDates[0] ? { createdDate: createdDates[0] } : {}), doneDates };
 }
 
 function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): FoodHistoryEntry {
@@ -446,13 +452,18 @@ function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): Fo
   };
 }
 
-function mergeMilestone(local: Milestone, remote: Milestone): Milestone {
+function mergeMilestone(local: Milestone, remote: Milestone, ancestor?: Milestone): Milestone {
   const comments = [...remote.comments];
   const seen = new Set(comments);
   for (const comment of local.comments) {
     if (!seen.has(comment)) { seen.add(comment); comments.push(comment); }
   }
-  return { ...local, comments };
+  // A comment-only edit should not overwrite a like or unlike from another device.
+  // Select the flag and its count together, treating an absent flag as false.
+  const reaction = ancestor && !!local.liked === !!ancestor.liked && local.likes === ancestor.likes
+    ? { liked: remote.liked, likes: remote.likes }
+    : {};
+  return { ...local, ...reaction, comments };
 }
 
 /**
@@ -494,7 +505,8 @@ export function mergeDiaryData(local: DiaryData, remote: DiaryData, options: Mer
     sleepLogs: mergeCollection(local.sleepLogs, remote.sleepLogs, ancestor?.sleepLogs, item => item.date),
     routines: mergeCollection(local.routines, remote.routines, ancestor?.routines, byId, mergeRoutine),
     milestones: mergeCollection(local.milestones, remote.milestones, ancestor?.milestones, byId, mergeMilestone),
-    bodyLogs: mergeCollection(local.bodyLogs, remote.bodyLogs, ancestor?.bodyLogs, byId),
+    bodyLogs: mergeCollection(local.bodyLogs, remote.bodyLogs, ancestor?.bodyLogs, byId,
+      (left, right, base) => mergeSection(left, right, base, true)),
     biomarkers: mergeCollection(local.biomarkers, remote.biomarkers, ancestor?.biomarkers, byId),
     progressPhotos: mergeCollection(local.progressPhotos, remote.progressPhotos, ancestor?.progressPhotos, byId),
     appSettings: mergeSection(local.appSettings, remote.appSettings, ancestor?.appSettings, sectionEdited('appSettings')),
