@@ -123,7 +123,7 @@ import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMe
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
-import { albumPhotoIsShown, arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
+import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
 
@@ -2975,6 +2975,7 @@ export default function RoomChatScreen() {
     });
   }, []);
   const positionedKeyRef = useRef('');
+  const jumpToMessageRef = useRef<(messageId: string) => void>(() => undefined);
   const openingSettleUntilRef = useRef(0);
   const scrollToIndexRetryRef = useRef(0);
   const anchorRef = useRef<(UnreadAnchor & { roomId: string; unloadedCount?: number }) | null>(null);
@@ -4303,7 +4304,7 @@ export default function RoomChatScreen() {
             && !viewedIdsRef.current.has(message.id)
             && isUnreadMessage(message, meRef.current, lastMarkedReadRef.current, lastMarkedReadSeqRef.current)
           ));
-          const arrivalShown = albumPhotoIsShown(event.message, heavyChatRef.current);
+          const arrivalShown = true; // Album bubble seen counts the whole album, hidden tiles included.
           // Album and system arrivals join an existing grouped
           // row wherever it sits. At the bottom alone never
           // proved that row was seen: an album or stack above
@@ -4588,6 +4589,39 @@ export default function RoomChatScreen() {
           });
         }
       }
+      if (event.type === 'read' && event.userId === meRef.current && activeRoomRef.current === event.roomId) {
+        // Read on another device while this chat is open. Apply
+        // the cursor here too, or the unread pill stays stuck.
+        lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, event.at);
+        if (typeof event.seq === 'number') {
+          lastMarkedReadSeqRef.current = Math.max(lastMarkedReadSeqRef.current ?? 0, event.seq);
+        }
+        for (const id of ownReadCursorIds(messagesRef.current, meRef.current, event.at, event.seq)) {
+          viewedIdsRef.current.add(id);
+        }
+        const anchor = anchorRef.current?.roomId === event.roomId ? anchorRef.current : null;
+        if (anchor) {
+          const ids = unreadMessageIds(messagesRef.current, meRef.current, anchor);
+          const earliest = messagesRef.current[0];
+          const coversUnloaded = !!earliest && (typeof event.seq === 'number' && typeof earliest.seq === 'number'
+            ? event.seq >= earliest.seq
+            : event.at >= earliest.createdAt);
+          const unloadedCount = coversUnloaded ? 0 : anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length);
+          const remaining = countNotViewed(ids, viewedIdsRef.current) + unloadedCount;
+          if (remaining <= 0) {
+            anchorRef.current = null;
+            setUnreadAnchor(null);
+            setUnreadRemaining(0);
+            applyRooms(clearUnreadInRooms(roomsRef.current, event.roomId), undefined, { unread: 'local' });
+          } else {
+            anchorRef.current = { ...anchor, unloadedCount };
+            setUnreadAnchor(anchorRef.current);
+            applyViewedChangeRef.current(event.roomId);
+          }
+        } else {
+          applyViewedChangeRef.current(event.roomId);
+        }
+      }
       if (event.type === 'read' && event.userId === meRef.current && activeRoomRef.current !== event.roomId) {
         const room = roomsRef.current.find(item => item.id === event.roomId);
         if (!room) {
@@ -4787,7 +4821,7 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     // Thumbnail and media priming never compete with the open frame.
     return runAfterInteractions(() => {
-      if (isCapturedAccountCurrent(captured) && activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-24));
+      if (isCapturedAccountCurrent(captured) && activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-8));
     });
   }, [activeRoomId, messages, captureAccount, isCapturedAccountCurrent]);
 
@@ -4854,14 +4888,27 @@ export default function RoomChatScreen() {
     });
   }, []);
 
-  // Chat always opens at the newest message. Android measures rows in
-  // stages so one early scroll can land short. Repeat while it settles.
+  // Unread chat opens at the first unread message like WhatsApp.
+  // Read chat opens at the newest message. Android measures rows
+  // in stages so one early scroll can land short.
   useEffect(() => {
     if (!activeRoomId || !messages.length || !chatListReady) return;
-    const key = `${activeRoomId}:bottom`;
+    const anchor = unreadAnchor?.roomId === activeRoomId ? unreadAnchor : null;
+    const key = anchor ? `${activeRoomId}:unread:${anchor.firstUnreadId}` : `${activeRoomId}:bottom`;
     if (positionedKeyRef.current === key) return;
+    if (chatDraggingRef.current) return;
     positionedKeyRef.current = key;
     openingSettleUntilRef.current = Date.now() + 900;
+    if (anchor) {
+      atBottomRef.current = false;
+      trulyAtEndRef.current = false;
+      setChatAtBottom(false);
+      const timer = setTimeout(() => {
+        if (activeRoomRef.current !== activeRoomId || chatDraggingRef.current) return;
+        jumpToMessageRef.current(anchor.firstUnreadId);
+      }, 90);
+      return () => clearTimeout(timer);
+    }
     atBottomRef.current = true;
     trulyAtEndRef.current = true;
     const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {
@@ -4872,7 +4919,7 @@ export default function RoomChatScreen() {
       listRef.current?.scrollToEnd({ animated: false });
     }, delay));
     return () => timers.forEach(clearTimeout);
-  }, [activeRoomId, messages.length, chatListReady]);
+  }, [activeRoomId, messages.length, chatListReady, unreadAnchor]);
 
   // New messages follow only when already at the bottom or
   // sent by me. My own queued message confirming under the
@@ -5042,7 +5089,7 @@ export default function RoomChatScreen() {
         viewableMessages.push(...shownAlbum);
       }
       const ids = item.kind === 'message' ? [item.message.id]
-        : shownAlbum ? shownAlbum.map(message => message.id)
+        : item.kind === 'album' ? item.messages.map(message => message.id)
         : item.kind === 'stack' ? item.messages.map(message => message.id)
         : [];
       for (const id of ids) {
@@ -7036,6 +7083,8 @@ export default function RoomChatScreen() {
     }).catch(() => setError('That message has not loaded yet.'));
   }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages]);
 
+  jumpToMessageRef.current = jumpToMessage;
+
   const takeCameraContext = () => {
     const context = cameraContextRef.current;
     cameraContextRef.current = null;
@@ -8624,10 +8673,10 @@ export default function RoomChatScreen() {
           onScroll={roomListScroll}
           scrollEventThrottle={64}
           bounces={Platform.OS !== 'android'}
-          initialNumToRender={Platform.OS === 'android' ? 10 : 8}
-          maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 6}
-          windowSize={Platform.OS === 'android' ? 5 : 3}
-          updateCellsBatchingPeriod={Platform.OS === 'android' ? 16 : 16}
+          initialNumToRender={Platform.OS === 'android' ? 6 : 8}
+          maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}
+          windowSize={Platform.OS === 'android' ? 3 : 3}
+          updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
           removeClippedSubviews={false}
           data={visibleRooms}
           keyExtractor={room => room.id}
@@ -9096,10 +9145,10 @@ export default function RoomChatScreen() {
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={64}
         bounces={Platform.OS !== 'android'}
-        initialNumToRender={Platform.OS === 'android' ? 10 : 12}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 16 : 16}
-        windowSize={Platform.OS === 'android' ? 5 : 7}
+        initialNumToRender={Platform.OS === 'android' ? 6 : 12}
+        maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}
+        updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
+        windowSize={Platform.OS === 'android' ? 3 : 7}
         maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           const distanceBefore = chatDistanceFromEnd(

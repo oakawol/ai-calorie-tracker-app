@@ -63,9 +63,9 @@ describe('round 19 finding 1 android wobble', () => {
   });
 
   it('chat FlatList stage one settings stay', () => {
-    expect(screen).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
-    expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
-    expect(screen).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
+    expect(screen).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
+    expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
+    expect(screen).toContain("windowSize={Platform.OS === 'android' ? 3 : 7}");
     expect(screen).toContain('removeClippedSubviews={false}');
     expect(screen).toContain('maintainVisibleContentPosition={{ minIndexForVisible: 0 }}');
   });

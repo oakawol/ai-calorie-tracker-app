@@ -394,6 +394,23 @@ export function reconnectUnreadState(
 // mark over viewed loaded rows would clear that unseen hole on the
 // server, so the mark stays put until the hole is loaded. The local
 // remaining badge still drops for the rows actually viewed.
+// Own read cursor from another device. Every loaded row at or
+// before the cursor was read there, even when this device never
+// scrolled it into view. Sequence wins over time when present.
+export function ownReadCursorIds(
+  messages: UnreadMessageLike[],
+  me: string,
+  at: number,
+  seq?: number,
+): string[] {
+  return messages.filter(message => (
+    message.userId !== me && !message.deleted
+    && (typeof seq === 'number' && typeof message.seq === 'number'
+      ? message.seq <= seq
+      : message.createdAt <= at)
+  )).map(message => message.id);
+}
+
 export function gatedViewedReadMark(
   messages: UnreadMessageLike[],
   viewedIds: ReadonlySet<string>,

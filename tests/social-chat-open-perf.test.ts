@@ -25,9 +25,9 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).not.toContain('{chatListReady && (\n      <RoomComposer');
   });
 
-  it('opens at the newest message once the list mounts', () => {
+  it('opens unread at first unread and read at newest', () => {
     expect(roomChat).toContain('if (!activeRoomId || !messages.length || !chatListReady) return;');
-    expect(roomChat).toContain('const key = `${activeRoomId}:bottom`;');
+    expect(roomChat).toContain('jumpToMessageRef.current(anchor.firstUnreadId)');
     expect(roomChat).toContain('openingSettleUntilRef.current = Date.now() + 900;');
     expect(roomChat).toContain('const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {');
     expect(roomChat).toContain('listRef.current?.scrollToEnd({ animated: false })');
@@ -43,7 +43,7 @@ describe('Social and chat open performance guards', () => {
     expect(deferred).toContain('primeRoomMediaCacheFromLibrary(room.id)');
     expect(deferred.indexOf('runAfterInteractions')).toBeLessThan(deferred.indexOf('roomMusicState(room.id)'));
     // Message media priming is deferred too.
-    expect(roomChat).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-24))');
+    expect(roomChat).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-8))');
   });
 
   it('defers Social focus work and cache warming behind the first frame', () => {
@@ -66,8 +66,8 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('setHeavyDisplayLimit(25)');
     expect(roomChat).toContain('heavyWindowSlice(');
     expect(roomChat).toContain('<MessageSwipe');
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 8}");
-    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 10 : 12}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 12}");
   });
 });
 

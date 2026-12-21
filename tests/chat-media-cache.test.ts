@@ -77,7 +77,7 @@ describe('chat media phone cache', () => {
     const profile = read('client/RoomProfile.tsx');
     const modal = read('client/RoomVideoModal.tsx');
     expect(screen).toContain('roomMediaThumbCachedUriSync(roomId, message)');
-    expect(screen).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-24))');
+    expect(screen).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-8))');
     expect(screen).toContain('primeRoomMediaCacheFromLibrary(room.id)');
     expect(screen).toContain('roomMediaThumbCachedUriSync(roomId, message)');
     expect(screen).toContain('roomImageFileInfo(roomId, message, refresh)');
