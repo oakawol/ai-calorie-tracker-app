@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseVersion, assertLiveOtaVersion } from './ota-version-guard.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -50,19 +51,9 @@ if (!/^https:\/\//.test(baseUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\
   process.exit(1);
 }
 
-function parseVersion(value) {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value || ''));
-  return match ? match.slice(1).map(Number) : null;
-}
-
-function compareVersions(left, right) {
-  const a = parseVersion(left);
-  const b = parseVersion(right);
-  if (!a || !b) return 0;
-  for (let index = 0; index < 3; index += 1) {
-    if (a[index] !== b[index]) return a[index] - b[index];
-  }
-  return 0;
+if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(channel)) {
+  console.error('Invalid OTA channel.');
+  process.exit(1);
 }
 
 const nativeParts = parseVersion(appVersion.nativeVersion);
@@ -72,43 +63,13 @@ if (!nativeParts || !otaParts || nativeParts[2] !== 0 || nativeParts[0] !== otaP
   process.exit(1);
 }
 
-function manifestVersion(manifest) {
-  return manifest?.metadata?.appVersion
-    || manifest?.extra?.appVersion?.otaVersion
-    || manifest?.extra?.expoClient?.extra?.appVersion?.otaVersion
-    || manifest?.extra?.expoClient?.version
-    || null;
-}
-
 async function assertVersionIsNewerThanLive() {
   if (!checkLiveVersion || skipLiveVersionCheck) return;
-  for (const platform of ['ios', 'android']) {
-    let response;
-    try {
-      response = await fetch(`${baseUrl}/manifest`, {
-        headers: {
-          Accept: 'application/expo+json',
-          'Expo-Platform': platform,
-          'Expo-Runtime-Version': runtimeVersion,
-          'Expo-Channel-Name': channel,
-          'Expo-Protocol-Version': '1',
-        },
-      });
-    } catch {
-      console.error('Live OTA version check could not finish. Refusing to upload without proof that the version increased.');
-      process.exit(1);
-    }
-    if (response.status === 204) continue;
-    if (!response.ok) {
-      console.error(`Live OTA version check failed for ${platform} with HTTP ${response.status}.`);
-      process.exit(1);
-    }
-    const liveVersion = manifestVersion(await response.json().catch(() => null));
-    if (liveVersion && compareVersions(appVersion.otaVersion, liveVersion) <= 0) {
-      console.error(`OTA version ${appVersion.otaVersion} is not newer than live ${platform} version ${liveVersion}.`);
-      console.error('Run npm run version:ota and commit the version files before publishing.');
-      process.exit(1);
-    }
+  try {
+    await assertLiveOtaVersion({ baseUrl, runtimeVersion, channel, otaVersion: appVersion.otaVersion });
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
   }
 }
 
@@ -249,6 +210,7 @@ if (uploadTarget) {
   // still be downloading an older update.
   run('ssh', [host, `mkdir -p ${remote}/assets ${remote}/${channel}`]);
   run('rsync', ['-az', `${path.join(outDir, 'assets')}/`, `${host}:${remote}/assets/`]);
+  await assertVersionIsNewerThanLive();
   run('rsync', ['-az', `${path.join(outDir, channel)}/`, `${host}:${remote}/${channel}/`]);
   console.log(`Uploaded to ${uploadTarget}. Verify: curl -s ${baseUrl.replace(/\/updates$/, '')}/health`);
 } else {
