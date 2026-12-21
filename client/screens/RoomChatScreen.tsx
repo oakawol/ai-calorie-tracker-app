@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -118,7 +118,7 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, clearRoomTombstones, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, aroundHistoryGap, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { albumPhotoIsShown, arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
@@ -2374,6 +2374,24 @@ export default function RoomChatScreen() {
   // may hold two segments with missing rows between them, so the
   // cache save below only stores the contiguous tail segment.
   const historyGapsRef = useRef<{ roomId: string; gaps: HistoryGap[] } | null>(null);
+  // Every contiguous page merge updates the recorded gaps: a
+  // fresh page disjoint from the cache, a reconnect page after
+  // many missed messages and an around window all split the
+  // list the same way, and a partial fill only moves or splits
+  // a gap. The cache save stores the contiguous tail only.
+  const recordHistoryGaps = useCallback((
+    roomId: string,
+    current: RoomMessage[],
+    incoming: RoomMessage[],
+    options: Parameters<typeof updateHistoryGaps>[3],
+  ): HistoryGap[] => {
+    const existing = historyGapsRef.current?.roomId === roomId
+      ? historyGapsRef.current.gaps
+      : [];
+    const gaps = updateHistoryGaps(existing, current, incoming, options);
+    historyGapsRef.current = gaps.length ? { roomId, gaps } : null;
+    return gaps;
+  }, []);
   const draftRef = useRef('');
   const draftsByRoomRef = useRef(new Map<string, string>());
   const composerRef = useRef<RoomComposerHandle | null>(null);
@@ -2972,6 +2990,9 @@ export default function RoomChatScreen() {
         const atFetchStart = messagesRef.current;
         void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== done.roomId) return;
+          recordHistoryGaps(done.roomId, messagesRef.current, result.messages, {
+            hasMoreBefore: result.hasMore, hasMoreAfter: false,
+          });
           setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
         }).catch(() => undefined);
       }
@@ -2980,7 +3001,7 @@ export default function RoomChatScreen() {
     void loadVideoUploads(accountId).then(records => { if (alive) setVideoUploads(records); });
     void reconcileVideoUploads(accountId);
     return () => { alive = false; unsubscribe(); };
-  }, [accountId, captureAccount, isCapturedAccountCurrent]);
+  }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -3635,6 +3656,13 @@ export default function RoomChatScreen() {
       const result = await roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE);
       if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
       const merged = mergeCachedWithFresh(cachedMessages, result.messages, queuedHere(), { freshComplete: !result.hasMore });
+      // A fresh page disjoint from the cached segment splits
+      // the list. Record the gap so neither this direct save
+      // nor the debounced save caches the split list as if it
+      // were contiguous history.
+      const openGaps = recordHistoryGaps(room.id, cachedMessages, result.messages, {
+        hasMoreBefore: result.hasMore, hasMoreAfter: false,
+      });
       // Fresh rows validate the cache. A live row the server
       // still returns was restored, so its tombstone goes and
       // the cache can hold it again. Deleted placeholders keep
@@ -3653,7 +3681,17 @@ export default function RoomChatScreen() {
       });
       setHasMore(result.hasMore);
       if (pinSeqRef.current === pinSeqAtOpen) setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
-      if (captured.accountId && isCapturedAccountCurrent(captured)) void saveCachedRoomMessages(captured.accountId, room.id, merged.messages, result.hasMore, result.pinnedMessageIds ?? []);
+      if (captured.accountId && isCapturedAccountCurrent(captured)) {
+        const tail = contiguousTailAfterGaps(merged.messages, openGaps);
+        if (!tail.gapActive
+          || tail.messages.some(item => !item.queued && !item.id.startsWith('local-'))) {
+          void saveCachedRoomMessages(
+            captured.accountId, room.id, tail.messages,
+            tail.gapActive ? true : result.hasMore,
+            result.pinnedMessageIds ?? [],
+          );
+        }
+      }
       // Fresh unread info wins. Nothing is marked read on open. Only
       // messages the user actually views clear the badge.
       if (typeof result.lastReadSeq === 'number') {
@@ -3684,7 +3722,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -4391,6 +4429,9 @@ export default function RoomChatScreen() {
         const atFetchStart = messagesRef.current;
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+          recordHistoryGaps(roomId, messagesRef.current, result.messages, {
+            hasMoreBefore: result.hasMore, hasMoreAfter: false,
+          });
           const merged = mergeFetchedMessages(messagesRef.current, result.messages, atFetchStart, { freshComplete: !result.hasMore });
           setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
           setHasMore(result.hasMore);
@@ -4476,7 +4517,9 @@ export default function RoomChatScreen() {
         ? historyGapsRef.current.gaps
         : [];
       const tail = contiguousTailAfterGaps(messages, gaps);
-      if (!tail.gapActive && gaps.length) historyGapsRef.current = null;
+      // Gaps clear only on a merge that proves the fill. A tail
+      // that starts at the newer segment is safe to cache, but
+      // the record stays for rows that land below it later.
       if (tail.gapActive
         && !tail.messages.some(item => !item.queued && !item.id.startsWith('local-'))) return;
       void saveCachedRoomMessages(
@@ -6456,15 +6499,9 @@ export default function RoomChatScreen() {
     result: { messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean },
   ): RoomMessage[] => {
     const current = messagesRef.current;
-    const gap = aroundHistoryGap(current, result.messages, result.hasMoreAfter);
-    if (gap) {
-      const existing = historyGapsRef.current?.roomId === roomId
-        ? historyGapsRef.current.gaps
-        : [];
-      if (!existing.some(item => item.afterId === gap.afterId && item.beforeId === gap.beforeId)) {
-        historyGapsRef.current = { roomId, gaps: [...existing, gap] };
-      }
-    }
+    recordHistoryGaps(roomId, current, result.messages, {
+      hasMoreBefore: result.hasMore, hasMoreAfter: result.hasMoreAfter,
+    });
     const serverCurrent = current.filter(item => !item.queued && !item.id.startsWith('local-'));
     const oldestCurrent = serverCurrent.length
       ? serverCurrent.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
@@ -6478,7 +6515,7 @@ export default function RoomChatScreen() {
     const merged = mergeMissingMessages(current, result.messages);
     setMessages(merged);
     return merged;
-  }, []);
+  }, [recordHistoryGaps]);
 
   const jumpToMessage = useCallback((messageId: string) => {
     scrollToIndexRetryRef.current = 0;
@@ -7230,7 +7267,7 @@ export default function RoomChatScreen() {
   const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
-      .filter(member => member.userId !== me && memberDisplayName(member).toLowerCase().includes(mentionQuery))
+      .filter(member => member.userId !== me && mentionNameMatchesQuery(memberDisplayName(member), mentionQuery))
       .slice(0, 5), [activeRoom, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;
@@ -8649,6 +8686,13 @@ export default function RoomChatScreen() {
             if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
             const knownIds = new Set(messagesRef.current.map(old => old.id));
             const older = result.messages.filter(item => !knownIds.has(item.id));
+            // This page ends right before the cursor row, so it
+            // joins that segment. It can move or clear a gap
+            // above it, and a partial fill stays a gap.
+            recordHistoryGaps(roomId, messagesRef.current, result.messages, {
+              hasMoreBefore: result.hasMore, hasMoreAfter: false,
+              connectsAfterId: first.id,
+            });
             // Merge, never blind prepend: a fetched older copy
             // replaces a stale cached copy, so a deleted photo
             // the cache still shows alive becomes its deleted
@@ -8834,7 +8878,7 @@ export default function RoomChatScreen() {
             <FeedbackPressable
               key={member.userId}
               accessibilityLabel={`Mention ${memberDisplayName(member)}`}
-              onPress={() => setDraft(current => current.replace(/@[\p{L}\p{N} ]{0,40}$/u, `@${memberDisplayName(member)} `))}
+              onPress={() => setDraft(current => replaceMentionQuery(current, memberDisplayName(member)))}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 9 }}
             >
               <ProfileAvatar name={memberDisplayName(member)} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />

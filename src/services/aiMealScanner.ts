@@ -2,11 +2,12 @@ import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { cleanIngredientEstimates, dropImpossibleOptionalNutrients, ingredientTotals, isTrueZeroDrink, normalizeEstimateIngredients, parseScannerNumber } from '../../shared/ingredientEstimate';
 import { cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes, preserveHomeMealEstimate, preserveMixedPacketEstimate } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
-import { getScannerCredentials } from '../lib/scannerSettings';
+import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
+import { fetchOpenAiChatCompletions } from '../lib/openAiChat';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
 import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
-import { openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
+import { MAX_OPENAI_MODEL_LENGTH, openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
 export type { ScannerIdentity };
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
@@ -631,8 +632,12 @@ async function scanWithOwnKey(images: ScanPhotoInput[], apiKey: string, signal: 
 }
 
 async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key: string; baseUrl: string; model: string }, signal: AbortSignal, prompt: string, requireIngredients: boolean): Promise<ScannerEstimate> {
-  const body = JSON.stringify({
-    model: config.model,
+  const baseUrl = validOpenAiBaseUrl(config.baseUrl);
+  const model = config.model.trim();
+  if (!baseUrl) throw new Error('Check the OpenAI compatible base URL in Profile. It must use https with no query or hash part.');
+  if (!model || model.length > MAX_OPENAI_MODEL_LENGTH) throw new Error('Check the full vision model name in Profile.');
+  const body = {
+    model,
     messages: [{ role: 'user', content: [
       { type: 'text', text: prompt },
       ...images.flatMap((image, index) => [
@@ -640,18 +645,15 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
         { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
       ]),
     ] }],
+    response_format: { type: 'json_object' },
+  };
+  if (JSON.stringify(body).length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
+  let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
+  try {
     // Same output room as the Gemini photo path. A smaller cap cut
     // long ingredient answers in half and lost the whole scan.
-    max_tokens: 2048,
-    response_format: { type: 'json_object' },
-  });
-  if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
-  let response: Response;
-  try {
-    response = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: 'POST', signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body,
+    response = await fetchOpenAiChatCompletions({
+      baseUrl, key: config.key, body, tokenLimit: 2048, signal,
     });
   } catch {
     throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'Could not reach your AI provider. Check the base URL and connection.');
@@ -661,7 +663,7 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
     if (response.status === 429) throw new Error('Your AI provider quota is unavailable. Try again later.');
     throw new Error('Your AI provider is temporarily unavailable. Please try again.');
   }
-  const text = await response.text();
+  const text = response.text;
   if (text.length > 262144) throw new Error('The scanner returned an unreadable estimate. Try a clearer photo.');
   let payload: unknown;
   try { payload = JSON.parse(text); } catch { throw new Error('The scanner returned an unreadable estimate. Try a clearer photo.'); }
@@ -750,19 +752,22 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
     }
     if (mode === 'openai') {
       if (!openAiKey) return null;
-      const response = await fetch(`${openAiBaseUrl}/chat/completions`, {
-        method: 'POST', signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openAiKey}` },
-        body: JSON.stringify({
-          model: openAiModel, max_tokens: 220, response_format: { type: 'json_object' },
+      const baseUrl = validOpenAiBaseUrl(openAiBaseUrl);
+      const model = openAiModel.trim();
+      if (!baseUrl || !model || model.length > MAX_OPENAI_MODEL_LENGTH) return null;
+      const response = await fetchOpenAiChatCompletions({
+        baseUrl, key: openAiKey, signal: controller.signal, tokenLimit: 512,
+        body: {
+          model, response_format: { type: 'json_object' },
           messages: [{ role: 'user', content: [
             { type: 'text', text: SCANNER_IDENTITY_PROMPT },
             { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
           ] }],
-        }),
-      });
-      if (!response.ok) return null;
-      const payload: unknown = await response.json().catch(() => null);
+        },
+      }).catch(() => null);
+      if (!response?.ok) return null;
+      let payload: unknown = null;
+      try { payload = JSON.parse(response.text); } catch { payload = null; }
       const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
       const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : null;
       const content = openAiContentText(message?.content).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();

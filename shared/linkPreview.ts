@@ -14,22 +14,53 @@ export interface ChatLinkPreview {
 const PRIVATE_HOST = /^(localhost|.*\.(local|internal|home|lan))$/i;
 
 // Balanced bracket trimmer, same rule as the client rich text
-// parser and the server: sentence punctuation goes one character
-// at a time, a closing bracket balanced inside the link stays,
-// and an unbalanced closing bracket goes even when punctuation
-// follows it.
+// parser, the room library link list and the server: sentence
+// punctuation goes one character at a time, a closing bracket
+// balanced inside the link stays, and an unbalanced closing
+// bracket goes even when punctuation follows it. Bracket counts
+// are taken once, so a long tail of brackets or punctuation
+// trims in one pass instead of recounting the whole link for
+// every character. Markdown emphasis tails and an unmatched
+// opening bracket at the very end are sentence wrapping too.
+const LINK_BRACKET_PAIRS: Record<string, string> = {
+  ')': '(', ']': '[', '}': '{',
+  '）': '（', '］': '［', '｝': '｛',
+  '】': '【', '〉': '〈', '》': '《', '」': '「', '』': '『',
+};
+const LINK_OPENERS = new Set(Object.values(LINK_BRACKET_PAIRS));
+const LINK_CLOSER_FOR: Record<string, string> = Object.fromEntries(
+  Object.entries(LINK_BRACKET_PAIRS).map(([close, open]) => [open, close]),
+);
+const LINK_SENTENCE_TAIL = new Set(
+  '.,!?;:\'"”’»›…。！？；：、।؟،·`~*\\|'.split(''),
+);
+
 export function trimChatLinkTail(candidate: string): string {
+  const counts = new Map<string, number>();
+  for (const char of candidate) {
+    if (LINK_OPENERS.has(char) || LINK_BRACKET_PAIRS[char]) {
+      counts.set(char, (counts.get(char) ?? 0) + 1);
+    }
+  }
   let end = candidate.length;
   while (end > 0) {
     const tail = candidate[end - 1]!;
-    if ('.,!?;:\'"”’'.includes(tail)) { end -= 1; continue; }
-    const open = tail === ')' ? '(' : tail === ']' ? '[' : tail === '}' ? '{' : null;
-    if (!open) break;
-    const slice = candidate.slice(0, end);
-    const opens = slice.split(open).length - 1;
-    const closes = slice.split(tail).length - 1;
-    if (closes <= opens) break;
-    end -= 1;
+    if (LINK_SENTENCE_TAIL.has(tail)) { end -= 1; continue; }
+    const open = LINK_BRACKET_PAIRS[tail];
+    if (open) {
+      if ((counts.get(tail) ?? 0) <= (counts.get(open) ?? 0)) break;
+      counts.set(tail, (counts.get(tail) ?? 0) - 1);
+      end -= 1;
+      continue;
+    }
+    if (LINK_OPENERS.has(tail)) {
+      const close = LINK_CLOSER_FOR[tail]!;
+      if ((counts.get(tail) ?? 0) <= (counts.get(close) ?? 0)) break;
+      counts.set(tail, (counts.get(tail) ?? 0) - 1);
+      end -= 1;
+      continue;
+    }
+    break;
   }
   return candidate.slice(0, end);
 }

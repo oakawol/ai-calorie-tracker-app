@@ -23,7 +23,7 @@ export function isFastingEligible(
 }
 
 /**
- * A true zero drink does not break a fast. Water, black coffee,
+ * A true zero drink does not break a fast. Water, lemon water, black coffee,
  * unsweetened tea and clearly named zero sugar drinks with zero
  * calories and zero macros never reset the clock and never end a
  * fasting gap. Any other zero entry still counts, because unknown
@@ -36,11 +36,10 @@ export function isZeroDrinkLog(
   if (!macros || macros.calories !== 0 || macros.protein !== 0
     || macros.carbs !== 0 || macros.fat !== 0) return false;
   if (isTrueZeroDrink(log.name)) return true;
-  const category = (log.category ?? '').toLowerCase();
-  const serving = `${log.serving ?? ''} ${log.quantity ?? ''}`.toLowerCase();
-  return (log.waterMl !== undefined && log.waterMl > 0)
-    && (category.includes('beverage') || category.includes('drink')
-      || /\b(ml|litre|liter|glass|cup|bottle)\b/.test(serving));
+  // A drink category and a water amount do not prove zero. A
+  // sweet drink logged with unknown nutrition as zero must still
+  // break the fast, so only a proven zero drink name counts.
+  return false;
 }
 
 export interface FastingResult {

@@ -1,5 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { MAX_OPENAI_MODEL_LENGTH, openAiReplyText } from '../../shared/openAiContent';
+import { fetchOpenAiChatCompletions } from './openAiChat';
+export { MAX_OPENAI_MODEL_LENGTH };
 
 export type ScannerMode = 'proxy' | 'byok' | 'openai';
 export interface ScannerSettings { mode: ScannerMode; hasApiKey: boolean; hasOpenAiKey: boolean; openAiBaseUrl: string; openAiModel: string }
@@ -36,6 +39,15 @@ export function validOpenAiBaseUrl(value: string): string | null {
     // A query or hash can carry a secret and breaks the path join for
     // chat completions. Reject it instead of storing or sending it.
     if (url.search || url.hash) return null;
+    // A pasted full chat endpoint is a common setup. Keeping it
+    // would double the ending on every request, so the stored
+    // base keeps only the part before that ending, even when the
+    // ending was pasted twice.
+    let path = url.pathname.replace(/\/+$/, '');
+    while (/\/chat\/completions$/i.test(path)) {
+      path = path.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+    }
+    url.pathname = path || '/';
     return url.toString().replace(/\/+$/, '');
   } catch { return null; }
 }
@@ -54,7 +66,7 @@ async function readConfiguration(): Promise<{ mode: ScannerMode; apiKey: string 
     return { mode: modeSource === 'manual' && (mode === 'byok' || mode === 'openai') ? mode : 'proxy', apiKey: apiKey && isApiKey(apiKey) ? apiKey : null,
       openAiKey: openAiKey && validOpenAiKey(openAiKey) ? openAiKey : null,
       openAiBaseUrl: (base && validOpenAiBaseUrl(base)) || DEFAULT_OPENAI_BASE,
-      openAiModel: model?.trim() ? model.trim().slice(0, 120) : DEFAULT_OPENAI_MODEL };
+      openAiModel: model?.trim() ? model.trim() : DEFAULT_OPENAI_MODEL };
   } catch {
     throw new Error('Scanner settings are unavailable. Unlock your device and try again.');
   }
@@ -205,9 +217,14 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
       ? validOpenAiBaseUrl(openAi.baseUrl)
       : previous.openAiBaseUrl;
     if (mode === 'openai' && !nextBase) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
+    // A long model name is never cut short in silence. Cutting it
+    // would save a different model than the one typed.
     const nextModel = mode === 'openai'
-      ? (openAi?.model ?? previous.openAiModel).trim().slice(0, 120)
+      ? (openAi?.model ?? previous.openAiModel).trim()
       : previous.openAiModel;
+    if (mode === 'openai' && nextModel.length > MAX_OPENAI_MODEL_LENGTH) {
+      throw new Error('That model name is too long. Check the full model name and try again.');
+    }
     if (mode === 'openai' && !nextOpenAiKey) throw new Error('Add your OpenAI compatible API key.');
     if (mode === 'openai' && !nextModel) throw new Error('Enter a vision model name.');
     if (Platform.OS === 'web') {
@@ -288,14 +305,37 @@ export const OPENAI_TEST_SUCCESS = 'Text connection works. This test did not sen
 export async function testGeminiApiKey(apiKey?: string): Promise<void> {
   const candidate = apiKey?.trim() || (await getScannerCredentials()).apiKey;
   if (!candidate || !isApiKey(candidate)) throw new Error('Enter a valid Google AI Studio API key first.');
+  // Room for thinking tokens plus the short reply. A tiny cap
+  // could end before any text and still look like a pass when
+  // only the status was checked, so the body text decides.
   const response = await fetchKeyTest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
-    body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 4 } }),
+    body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 512 } }),
   }, 'Google test timed out. Check your internet and try again.', 'Could not reach Google. Check your internet and try again.');
   if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
   if (response.status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
   if (!response.ok) throw new Error('Gemini test failed. Please try again later.');
+  const payload: unknown = await response.json().catch(() => null);
+  const candidates = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>).candidates : null;
+  const first = Array.isArray(candidates) ? candidates[0] : null;
+  const content = first && typeof first === 'object' && !Array.isArray(first)
+    ? (first as Record<string, unknown>).content : null;
+  const parts = content && typeof content === 'object' && !Array.isArray(content)
+    ? (content as Record<string, unknown>).parts : null;
+  const text = Array.isArray(parts)
+    ? parts.map(part => part && typeof part === 'object' && !Array.isArray(part)
+      && (part as Record<string, unknown>).thought !== true
+      && typeof (part as Record<string, unknown>).text === 'string'
+      ? (part as Record<string, unknown>).text as string : '').join('').trim()
+    : '';
+  const finishReason = first && typeof first === 'object' && !Array.isArray(first)
+    ? (first as Record<string, unknown>).finishReason : null;
+  if (!text && finishReason === 'MAX_TOKENS') {
+    throw new Error('The Gemini test ran out of room before any reply text. Try the test again.');
+  }
+  if (!text) throw new Error('Gemini sent no reply text for this test. Try the test again.');
 }
 
 export async function clearOpenAiKey(): Promise<void> {
@@ -327,14 +367,37 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
   if (!base) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
   if (!model) throw new Error('Enter a vision model name.');
-  const response = await fetchKeyTest(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 4 }),
-  }, 'Provider test timed out. Check the base URL and internet.', 'Could not reach that provider. Check the base URL and internet.');
+  if (model.length > MAX_OPENAI_MODEL_LENGTH) throw new Error('That model name is too long. Check the full model name and try again.');
+  // Room for thinking tokens plus the short reply, and the body
+  // text decides the pass. An empty reply that ran out of room
+  // is not a working connection.
+  let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
+  try {
+    response = await fetchOpenAiChatCompletions({
+      baseUrl: base,
+      key,
+      body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }] },
+      tokenLimit: 512,
+      fetchImpl: (url, init) => fetchKeyTest(
+        url as string, init as RequestInit,
+        'Provider test timed out. Check the base URL and internet.',
+        'Could not reach that provider. Check the base URL and internet.',
+      ),
+    });
+  } catch (error) {
+    if (error instanceof Error && /timed out|Could not reach/.test(error.message)) throw error;
+    throw new Error('Could not reach that provider. Check the base URL and internet.');
+  }
   if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
   if (!response.ok) throw new Error('Provider test failed. Please try again later.');
+  let payload: unknown = null;
+  try { payload = JSON.parse(response.text); } catch { payload = null; }
+  const reply = openAiReplyText(payload);
+  if (!reply.text && reply.ranOut) {
+    throw new Error('The provider test ran out of room before any reply text. Try a model with more output room.');
+  }
+  if (!reply.text) throw new Error('The provider sent no reply text for this test. Check the model name and try again.');
 }
 
 /**

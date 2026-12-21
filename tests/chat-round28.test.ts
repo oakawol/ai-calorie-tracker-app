@@ -112,7 +112,10 @@ describe('round 28 finding 4 jump old message history gap', () => {
     const current = [msg('m90', 90), msg('m91', 91)];
     const around = [msg('m10', 10), msg('m11', 11)];
     expect(aroundHistoryGap(current, around, true))
-      .toEqual({ afterId: 'm11', beforeId: 'm90' });
+      .toEqual({
+        afterId: 'm11', beforeId: 'm90',
+        afterAt: 11, afterSeq: 11, beforeAt: 90, beforeSeq: 90,
+      });
     expect(aroundHistoryGap(current, around, false)).toBeNull();
     // Overlapping window is contiguous, no gap.
     expect(aroundHistoryGap(current, [msg('m89', 89), msg('m90', 90)], true)).toBeNull();
@@ -125,15 +128,19 @@ describe('round 28 finding 4 jump old message history gap', () => {
     const tail = contiguousTailAfterGaps(messages, gaps);
     expect(tail.gapActive).toBe(true);
     expect(tail.messages.map(item => item.id)).toEqual(['m90', 'm91']);
-    // Rows landing between the boundary fill the gap.
+    // Rows landing between the boundary only partially fill
+    // the gap. Round 32 keeps it active until a merge proves
+    // the fill, so the cache never saves the split list.
     const filled = [msg('m10', 10), msg('m11', 11), msg('m50', 50), msg('m90', 90)];
-    expect(contiguousTailAfterGaps(filled, gaps).gapActive).toBe(false);
+    expect(contiguousTailAfterGaps(filled, gaps).gapActive).toBe(true);
+    expect(contiguousTailAfterGaps(filled, gaps).messages.map(item => item.id))
+      .toEqual(['m90']);
     expect(contiguousTailAfterGaps(messages, []).gapActive).toBe(false);
   });
 
   it('around fetch returns hasMoreAfter and every merge records gaps', () => {
     expect(roomChat).toContain('hasMoreAfter: body.hasMoreAfter === true,');
-    expect(screen).toContain('const gap = aroundHistoryGap(current, result.messages, result.hasMoreAfter);');
+    expect(screen).toContain('recordHistoryGaps(roomId, current, result.messages, {');
     expect(screen.match(/applyAroundMessages\(roomId, result\)/g)).toHaveLength(3);
     expect(screen).toContain('const tail = contiguousTailAfterGaps(messages, gaps);');
     expect(screen).toContain('tail.gapActive ? true : hasMore');

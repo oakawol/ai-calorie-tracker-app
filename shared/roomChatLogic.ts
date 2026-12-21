@@ -2,6 +2,7 @@ import type { AlbumMyReaction } from './chatReactions';
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
 import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
 import { roomMediaFormatsForKind } from './roomMediaFormats';
+import { trimChatLinkTail } from './linkPreview';
 
 export type { FaceLensSpec };
 export type { StepsSnapshot };
@@ -219,27 +220,9 @@ export function isHdRoomImage(message: { bytes?: number; width?: number; height?
 
 export interface RichTextSegment { text: string; mention?: boolean; url?: string }
 
-// Trim sentence punctuation from a link tail one character at a
-// time. A closing bracket that is balanced by an opening bracket
-// inside the link belongs to the link and stays. An unbalanced
-// closing bracket is sentence wrapping and goes, even when
-// punctuation follows it. Same rule in the link preview library
-// and on the server.
-export function trimChatUrlTail(candidate: string): string {
-  let end = candidate.length;
-  while (end > 0) {
-    const tail = candidate[end - 1]!;
-    if ('.,!?;:\'"”’'.includes(tail)) { end -= 1; continue; }
-    const open = tail === ')' ? '(' : tail === ']' ? '[' : tail === '}' ? '{' : null;
-    if (!open) break;
-    const slice = candidate.slice(0, end);
-    const opens = slice.split(open).length - 1;
-    const closes = slice.split(tail).length - 1;
-    if (closes <= opens) break;
-    end -= 1;
-  }
-  return candidate.slice(0, end);
-}
+// One balanced bracket trimmer for rich text, the room library
+// link list and link previews. See shared/linkPreview.ts.
+export const trimChatUrlTail = trimChatLinkTail;
 
 export function extractFirstUrl(text: string): string | null {
   const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
@@ -247,13 +230,102 @@ export function extractFirstUrl(text: string): string | null {
   return trimChatUrlTail(match[0]);
 }
 
+// Case folding can change length: dotted capital I folds to two
+// code units and sharp s folds to ss. Folding the whole message
+// and reusing folded indexes on the original text shifted every
+// mention after such a character and sliced the wrong name.
+// Fold once with an index map back to the original text, so a
+// folded match always slices the exact original name.
+const FOLD_SPECIALS: Record<string, string> = {
+  'ß': 'ss', 'ẞ': 'ss', 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl',
+  'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st',
+};
+
+export function foldMentionText(value: string): string {
+  let folded = '';
+  for (const char of value) folded += FOLD_SPECIALS[char] ?? char.toLowerCase();
+  return folded;
+}
+
+function foldWithIndex(source: string): {
+  folded: string;
+  sourceIndex: number[];
+  foldedIndex: number[];
+} {
+  let folded = '';
+  const sourceIndex: number[] = [];
+  const foldedIndex: number[] = new Array(source.length + 1).fill(0);
+  let index = 0;
+  for (const char of source) {
+    foldedIndex[index] = folded.length;
+    const part = FOLD_SPECIALS[char] ?? char.toLowerCase();
+    for (let unit = 0; unit < part.length; unit += 1) sourceIndex.push(index);
+    folded += part;
+    index += char.length;
+  }
+  foldedIndex[source.length] = folded.length;
+  sourceIndex.push(source.length);
+  return { folded, sourceIndex, foldedIndex };
+}
+
+function codePointBefore(source: string, index: number): string {
+  if (index <= 0) return '';
+  const pair = source.slice(Math.max(0, index - 2), index);
+  const chars = [...pair];
+  return chars[chars.length - 1] ?? '';
+}
+
+function codePointAt(source: string, index: number): string {
+  if (index >= source.length) return '';
+  return [...source.slice(index, index + 2)][0] ?? '';
+}
+
+const MENTION_WORD_CHAR = /[\p{L}\p{N}\p{M}\p{Pc}]/u;
+
+// Server parity: an email address or glued word is not a
+// mention. An at sign after a letter, digit, mark, connector
+// punctuation or dot never highlights, exactly like the server
+// ping scan. Combining marks count, so a Hindi name ending in
+// a matra still glues the at sign to the word before it.
+function mentionBoundaryBefore(source: string, atIndex: number): boolean {
+  const before = codePointBefore(source, atIndex);
+  return !before || (!MENTION_WORD_CHAR.test(before) && before !== '.');
+}
+
+// A name may itself carry punctuation, like Mary-Jane, O'Brien
+// or Dr. Aviral, and the longest name wins. What follows the
+// name decides the boundary: a word character glues it to a
+// longer word, and joining punctuation followed by a word
+// character glues it too, so the short name inside a hyphenated
+// or dotted word never pings the wrong person. A possessive
+// apostrophe s still counts as a mention of that person.
+function mentionBoundaryAfter(source: string, endIndex: number): boolean {
+  const after = codePointAt(source, endIndex);
+  if (!after) return true;
+  if (MENTION_WORD_CHAR.test(after)) return false;
+  if ("-'’._".includes(after)) {
+    const following = codePointAt(source, endIndex + after.length);
+    if (following && MENTION_WORD_CHAR.test(following)) {
+      if ((after === "'" || after === '’') && /[sS]/.test(following)) {
+        const afterPossessive = codePointAt(source, endIndex + after.length + following.length);
+        return !afterPossessive || !MENTION_WORD_CHAR.test(afterPossessive);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {
   const source = String(text || '');
   if (!source) return [];
-  const needles = [...new Set([...memberNames, 'everyone'].map(name => name.trim()).filter(Boolean))]
-    .sort((a, b) => b.length - a.length)
-    .map(name => `@${name}`.toLowerCase());
-  const lower = source.toLowerCase();
+  const needles = [...new Set(
+    [...memberNames, 'everyone']
+      .map(name => name.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .map(name => foldMentionText(name)),
+  )].sort((a, b) => b.length - a.length);
+  const { folded, sourceIndex, foldedIndex } = foldWithIndex(source);
   const urlPattern = /https?:\/\/[^\s<>"']+/gi;
   const segments: RichTextSegment[] = [];
   let offset = 0;
@@ -265,25 +337,22 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
     let mentionIndex = -1;
     let mentionLength = 0;
     const mentionSearchEnd = urlIndex >= 0 ? urlIndex : source.length;
-    let atIndex = lower.indexOf('@', offset);
+    let atIndex = source.indexOf('@', offset);
     while (atIndex >= 0 && atIndex < mentionSearchEnd && mentionIndex < 0) {
-      // Server parity: an email address or glued word is not a
-      // mention. An at sign after a letter, digit, underscore or
-      // dot never highlights, exactly like the server ping scan.
-      const before = atIndex > 0 ? source[atIndex - 1]! : '';
-      if (/[\p{L}\p{N}_.]/u.test(before)) {
-        atIndex = lower.indexOf('@', atIndex + 1);
+      if (!mentionBoundaryBefore(source, atIndex)) {
+        atIndex = source.indexOf('@', atIndex + 1);
         continue;
       }
+      const foldedAt = foldedIndex[atIndex]!;
       for (const needle of needles) {
-        if (!lower.startsWith(needle, atIndex)) continue;
-        const after = source[atIndex + needle.length];
-        if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
+        if (!folded.startsWith(`@${needle}`, foldedAt)) continue;
+        const endIndex = sourceIndex[foldedAt + 1 + needle.length]!;
+        if (!mentionBoundaryAfter(source, endIndex)) continue;
         mentionIndex = atIndex;
-        mentionLength = needle.length;
+        mentionLength = endIndex - atIndex;
         break;
       }
-      if (mentionIndex < 0) atIndex = lower.indexOf('@', atIndex + 1);
+      if (mentionIndex < 0) atIndex = source.indexOf('@', atIndex + 1);
     }
     const useUrl = urlIndex >= 0 && (mentionIndex < 0 || urlIndex < mentionIndex
       || (urlIndex === mentionIndex && urlText.length > mentionLength));
@@ -307,19 +376,47 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
 export function mentionedNames(text: string, memberNames: string[]): string[] {
   const found = new Set<string>();
   for (const segment of parseRichTextSegments(text, memberNames)) {
-    if (segment.mention) found.add(segment.text.slice(1).toLowerCase());
+    if (segment.mention) found.add(foldMentionText(segment.text.slice(1)));
   }
   return [...found];
 }
 
 // The mention being typed at the end of a draft, or null. The @
-// must start a word, so an email address never opens suggestions.
+// must start a word, so an email address never opens
+// suggestions, while an opening bracket or quote before it
+// still does. The query carries every character a display name
+// can carry: combining marks for Hindi names, and the dot,
+// hyphen, apostrophe and underscore inside punctuation names.
 // The end is not trimmed: picking a member inserts "@Name " and
-// that trailing space matches no member name, so the list closes,
-// while "@Gym " still matches a multiword name like "Gym Dost".
+// that trailing space matches no member name, so the list
+// closes, while "@Gym " still matches a multiword name like
+// "Gym Dost".
+const MENTION_QUERY_CHARS = String.raw`[\p{L}\p{N}\p{M} .\-'’_&\p{Extended_Pictographic}\u200d\ufe0f]`;
+const MENTION_QUERY_PATTERN = new RegExp(
+  String.raw`(?:^|[\s(\[{"'“‘])@(${MENTION_QUERY_CHARS}{0,60})$`,
+  'u',
+);
+const MENTION_REPLACE_PATTERN = new RegExp(
+  String.raw`@${MENTION_QUERY_CHARS}{0,60}$`,
+  'u',
+);
+
 export function mentionQueryForDraft(value: string): string | null {
-  const match = value.match(/(?:^|\s)@([\p{L}\p{N} ]{0,40})$/u);
+  const match = value.match(MENTION_QUERY_PATTERN);
   return match ? (match[1] ?? '').trimStart().toLowerCase() : null;
+}
+
+export function mentionNameMatchesQuery(name: string, query: string): boolean {
+  return foldMentionText(name).includes(foldMentionText(query));
+}
+
+// Picking a suggestion replaces exactly the typed query, with
+// the same character set the query scan accepted. A narrower
+// replacement pattern left half a punctuation or Hindi name in
+// the draft in front of the inserted mention.
+export function replaceMentionQuery(draft: string, name: string): string {
+  if (mentionQueryForDraft(draft) === null) return draft;
+  return draft.replace(MENTION_REPLACE_PATTERN, `@${name} `);
 }
 
 export function normalizeWaveform(samples: number[], bars = 32): number[] {

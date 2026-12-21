@@ -94,7 +94,7 @@ describe('round 27 main fixes', () => {
     const fastSignals: AbortSignal[] = [];
     const fast = vi.fn(async (_url: string, options: RequestInit) => {
       fastSignals.push(options.signal!);
-      return new Response('{}');
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }));
     });
     vi.stubGlobal('fetch', fast);
     await settings.testGeminiApiKey(geminiKey);

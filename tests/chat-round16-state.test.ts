@@ -86,7 +86,7 @@ describe('round16 push token repair and session expiry', () => {
       .toBeLessThan(oracleAuth.indexOf('await clearTokenIfSame(usedToken);', oracleAuth.indexOf('runSessionExpiredHandler(usedToken)')));
     expect(notifications).toContain('onOracleSessionExpired(async token => {');
     expect(notifications).toContain('await unregisterChatNotifications(token);');
-    expect(notifications).toContain('knownSession ?? await oracleSessionToken()');
+    expect(notifications).toContain('Promise.resolve<string | null>(knownSession)');
     expect(store).toContain('await unregisterChatNotifications(expiringToken ?? undefined)');
     expect(store.indexOf('unregisterChatNotifications(expiringToken'))
       .toBeLessThan(store.indexOf("setAuthKind('guest');", store.indexOf('unregisterChatNotifications(expiringToken')));

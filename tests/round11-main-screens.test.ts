@@ -56,7 +56,7 @@ describe('round eleven main screens track', () => {
     expect(settings).toContain('dobOwnerRef.current = ownerKey;');
     expect(settings).toContain('Age from date of birth changes only when Save is pressed');
     expect(settings).not.toContain('ageToSyncFromDob');
-    expect(settings).toContain("dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value);");
+    expect(settings).toContain("dobOwnerRef.current = n.user?.id ?? 'guest'; dobDirtyRef.current = true; setDob(value);");
   });
 
   it('profile late saves do not write form state into the next account', () => {

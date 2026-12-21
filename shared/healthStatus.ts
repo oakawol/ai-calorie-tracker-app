@@ -3,6 +3,8 @@ export interface HealthPermissionState {
   partial: boolean;
   /** Plain English names of missing parts. */
   missing: string[];
+  /** Plain English names of allowed parts. Android only. */
+  allowed?: string[];
   message: string;
 }
 
@@ -11,9 +13,10 @@ const listWords = (words: string[]): string =>
     : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 
 /**
- * Android partial permission in plain words. Steps read is the
- * part that turns sync on. Every other missing read or write
- * part is named, so Connected never hides a half allowed setup.
+ * Android partial permission in plain words. Any allowed part
+ * can sync on its own. Steps reading off does not block weight,
+ * sleep, active calories or saving. Every missing part is named,
+ * so Connected never hides a half allowed setup.
  */
 export function healthConnectPermissionState(
   granted: readonly { accessType: string; recordType: string }[],
@@ -31,17 +34,22 @@ export function healthConnectPermissionState(
     [has('write', 'Weight'), 'weight saving'],
   ];
   const missing = parts.filter(([ok]) => !ok).map(([, label]) => label);
+  const allowed = parts.filter(([ok]) => ok).map(([, label]) => label);
   if (!missing.length) {
     return {
       partial: false,
       missing,
+      allowed,
       message: 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and recovery sync automatically when the app opens or returns to the foreground.',
     };
   }
   return {
-    partial: true,
+    partial: allowed.length > 0,
     missing,
-    message: `Health Connect is partly connected. Missing: ${listWords(missing)}. Allowed parts still sync. Open Manage permissions to allow the rest.`,
+    allowed,
+    message: allowed.length
+      ? `Health Connect is partly connected. Missing: ${listWords(missing)}. Allowed parts still sync. Open Manage permissions to allow the rest.`
+      : 'Health Connect permissions are off. Open Manage permissions to allow steps, weight, sleep or saving.',
   };
 }
 

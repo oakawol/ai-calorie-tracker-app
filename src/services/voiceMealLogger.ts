@@ -2,12 +2,13 @@ import { Platform } from 'react-native';
 import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
+import { fetchOpenAiChatCompletions } from '../lib/openAiChat';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { isBrandedPacketEstimate, isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 import { geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
-import { openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
+import { MAX_OPENAI_MODEL_LENGTH, openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
@@ -241,20 +242,18 @@ interface OpenAiVoiceConfig { key: string; baseUrl: string; model: string }
 
 async function openAiJson(prompt: string, config: OpenAiVoiceConfig, signal: AbortSignal): Promise<unknown> {
   const baseUrl = validOpenAiBaseUrl(config.baseUrl);
-  const model = config.model.trim().slice(0, 120);
+  const model = config.model.trim();
   if (!baseUrl) throw new Error('Check the OpenAI compatible base URL in Profile. It must use https with no query or hash part.');
-  if (!model) throw new Error('Enter a model name for your OpenAI compatible provider in Profile.');
-  let response: Response;
+  if (!model || model.length > MAX_OPENAI_MODEL_LENGTH) throw new Error('Check the full model name for your OpenAI compatible provider in Profile.');
+  let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
   try {
-    response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST', signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
-      body: JSON.stringify({
+    response = await fetchOpenAiChatCompletions({
+      baseUrl, key: config.key, signal, tokenLimit: 2048,
+      body: {
         model,
         messages: [{ role: 'user', content: prompt }],
-        max_tokens: 2048,
         response_format: { type: 'json_object' },
-      }),
+      },
     });
   } catch {
     throw new Error(signal.aborted ? 'Meal estimation timed out. Please try again.' : 'Could not reach your AI provider. Check the base URL and connection.');
@@ -267,9 +266,8 @@ async function openAiJson(prompt: string, config: OpenAiVoiceConfig, signal: Abo
   }
   let payload: unknown;
   try {
-    const result = await response.text();
-    if (result.length > 262144) throw new Error('Response too large');
-    payload = JSON.parse(result);
+    if (response.text.length > 262144) throw new Error('Response too large');
+    payload = JSON.parse(response.text);
   } catch {
     throw new Error(signal.aborted ? 'Meal estimation timed out. Please try again.' : 'Your AI provider returned an unreadable result. Please try again.');
   }

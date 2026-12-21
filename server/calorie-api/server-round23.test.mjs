@@ -121,12 +121,19 @@ test('sodium converted cap aligns per 100 g and honest 5 kg pack passes', () => 
   assert.equal(salty.nutrition_per_pack.sodium_mg, undefined);
   assert.equal(salty.nutrition_per_pack.calories_kcal, 225);
 
-  // A printed per 100 g sodium at the cap still passes.
+  // Round32: sodium at the cap beside 83 g macros cannot fit
+  // in 100 g, so it drops as unknown. Sodium whose mass fits
+  // beside the macros still passes.
   const atCap = cleanPacketSearchCandidate({
     ...baseCandidate,
     nutrition_per_100g: { ...baseCandidate.nutrition_per_100g, sodium_mg: 40000 },
   });
-  assert.equal(atCap.nutrition_per_100g.sodium_mg, 40000);
+  assert.equal(atCap.nutrition_per_100g.sodium_mg, undefined);
+  const fitsMass = cleanPacketSearchCandidate({
+    ...baseCandidate,
+    nutrition_per_100g: { ...baseCandidate.nutrition_per_100g, sodium_mg: 15000 },
+  });
+  assert.equal(fitsMass.nutrition_per_100g.sodium_mg, 15000);
 
   // Honest 5 kg pack: calories far past the old flat 20000 cap.
   const big = cleanPacketSearchCandidate({

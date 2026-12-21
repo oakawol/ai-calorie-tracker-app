@@ -1,3 +1,5 @@
+import { trimChatLinkTail } from './linkPreview';
+
 export type RoomLibraryKind = 'documents' | 'media' | 'links';
 
 export interface NamedRoomMember {
@@ -23,7 +25,12 @@ export function roomDisplayTitle(
 
 export function extractRoomLinks(text: string): string[] {
   const found = text.match(/https?:\/\/[^\s<>"']+/gi) ?? [];
-  return [...new Set(found.map(value => value.replace(/[),.;!?]+$/g, '')))];
+  // The same balanced bracket trimmer as rich text and link
+  // previews. The old tail strip cut the closing bracket off a
+  // Wikipedia link in the room library and kept sentence
+  // brackets and quotes on other links, so the library opened a
+  // different address than the message showed.
+  return [...new Set(found.map(value => trimChatLinkTail(value)).filter(Boolean))];
 }
 
 export function roomLibraryKindForMessage(message: {

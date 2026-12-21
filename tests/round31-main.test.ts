@@ -65,7 +65,7 @@ describe('round31 main', () => {
     expect(openAiRanOutOfTokens({ finish_reason: 'length' })).toBe(true);
     const scanner = source('src/services/aiMealScanner.ts');
     expect(scanner).toContain('openAiContentText(message?.content)');
-    expect(scanner).toContain('max_tokens: 2048');
+    expect(scanner).toContain('tokenLimit: 2048');
     expect(scanner).toContain('ran out of room before finishing this photo scan');
   });
 

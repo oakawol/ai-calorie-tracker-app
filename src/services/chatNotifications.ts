@@ -9,6 +9,7 @@ import { sha256 } from '../../shared/sha256';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
 import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, secretNotificationData, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 import { createPendingChatRoomStore, type PendingChatRoom } from '../../shared/pendingChatRoom';
+import { createTaskChain } from '../../shared/taskChain';
 
 export type { PendingChatRoom };
 
@@ -403,16 +404,27 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
  * Registration retries transient token and server failures. A single
  * silent failure used to leave the phone with no token on the server,
  * so closed app chat alerts never arrived and senders stayed one tick.
+ *
+ * Register and unregister run on one serialized chain in call
+ * order. The generation check alone could not stop a register
+ * POST already in flight landing after the logout DELETE, which
+ * registered the device again for the signed out account, and a
+ * fast sign in could register before the old DELETE removed the
+ * same device token for the new account. Logout captures its
+ * session at call time, so a queued unregister never deletes
+ * under the next account session.
  */
 let registerGeneration = 0;
 let registerInFlight: Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> | null = null;
-export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
-  if (registerInFlight) {
-    if (!options?.ask) return registerInFlight;
-    await registerInFlight.catch(() => undefined);
-  }
+const pushRegistrationChain = createTaskChain();
+
+export function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+  if (registerInFlight && !options?.ask) return registerInFlight;
   const generation = registerGeneration;
-  const job = (async () => {
+  const job = pushRegistrationChain.enqueue(async () => {
+    if (generation !== registerGeneration) {
+      return { permission: true, push: false, reason: 'server-error' as ChatPushReason };
+    }
     await ensureChatDeliveredTask();
     void flushPendingDeliveredAcks().catch(() => undefined);
     let result = await registerChatNotificationsOnce(options, generation);
@@ -424,56 +436,61 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
       result = await registerChatNotificationsOnce({ ask: false }, generation);
     }
     return result;
-  })();
+  });
   registerInFlight = job;
-  try {
-    return await job;
-  } finally {
+  void job.catch(() => undefined).finally(() => {
     if (registerInFlight === job) registerInFlight = null;
-  }
+  });
+  return job;
 }
 
-export async function unregisterChatNotifications(knownSession?: string): Promise<void> {
+export function unregisterChatNotifications(knownSession?: string): Promise<void> {
   registerGeneration += 1;
   registerInFlight = null;
   seenMusicInvites.clear();
   seenChatBanners.clear();
-  await clearPendingDeliveredAcks();
-  let token = lastRegisteredToken;
-  let tokenType = lastRegisteredTokenType;
-  lastRegisteredToken = null;
-  lastRegisteredTokenType = null;
-  lastRegisteredKey = null;
-  lastRegisteredAt = 0;
-  if (!token && Platform.OS !== 'web') {
-    try {
-      const module = await notifications();
-      if (await permissionGranted(module, false)) {
-        try {
-          const native = await module.getDevicePushTokenAsync();
-          if (typeof native.data === 'string' && native.data) { token = native.data; tokenType = 'native'; }
-        } catch { /* try Expo token below */ }
-        if (!token) {
-          const projectId = easProjectId();
-          if (projectId) {
-            const expo = await module.getExpoPushTokenAsync({ projectId });
-            if (expo.data) { token = expo.data; tokenType = 'expo'; }
+  // Session expiry passes the expiring token in before it is
+  // cleared. Capture the session now, at call time: reading it
+  // when the queued job runs could find the next account.
+  const sessionPromise = knownSession
+    ? Promise.resolve<string | null>(knownSession)
+    : oracleSessionToken().catch(() => null);
+  return pushRegistrationChain.enqueue(async () => {
+    const session = await sessionPromise;
+    seenMusicInvites.clear();
+    seenChatBanners.clear();
+    if (session) await clearPendingDeliveredAcks(session);
+    let token = lastRegisteredToken;
+    let tokenType = lastRegisteredTokenType;
+    lastRegisteredToken = null;
+    lastRegisteredTokenType = null;
+    lastRegisteredKey = null;
+    lastRegisteredAt = 0;
+    if (!token && Platform.OS !== 'web') {
+      try {
+        const module = await notifications();
+        if (await permissionGranted(module, false)) {
+          try {
+            const native = await module.getDevicePushTokenAsync();
+            if (typeof native.data === 'string' && native.data) { token = native.data; tokenType = 'native'; }
+          } catch { /* try Expo token below */ }
+          if (!token) {
+            const projectId = easProjectId();
+            if (projectId) {
+              const expo = await module.getExpoPushTokenAsync({ projectId });
+              if (expo.data) { token = expo.data; tokenType = 'expo'; }
+            }
           }
         }
-      }
-    } catch { /* server logout still closes the session */ }
-  }
-  if (!token) return;
-  // Session expiry passes the expiring token in before it is
-  // cleared. Reading storage here would find nothing and the
-  // server would keep this device token for a signed out account.
-  const session = knownSession ?? await oracleSessionToken().catch(() => null);
-  if (!session) return;
-  await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
-    body: JSON.stringify({ token, tokenType }),
-  }).catch(() => null);
+      } catch { /* server logout still closes the session */ }
+    }
+    if (!token || !session) return;
+    await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
+      body: JSON.stringify({ token, tokenType }),
+    }).catch(() => null);
+  });
 }
 
 // Runs inside the 401 path before the session token is cleared.

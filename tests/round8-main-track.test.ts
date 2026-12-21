@@ -71,7 +71,7 @@ describe('round eight main track', () => {
     expect(profile).toContain('Formula preview only. Save to use this target.');
     expect(profile).toContain('Saved base target.');
     const settings = read('client/screens/SettingsScreen.tsx');
-    expect(settings).toContain('const heightChanged = heightInput !== formatHeightInput(n.profile.height, heightUnit);');
+    expect(settings).toContain('const heightChanged = !Number.isFinite(heightCm)');
     expect(settings).toContain('if (heightChanged) patch.height = heightCm;');
     expect(settings).toContain("unset ? 'Not set' : format(safeValue)");
     expect(settings).toContain('if (!bodyFatTouched)');

@@ -61,6 +61,8 @@ export interface BackgroundStepsStatus {
   registered: boolean;
   notificationPermission: NotificationPermissionState;
   healthConnected: boolean;
+  /** False when health sync is partial and steps reading is off. */
+  healthStepsConnected: boolean;
   /** Android Health Connect background-read permission. Null on iOS (no separate permission exists). */
   healthBackgroundPermission: boolean | null;
   /** Android background-read feature availability. Null when not applicable or unknown. */
@@ -115,7 +117,7 @@ export function runBackgroundStepCheck(): Promise<string | null> {
     const config = await readConfig();
     if (!config.enabled) return null;
     const health = await getHealthStatus(config.accountId).catch(() => null);
-    if (health && !health.enabled) {
+    if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
       await pauseBackgroundStepsMechanism();
       return null;
     }
@@ -261,6 +263,9 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
       ? 'Connect Health Connect first.'
       : 'Connect Apple Health first.');
   }
+  if (health.missing?.includes('steps reading')) {
+    throw new Error('Steps reading is off in Health Connect. Open Manage permissions and allow steps, then try again.');
+  }
 
   if (Platform.OS === 'android') {
     const background = await getHealthConnectBackgroundStatus();
@@ -382,7 +387,7 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
       return;
     }
     const health = await getHealthStatus(accountId).catch(() => null);
-    if (health && !health.enabled) {
+    if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
       await pauseBackgroundStepsMechanism();
       return;
     }
@@ -433,6 +438,7 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
     registered,
     notificationPermission,
     healthConnected: health?.enabled ?? false,
+    healthStepsConnected: Boolean(health?.enabled && !health.missing?.includes('steps reading')),
     healthBackgroundPermission,
     healthBackgroundFeatureAvailable,
     lastCheckAt: ownConfig ? config.lastCheckAt ?? null : null,

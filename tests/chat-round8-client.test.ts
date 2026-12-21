@@ -68,7 +68,7 @@ describe('round eight music game bridge cache and busy guards', () => {
   it('fixes music count label reset and decline joined state', () => {
     expect(music).toContain('queue.length - (currentSong ? 1 : 0)');
     expect(music).toContain('Reset queue');
-    expect(music).toContain("setDismissed(true); setJoinedOpenRoomId('');");
+    expect(music).toContain("setDismissed(true); setJoinedScope(null);");
     expect(music).toContain('disabled={controlBusy}');
   });
 

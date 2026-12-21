@@ -463,7 +463,8 @@ test('manufacturer source needs the exact brand domain', () => {
   const withUrl = source_url => cleanPacketSearchCandidate({ ...base, source_url });
   assert.ok(withUrl('https://amul.com/products/milk'));
   assert.ok(withUrl('https://shop.amul.com/products/milk'));
-  assert.ok(withUrl('https://amul.co.in/products/milk'));
+  // Round32: a guessed TLD variant of a known brand domain is not trusted.
+  assert.equal(withUrl('https://amul.co.in/products/milk'), null);
   assert.equal(withUrl('https://fakeamul.com/products/milk'), null);
   assert.equal(withUrl('https://amul.example.com/products/milk'), null);
   assert.equal(withUrl('https://amul-milk.com/products/milk'), null);

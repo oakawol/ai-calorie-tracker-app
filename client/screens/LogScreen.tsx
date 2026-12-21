@@ -61,6 +61,8 @@ import GuardedBlurView from '../GuardedBlurView';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
+import { createTapGuard } from '../../shared/tapGuard';
+
 
 const MEALS: { id: MealType; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
@@ -265,6 +267,25 @@ function missingNutrientsAfterEdit(food: Food, fiber: number | undefined, sugar:
   if (addedSugar === undefined && (packaged || food.addedSugar !== undefined || food.micronutrients?.added_sugar_g !== undefined || missing.has('added sugar'))) missing.add('added sugar');
   if (addedSugar !== undefined) missing.delete('added sugar');
   return missing.size ? [...missing] : undefined;
+}
+
+function per100WithoutMissing(
+  per100: Food['nutritionPer100g'],
+  missing: readonly string[] | undefined,
+): Food['nutritionPer100g'] {
+  if (!per100) return undefined;
+  const unknown = canonicalMissingNutrients(missing);
+  if (!unknown.size) return per100;
+  // Missing wins over a stale stored value. An unknown nutrient
+  // must not reappear in the per 100 g line or the saved food.
+  const next = { ...per100 };
+  if (unknown.has('fiber')) delete next.fiber;
+  if (unknown.has('sugar')) delete next.sugar;
+  if (unknown.has('sodium')) delete next.sodiumMg;
+  if (unknown.has('saturated fat')) delete next.saturatedFat;
+  if (unknown.has('trans fat')) delete next.transFat;
+  if (unknown.has('added sugar')) delete next.addedSugar;
+  return next;
 }
 
 function recalculatedPer100g(
@@ -566,6 +587,7 @@ type FoodSearchPanelProps = {
   busy: boolean;
   renderFoodRow: (item: Food, note?: string) => React.ReactNode;
   onAddSaved: (routine: SavedFood) => void;
+  savedAddingIds: ReadonlySet<string>;
   onManual: () => void;
   onPackagedSearch: (text: string, onFound: (found: Food[]) => void) => void;
   onAiLog: (text: string) => void;
@@ -579,7 +601,7 @@ type FoodSearchPanelProps = {
  */
 const FoodSearchPanel = React.memo(function FoodSearchPanel({
   indianFoods, recentFoods, savedFoods, busy,
-  renderFoodRow, onAddSaved, onManual, onPackagedSearch, onAiLog, emptyContent,
+  renderFoodRow, onAddSaved, savedAddingIds, onManual, onPackagedSearch, onAiLog, emptyContent,
 }: FoodSearchPanelProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -639,7 +661,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
             <Text style={s.sub}>{Math.round(routineMacros.calories)} kcal · P {formatMacroGrams(routineMacros.protein)} · quantity 1.0</Text>
           </View>
         </View>
-        <Button title={'Add ' + routine.name} disabled={busy} onPress={() => onAddSaved(routine)} />
+        <Button title={'Add ' + routine.name} disabled={busy || savedAddingIds.has(routine.id)} onPress={() => onAddSaved(routine)} />
       </Card>;
       })}</>}
       <Text style={s.label}>Indian foods</Text>
@@ -647,7 +669,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
       {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
     </>;
-  }, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, showAllResults]);
+  }, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults]);
 
   return <>
     <Card>
@@ -728,6 +750,12 @@ export default function LogScreen() {
   };
   const [busy, setBusy] = useState(false);
   const addingRef = useRef(false);
+  const addingSessionRef = useRef(0);
+  const savedAddGuardRef = useRef(createTapGuard());
+  const [savedAddingIds, setSavedAddingIds] = useState<ReadonlySet<string>>(new Set());
+  const previewSessionRef = useRef(0);
+  const busySessionRef = useRef(0);
+  const previewFingerprintRef = useRef('');
   const [focused, setFocused] = useState(true);
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
@@ -797,6 +825,8 @@ export default function LogScreen() {
     aiProcessing.dropAiJobsExceptOwner(accountOwnerKey);
     if (previousOwnerRef.current === accountOwnerKey) return;
     previousOwnerRef.current = accountOwnerKey;
+    previewSessionRef.current += 1;
+    busySessionRef.current = 0;
     closeFoodCamera();
     setMode(null);
     setFood(null);
@@ -855,9 +885,14 @@ export default function LogScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, tabletLandscape, today]);
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>, session = previewSessionRef.current) => {
+    busySessionRef.current = session;
     setBusy(true); setMessage('');
-    try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
+    try { await fn(); } catch (e) {
+      if (session === previewSessionRef.current) setMessage(e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      if (busySessionRef.current === session) { busySessionRef.current = 0; setBusy(false); }
+    }
   };
 
   const entries = useMemo(() => n.logs.filter(l => l.date === n.selectedDate), [n.logs, n.selectedDate]);
@@ -892,6 +927,10 @@ export default function LogScreen() {
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
   const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.000001, multiplier)), effectiveCookingStyle, Math.max(0.000001, multiplier)) : null;
+  previewFingerprintRef.current = JSON.stringify({
+    foodId: food?.id ?? null, editName, baseMacros, baseExtras, unit, qty,
+    cookingStyle: effectiveCookingStyle, favorite, saturatedTyped, packWeightChecked,
+  });
 
   const syncInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras = baseExtras, packaged = isPackagedFood(food)) => {
     const values = applyCookingStyle(scaleMacros(base, Math.max(0.000001, mult)), packaged ? 'normal' : style, Math.max(0.000001, mult));
@@ -952,6 +991,34 @@ export default function LogScreen() {
     favorite,
   });
   const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false, target?: { date: string; meal: MealType } | null, preserve?: PreviewDraft) => {
+    // A new draft is a new session. A slow save or bookmark from
+    // the old draft must never close or message over this one.
+    previewSessionRef.current += 1;
+    if (busySessionRef.current !== previewSessionRef.current) setBusy(false);
+    // Missing wins from the first paint. Clear every stale copy
+    // of an unknown nutrient so preview, per 100 g and save all
+    // agree that the value is unknown, not the old number.
+    const missingAtOpen = canonicalMissingNutrients(item.missingNutrients);
+    if (missingAtOpen.size) {
+      const micros = { ...(item.micronutrients ?? {}) };
+      if (missingAtOpen.has('fiber')) delete micros.fiber_g;
+      if (missingAtOpen.has('sugar')) delete micros.sugar_g;
+      if (missingAtOpen.has('sodium')) delete micros.sodium_mg;
+      if (missingAtOpen.has('saturated fat')) delete micros.saturated_fat_g;
+      if (missingAtOpen.has('trans fat')) delete micros.trans_fat_g;
+      if (missingAtOpen.has('added sugar')) delete micros.added_sugar_g;
+      item = {
+        ...item,
+        fiber: missingAtOpen.has('fiber') ? undefined : item.fiber,
+        sugar: missingAtOpen.has('sugar') ? undefined : item.sugar,
+        sodiumMg: missingAtOpen.has('sodium') ? undefined : item.sodiumMg,
+        saturatedFat: missingAtOpen.has('saturated fat') ? undefined : item.saturatedFat,
+        transFat: missingAtOpen.has('trans fat') ? undefined : item.transFat,
+        addedSugar: missingAtOpen.has('added sugar') ? undefined : item.addedSugar,
+        micronutrients: Object.keys(micros).length ? micros : undefined,
+        nutritionPer100g: per100WithoutMissing(item.nutritionPer100g, item.missingNutrients),
+      };
+    }
     setScanTarget(target ? { foodId: item.id, date: target.date, meal: target.meal } : null);
     if (editLog) {
       setEditingLog({ id: editLog.id, meal: editLog.meal, date: editLog.date });
@@ -991,7 +1058,11 @@ export default function LogScreen() {
     setEditTranscript(item.transcript ?? '');
     const missing = canonicalMissingNutrients(item.missingNutrients);
     const knownExtra = (direct: number | undefined, micro: number | undefined, missingName: string) => {
-      const value = direct ?? (missing.has(missingName) ? undefined : micro);
+      // Missing wins over both the direct field and the micro
+      // copy. A stale value beside an unknown mark stays unknown
+      // until the user types a real number in the preview.
+      if (missing.has(missingName)) return undefined;
+      const value = direct ?? micro;
       return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
     };
     const extras: PreviewExtras = {
@@ -1200,7 +1271,10 @@ export default function LogScreen() {
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
       missingNutrients: missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat, baseExtras.sodiumMg, transFat, addedSugar),
       source: 'barcode',
-      nutritionPer100g: per100,
+      nutritionPer100g: per100WithoutMissing(
+        per100,
+        missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat, baseExtras.sodiumMg, transFat, addedSugar),
+      ),
     };
   };
   const saveBarcodeCorrection = async () => {
@@ -1357,14 +1431,17 @@ export default function LogScreen() {
       || baseExtras.transFat !== food.transFat
       || baseExtras.addedSugar !== food.addedSugar
       || effectiveCookingStyle !== 'normal';
-    const per100 = exactUntouched && !nutritionChanged && food.nutritionPer100g
-      ? food.nutritionPer100g
-      : finalGrams
-      ? recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat, transFat, addedSugar }, finalGrams)
-      : corrected
-        ? corrected.nutritionPer100g
-        : nutritionChanged ? undefined : food.nutritionPer100g;
     const missingNutrients = missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat, sodiumMg, transFat, addedSugar);
+    const per100 = per100WithoutMissing(
+      exactUntouched && !nutritionChanged && food.nutritionPer100g
+        ? food.nutritionPer100g
+        : finalGrams
+        ? recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat, transFat, addedSugar }, finalGrams)
+        : corrected
+          ? corrected.nutritionPer100g
+          : nutritionChanged ? undefined : food.nutritionPer100g,
+      missingNutrients,
+    );
     const nutritionWarnings = packWeightChecked
       ? food.nutritionWarnings?.filter(warning => !/pack weight/i.test(warning))
       : food.nutritionWarnings;
@@ -1391,7 +1468,13 @@ export default function LogScreen() {
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); setFavorite(false); favoriteRoutineRef.current = null; latch.current = false; };
+  const closePreview = () => {
+    previewSessionRef.current += 1;
+    if (busySessionRef.current !== 0 && busySessionRef.current !== previewSessionRef.current) {
+      busySessionRef.current = 0;
+      setBusy(false);
+    }
+    setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); setFavorite(false); favoriteRoutineRef.current = null; latch.current = false; };
 
   const lookup = (code: string, barcodeType?: string) => {
     if (latch.current) return;
@@ -1727,7 +1810,19 @@ export default function LogScreen() {
       savedFoods={n.savedFoods}
       busy={busy}
       renderFoodRow={foodRow}
-      onAddSaved={routine => { void hapticStrongSelection(); setMessage(''); void n.addSavedFood(routine.id, n.selectedDate, { meal }).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.')); }}
+      savedAddingIds={savedAddingIds}
+      onAddSaved={routine => {
+        const key = routine.id + ':' + n.selectedDate + ':' + meal;
+        if (!savedAddGuardRef.current.tryStart(key)) return;
+        void hapticStrongSelection(); setMessage('');
+        setSavedAddingIds(current => new Set(current).add(routine.id));
+        void n.addSavedFood(routine.id, n.selectedDate, { meal })
+          .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
+          .finally(() => {
+            savedAddGuardRef.current.finish(key);
+            setSavedAddingIds(current => { const next = new Set(current); next.delete(routine.id); return next; });
+          });
+      }}
       onManual={() => setMode('QuickAdd')}
       onPackagedSearch={(searchText, onFound) => {
         setMessage('');
@@ -2279,7 +2374,7 @@ export default function LogScreen() {
           && baseExtras.fiber === food.fiber && baseExtras.sugar === food.sugar
           && baseExtras.sodiumMg === food.sodiumMg && baseExtras.saturatedFat === food.saturatedFat
           && baseExtras.transFat === food.transFat && baseExtras.addedSugar === food.addedSugar
-        ? food.nutritionPer100g
+        ? per100WithoutMissing(food.nutritionPer100g, displayMissingNutrients)
         : undefined
     : undefined;
 
@@ -2643,7 +2738,9 @@ export default function LogScreen() {
                 : mealSelector}
             {!!message && <FeedbackBanner kind={messageKind} message={message} />}
             <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
-              if (addingRef.current) return;
+              const sessionAtTap = previewSessionRef.current;
+              const fingerprintAtTap = previewFingerprintRef.current;
+              if (addingRef.current && addingSessionRef.current === sessionAtTap) return;
               if (!macroInputsValid()) {
                 setMessage('Fill calories, protein, carbs and fat with valid numbers. Optional numbers can stay blank if unknown.');
                 return;
@@ -2659,6 +2756,7 @@ export default function LogScreen() {
                 return;
               }
               addingRef.current = true;
+              addingSessionRef.current = sessionAtTap;
               void hapticStrongSelection();
               if (editingLog) {
                 const editingId = editingLog.id;
@@ -2668,32 +2766,49 @@ export default function LogScreen() {
                 const correctedBarcodeEdit = correctedBarcodeFood();
                 // Keep the draft open until the diary save succeeds.
                 // On failure the same draft stays here for another try.
+                // A slow save must not close a newer draft opened
+                // after this one was closed, or edits made while
+                // this save was still running.
+                busySessionRef.current = sessionAtTap;
                 setBusy(true);
                 setMessage('');
                 void n.updateFoodLog(editingId, item)
                   .then(async () => {
                     if (accountOwnerRef.current !== ownerAtTap) return;
-                    closePreview();
-                    try {
-                      await syncFavoriteRoutine(item, editingMeal, favoriteAtTap, originalRoutine);
-                      if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved.', 'success');
-                    } catch {
-                      if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Changes saved. Favourite save did not finish.' : 'Changes saved. Favourite removal did not finish.', 'info');
+                    const sameDraft = previewSessionRef.current === sessionAtTap;
+                    const editedWhileSaving = sameDraft
+                      && previewFingerprintRef.current !== fingerprintAtTap;
+                    const closedBySave = sameDraft && !editedWhileSaving;
+                    if (closedBySave) closePreview();
+                    if (!editedWhileSaving) {
+                      try {
+                        await syncFavoriteRoutine(item, editingMeal, favoriteAtTap, originalRoutine);
+                        if (accountOwnerRef.current === ownerAtTap
+                          && previewSessionRef.current === sessionAtTap + (closedBySave ? 1 : 0)) {
+                          setMessage('Changes saved.', 'success');
+                        }
+                      } catch {
+                        if (accountOwnerRef.current === ownerAtTap && previewSessionRef.current === sessionAtTap + 1) {
+                          setMessage(favoriteAtTap ? 'Changes saved. Favourite save did not finish.' : 'Changes saved. Favourite removal did not finish.', 'info');
+                        }
+                      }
+                    } else if (accountOwnerRef.current === ownerAtTap) {
+                      setMessage('Changes saved. Your newer edits are still here. Save again to keep them.', 'info');
                     }
                     if (correctedBarcodeEdit) {
                       void cacheBarcodeFood(correctedBarcodeEdit, true, n.user?.id)
-                        .then(() => { if (accountOwnerRef.current === ownerAtTap) setMissingBarcode(''); })
-                        .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage('Changes saved. Barcode memory could not save yet.', 'info'); });
+                        .then(() => { if (accountOwnerRef.current === ownerAtTap && previewSessionRef.current <= sessionAtTap + 1) setMissingBarcode(''); })
+                        .catch(() => { if (accountOwnerRef.current === ownerAtTap && previewSessionRef.current === sessionAtTap + 1) setMessage('Changes saved. Barcode memory could not save yet.', 'info'); });
                     }
                   })
                   .catch(error => {
-                    if (accountOwnerRef.current === ownerAtTap) {
+                    if (accountOwnerRef.current === ownerAtTap && previewSessionRef.current === sessionAtTap) {
                       setMessage((error instanceof Error ? error.message : 'Could not save changes. Please try again.') + ' Your draft is still here.');
                     }
                   })
                   .finally(() => {
-                    addingRef.current = false;
-                    if (accountOwnerRef.current === ownerAtTap) setBusy(false);
+                    if (addingSessionRef.current === sessionAtTap) addingRef.current = false;
+                    if (busySessionRef.current === sessionAtTap) { busySessionRef.current = 0; setBusy(false); }
                   });
                 return;
               }
@@ -2713,7 +2828,7 @@ export default function LogScreen() {
               queueGeneratedFoodImage(foodToAdd, addPromise);
               void addPromise
                 .catch(error => { if (accountOwnerRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'); })
-                .finally(() => { addingRef.current = false; });
+                .finally(() => { if (addingSessionRef.current === sessionAtTap) addingRef.current = false; });
               if (correctedBarcode) {
                 void cacheBarcodeFood(correctedBarcode, true, n.user?.id)
                   .then(() => { if (accountOwnerRef.current === ownerAtTap) setMissingBarcode(''); })
@@ -2722,7 +2837,10 @@ export default function LogScreen() {
               void syncFavoriteRoutine(foodToAdd, mealAtTap, favoriteAtTap, originalRoutine)
                 .catch(() => { if (accountOwnerRef.current === ownerAtTap) setMessage(favoriteAtTap ? 'Food added. Favourite save did not finish.' : 'Food added. Favourite removal did not finish.', 'info'); });
             }} />
-            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
+            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+              const sessionAtTap = previewSessionRef.current;
+              const fingerprintAtTap = previewFingerprintRef.current;
+              void run(async () => {
               if (!macroInputsValid()) {
                 setMessage('Fill calories, protein, carbs and fat with valid numbers. Optional numbers can stay blank if unknown.');
                 return;
@@ -2740,9 +2858,17 @@ export default function LogScreen() {
               if (accountOwnerRef.current !== ownerAtTap) return;
               await syncFavoriteRoutine(resolved, mealAtTap, true, originalRoutine, true);
               if (accountOwnerRef.current !== ownerAtTap) return;
+              // A slow bookmark must not close a newer draft, or
+              // edits made to this draft while it was saving.
+              if (previewSessionRef.current !== sessionAtTap) return;
+              if (previewFingerprintRef.current !== fingerprintAtTap) {
+                setMessage('Food bookmarked in Saved. Your newer edits are still here.', 'info');
+                return;
+              }
               closePreview();
               setMessage('Food bookmarked in Saved.', 'success');
-            })} />
+              }, sessionAtTap);
+            }} />
             <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
             {busy && <ActivityIndicator color={C.coral} />}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

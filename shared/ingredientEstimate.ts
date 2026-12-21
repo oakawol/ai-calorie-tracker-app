@@ -133,23 +133,32 @@ export function dropImpossibleOptionalNutrients<T extends {
 
 
 /**
- * True zero drinks only. Water, black coffee, unsweetened tea and
- * clearly named diet or zero sugar drinks can honestly be zero
- * calories with zero macros. Any other all zero food stays
- * incomplete, because unknown must never become a fake zero.
- * Sweet, milk, juice and coconut water names never qualify.
+ * True zero drinks only. Water, lemon water, black coffee,
+ * unsweetened tea and clearly named diet or zero sugar drinks
+ * can honestly be zero calories with zero macros. Any other all
+ * zero food stays incomplete, because unknown must never become
+ * a fake zero. Sweet, milk, honey, juice, tonic and coconut
+ * water names never qualify.
  */
 export function isTrueZeroDrink(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const name = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   if (!name) return false;
-  if (/\b(coconut|milk|latte|cappuccino|mocha|juice|smoothie|shake|beer|wine|alcohol)\b/.test(name)) return false;
+  if (/\b(coconut|milk|latte|cappuccino|mocha|juice|smoothie|shake|beer|wine|alcohol|honey|jaggery|gur|syrup|tonic|sharbat|panna|mojito|kombucha|cream|condensed|malt|protein)\b/.test(name)) return false;
   if (/\b(sweetened|sweet|sugar added|with sugar)\b/.test(name) && !/\b(zero sugar|sugar free|no sugar)\b/.test(name)) return false;
-  if (/^(plain |mineral |sparkling |still |soda |drinking )?water( bottle| glass)?$/.test(name)) return true;
-  if (/\bblack (coffee|tea)\b/.test(name)) return true;
-  if (/\b(unsweetened|no sugar|sugar free) (coffee|tea|green tea|black tea)\b/.test(name)) return true;
-  if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b/.test(name)) return true;
-  if (/\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/.test(name)) return true;
+  if (/^(plain |mineral |sparkling |still |soda |club |drinking )?water( bottle| glass)?$/.test(name)) return true;
+  if (/^(lemon|lime|nimbu|cucumber|mint|jeera|ajwain|saunf|detox|infused) water$/.test(name)) return true;
+  if (/^(lemon|lime|cucumber|mint) infused water$/.test(name)) return true;
+  if (/\bblack (coffee|tea|chai)\b/.test(name)) return true;
+  if (/^(espresso|americano|black americano|iced americano|filter coffee black)$/.test(name)) return true;
+  if (/\b(coffee|tea|chai) (without sugar|no sugar|sugar free)$/.test(name)
+    && !/\bchai\b/.test(name.replace(/\b(without sugar|no sugar|sugar free)\b/g, ''))) return true;
+  if (/\b(unsweetened|no sugar|sugar free) (coffee|tea|green tea|black tea|herbal tea)\b/.test(name)) return true;
+  if (/^(green|herbal|peppermint|chamomile|hibiscus|lemongrass) tea$/.test(name)) return true;
+  if (/^(plain|club) soda$/.test(name)) return true;
+  if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea|sprite|fanta|limca|thums up)\b/.test(name)) return true;
+  if (/\b(coke|pepsi|sprite|fanta|cola|soda|limca) zero( sugar)?\b/.test(name)) return true;
+  if (/^pepsi black$/.test(name)) return true;
   return false;
 }
 

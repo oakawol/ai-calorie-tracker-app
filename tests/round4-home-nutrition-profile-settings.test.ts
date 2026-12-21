@@ -118,7 +118,7 @@ describe('round 4 Home Nutrition Profile Settings', () => {
   it('height inches keep one decimal and the unit label matches the input', () => {
     expect(settings).toContain("options={['cm', 'in']}");
     expect(settings).not.toContain('Height inches');
-    expect(settings).toContain("heightValueCm(cm, 'imperial').toFixed(1)");
+    expect(settings).toContain('formatHeightDraft');
     expect(settings).toContain("label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'}");
   });
 

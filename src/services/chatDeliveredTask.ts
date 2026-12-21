@@ -3,31 +3,62 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { parseChatDeliveredAck } from '../../shared/chatDeliveredAck';
+import { sha256 } from '../../shared/sha256';
+import { createTaskChain } from '../../shared/taskChain';
 import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
 
 export const CHAT_DELIVERED_TASK = 'oakawol-chat-delivered';
-const PENDING_DELIVERED_KEY = '@oakawol/pending-delivered-acks/v1';
+const PENDING_DELIVERED_KEY = '@oakawol/pending-delivered-acks/v2';
+const LEGACY_PENDING_DELIVERED_KEY = '@oakawol/pending-delivered-acks/v1';
+const PENDING_DELIVERED_MAX_ROOMS = 100;
 
-type PendingDelivered = Record<string, { at: number; seq?: number }>;
-type StoredPendingDelivered = Record<string, number | { at?: unknown; seq?: unknown }>;
+// Pending acks are scoped to the session that received the
+// push, by a hash of that session token. The old unscoped store
+// flushed a signed out account ack under whichever account
+// signed in next, and every read modify write raced the others:
+// a background queue, a foreground flush clear and a logout
+// clear could resurrect or drop each other. All storage work
+// now runs on one chain in call order, entries only flush
+// under their own session, and legacy unscoped entries are
+// dropped instead of guessed at. The foreground delivery sync
+// repairs any ack a session change leaves behind.
+type PendingDelivered = Record<string, Record<string, { at: number; seq?: number }>>;
+
+const deliveredStorageChain = createTaskChain();
+const deliveredFlushChain = createTaskChain();
+let legacyPendingCleared = false;
+
+function deliveredAccountScope(session: string): string {
+  return sha256(session).slice(0, 32);
+}
 
 async function readPendingDelivered(): Promise<PendingDelivered> {
   try {
+    if (!legacyPendingCleared) {
+      legacyPendingCleared = true;
+      await AsyncStorage.removeItem(LEGACY_PENDING_DELIVERED_KEY).catch(() => undefined);
+    }
     const parsed = JSON.parse(await AsyncStorage.getItem(PENDING_DELIVERED_KEY) || '{}') as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
-    // Older builds stored a bare time per room. Read both
-    // shapes so a pending ack from before the seq carry still
-    // retries instead of dropping.
-    return Object.fromEntries(Object.entries(parsed as StoredPendingDelivered)
-      .map(([roomId, value]) => {
-        const at = typeof value === 'number' ? value : Number(value?.at);
-        const seq = typeof value === 'number' ? Number.NaN : Number(value?.seq);
-        return [roomId, {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const pending: PendingDelivered = {};
+    for (const [scope, rooms] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!rooms || typeof rooms !== 'object' || Array.isArray(rooms)) continue;
+      const cleanRooms: Record<string, { at: number; seq?: number }> = {};
+      for (const [roomId, value] of Object.entries(rooms as Record<string, unknown>)) {
+        const mark = value && typeof value === 'object'
+          ? value as { at?: unknown; seq?: unknown }
+          : null;
+        const at = Number(mark?.at);
+        const seq = Number(mark?.seq);
+        if (!Number.isFinite(at) || at <= 0) continue;
+        cleanRooms[roomId] = {
           at: Math.floor(at),
           seq: Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : undefined,
-        }] as const;
-      })
-      .filter(([, mark]) => Number.isFinite(mark.at) && mark.at > 0));
+        };
+      }
+      if (Object.keys(cleanRooms).length) pending[scope] = cleanRooms;
+    }
+    return pending;
   } catch {
     return {};
   }
@@ -35,34 +66,68 @@ async function readPendingDelivered(): Promise<PendingDelivered> {
 
 async function writePendingDelivered(pending: PendingDelivered): Promise<void> {
   try {
-    if (Object.keys(pending).length) await AsyncStorage.setItem(PENDING_DELIVERED_KEY, JSON.stringify(pending));
-    else await AsyncStorage.removeItem(PENDING_DELIVERED_KEY);
+    if (Object.keys(pending).length) {
+      await AsyncStorage.setItem(PENDING_DELIVERED_KEY, JSON.stringify(pending));
+    } else {
+      await AsyncStorage.removeItem(PENDING_DELIVERED_KEY);
+    }
   } catch { /* the next foreground sync still repairs delivery */ }
 }
 
-async function queuePendingDelivered(roomId: string, at: number, seq?: number): Promise<void> {
-  const pending = await readPendingDelivered();
-  const current = pending[roomId];
-  pending[roomId] = {
-    at: Math.max(current?.at || 0, Math.floor(at)),
-    seq: seq === undefined ? current?.seq
-      : current?.seq === undefined ? seq : Math.max(current.seq, seq),
-  };
-  await writePendingDelivered(pending);
-}
-
-async function clearPendingDelivered(roomId: string, at: number, seq?: number): Promise<void> {
-  const pending = await readPendingDelivered();
-  const current = pending[roomId];
-  if (!current || (current.at <= at && (seq === undefined || (current.seq ?? 0) <= seq))) {
-    delete pending[roomId];
+function queuePendingDelivered(
+  roomId: string,
+  at: number,
+  seq: number | undefined,
+  session: string,
+): Promise<void> {
+  const scope = deliveredAccountScope(session);
+  return deliveredStorageChain.enqueue(async () => {
+    const pending = await readPendingDelivered();
+    const rooms = pending[scope] ?? {};
+    const current = rooms[roomId];
+    rooms[roomId] = {
+      at: Math.max(current?.at || 0, Math.floor(at)),
+      seq: seq === undefined ? current?.seq
+        : current?.seq === undefined ? seq : Math.max(current.seq, seq),
+    };
+    const roomIds = Object.keys(rooms);
+    if (roomIds.length > PENDING_DELIVERED_MAX_ROOMS) {
+      roomIds
+        .sort((a, b) => (rooms[a]?.at ?? 0) - (rooms[b]?.at ?? 0))
+        .slice(0, roomIds.length - PENDING_DELIVERED_MAX_ROOMS)
+        .forEach(id => { delete rooms[id]; });
+    }
+    pending[scope] = rooms;
     await writePendingDelivered(pending);
-  }
+  });
 }
 
-async function sendDeliveredAck(roomId: string, at: number, seq?: number): Promise<boolean> {
-  const session = await oracleSessionToken().catch(() => null);
-  if (!session) return false;
+function clearPendingDelivered(
+  roomId: string,
+  at: number,
+  seq: number | undefined,
+  session: string,
+): Promise<void> {
+  const scope = deliveredAccountScope(session);
+  return deliveredStorageChain.enqueue(async () => {
+    const pending = await readPendingDelivered();
+    const rooms = pending[scope];
+    const current = rooms?.[roomId];
+    if (!rooms || !current) return;
+    if (current.at <= at && (seq === undefined || (current.seq ?? 0) <= seq)) {
+      delete rooms[roomId];
+      if (!Object.keys(rooms).length) delete pending[scope];
+      await writePendingDelivered(pending);
+    }
+  });
+}
+
+async function sendDeliveredAck(
+  roomId: string,
+  at: number,
+  seq: number | undefined,
+  session: string,
+): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -72,12 +137,8 @@ async function sendDeliveredAck(roomId: string, at: number, seq?: number): Promi
       body: JSON.stringify({ at: Math.floor(at), ...(seq ? { seq: Math.floor(seq) } : {}) }),
       signal: controller.signal,
     }).catch(() => null);
-    if (response?.ok) {
-      await clearPendingDelivered(roomId, at, seq);
-      return true;
-    }
-    if (response && [400, 403, 404].includes(response.status)) {
-      await clearPendingDelivered(roomId, at, seq);
+    if (response?.ok || (response && [400, 403, 404].includes(response.status))) {
+      await clearPendingDelivered(roomId, at, seq, session);
       return true;
     }
     return false;
@@ -87,25 +148,57 @@ async function sendDeliveredAck(roomId: string, at: number, seq?: number): Promi
 }
 
 /** Retries receipts that failed while the app was closed or offline. */
-export async function flushPendingDeliveredAcks(): Promise<void> {
-  if (Platform.OS === 'web') return;
-  const pending = await readPendingDelivered();
-  for (const [roomId, mark] of Object.entries(pending)) {
-    await sendDeliveredAck(roomId, mark.at, mark.seq).catch(() => false);
-  }
+export function flushPendingDeliveredAcks(): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve();
+  return deliveredFlushChain.enqueue(async () => {
+    const session = await oracleSessionToken().catch(() => null);
+    if (!session) return;
+    const scope = deliveredAccountScope(session);
+    // Snapshot and prune other sessions in one storage job.
+    // Their entries can never flush under this session, and
+    // keeping them only risks a later wrong account send.
+    const rooms = await deliveredStorageChain.enqueue(async () => {
+      const pending = await readPendingDelivered();
+      const mine = pending[scope] ?? {};
+      if (Object.keys(pending).some(key => key !== scope)) {
+        await writePendingDelivered(
+          Object.keys(mine).length ? { [scope]: mine } : {},
+        );
+      }
+      return { ...mine };
+    });
+    for (const [roomId, mark] of Object.entries(rooms)) {
+      await sendDeliveredAck(roomId, mark.at, mark.seq, session).catch(() => false);
+    }
+  });
 }
 
-export async function clearPendingDeliveredAcks(): Promise<void> {
-  await writePendingDelivered({});
+export function clearPendingDeliveredAcks(session?: string): Promise<void> {
+  const scope = session ? deliveredAccountScope(session) : null;
+  return deliveredStorageChain.enqueue(async () => {
+    if (!scope) {
+      await writePendingDelivered({});
+      return;
+    }
+    const pending = await readPendingDelivered();
+    if (!(scope in pending)) return;
+    delete pending[scope];
+    await writePendingDelivered(pending);
+  });
 }
 
 export async function ackDeliveredPayload(payload: unknown): Promise<boolean> {
   const ack = parseChatDeliveredAck(payload);
   if (!ack) return false;
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq)) return true;
+  // Capture the receiving session once. With no session there
+  // is no account to scope a queued ack to, so nothing queues
+  // for the next account to flush by mistake.
+  const session = await oracleSessionToken().catch(() => null);
+  if (!session) return false;
+  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session)) return true;
   await new Promise(resolve => setTimeout(resolve, 1200));
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq)) return true;
-  await queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq);
+  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session)) return true;
+  await queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq, session);
   return false;
 }
 

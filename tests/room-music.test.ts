@@ -96,7 +96,8 @@ describe('room music recovery and Saavn payload sanitization', () => {
 
   it('detects joined state and past-end sessions', () => {
     expect(isMusicJoined({
-      me: 'u1', hostUserId: 'u2', ownerId: 'u2', inviteHostUserId: 'u2', inviteAccepted: true, joinedOpen: false,
+      me: 'u1', roomId: 'r1', hostUserId: 'u2', inviteId: 'i1',
+      inviteHostUserId: 'u2', inviteAccepted: true, joinedScope: null,
     })).toBe(true);
     expect(isMusicSessionPastEnd(
       { status: 'playing', positionMs: 178000, updatedAt: 1000, serverNow: 6000 },

@@ -187,17 +187,75 @@ function cleanPeople(value: unknown): { userId: string; displayName: string }[] 
   return people;
 }
 
+// Joined state is scoped to one party session: this room, this
+// host and, when the join came through an invite, that invite.
+// A room-only joined flag auto played the next session too: a
+// new host invite started audio on a phone that never accepted
+// it, and the room owner auto joined a friend session with no
+// invite at all. The invite part only blocks a different
+// invite, so the same host party stays joined when the invite
+// leaves the payload on the next song, while a new invite from
+// another host needs a fresh accept. Stopping or ending the
+// session clears the scope in the party component.
+export interface MusicJoinedScope {
+  roomId: string;
+  hostUserId: string | null;
+  inviteId: string | null;
+}
+
+export function musicJoinedScopeFor(state: {
+  roomId: string;
+  hostUserId: string | null;
+  invite: { id: string; hostUserId: string } | null;
+} | null | undefined): MusicJoinedScope | null {
+  if (!state?.roomId) return null;
+  return {
+    roomId: state.roomId,
+    hostUserId: state.hostUserId ?? state.invite?.hostUserId ?? null,
+    inviteId: state.invite?.id ?? null,
+  };
+}
+
 export function isMusicJoined(input: {
   me: string;
+  roomId: string;
   hostUserId: string | null;
-  ownerId: string;
+  inviteId: string | null;
   inviteHostUserId: string | null;
   inviteAccepted: boolean;
-  joinedOpen: boolean;
+  joinedScope: MusicJoinedScope | null;
 }): boolean {
-  if (input.joinedOpen) return true;
-  if (input.inviteHostUserId) return input.inviteHostUserId === input.me || input.inviteAccepted;
-  return input.hostUserId === input.me || input.ownerId === input.me;
+  if (!input.me) return false;
+  if (input.hostUserId === input.me || input.inviteHostUserId === input.me) return true;
+  if (input.inviteId && input.inviteAccepted) return true;
+  const scope = input.joinedScope;
+  if (!scope || scope.roomId !== input.roomId) return false;
+  const sessionHost = input.hostUserId ?? input.inviteHostUserId;
+  if (scope.hostUserId !== sessionHost) return false;
+  if (scope.inviteId && input.inviteId && scope.inviteId !== input.inviteId) return false;
+  return true;
+}
+
+// The ended report for one song sends once, but a resume is a
+// new run of that song: the host paused at the end, seeked
+// back, or pressed play again after the player finished. The
+// sent mark must clear then, or the second finish never
+// advances the queue. It stays while the finished player sits
+// at the end of a playing session, so one finish still sends
+// exactly one ended report.
+export function shouldClearMusicEndedSent(input: {
+  status: 'playing' | 'paused' | 'idle';
+  didJustFinish: boolean;
+  playing: boolean;
+  positionMs: number | null;
+  durationMs: number;
+}): boolean {
+  if (input.status !== 'playing') return true;
+  if (input.didJustFinish) return false;
+  if (input.playing) return true;
+  return input.durationMs > 0
+    && input.positionMs !== null
+    && input.positionMs < input.durationMs - 2000;
 }
 
 export function musicRequestNotice(recipientCount: number): string | null {

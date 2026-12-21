@@ -35,7 +35,7 @@ describe('round thirteen main screens track', () => {
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('const searchData = useMemo(() => {');
     expect(log).toContain('}, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames, packaged]);');
-    expect(log).toContain('}, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, showAllResults]);');
+    expect(log).toContain('}, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults]);');
     expect(log).toContain('const attachGeneratedFoodImage = n.attachGeneratedFoodImage;');
     expect(log).toContain('}, [attachGeneratedFoodImage]);');
     expect(log).not.toContain('  }, [n]);');

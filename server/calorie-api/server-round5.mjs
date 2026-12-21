@@ -148,15 +148,48 @@ export function dedupeInFlight(map, key, run) {
   return { promise, shared: false };
 }
 
-// Mention scan in one pass. At each at sign the longest matching name
-// wins so a short name inside a longer name never pings the wrong
-// person. Word boundaries match the old behaviour.
+// Mention scan in one pass. At each at sign the longest matching
+// name wins so a short name inside a longer name never pings the
+// wrong person. Names may carry punctuation, like Mary-Jane,
+// O'Brien or Dr. Aviral. Case folding can change length, so the
+// scan runs entirely in folded space with the same fold the
+// client highlight uses. Word boundaries match the client: a
+// letter, digit, combining mark or connector punctuation glues
+// the at sign to the word before it, a dot before it is an
+// email or domain, and joining punctuation followed by a word
+// character glues the name to a longer hyphenated or dotted
+// word. A possessive apostrophe s still pings that person.
+const MENTION_FOLD_SPECIALS = {
+  'ß': 'ss', 'ẞ': 'ss', 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl',
+  'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st',
+};
+const MENTION_WORD_CHAR = /[\p{L}\p{N}\p{M}\p{Pc}]/u;
+
+function foldMentionText(value) {
+  let folded = '';
+  for (const char of String(value || '')) {
+    folded += MENTION_FOLD_SPECIALS[char] ?? char.toLowerCase();
+  }
+  return folded;
+}
+
+function codePointBefore(source, index) {
+  if (index <= 0) return '';
+  const chars = [...source.slice(Math.max(0, index - 2), index)];
+  return chars[chars.length - 1] || '';
+}
+
+function codePointAt(source, index) {
+  if (index >= source.length) return '';
+  return [...source.slice(index, index + 2)][0] || '';
+}
+
 export function mentionIds(text, members, senderId) {
-  const lower = String(text || '').toLowerCase();
+  const folded = foldMentionText(text);
   const owners = new Map();
   for (const member of members || []) {
     for (const raw of [member.nickname, member.display_name]) {
-      const name = String(raw || '').trim().toLowerCase();
+      const name = foldMentionText(String(raw || '').replace(/\s+/g, ' ').trim());
       if (!name || name === 'everyone') continue;
       if (!owners.has(name)) owners.set(name, new Set());
       owners.get(name).add(member.user_id);
@@ -170,16 +203,28 @@ export function mentionIds(text, members, senderId) {
   const ids = [];
   const add = id => { if (id && id !== senderId && !ids.includes(id)) ids.push(id); };
   let index = 0;
-  while (index < lower.length) {
-    const at = lower.indexOf('@', index);
+  while (index < folded.length) {
+    const at = folded.indexOf('@', index);
     if (at < 0) break;
-    const before = at > 0 ? lower[at - 1] : '';
-    if (/[\p{L}\p{N}_.]/u.test(before)) { index = at + 1; continue; }
+    const before = codePointBefore(folded, at);
+    if (before && (MENTION_WORD_CHAR.test(before) || before === '.')) {
+      index = at + 1;
+      continue;
+    }
     let matched = null;
     for (const entry of names) {
-      if (!lower.startsWith(entry.name, at + 1)) continue;
-      const after = lower[at + 1 + entry.name.length];
-      if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
+      if (!folded.startsWith(entry.name, at + 1)) continue;
+      const end = at + 1 + entry.name.length;
+      const after = codePointAt(folded, end);
+      if (after && MENTION_WORD_CHAR.test(after)) continue;
+      if (after && "-'’._".includes(after)) {
+        const following = codePointAt(folded, end + after.length);
+        if (following && MENTION_WORD_CHAR.test(following)) {
+          const possessive = (after === "'" || after === '’') && following === 's'
+            && !MENTION_WORD_CHAR.test(codePointAt(folded, end + after.length + following.length));
+          if (!possessive) continue;
+        }
+      }
       matched = entry;
       break;
     }

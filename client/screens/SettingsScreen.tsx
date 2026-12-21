@@ -11,7 +11,8 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, formatWaterMl, HOME_NUTRIENT_PICKS, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
+import { formatHeightDraft, heightDraftCm, mergeLateLoadedField } from '../../shared/profileDrafts';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -183,14 +184,19 @@ export default function SettingsScreen() {
   const [phone, setPhone] = useState('');
   const [dob, setDob] = useState('');
   const [heightUnit, setHeightUnit] = useState<'cm' | 'in'>(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
-  const formatHeightInput = (cm: number, unit: 'cm' | 'in') => unit === 'in' ? String(Number(heightValueCm(cm, 'imperial').toFixed(1))) : String(Math.round(cm));
-  const [heightInput, setHeightInput] = useState(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
+  // Precise draft text from formatHeightDraft, so switching cm
+  // and inches and back keeps the same height. Rounding to whole
+  // cm or one inch decimal used to change a saved decimal height.
+  const [heightInput, setHeightInput] = useState(formatHeightDraft(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
   const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
   const [bodyFatTouched, setBodyFatTouched] = useState(false);
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
   const dobOwnerRef = useRef<string | null>(null);
+  const phoneDirtyRef = useRef(false);
+  const dobDirtyRef = useRef(false);
+  const localLoadedOwnerRef = useRef<string | null>(null);
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [savingPersonal, setSavingPersonal] = useState(false);
@@ -202,21 +208,27 @@ export default function SettingsScreen() {
     let active = true;
     const ownerKey = n.user?.id ?? 'guest';
     dobOwnerRef.current = null;
+    phoneDirtyRef.current = false;
+    dobDirtyRef.current = false;
+    localLoadedOwnerRef.current = null;
     setPhone('');
     setDob('');
     void AsyncStorage.removeItem(OLD_LOCAL_KEY).catch(() => undefined);
     void AsyncStorage.getItem(localKey(n.user?.id)).then((raw) => {
       if (!active) return;
       dobOwnerRef.current = ownerKey;
+      localLoadedOwnerRef.current = ownerKey;
       if (!raw) return;
       try {
         const parsed = JSON.parse(raw) as { phone?: string; dob?: string };
-        setPhone(parsed.phone ?? '');
-        setDob(parsed.dob ?? '');
+        // A late load must not erase a phone or date typed while
+        // storage was still reading. The typed draft wins.
+        setPhone(current => mergeLateLoadedField(current, parsed.phone ?? '', phoneDirtyRef.current));
+        setDob(current => mergeLateLoadedField(current, parsed.dob ?? '', dobDirtyRef.current));
       } catch {
         return;
       }
-    }).catch(() => { if (active) dobOwnerRef.current = ownerKey; });
+    }).catch(() => { if (active) { dobOwnerRef.current = ownerKey; localLoadedOwnerRef.current = ownerKey; } });
     return () => { active = false; };
   }, [n.user?.id]);
 
@@ -228,7 +240,7 @@ export default function SettingsScreen() {
     formAccountRef.current = n.user?.id;
     setName(n.profile.displayName);
     setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
-    setHeightInput(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
+    setHeightInput(formatHeightDraft(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
     setBodyFat(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
     setBodyFatTouched(false);
     setPendingSex(n.profile.sex);
@@ -259,17 +271,19 @@ export default function SettingsScreen() {
     if (!bodyFatTouched && bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
     if (source.unitSystem !== prev.unitSystem) {
       const nextUnit = source.unitSystem === 'imperial' ? 'in' : 'cm';
-      const currentCm = Number(heightInput) > 0
-        ? heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric')
-        : source.height;
+      const currentCm = heightInput === formatHeightDraft(source.height, heightUnit)
+        ? source.height
+        : Number(heightInput) > 0
+          ? heightDraftCm(heightInput, heightUnit)
+          : source.height;
       setHeightUnit(nextUnit);
-      setHeightInput(formatHeightInput(currentCm, nextUnit));
+      setHeightInput(formatHeightDraft(currentCm, nextUnit));
     } else if (source.height !== prev.height) {
       const shownCm = Number(heightInput) > 0
-        ? Math.round(heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric'))
+        ? Math.round(heightDraftCm(heightInput, heightUnit) * 10) / 10
         : null;
-      if (shownCm === Math.round(prev.height)) {
-        setHeightInput(formatHeightInput(source.height, heightUnit));
+      if (shownCm === Math.round(prev.height * 10) / 10) {
+        setHeightInput(formatHeightDraft(source.height, heightUnit));
       }
     }
     prevFormSourceRef.current = source;
@@ -396,9 +410,9 @@ export default function SettingsScreen() {
               <Field label="Full name" value={name} onChange={setName} autoCapitalize="words" />
               <Field label="Email" value={n.user?.email ?? 'Not signed in'} onChange={() => undefined} readOnly />
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
-              <Field label="Phone with country code" value={phone} onChange={setPhone} keyboardType="phone-pad" />
+              <Field label="Phone with country code" value={phone} onChange={(value) => { phoneDirtyRef.current = true; setPhone(value); }} keyboardType="phone-pad" />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth year month day" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value); }} keyboardType="numbers-and-punctuation" />
+              <Field label="Date of birth year month day" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; dobDirtyRef.current = true; setDob(value); }} keyboardType="numbers-and-punctuation" />
               <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
@@ -407,19 +421,26 @@ export default function SettingsScreen() {
                 value={heightUnit}
                 onChange={(value) => {
                   const next = value as 'cm' | 'in';
-                  const currentCm = Number(heightInput) > 0
-                    ? heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric')
-                    : n.profile.height;
+                  const currentCm = heightInput === formatHeightDraft(n.profile.height, heightUnit)
+                    ? n.profile.height
+                    : Number(heightInput) > 0
+                      ? heightDraftCm(heightInput, heightUnit)
+                      : n.profile.height;
                   setHeightUnit(next);
-                  setHeightInput(formatHeightInput(currentCm, next));
+                  setHeightInput(formatHeightDraft(currentCm, next));
                 }}
               />
               <Field label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'} value={heightInput} onChange={setHeightInput} keyboardType="decimal-pad" />
               <Button title="Save personal info" disabled={savingPersonal} onPress={() => {
                 if (savingPersonalRef.current) return;
-                const heightChanged = heightInput !== formatHeightInput(n.profile.height, heightUnit);
-                const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'in' ? 'imperial' : 'metric') * 10) / 10;
-                if (heightChanged && (heightCm < 100 || heightCm > 250)) { setMessage('Height should be between 100 and 250 cm.'); return; }
+                if (localLoadedOwnerRef.current !== (n.user?.id ?? 'guest')) {
+                  setMessage('Phone and date of birth are still loading on this device. Try Save again in a moment.');
+                  return;
+                }
+                const heightCm = Math.round(heightDraftCm(heightInput, heightUnit) * 10) / 10;
+                const heightChanged = !Number.isFinite(heightCm)
+                  || Math.round(heightCm * 10) !== Math.round(n.profile.height * 10);
+                if (heightChanged && (!Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250)) { setMessage('Height should be between 100 and 250 cm.'); return; }
                 const cleanName = name.trim();
                 if (!cleanName || cleanName.length > 100) { setMessage('Enter your name, up to 100 characters.'); return; }
                 const cleanPhone = phone.trim();
@@ -449,6 +470,8 @@ export default function SettingsScreen() {
                     profileSaved = true;
                     await saveLocal(cleanPhone, cleanDob, ownerAtTap);
                     if (latestAccountRef.current !== ownerAtTap) return;
+                    phoneDirtyRef.current = false;
+                    dobDirtyRef.current = false;
                     setPhone(cleanPhone);
                     setDob(cleanDob);
                     setMessage('Personal info saved. Phone and date of birth stay on this device.', 'success');

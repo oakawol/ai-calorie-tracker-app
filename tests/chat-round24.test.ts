@@ -139,9 +139,9 @@ describe('round 24 finding 3 read delivered seq carry', () => {
     const roomId = '123e4567-e89b-12d3-a456-426614174000';
     expect(parseChatDeliveredAck({ data: { roomId, createdAt: 1000, seq: 42 } }))
       .toEqual({ roomId, createdAt: 1000, seq: 42 });
-    expect(deliveredTask).toContain('sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq)');
-    expect(deliveredTask).toContain('queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq)');
-    expect(deliveredTask).toContain('StoredPendingDelivered');
+    expect(deliveredTask).toContain('sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session)');
+    expect(deliveredTask).toContain('queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq, session)');
+    expect(deliveredTask).toContain('deliveredAccountScope(session)');
   });
 });
 

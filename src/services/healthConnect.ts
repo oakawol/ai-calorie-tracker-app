@@ -16,7 +16,7 @@ import { mergedSleepMinutes } from '../../shared/sleepIntervals';
 import { healthConnectPermissionState } from '../../shared/healthStatus';
 
 type HealthConnect = typeof import('react-native-health-connect');
-export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string; partial?: boolean; missing?: string[] }
+export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string; partial?: boolean; missing?: string[]; allowed?: string[] }
 export interface HealthConnectSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null }
 const READ_PERMISSIONS = [
   { accessType: 'read', recordType: 'Steps' },
@@ -135,12 +135,17 @@ async function getHealthConnectStatusOnce(accountId?: string): Promise<HealthCon
   // Fresh permission read for status. A cached grant hid a
   // permission change made in Health Connect settings.
   const granted = await grantedPermissions(module, true).catch(() => []);
-  const enabled = await optedIn(accountId) && hasPermission(granted, 'read', 'Steps');
   const permission = healthConnectPermissionState(granted);
+  const opted = await optedIn(accountId);
+  // Steps reading off is a partial setup, not a disconnect.
+  // Weight, sleep, active calories and saving still sync when
+  // those parts are allowed. Steps stay unknown, never zero.
+  const enabled = opted && (permission.allowed?.length ?? 0) > 0;
   return { available: true, enabled, requiresDevelopmentBuild: false,
     partial: enabled && permission.partial,
-    missing: enabled ? permission.missing : [],
-    message: enabled
+    missing: opted ? permission.missing : [],
+    allowed: permission.allowed,
+    message: opted
       ? permission.message
       : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
@@ -149,7 +154,9 @@ export async function requestHealthConnectAccess(accountId?: string): Promise<He
   const module = await load();
   if (!module) throw new Error((await getHealthConnectStatus(accountId)).message);
   const granted = await module.requestPermission([...READ_PERMISSIONS, ...WRITE_PERMISSIONS]);
-  if (!hasPermission(granted, 'read', 'Steps')) throw new Error('Health Connect steps permission was not allowed. You can allow it in Health Connect and try again.');
+  if (!healthConnectPermissionState(granted).allowed?.length) {
+    throw new Error('No Health Connect permission was allowed. You can allow steps, weight, sleep or saving in Health Connect and try again.');
+  }
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
   invalidateHealthConnectCaches(accountId);
   optInCache.set(scope(accountId), { value: true, at: Date.now() });
@@ -214,8 +221,10 @@ async function connected(accountId?: string): Promise<HealthConnect | null> {
   if (!await optedIn(accountId)) return null;
   const module = await load();
   if (!module) throw new Error('Health Connect is not available on this Android phone yet.');
-  const granted = await grantedPermissions(module);
-  return hasPermission(granted, 'read', 'Steps') ? module : null;
+  // No single permission gates the whole connection. Each read
+  // and write below checks its own part, so steps off still
+  // leaves the allowed parts working.
+  return module;
 }
 function range(date: string): { start: Date; end: Date } {
   const start = parseLocalDate(date); start.setHours(0, 0, 0, 0);
@@ -261,12 +270,15 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
   const { start, end } = range(date);
   const sleepStart = new Date(start); sleepStart.setHours(-6, 0, 0, 0);
   const sleepEnd = new Date(start); sleepEnd.setHours(12, 0, 0, 0);
+  const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+  const can = (recordType: string) => hasPermission(granted, 'read', recordType);
+  const emptyRecords = { records: [] as never[] };
   const [steps, stepRecords, energy, weights, sleep] = await Promise.all([
-    module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null),
-    module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
-    module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(start, end) }).catch(() => null),
-    module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => ({ records: [] })),
-    module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => ({ records: [] })),
+    can('Steps') ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null) : Promise.resolve(null),
+    can('Steps') ? module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null) : Promise.resolve(null),
+    can('ActiveCaloriesBurned') ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(start, end) }).catch(() => null) : Promise.resolve(null),
+    can('Weight') ? module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => emptyRecords) : Promise.resolve(emptyRecords),
+    can('SleepSession') ? module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => emptyRecords) : Promise.resolve(emptyRecords),
   ]);
   const asleepStages = new Set([2, 4, 5, 6]);
   const clip = (from: string, to: string) => ({
@@ -293,6 +305,8 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
 export async function readHealthConnectWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Health Connect weights.');
   const module = await connected(accountId); if (!module) return [];
+  const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+  if (!hasPermission(granted, 'read', 'Weight')) return [];
   const end = range(localDate()).end; const start = range(shiftDate(localDate(), 1 - days)).start;
   const result = await module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1000 });
   const dates = new Map<string, WeightLog>();
@@ -372,11 +386,13 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   if (!module) return null;
   const window = stepsRangeWindow(range);
   const skeleton = bucketSkeleton(window);
-  const granted = await grantedPermissions(module).catch(() => []);
+  const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+  const canSteps = hasPermission(granted, 'read', 'Steps');
   const canDistance = hasPermission(granted, 'read', 'Distance');
   const canExercise = hasPermission(granted, 'read', 'ExerciseSession');
   const canEnergy = hasPermission(granted, 'read', 'ActiveCaloriesBurned');
   const notes: string[] = [];
+  if (!canSteps) notes.push('Steps reading is off in Health Connect, so steps are unknown here. Allowed parts still sync. Open Manage permissions in Profile to allow steps.');
   if (!canDistance || !canExercise) {
     notes.push('Distance and walking sessions need the newer Health Connect permissions. Disconnect and connect Health Connect again in Profile to allow them.');
   }
@@ -391,10 +407,10 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   };
 
   const [stepGroups, distanceGroups, energyGroups, stepRecords, distanceRecords, energyRecords, exerciseRecords] = await Promise.all([
-    grouped('Steps'),
+    canSteps ? grouped('Steps') : Promise.resolve([]),
     canDistance ? grouped('Distance') : Promise.resolve(null),
     canEnergy ? grouped('ActiveCaloriesBurned') : Promise.resolve(null),
-    readAllRecords(module, 'Steps', window.start, window.end, 10000).catch(() => null),
+    canSteps ? readAllRecords(module, 'Steps', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
     canDistance ? readAllRecords(module, 'Distance', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
     canEnergy ? readAllRecords(module, 'ActiveCaloriesBurned', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
     canExercise ? readAllRecords(module, 'ExerciseSession', window.start, window.end, 500).catch(() => null) : Promise.resolve(null),
@@ -423,7 +439,9 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     origin: record.metadata?.dataOrigin ?? null,
   }));
   const aggregateStepTotal = sumNullable(stepBuckets);
-  if (stepRecords && stepRecords.records.length === 0) {
+  if (!canSteps) {
+    stepBuckets = skeleton.map(() => null);
+  } else if (stepRecords && stepRecords.records.length === 0) {
     stepBuckets = skeleton.map(() => null);
     notes.push('Health Connect returned no step records for this range so steps are unknown.');
   } else if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
@@ -449,7 +467,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     // Aggregate over the session window so overlapping sources reconcile;
     // fall back to the real overlapping records only if aggregate fails.
     const [stepsAgg, distanceAgg, energyAgg] = await Promise.all([
-      module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null),
+      canSteps ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
       canDistance ? module.aggregateRecord({ recordType: 'Distance', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
       canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
     ]);
@@ -582,7 +600,12 @@ export function removeMealFromHealthConnect(id: string, accountId?: string): Pro
 export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
+    const granted = await grantedPermissions(module, true, 10000).catch(() => []);
     for (const id of await readPendingDeletes(accountId)) {
+      // A missing write part keeps its pending delete for later.
+      // It must not block deletes for the allowed part.
+      const recordType = id.startsWith('weight:') ? 'Weight' : 'Nutrition';
+      if (!hasPermission(granted, 'write', recordType)) continue;
       if (id.startsWith('weight:')) await deleteWeightRecord(module, id.slice(7), accountId);
       else await deleteMeal(module, id, accountId);
       await clearPendingDelete(id, accountId);

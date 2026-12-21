@@ -1294,7 +1294,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // One batch read primes opt in, tombstones, pending deletes and
       // export fingerprints before the ninety day export loop.
       await primeHealthSyncReads(owner).catch(() => undefined);
-      await flushHealthDeletes(owner);
+      try {
+        await flushHealthDeletes(owner);
+      } catch (error) {
+        // Partial permission keeps pending deletes for the missing
+        // part and still syncs every allowed part below.
+        if (!status.partial) throw error;
+      }
       const stepsDate = localDate();
       const [imported, summary] = await Promise.all([
         readHealthWeights(90, owner),
@@ -1322,8 +1328,18 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
       // Automatic sync skips unchanged records by fingerprint. A manual
       // sync forces the full ninety day export as the recovery path.
-      for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeMealToHealth(log, owner, { force: manual }); }
-      for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeWeightToHealth(weight, owner, { force: manual }); }
+      const writePart = async (write: () => Promise<void>): Promise<boolean> => {
+        try { await write(); return true; } catch (error) {
+          const message = error instanceof Error ? error.message : '';
+          // A missing write part stops only its own export kind.
+          // The other kind and the imports above still finish, and
+          // the final message names the missing part.
+          if (status.partial && /to write|partly connected|Review permissions/.test(message)) return false;
+          throw error;
+        }
+      };
+      for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } if (!await writePart(() => writeMealToHealth(log, owner, { force: manual }))) break; }
+      for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } if (!await writePart(() => writeWeightToHealth(weight, owner, { force: manual }))) break; }
       if (turn === revision.current) {
         setHealthSyncMessage(status.partial
           ? `${manual ? 'Health sync finished for allowed parts. ' : 'Health sync finished automatically for allowed parts. '}${status.message}`

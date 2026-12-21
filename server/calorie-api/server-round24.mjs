@@ -48,16 +48,20 @@ const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
 // Two and a half packs is two and a half, never the half
 // alone, and 2 1/2 packs and 2½ packs read the same way.
 function packCountFromText(text) {
+  // A pack weight may sit between the count and the container:
+  // aadha 56 gram pack, half of a 56 g pack, do 56 gram pack.
+  // That weight names the pack, the count names the amount.
+  const descriptor = '(?:\\s+(?:of\\s+)?(?:a\\s+|the\\s+)?(?:\\d+(?:\\.\\d+)?\\s*(?:kg|grams?|gms?|gm|g|ml)\\s+)?(?:whole\\s+)?)?';
   const wholeWord = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten)';
   const mixedHalf = text.match(new RegExp(
-    `\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half\\s+(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+    `\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (mixedHalf) {
     const count = (PACK_COUNT_WORDS[mixedHalf[1]] ?? Number(mixedHalf[1])) + 0.5;
     return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
   }
   const mixedFraction = text.match(new RegExp(
-    `\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+    `\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (mixedFraction) {
     const count = Number(mixedFraction[1])
@@ -65,21 +69,21 @@ function packCountFromText(text) {
     return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
   }
   const mixedUnicode = text.match(new RegExp(
-    `\\b(\\d+)\\s*([½¼¾])\\s*(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+    `\\b(\\d+)\\s*([½¼¾])${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (mixedUnicode) {
     return Number(mixedUnicode[1])
       + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[mixedUnicode[2]];
   }
   const fraction = text.match(new RegExp(
-    `\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:of\\s+(?:a\\s+|the\\s+)?)?(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+    `\\b(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (fraction) {
     const count = Number(fraction[1]) / Number(fraction[2]);
     return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
   }
   const unicode = text.match(new RegExp(
-    `([½¼¾])\\s*(?:of\\s+(?:a\\s+|the\\s+)?)?${PACK_CONTAINER}\\b`,
+    `([½¼¾])${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (unicode) return { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicode[1]];
   // Pack ka aadha is half of the pack, fraction after the pack.
@@ -95,7 +99,7 @@ function packCountFromText(text) {
     return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
   }
   const match = text.match(new RegExp(
-    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)\\s+(?:a\\s+|of\\s+(?:a\\s+|the\\s+)?)?(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)${descriptor}${PACK_CONTAINER}\\b`,
   ));
   if (!match) return null;
   const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
@@ -124,9 +128,16 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
       if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) continue;
       const before = text.slice(Math.max(0, match.index - 28), match.index);
       const after = text.slice(match.index + match[0].length, match.index + match[0].length + 28);
+      // Nutrient grams name nutrition, never the amount
+      // eaten: aadha pack khaya protein 2 gram tha, 20 gram
+      // protein wala aadha pack and protein 20 gram wala pack
+      // are half a pack, not 2 or 20 grams eaten.
+      if (/\b(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\s*[:\-]?\s*$/.test(before)) continue;
+      if (/^\s*(?:of\s+)?(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt)\b/.test(after)) continue;
       // Pack identity grams: 56 gram pack, 56 gram wala pack,
-      // pack 56 gram ka tha, net weight 56 gram.
-      if (/^\s*(?:wala|wali|ka|ki|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
+      // 56 gram ke pack ka aadha, pack 56 gram ka tha, net
+      // weight 56 gram.
+      if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
       if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
       eatenGrams.push(Math.round(grams * 10) / 10);
     }

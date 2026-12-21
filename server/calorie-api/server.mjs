@@ -52,7 +52,7 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  canonicalPacketClaim, cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
+  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetTextIncludes,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
@@ -897,13 +897,21 @@ function isTrueZeroDrink(value) {
   if (typeof value !== 'string') return false;
   const name = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   if (!name) return false;
-  if (/\b(coconut|milk|latte|cappuccino|mocha|juice|smoothie|shake|beer|wine|alcohol)\b/.test(name)) return false;
+  if (/\b(coconut|milk|latte|cappuccino|mocha|juice|smoothie|shake|beer|wine|alcohol|honey|jaggery|gur|syrup|tonic|sharbat|panna|mojito|kombucha|cream|condensed|malt|protein)\b/.test(name)) return false;
   if (/\b(sweetened|sweet|sugar added|with sugar)\b/.test(name) && !/\b(zero sugar|sugar free|no sugar)\b/.test(name)) return false;
-  if (/^(plain |mineral |sparkling |still |soda |drinking )?water( bottle| glass)?$/.test(name)) return true;
-  if (/\bblack (coffee|tea)\b/.test(name)) return true;
-  if (/\b(unsweetened|no sugar|sugar free) (coffee|tea|green tea|black tea)\b/.test(name)) return true;
-  if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b/.test(name)) return true;
-  if (/\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/.test(name)) return true;
+  if (/^(plain |mineral |sparkling |still |soda |club |drinking )?water( bottle| glass)?$/.test(name)) return true;
+  if (/^(lemon|lime|nimbu|cucumber|mint|jeera|ajwain|saunf|detox|infused) water$/.test(name)) return true;
+  if (/^(lemon|lime|cucumber|mint) infused water$/.test(name)) return true;
+  if (/\bblack (coffee|tea|chai)\b/.test(name)) return true;
+  if (/^(espresso|americano|black americano|iced americano|filter coffee black)$/.test(name)) return true;
+  if (/\b(coffee|tea|chai) (without sugar|no sugar|sugar free)$/.test(name)
+    && !/\bchai\b/.test(name.replace(/\b(without sugar|no sugar|sugar free)\b/g, ''))) return true;
+  if (/\b(unsweetened|no sugar|sugar free) (coffee|tea|green tea|black tea|herbal tea)\b/.test(name)) return true;
+  if (/^(green|herbal|peppermint|chamomile|hibiscus|lemongrass) tea$/.test(name)) return true;
+  if (/^(plain|club) soda$/.test(name)) return true;
+  if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea|sprite|fanta|limca|thums up)\b/.test(name)) return true;
+  if (/\b(coke|pepsi|sprite|fanta|cola|soda|limca) zero( sugar)?\b/.test(name)) return true;
+  if (/^pepsi black$/.test(name)) return true;
   return false;
 }
 function voiceEstimateMismatch(transcript, estimate) {
@@ -1841,6 +1849,25 @@ function gateUnsearchedPacket(estimate, kind) {
     if (estimate.food_type === 'home_meal') return preserveHomeMealEstimate(estimate);
     if (isMixedPacketEstimate(estimate, kind)) return preserveMixedPacketEstimate(estimate, kind);
   }
+  // A printed back label in a photo keeps its printed known
+  // values when search fails, badge or no badge. Known pack
+  // weight, serving grams and optional nutrients stay, only
+  // the missing optional values are unknown. Typed and voice
+  // words never print a label, so this never applies there.
+  const printedBackLabel = kind === 'photo'
+    && (estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'))
+    && (estimate.pack_weight_grams > 0 || estimate.serving_grams > 0);
+  if (printedBackLabel) {
+    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
+      .some(field => estimate[field] === undefined);
+    const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+    badges.add('back_label');
+    if (missingOptional || !(estimate.pack_weight_grams > 0)) badges.add('unknown');
+    const kept = { ...estimate, source_badges: [...badges] };
+    if (estimate.pack_weight_grams > 0) delete kept.needs_pack_weight;
+    else kept.needs_pack_weight = true;
+    return kept;
+  }
   // Typed and voice words never print a label: a back_label
   // badge or food type there is a packaged claim that still
   // gates to unknown when search finds no exact pack.
@@ -1920,7 +1947,12 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     badges.add('back_label');
     return { ...estimate, source_badges: [...badges] };
   }
-  if (mixed && printedLabel && estimate.pack_weight_grams
+  // The real mixed photo flow marks the packet ingredient
+  // itself as printed label, with no back_label badge on the
+  // whole meal. That printed component is complete when its
+  // pack weight, fiber and sugar are known, and needs no
+  // search even when a mixed optional total is unknown.
+  if (mixed && hasPrintedPacketComponent(estimate, kind) && estimate.pack_weight_grams
     && estimate.fiber_g !== undefined && estimate.sugar_g !== undefined) {
     console.log('meal decision type=mixed_printed_label search=no reason=complete');
     return preserveMixedPacketEstimate(estimate, kind);
@@ -1937,7 +1969,12 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   if (!needsSearch || !(estimate.brand || estimate.food_name)) {
     return mixed ? preserveMixedPacketEstimate(estimate, kind) : estimate;
   }
-  if (!mixed && (kind === 'photo' || kind === 'voice') && estimate.needs_pack_weight === true) {
+  // Front only optional values are invented and stripped
+  // before search. Printed back label optional values are
+  // known and stay, so a failed search keeps them.
+  const printedBackLabel = kind === 'photo'
+    && (estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label'));
+  if (!mixed && !printedBackLabel && (kind === 'photo' || kind === 'voice') && estimate.needs_pack_weight === true) {
     const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, ...frontOnly } = estimate;
     estimate = frontOnly;
   }
@@ -2362,6 +2399,15 @@ function cleanPhotoEstimate(estimate, kind) {
     if (!estimate.ingredients?.length && !searchedPacket) throw new ScannerError(502, 'The ingredient breakdown was missing. Please try again.', 'scanner_bad_estimate');
     return estimate;
   }
+  // Printed back label known values survive a failed search
+  // here too: known serving grams and optional nutrients
+  // stay, only the pack weight is still needed. A front only
+  // unknown pack strips invented optional values as before.
+  if (estimate.food_type === 'back_label' || estimate.source_badges?.includes('back_label')) {
+    const { source_name, source_url, source_confidence, ingredients, unknown_nutrients, ...printed } = estimate;
+    printed.source_badges = ['back_label', 'unknown'];
+    return printed;
+  }
   const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, source_name, source_url, source_confidence, ingredients, unknown_nutrients, ...clean } = estimate;
   if (clean.needs_pack_weight) {
     clean.serving_description = '1 pack';
@@ -2369,10 +2415,7 @@ function cleanPhotoEstimate(estimate, kind) {
     delete clean.serving_grams;
     delete clean.quantity;
     if (clean.confidence === 'high') clean.confidence = 'medium';
-    // Unknown pack, unknown origin. A back label food type
-    // from this one photo keeps the back badge, never front.
-    clean.source_badges = estimate.food_type === 'back_label'
-      ? ['back_label', 'unknown'] : ['front', 'unknown'];
+    clean.source_badges = ['front', 'unknown'];
   }
   return clean;
 }

@@ -151,13 +151,64 @@ export function mergeMissingMessages<T extends CacheMessageLike>(current: T[], i
 
 // A jump to an old message loads a window around it. When that
 // window does not overlap the loaded list and the server says
-// newer rows exist past the window, merging leaves a history gap:
-// rows between the window and the loaded list are missing, yet the
-// list looks contiguous. The gap boundary is the newest window row
-// and the oldest loaded server row.
+// more rows exist past the window, merging leaves a history gap:
+// rows between the window and the loaded list are missing, yet
+// the list looks contiguous. The gap boundary is the newest row
+// of the older segment and the oldest row of the newer segment.
+// Boundary order keys ride along so deleting or hiding a
+// boundary row cannot make the gap look filled.
 export interface HistoryGap {
   afterId: string;
   beforeId: string;
+  afterAt?: number;
+  afterSeq?: number;
+  beforeAt?: number;
+  beforeSeq?: number;
+}
+
+function historyGapOf<T extends CacheMessageLike>(after: T, before: T): HistoryGap {
+  return {
+    afterId: after.id,
+    beforeId: before.id,
+    afterAt: after.createdAt,
+    afterSeq: after.seq,
+    beforeAt: before.createdAt,
+    beforeSeq: before.seq,
+  };
+}
+
+function gapAfterBoundary(gap: HistoryGap): CacheMessageLike {
+  return {
+    id: gap.afterId, roomId: '', userId: '',
+    createdAt: gap.afterAt ?? 0, seq: gap.afterSeq,
+  };
+}
+
+function gapBeforeBoundary(gap: HistoryGap): CacheMessageLike {
+  return {
+    id: gap.beforeId, roomId: '', userId: '',
+    createdAt: gap.beforeAt ?? 0, seq: gap.beforeSeq,
+  };
+}
+
+function serverMessages<T extends CacheMessageLike>(messages: T[]): T[] {
+  return messages.filter(message => !message.queued && !message.id.startsWith('local-'));
+}
+
+function oldestMessage<T extends CacheMessageLike>(messages: T[]): T | null {
+  let oldest: T | null = null;
+  for (const message of messages) {
+    if (!oldest || compareMessageOrder(message, oldest) < 0) oldest = message;
+  }
+  return oldest;
+}
+
+function newestMessage<T extends CacheMessageLike>(messages: T[]): T | null {
+  let newest: T | null = null;
+  for (const message of messages) {
+    if (!newest || compareMessageOrder(message, newest) > 0) newest = message;
+  }
+  return newest;
 }
 
 export function aroundHistoryGap<T extends CacheMessageLike>(
@@ -169,33 +220,192 @@ export function aroundHistoryGap<T extends CacheMessageLike>(
   const currentIds = new Set(current.map(message => message.id));
   // An overlapping window unions into one contiguous segment.
   if (around.some(message => currentIds.has(message.id))) return null;
-  const serverCurrent = current.filter(message => !message.queued && !message.id.startsWith('local-'));
-  if (!serverCurrent.length) return null;
-  const oldestCurrent = serverCurrent.reduce((oldest, message) => (
-    compareMessageOrder(message, oldest) < 0 ? message : oldest
-  ));
-  const newestAround = around.reduce((newest, message) => (
-    compareMessageOrder(message, newest) > 0 ? message : newest
-  ));
+  const oldestCurrent = oldestMessage(serverMessages(current));
+  const newestAround = newestMessage(serverMessages(around));
+  if (!oldestCurrent || !newestAround) return null;
   if (compareMessageOrder(newestAround, oldestCurrent) >= 0) return null;
-  return { afterId: newestAround.id, beforeId: oldestCurrent.id };
+  return historyGapOf(newestAround, oldestCurrent);
 }
 
-// The cache must only ever hold a contiguous segment. While a gap
-// boundary is still adjacent in the list, the cacheable part is
-// the tail starting at the newest gap. Once rows land between a
-// boundary pair the gap is filled and the full list is safe again.
+export interface HistoryGapMergeOptions {
+  // The incoming page is one contiguous server segment.
+  // hasMoreBefore: older visible rows exist before the page.
+  // hasMoreAfter: newer visible rows exist after the page.
+  // connectsAfterId: the page ends right before this loaded row
+  // (a load older page fetched before that cursor), so the page
+  // joins that row segment even with no overlapping id.
+  // connectsBeforeId: the page starts right after this row.
+  hasMoreBefore?: boolean;
+  hasMoreAfter?: boolean;
+  connectsAfterId?: string;
+  connectsBeforeId?: string;
+}
+
+// Update recorded gaps for one incoming contiguous page and
+// record new gaps where the page lands disjoint from the loaded
+// list. A partial fill only moves or splits the gap: rows
+// landing between the boundaries used to read as filled, so the
+// cache saved a split list that looked contiguous and the
+// missing middle could never load again. A gap clears only on
+// proof: the page overlaps or spans both sides, or reaches the
+// start or end of history across the gap.
+export function updateHistoryGaps<T extends CacheMessageLike>(
+  gaps: HistoryGap[],
+  current: T[],
+  incoming: T[],
+  options: HistoryGapMergeOptions = {},
+): HistoryGap[] {
+  const page = serverMessages(incoming);
+  if (!page.length) return gaps;
+  const loaded = serverMessages(current);
+  const pageOldest = oldestMessage(page)!;
+  const pageNewest = newestMessage(page)!;
+  const loadedIds = new Set(loaded.map(message => message.id));
+  const overlapsLoaded = page.some(message => loadedIds.has(message.id));
+  const spans = (boundary: CacheMessageLike) => (
+    compareMessageOrder(pageOldest, boundary) <= 0
+    && compareMessageOrder(pageNewest, boundary) >= 0
+  );
+
+  const next: HistoryGap[] = [];
+  const pushGap = (gap: HistoryGap) => {
+    if (gap.afterId === gap.beforeId) return;
+    if (!next.some(item => item.afterId === gap.afterId && item.beforeId === gap.beforeId)) {
+      next.push(gap);
+    }
+  };
+
+  for (const gap of gaps) {
+    const after = gapAfterBoundary(gap);
+    const before = gapBeforeBoundary(gap);
+    const lowerIds = new Set(
+      loaded.filter(message => compareMessageOrder(message, after) <= 0)
+        .map(message => message.id),
+    );
+    const upperIds = new Set(
+      loaded.filter(message => compareMessageOrder(message, before) >= 0)
+        .map(message => message.id),
+    );
+    const overlapsLower = spans(after)
+      || page.some(message => lowerIds.has(message.id))
+      || (options.connectsBeforeId !== undefined && lowerIds.has(options.connectsBeforeId));
+    const overlapsUpper = spans(before)
+      || page.some(message => upperIds.has(message.id))
+      || (options.connectsAfterId !== undefined && upperIds.has(options.connectsAfterId));
+    if (overlapsLower && overlapsUpper) continue;
+    if (overlapsUpper && compareMessageOrder(pageOldest, before) < 0) {
+      // The newer segment grew down into the gap. What is left
+      // is the gap above the page, unless the page reaches the
+      // start of history and nothing older can be missing.
+      if (options.hasMoreBefore !== false
+        && compareMessageOrder(after, pageOldest) < 0) {
+        pushGap({ ...gap, ...historyGapOf(
+          loaded.find(message => message.id === gap.afterId) ?? after as T,
+          pageOldest,
+        ) });
+      }
+      continue;
+    }
+    if (overlapsLower && compareMessageOrder(pageNewest, after) > 0) {
+      if (options.hasMoreAfter !== false
+        && compareMessageOrder(pageNewest, before) < 0) {
+        pushGap(historyGapOf(
+          pageNewest,
+          loaded.find(message => message.id === gap.beforeId) ?? before as T,
+        ));
+      }
+      continue;
+    }
+    const insideGap = compareMessageOrder(pageOldest, after) > 0
+      && compareMessageOrder(pageNewest, before) < 0;
+    if (insideGap && !overlapsLower && !overlapsUpper) {
+      // A disjoint page inside the gap splits it in two. Each
+      // side stays a gap while the server says more rows exist
+      // on that side of the page.
+      if (options.hasMoreBefore !== false) {
+        pushGap(historyGapOf(
+          loaded.find(message => message.id === gap.afterId) ?? after as T,
+          pageOldest,
+        ));
+      }
+      if (options.hasMoreAfter !== false) {
+        pushGap(historyGapOf(
+          pageNewest,
+          loaded.find(message => message.id === gap.beforeId) ?? before as T,
+        ));
+      }
+      continue;
+    }
+    pushGap(gap);
+  }
+
+  // A disjoint page also opens a gap against each loaded
+  // neighbour segment it does not join, when the server says
+  // rows exist between the page and that neighbour. Sequence
+  // neighbours prove adjacency even with no overlapping id.
+  if (!overlapsLoaded && loaded.length) {
+    const predecessor = newestMessage(
+      loaded.filter(message => compareMessageOrder(message, pageOldest) < 0),
+    );
+    const successor = oldestMessage(
+      loaded.filter(message => compareMessageOrder(message, pageNewest) > 0),
+    );
+    const covered = (from: T, to: T) => next.some(gap => (
+      compareMessageOrder(gapAfterBoundary(gap), from) >= 0
+      && compareMessageOrder(gapBeforeBoundary(gap), to) <= 0
+    ) || gaps.some(gap => (
+      compareMessageOrder(gapAfterBoundary(gap), from) <= 0
+      && compareMessageOrder(gapBeforeBoundary(gap), to) >= 0
+    )));
+    if (predecessor
+      && options.hasMoreBefore !== false
+      && options.connectsBeforeId !== predecessor.id
+      && !(typeof predecessor.seq === 'number' && typeof pageOldest.seq === 'number'
+        && pageOldest.seq === predecessor.seq + 1)
+      && !covered(predecessor, pageOldest)) {
+      pushGap(historyGapOf(predecessor, pageOldest));
+    }
+    if (successor
+      && options.hasMoreAfter !== false
+      && options.connectsAfterId !== successor.id
+      && !(typeof successor.seq === 'number' && typeof pageNewest.seq === 'number'
+        && successor.seq === pageNewest.seq + 1)
+      && !covered(pageNewest, successor)) {
+      pushGap(historyGapOf(pageNewest, successor));
+    }
+  }
+  return next;
+}
+
+// The cache must only ever hold a contiguous segment. While a
+// gap is recorded, the cacheable part is the tail starting at
+// the newest gap newer segment. Partial fills, and deleting or
+// hiding a boundary row, keep the gap active: only a merge that
+// proves the fill clears the record in updateHistoryGaps.
 export function contiguousTailAfterGaps<T extends CacheMessageLike>(
   messages: T[],
   gaps: HistoryGap[],
 ): { messages: T[]; gapActive: boolean } {
   let tailStart = 0;
   for (const gap of gaps) {
-    const afterIndex = messages.findIndex(message => message.id === gap.afterId);
-    if (afterIndex < 0) continue;
-    if (messages[afterIndex + 1]?.id === gap.beforeId) {
-      tailStart = Math.max(tailStart, afterIndex + 1);
+    let beforeIndex = messages.findIndex(message => message.id === gap.beforeId);
+    if (beforeIndex < 0) {
+      if (gap.beforeAt === undefined && gap.beforeSeq === undefined) {
+        // The newer boundary is gone and carries no order key,
+        // so no tail can be proven contiguous. Save nothing.
+        const afterIndex = messages.findIndex(message => message.id === gap.afterId);
+        if (afterIndex >= 0 && afterIndex < messages.length - 1) {
+          return { messages: [], gapActive: true };
+        }
+        continue;
+      }
+      const before = gapBeforeBoundary(gap);
+      beforeIndex = messages.findIndex(
+        message => compareMessageOrder(message, before) > 0,
+      );
+      if (beforeIndex < 0) continue;
     }
+    if (beforeIndex > 0) tailStart = Math.max(tailStart, beforeIndex);
   }
   if (!tailStart) return { messages, gapActive: false };
   return { messages: messages.slice(tailStart), gapActive: true };

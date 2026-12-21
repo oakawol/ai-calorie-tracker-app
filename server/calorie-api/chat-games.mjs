@@ -23,6 +23,14 @@ export class ChatGameError extends Error {
 
 const fail = (message, status) => { throw new ChatGameError(message, status); };
 const randInt = (min, max) => crypto.randomInt(min, max + 1);
+// Crafted moves must carry exact types. Number() coercion turned
+// a string, boolean, null or one element array into a board
+// position, so a modified client could move with values the
+// real client never sends and the version check accepted a
+// string version too.
+const strictInt = value => (
+  typeof value === 'number' && Number.isInteger(value) ? value : null
+);
 const MEMORY_FACES = ['🍎', '🍌', '🍇', '🍓', '🥭', '🍍'];
 
 function shuffled(values) {
@@ -108,8 +116,8 @@ const TTT_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5,
 
 function moveTicTacToe(game, side, action) {
   requireTurn(game, side);
-  const cell = Number(action.cell);
-  if (!Number.isInteger(cell) || cell < 0 || cell > 8) fail('Choose a square on the board.');
+  const cell = strictInt(action.cell);
+  if (cell === null || cell < 0 || cell > 8) fail('Choose a square on the board.');
   if (game.board.cells[cell]) fail('That square is already taken.', 409);
   game.board.cells[cell] = side;
   const line = TTT_LINES.find(([a, b, c]) => game.board.cells[a] === side && game.board.cells[b] === side && game.board.cells[c] === side);
@@ -137,8 +145,8 @@ function connectFourLine(cells, row, col, side) {
 
 function moveConnectFour(game, side, action) {
   requireTurn(game, side);
-  const column = Number(action.column);
-  if (!Number.isInteger(column) || column < 0 || column > 6) fail('Choose a column on the board.');
+  const column = strictInt(action.column);
+  if (column === null || column < 0 || column > 6) fail('Choose a column on the board.');
   let row = -1;
   for (let r = 5; r >= 0; r -= 1) {
     if (!game.board.cells[r * 7 + column]) { row = r; break; }
@@ -152,11 +160,19 @@ function moveConnectFour(game, side, action) {
   game.board.turn = otherSide(side);
 }
 
-const RPS_BEATS = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
+// A plain object lookup answers truthy for inherited names
+// like __proto__, constructor and toString, so a crafted choice
+// with one of those names was locked in as a real move. A Map
+// only answers for the three choices that exist.
+const RPS_BEATS = new Map([
+  ['rock', 'scissors'],
+  ['paper', 'rock'],
+  ['scissors', 'paper'],
+]);
 
 function moveRockPaperScissors(game, side, action) {
-  const choice = String(action.choice || '');
-  if (!RPS_BEATS[choice]) fail('Choose rock, paper or scissors.');
+  const choice = typeof action.choice === 'string' ? action.choice : '';
+  if (!RPS_BEATS.has(choice)) fail('Choose rock, paper or scissors.');
   if (game.board.choices[side]) fail('Your choice is already locked in.', 409);
   game.board.choices[side] = choice;
   const { host, guest } = game.board.choices;
@@ -164,7 +180,7 @@ function moveRockPaperScissors(game, side, action) {
   game.board.lastReveal = { host, guest };
   game.board.choices = { host: null, guest: null };
   if (host === guest) return;
-  finishRound(game, RPS_BEATS[host] === guest ? 'host' : 'guest');
+  finishRound(game, RPS_BEATS.get(host) === guest ? 'host' : 'guest');
 }
 
 function moveDice(game, side) {
@@ -180,8 +196,8 @@ function moveDice(game, side) {
 
 function moveNumberGuess(game, side, action) {
   requireTurn(game, side);
-  const value = Number(action.value);
-  if (!Number.isInteger(value) || value < 1 || value > 100) fail('Guess a whole number from 1 to 100.');
+  const value = strictInt(action.value);
+  if (value === null || value < 1 || value > 100) fail('Guess a whole number from 1 to 100.');
   if (game.board.guesses.some(guess => guess.value === value)) fail('That number was already guessed.', 409);
   const hint = value === game.board.target ? 'correct' : value < game.board.target ? 'higher' : 'lower';
   game.board.guesses.push({ side, value, hint });
@@ -191,8 +207,8 @@ function moveNumberGuess(game, side, action) {
 
 function moveMemoryMatch(game, side, action) {
   requireTurn(game, side);
-  const card = Number(action.card);
-  if (!Number.isInteger(card) || card < 0 || card > 11) fail('Choose a card on the board.');
+  const card = strictInt(action.card);
+  if (card === null || card < 0 || card > 11) fail('Choose a card on the board.');
   const board = game.board;
   // A missed pair stays face up so both players can see it. The next
   // player first flip turns that pair back down, then reveals a card.
@@ -216,14 +232,14 @@ function moveMemoryMatch(game, side, action) {
   board.turn = otherSide(side);
 }
 
-const MOVES = {
-  'tic-tac-toe': moveTicTacToe,
-  'connect-four': moveConnectFour,
-  'rock-paper-scissors': moveRockPaperScissors,
-  dice: moveDice,
-  'number-guess': moveNumberGuess,
-  'memory-match': moveMemoryMatch,
-};
+const MOVES = new Map([
+  ['tic-tac-toe', moveTicTacToe],
+  ['connect-four', moveConnectFour],
+  ['rock-paper-scissors', moveRockPaperScissors],
+  ['dice', moveDice],
+  ['number-guess', moveNumberGuess],
+  ['memory-match', moveMemoryMatch],
+]);
 
 // Applies one action to a stored game and returns the next state.
 // memberIds is the current room roster, used so one group decline does
@@ -231,8 +247,8 @@ const MOVES = {
 export function applyChatGameAction(stored, { userId, userName, action, at, memberIds = [] }) {
   if (!stored || !CHAT_GAME_TYPES.includes(stored.gameType)) fail('This game could not be read.', 409);
   const game = structuredClone(stored);
-  const type = String(action?.type || '');
-  if (Number(action?.expectedVersion) !== game.version) {
+  const type = typeof action?.type === 'string' ? action.type : '';
+  if (strictInt(action?.expectedVersion) !== game.version) {
     fail('The game just updated. Look at the board and try again.', 409);
   }
   if (game.status === 'invited' && at > game.expiresAt && type !== 'cancel') {
@@ -270,7 +286,7 @@ export function applyChatGameAction(stored, { userId, userName, action, at, memb
     }
     case 'move': {
       const side = requireActive(game, userId);
-      MOVES[game.gameType](game, side, action);
+      MOVES.get(game.gameType)(game, side, action);
       break;
     }
     case 'leave': {
@@ -366,7 +382,7 @@ export function publicChatGame(stored, viewerId, at = Date.now()) {
 }
 
 export function chatGameText(game) {
-  const label = CHAT_GAME_LABELS[game.gameType] || 'Game';
+  const label = Object.hasOwn(CHAT_GAME_LABELS, game.gameType) ? CHAT_GAME_LABELS[game.gameType] : 'Game';
   if (game.status === 'invited') return `🎮 ${label} invite`;
   if (game.status === 'active') return `🎮 ${label} in play`;
   if (game.status === 'finished') {
@@ -382,7 +398,7 @@ export function chatGameText(game) {
 // Who should get a push for this change, and what it says. Invite push
 // rides the normal new message push, so it is not repeated here.
 export function chatGameNotice(before, after, actorId) {
-  const label = CHAT_GAME_LABELS[after.gameType] || 'Game';
+  const label = Object.hasOwn(CHAT_GAME_LABELS, after.gameType) ? CHAT_GAME_LABELS[after.gameType] : 'Game';
   const opponentId = actorId === after.hostId ? after.guestId : after.hostId;
   if (before.status === 'invited' && after.status === 'active') {
     return { userIds: [after.hostId], text: `${after.guestName} accepted your ${label} invite` };

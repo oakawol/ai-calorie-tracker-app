@@ -226,7 +226,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           />
           <Text style={s.sub}>Checks steps about hourly while the app is closed. Milestones can send a notification. {Platform.OS === 'ios' ? 'iOS' : 'Android'} controls the exact timing.</Text>
           <View>
-            <StatusRow label={HEALTH_PROVIDER_NAME} value={backgroundSteps?.healthConnected ? 'Connected' : 'Not connected'} good={backgroundSteps?.healthConnected} />
+            <StatusRow label={HEALTH_PROVIDER_NAME} value={backgroundSteps?.healthStepsConnected ? 'Connected' : backgroundSteps?.healthConnected ? 'Steps reading off' : 'Not connected'} good={backgroundSteps?.healthStepsConnected} />
             <StatusRow label="Notifications" value={notificationLabel} good={backgroundSteps?.notificationPermission === 'granted'} />
             {Platform.OS === 'android' && (
               <StatusRow

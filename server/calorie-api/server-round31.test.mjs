@@ -366,10 +366,11 @@ test('round31 server manufacturer Exa domains preference', () => {
     { ...r31Raw, source_name: 'PepsiCo', source_url: 'https://www.pepsico.in/kurkure' },
     [{ title: 'pepsico.in' }],
   ));
-  assert.ok(cleanPacketSearchCandidate(
+  // Round32: a guessed domain for a known brand is not trusted.
+  assert.equal(cleanPacketSearchCandidate(
     { ...r31Raw, source_name: 'Kurkure', source_url: 'https://kurkure.com/product' },
     [{ title: 'kurkure.com' }],
-  ));
+  ), null);
   assert.equal(cleanPacketSearchCandidate(
     { ...r31Raw, source_name: 'Fake', source_url: 'https://pepsico.example.com/kurkure' },
     [{ title: 'pepsico.example.com' }],

@@ -35,8 +35,9 @@ import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { usePullRefresh } from '../usePullRefresh';
-import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg, isValidWeightKg } from '../../shared/appSettingsLogic';
+import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg, isValidWeightKg } from '../../shared/appSettingsLogic';
 import { FeedbackPressable } from '../Motion';
+import { convertNumberDraft, convertProfileRawDraft, formatHeightDraft } from '../../shared/profileDrafts';
 
 const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
@@ -76,15 +77,16 @@ export default function ProfileScreen() {
   const [stepsGoal, setStepsGoal] = useState(journeySource.stepsGoal);
   const [waterGoal, setWaterGoal] = useState(journeySource.waterGoal);
   const [weightGoal, setWeightGoal] = useState(journeySource.weightGoal);
+  const journeyDirtyRef = useRef({ fatLossRate: false, weightGoal: false, waterGoal: false });
   const prevJourneySource = useRef(journeySource);
   useEffect(() => {
     const prev = prevJourneySource.current;
-    if (fatLossRate === prev.fatLossRate && journeySource.fatLossRate !== prev.fatLossRate) setFatLossRate(journeySource.fatLossRate);
+    if (!journeyDirtyRef.current.fatLossRate && fatLossRate === prev.fatLossRate && journeySource.fatLossRate !== prev.fatLossRate) setFatLossRate(journeySource.fatLossRate);
     if (proteinGoal === prev.proteinGoal && journeySource.proteinGoal !== prev.proteinGoal) setProteinGoal(journeySource.proteinGoal);
     if (fiberGoal === prev.fiberGoal && journeySource.fiberGoal !== prev.fiberGoal) setFiberGoal(journeySource.fiberGoal);
     if (stepsGoal === prev.stepsGoal && journeySource.stepsGoal !== prev.stepsGoal) setStepsGoal(journeySource.stepsGoal);
-    if (waterGoal === prev.waterGoal && journeySource.waterGoal !== prev.waterGoal) setWaterGoal(journeySource.waterGoal);
-    if (weightGoal === prev.weightGoal && journeySource.weightGoal !== prev.weightGoal) setWeightGoal(journeySource.weightGoal);
+    if (!journeyDirtyRef.current.waterGoal && waterGoal === prev.waterGoal && journeySource.waterGoal !== prev.waterGoal) setWaterGoal(journeySource.waterGoal);
+    if (!journeyDirtyRef.current.weightGoal && weightGoal === prev.weightGoal && journeySource.weightGoal !== prev.weightGoal) setWeightGoal(journeySource.weightGoal);
     prevJourneySource.current = journeySource;
   // Primitive source fields are the deps; the object identity changes each render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -103,13 +105,40 @@ export default function ProfileScreen() {
   const [rawFields, setRawFields] = useState<Record<string, string>>({});
   const rawValue = (key: string, computed: string) => rawFields[key] ?? computed;
   const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
+  const prevUnitsRef = useRef({ unitSystem, waterUnit });
+  const prevExternalProfileRef = useRef(n.profile);
 
   useEffect(() => {
-    setFatLossRate(journeySource.fatLossRate);
-    setWeightGoal(journeySource.weightGoal);
-    setWaterGoal(journeySource.waterGoal);
-    setRawFields({});
-  // Converted input fields follow the saved unit choices.
+    const prev = prevUnitsRef.current;
+    if (prev.unitSystem === unitSystem && prev.waterUnit === waterUnit) return;
+    prevUnitsRef.current = { unitSystem, waterUnit };
+    // A unit switch converts typed drafts. It must not reset a
+    // journey draft to the saved value or clear a raw field
+    // draft such as a half typed height or weight.
+    const fromImperial = prev.unitSystem === 'imperial';
+    const toImperial = unitSystem === 'imperial';
+    if (prev.unitSystem !== unitSystem) {
+      const factor = toImperial ? 2.2046226218 : 1 / 2.2046226218;
+      if (journeyDirtyRef.current.fatLossRate) {
+        setFatLossRate(current => convertNumberDraft(current, factor, 2));
+      } else setFatLossRate(journeySource.fatLossRate);
+      if (journeyDirtyRef.current.weightGoal) {
+        setWeightGoal(current => convertNumberDraft(current, factor, 1));
+      } else setWeightGoal(journeySource.weightGoal);
+      setRawFields(current => Object.fromEntries(
+        Object.entries(current).map(([key, value]) => [
+          key, convertProfileRawDraft(key, value, fromImperial, toImperial),
+        ]),
+      ));
+    }
+    if (prev.waterUnit !== waterUnit) {
+      if (journeyDirtyRef.current.waterGoal) {
+        setWaterGoal(current => waterUnit === 'floz'
+          ? convertNumberDraft(current, 33.8140226, 1)
+          : convertNumberDraft(current, 1 / 33.8140226, 2));
+      } else setWaterGoal(journeySource.waterGoal);
+    }
+  // journeySource is derived from the profile and units in the deps.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unitSystem, waterUnit]);
   useEffect(() => {
@@ -138,18 +167,41 @@ export default function ProfileScreen() {
       setMessage('');
       setMessageIsError(false);
       setRawFields({});
+      journeyDirtyRef.current = { fatLossRate: false, weightGoal: false, waterGoal: false };
+      prevExternalProfileRef.current = n.profile;
       setConfirmDelete(false);
       setDeleteText('');
       return;
     }
-    if (!goalDirty && !sameGoalProfile(n.profile, savedGoalProfile)) {
-      setP(n.profile);
+    // Per field external sync. A field changed in Settings or
+    // onboarding follows the new saved value and its stale raw
+    // text clears, even while another field here is dirty. A
+    // field typed here keeps its draft.
+    const prevExternal = prevExternalProfileRef.current;
+    if (!sameGoalProfile(n.profile, prevExternal)) {
+      const untouched = GOAL_FIELDS.filter(field =>
+        (p[field] ?? null) === (prevExternal[field] ?? null)
+        && (n.profile[field] ?? null) !== (prevExternal[field] ?? null));
+      if (untouched.length) {
+        setP(current => {
+          const next = { ...current };
+          for (const field of untouched) {
+            (next as unknown as Record<string, unknown>)[field] = n.profile[field];
+          }
+          return next;
+        });
+        setRawFields(current => {
+          const next = { ...current };
+          for (const field of untouched) delete next[field];
+          return next;
+        });
+      }
       setSavedGoalProfile(n.profile);
-      setRawFields({});
     }
+    prevExternalProfileRef.current = n.profile;
   // journeySource is derived from the profile and goals in the deps.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [goalDirty, n.goals.fiber, n.goals.protein, n.profile, n.user?.id, savedGoalProfile]);
+  }, [goalDirty, n.goals.fiber, n.goals.protein, n.profile, n.user?.id, p, savedGoalProfile]);
 
   const { finalTargets, minBurn } = useMemo(() => {
     try {
@@ -396,6 +448,19 @@ export default function ProfileScreen() {
       if (patch.dailyStepsGoal !== undefined) setStepsGoal(String(patch.dailyStepsGoal));
       if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
       if (patch.targetWeight !== undefined) setWeightGoal(String(Number(weightValueKg(patch.targetWeight, unitSystem).toFixed(1))));
+      if (patch.weeklyRateKg !== undefined) journeyDirtyRef.current.fatLossRate = false;
+      if (patch.waterGoalMl !== undefined) journeyDirtyRef.current.waterGoal = false;
+      if (patch.targetWeight !== undefined) journeyDirtyRef.current.weightGoal = false;
+      // Raw profile text for a field saved here is stale now.
+      // Clear it so the field shows the saved value, not the
+      // older typed text from the daily target form.
+      setRawFields(current => {
+        const next = { ...current };
+        if (patch.weeklyRateKg !== undefined) delete next.weeklyRateKg;
+        if (patch.targetWeight !== undefined) delete next.targetWeight;
+        if (patch.dailyStepsGoal !== undefined) delete next.dailyStepsGoal;
+        return next;
+      });
       if (patch.proteinGoalG !== undefined && cappedProteinGoal !== null
         && cappedProteinGoal !== patch.proteinGoalG) {
         savedNotes.push(`Protein goal in use is ${cappedProteinGoal} g because your calorie target caps protein. Your typed ${patch.proteinGoalG} g request is saved.`);
@@ -503,12 +568,12 @@ export default function ProfileScreen() {
           />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <Field label={n.profile.goal === 'gain' ? `Bulk target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week` : `Fat loss target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week`} value={fatLossRate} onChange={setFatLossRate} keyboard />
+          <Field label={n.profile.goal === 'gain' ? `Bulk target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week` : `Fat loss target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week`} value={fatLossRate} onChange={(value) => { journeyDirtyRef.current.fatLossRate = true; setFatLossRate(value); }} keyboard />
           <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboardType="number-pad" />
           <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboardType="number-pad" />
           <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboardType="number-pad" />
-          <Field label={waterUnit === 'floz' ? 'Water goal fl oz' : 'Water goal litres'} value={waterGoal} onChange={setWaterGoal} keyboard />
-          <Field label={unitSystem === 'imperial' ? 'Weight goal lb' : 'Weight goal kg'} value={weightGoal} onChange={setWeightGoal} keyboard />
+          <Field label={waterUnit === 'floz' ? 'Water goal fl oz' : 'Water goal litres'} value={waterGoal} onChange={(value) => { journeyDirtyRef.current.waterGoal = true; setWaterGoal(value); }} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Weight goal lb' : 'Weight goal kg'} value={weightGoal} onChange={(value) => { journeyDirtyRef.current.weightGoal = true; setWeightGoal(value); }} keyboard />
         </View>
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
@@ -526,7 +591,7 @@ export default function ProfileScreen() {
             <Field
               key={key}
               label={{ age: 'Age', height: unitSystem === 'imperial' ? 'Height (in)' : 'Height (cm)', weight: unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)', targetWeight: unitSystem === 'imperial' ? 'Target weight (lb)' : 'Target weight (kg)' }[key]}
-              value={rawValue(key, String(key === 'height' ? Number(heightValueCm(p.height, unitSystem).toFixed(1)) : key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key]))}
+              value={rawValue(key, key === 'height' ? formatHeightDraft(p.height, unitSystem === 'imperial' ? 'in' : 'cm') : String(key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key]))}
               onChange={(value) => { setRawField(key, value); setP({ ...p, [key]: value === '' ? 0 : key === 'height' ? heightCmFromInput(Number(value), unitSystem) : key === 'weight' || key === 'targetWeight' ? weightKgFromInput(Number(value), unitSystem) : Number(value) }); }}
               keyboardType={key === 'age' ? 'number-pad' : 'decimal-pad'}
             />
@@ -598,7 +663,10 @@ export default function ProfileScreen() {
               if ((accountRef.current ?? 'guest') !== ownerAtTap) return;
               setP(merged);
               setSavedGoalProfile(merged);
+              prevExternalProfileRef.current = merged;
               setRawFields({});
+              if (merged.weeklyRateKg !== savedGoalProfile.weeklyRateKg) journeyDirtyRef.current.fatLossRate = false;
+              if (merged.targetWeight !== savedGoalProfile.targetWeight) journeyDirtyRef.current.weightGoal = false;
               if (merged.weeklyRateKg !== savedGoalProfile.weeklyRateKg) setFatLossRate(String(Number(weeklyRateValueKg(merged.weeklyRateKg ?? (merged.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
               if (merged.dailyStepsGoal !== savedGoalProfile.dailyStepsGoal) setStepsGoal(String(merged.dailyStepsGoal ?? 8000));
               if (merged.targetWeight !== savedGoalProfile.targetWeight) setWeightGoal(String(Number(weightValueKg(merged.targetWeight, unitSystem).toFixed(1))));
