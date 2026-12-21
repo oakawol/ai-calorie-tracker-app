@@ -83,7 +83,7 @@ import RoomProfile from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
 import ReactionBurstOverlay, { type ReactionBurstEvent } from '../ReactionBurstOverlay';
-import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion } from '../Motion';
+import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion, useStableAnimatedValue } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
@@ -365,7 +365,7 @@ function useSocialAnimationActive(): boolean {
 
 function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; size?: number }) {
   const active = useSocialAnimationActive();
-  const pulse = useRef(new Animated.Value(0)).current;
+  const pulse = useStableAnimatedValue(0);
   useEffect(() => {
     if (!active) return undefined;
     const loop = Animated.loop(Animated.sequence([
@@ -397,7 +397,7 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
 function SocialBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const active = useSocialAnimationActive();
-  const pulse = useRef(new Animated.Value(0)).current;
+  const pulse = useStableAnimatedValue(0);
   useEffect(() => {
     if (reduced || Platform.OS === 'android') { pulse.setValue(0.35); return undefined; }
     if (!active) return undefined;
@@ -445,7 +445,7 @@ function FocusGatedCoachBot({ volume, reducedMotion, size }: {
 
 function StaggeredGlassRoom({ index, children }: { index: number; children: React.ReactNode }) {
   const reduced = useReducedMotion();
-  const anim = useRef(new Animated.Value(reduced || Platform.OS === 'android' || index >= 8 ? 1 : 0)).current;
+  const anim = useStableAnimatedValue(reduced || Platform.OS === 'android' || index >= 8 ? 1 : 0);
   useEffect(() => {
     if (reduced || Platform.OS === 'android' || index >= 8) { anim.setValue(1); return; }
     Animated.timing(anim, {
@@ -673,8 +673,8 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   const active = useSocialAnimationActive();
   const dm = dmChatTheme(useColorScheme());
   const [shown, setShown] = useState<TyperPresence[]>(typers);
-  const anim = useRef(new Animated.Value(typers.length ? 1 : 0)).current;
-  const dots = useRef([new Animated.Value(0), new Animated.Value(0), new Animated.Value(0)]).current;
+  const anim = useStableAnimatedValue(typers.length ? 1 : 0);
+  const [dots] = useState(() => [new Animated.Value(0), new Animated.Value(0), new Animated.Value(0)]);
   const previousTyperCount = useRef(typers.length);
   useEffect(() => {
     const wasEmpty = previousTyperCount.current === 0;
@@ -1964,8 +1964,8 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
 function SheetModal({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
   const { colors } = useAppTheme();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const keyboardPadding = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
+  const keyboardPadding = useStableAnimatedValue(0);
+  const translateY = useStableAnimatedValue(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
@@ -2133,7 +2133,7 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
 function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
   const active = useSocialAnimationActive();
   const dm = dmChatTheme(useColorScheme());
-  const pulse = useRef(new Animated.Value(0.45)).current;
+  const pulse = useStableAnimatedValue(0.45);
   useEffect(() => {
     if (!active) return undefined;
     const loop = Animated.loop(Animated.sequence([
@@ -2166,7 +2166,7 @@ function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
 // Android row recycled while scrolling starts settled.
 function SlideInMessage({ fresh, slideKey, children }: { fresh: boolean; slideKey: string; children: React.ReactNode }) {
   const [playedBeforeMount] = useState(() => chatSlideInClaimed(slideKey));
-  const progress = useRef(new Animated.Value(fresh && !playedBeforeMount ? 0 : 1)).current;
+  const progress = useStableAnimatedValue(fresh && !playedBeforeMount ? 0 : 1);
   useEffect(() => {
     if (!fresh) {
       // Fresh expiry keeps the same wrapper and settles at full
@@ -2218,7 +2218,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   const [text, setText] = useState(initialValue);
   const inputRef = useRef<TextInput | null>(null);
   const reducedMotion = useReducedMotion();
-  const plusTurn = useRef(new Animated.Value(0)).current;
+  const plusTurn = useStableAnimatedValue(0);
   useEffect(() => {
     const animation = reducedMotion
       ? Animated.timing(plusTurn, { toValue: attachOpen ? 1 : 0, duration: 90, easing: Easing.out(Easing.quad), useNativeDriver: true })
@@ -2522,8 +2522,8 @@ export default function RoomChatScreen() {
   // on any other game until it landed.
   const [gameBusyIds, setGameBusyIds] = useState<ReadonlySet<string>>(new Set());
   const gameInFlightRef = useRef<Set<string>>(new Set());
-  const attachAnim = useRef(new Animated.Value(0)).current;
-  const coachVolume = useRef(new Animated.Value(0)).current;
+  const attachAnim = useStableAnimatedValue(0);
+  const coachVolume = useStableAnimatedValue(0);
   const reducedMotion = useReducedMotion();
   useEffect(() => {
     if (showAttach) {
@@ -2688,7 +2688,7 @@ export default function RoomChatScreen() {
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
-  const joinShake = useRef(new Animated.Value(0)).current;
+  const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
@@ -2696,8 +2696,8 @@ export default function RoomChatScreen() {
   const fullImageRequestRef = useRef(0);
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
   const fullImageControlsVisibleRef = useRef(true);
-  const fullImageControlsOpacity = useRef(new Animated.Value(1)).current;
-  const fullImageOriginalOpacity = useRef(new Animated.Value(0)).current;
+  const fullImageControlsOpacity = useStableAnimatedValue(1);
+  const fullImageOriginalOpacity = useStableAnimatedValue(0);
   const fullImageTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2713,9 +2713,9 @@ export default function RoomChatScreen() {
   const [fullImageReplySending, setFullImageReplySending] = useState(false);
   const [fullImageReplySent, setFullImageReplySent] = useState(false);
   const fullImageSaveMessageRef = useRef('');
-  const fullImageScale = useRef(new Animated.Value(1)).current;
-  const fullImageTranslateX = useRef(new Animated.Value(0)).current;
-  const fullImageTranslateY = useRef(new Animated.Value(0)).current;
+  const fullImageScale = useStableAnimatedValue(1);
+  const fullImageTranslateX = useStableAnimatedValue(0);
+  const fullImageTranslateY = useStableAnimatedValue(0);
   const fullImageScaleValueRef = useRef(1);
   const fullImageTranslateValueRef = useRef({ x: 0, y: 0 });
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
@@ -3137,7 +3137,7 @@ export default function RoomChatScreen() {
   const floatingHeader = floatingChatHeaderLayout(windowWidth);
   const floatingHeaderClearance = floatingChatHeaderClearance(windowWidth, insets.top);
   const composerBottomTarget = keyboardOpen ? (Platform.OS === 'android' ? 12 : keyboardHeight + 12) : Math.max(14, insets.bottom + 8);
-  const composerBottom = useRef(new Animated.Value(Math.max(14, insets.bottom + 8))).current;
+  const composerBottom = useStableAnimatedValue(Math.max(14, insets.bottom + 8));
   const keyboardDurationRef = useRef(240);
   useEffect(() => {
     const animation = Animated.timing(composerBottom, {
@@ -3941,6 +3941,7 @@ export default function RoomChatScreen() {
       seenSocketMessageRef.current.clear();
       handledDeletedRef.current.clear();
       reactionSeqRef.current.clear();
+      reactionChainRef.current.clear();
       pinSeqRef.current += 1;
       gameInFlightRef.current.clear();
       setGameBusyIds(new Set());
@@ -5139,7 +5140,7 @@ export default function RoomChatScreen() {
   const activeTyperCount = activeRoomId ? Object.keys(typersByRoom[activeRoomId] ?? {}).length : 0;
   const activeRecorderCount = activeRoomId ? Object.keys(voiceRecorders[activeRoomId] ?? {}).length : 0;
   const hideHeaderPresenceActions = shouldHideHeaderPresenceActions(activeRecorderCount, activeTyperCount);
-  const headerPresenceActionProgress = useRef(new Animated.Value(1)).current;
+  const headerPresenceActionProgress = useStableAnimatedValue(1);
   useEffect(() => {
     const animation = Animated.timing(headerPresenceActionProgress, {
       toValue: hideHeaderPresenceActions ? 0 : 1,
@@ -6583,7 +6584,7 @@ export default function RoomChatScreen() {
     const previousReaction = reactionChainRef.current.get(targetId) ?? Promise.resolve();
     const reactionJob = previousReaction
       .catch(() => undefined)
-      .then(() => reactToMessage(roomId, targetId, mine ? '' : emoji, burst));
+      .then(() => reactToMessage(roomId, targetId, mine ? '' : emoji, burst, () => isCapturedAccountCurrent(captured)));
     reactionChainRef.current.set(targetId, reactionJob);
     void reactionJob
       .then(updated => {
@@ -6639,6 +6640,10 @@ export default function RoomChatScreen() {
       .finally(() => {
         if (reactionChainRef.current.get(targetId) === reactionJob) {
           reactionChainRef.current.delete(targetId);
+          // Once the last queued request settles, nothing else can
+          // observe this sequence. Release it instead of holding every
+          // reacted-to message for the lifetime of the account.
+          reactionSeqRef.current.delete(targetId);
         }
       });
   };

@@ -206,7 +206,9 @@ describe('round 28 finding 9 rapid reaction serialize per target', () => {
   it('requests chain behind the previous reaction for the same target', () => {
     expect(screen).toContain('const reactionChainRef = useRef(new Map<string, Promise<unknown>>());');
     expect(screen).toContain('const previousReaction = reactionChainRef.current.get(targetId) ?? Promise.resolve();');
-    expect(screen).toContain('.then(() => reactToMessage(roomId, targetId, mine ? \'\' : emoji, burst))');
+    expect(screen).toContain('reactToMessage(roomId, targetId, mine ? \'\' : emoji, burst, () => isCapturedAccountCurrent(captured))');
+    expect(screen).toContain('reactionChainRef.current.clear();');
+    expect(screen).toContain('reactionSeqRef.current.delete(targetId);');
     expect(screen).toContain('reactionChainRef.current.set(targetId, reactionJob);');
     expect(screen.match(/reactToMessage\(roomId, targetId/g)).toHaveLength(1);
   });

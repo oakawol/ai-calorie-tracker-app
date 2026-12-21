@@ -1043,8 +1043,16 @@ export async function syncRoomDeliveryReceipts(): Promise<void> {
     .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt, room.lastMessage!.seq));
 }
 
-export async function reactToMessage(roomId: string, messageId: string, emoji: string, burst = false): Promise<RoomMessage> {
-  const body = await post(`/rooms/${roomId}/messages/${messageId}/react`, burst ? { emoji, burst: true } : { emoji });
+export async function reactToMessage(roomId: string, messageId: string, emoji: string, burst = false, isCurrent: () => boolean = () => true): Promise<RoomMessage> {
+  // Reactions can wait behind an earlier request. An account switch
+  // invalidates the queued action before it can use the new account's
+  // token, including a switch during asynchronous token retrieval.
+  if (!isCurrent()) throw new Error('Chat account changed.');
+  const token = await oracleSessionToken();
+  if (!isCurrent()) throw new Error('Chat account changed.');
+  const body = await call(`/rooms/${roomId}/messages/${messageId}/react`, {
+    method: 'POST', body: JSON.stringify(burst ? { emoji, burst: true } : { emoji }),
+  }, 0, token);
   return body.message as RoomMessage;
 }
 

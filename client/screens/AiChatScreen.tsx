@@ -76,7 +76,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
-import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion, FeedbackPressable } from '../Motion';
+import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion, FeedbackPressable, useStableAnimatedValue } from '../Motion';
 import OrbitCoachBot from '../OrbitCoachBot';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
@@ -430,7 +430,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [renameText, setRenameText] = useState('');
   const [photo, setPhoto] = useState<AttachedPhoto | null>(null);
   const [busy, setBusy] = useState(false);
-  const thinkingVolume = useRef(new Animated.Value(0)).current;
+  const thinkingVolume = useStableAnimatedValue(0);
   const reducedMotion = useReducedMotion();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -442,7 +442,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [voiceNote, setVoiceNote] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const keyboardDurationRef = useRef(240);
-  const composerPadding = useRef(new Animated.Value(18)).current;
+  const composerPadding = useStableAnimatedValue(18);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [voiceContext, setVoiceContext] = useState('');
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
@@ -480,7 +480,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const lastAssistantMessageIdRef = useRef<string | null>(null);
   const voiceBaseConversationRef = useRef<string | null>(null);
   const voiceHandledActionAtRef = useRef(0);
-  const drawerAnim = useRef(new Animated.Value(0)).current;
+  const drawerAnim = useStableAnimatedValue(0);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const ownerRef = useRef(owner);
   ownerRef.current = owner;

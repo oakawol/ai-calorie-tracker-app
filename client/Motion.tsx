@@ -10,6 +10,14 @@ import Svg, { Circle, G } from 'react-native-svg';
 import Reanimated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
+/** Allocate once per mount; eager Animated.Value construction in useRef
+ * otherwise creates throwaway nodes on every chat or composer render. */
+export function useStableAnimatedValue(initialValue: number): Animated.Value {
+  const ref = useRef<Animated.Value | null>(null);
+  if (ref.current === null) ref.current = new Animated.Value(initialValue);
+  return ref.current;
+}
+
 /**
  * One shared reduced motion subscription for the whole app.
  * Every pressable and animation used to subscribe on its own.
