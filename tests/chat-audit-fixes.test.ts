@@ -34,7 +34,7 @@ describe('badge revision race', () => {
     expect(layout).toContain('setSocialUnread(summary.total, revision, summary.secretCount)');
     expect(roomChat).toContain("unread: 'server', unreadSeqAtStart");
     expect(roomChat).toContain("unread: 'local'");
-    expect(roomChat).toContain('if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return;');
+    expect(roomChat).toContain('if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return null;');
   });
 });
 

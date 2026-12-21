@@ -5,6 +5,15 @@ export function waterIsFloor(entries: readonly { waterMl?: number }[]): boolean 
   return entries.some(entry => !validWaterMl(entry.waterMl));
 }
 
+export function waterDayIsKnown(
+  waterLogs: readonly { date: string; amountMl: number }[],
+  entries: readonly { waterMl?: number }[],
+  date: string,
+): boolean {
+  return waterLogs.some(log => log.date === date && validWaterMl(log.amountMl))
+    || (entries.length > 0 && entries.every(entry => validWaterMl(entry.waterMl)));
+}
+
 /**
  * Weekly water is a floor when any day up to today has no known water
  * evidence, or any logged food has unknown water. A day with no water
@@ -20,12 +29,7 @@ export function weeklyWaterIsFloor(input: {
     if (date > input.today) continue;
     const entries = input.entriesByDate.get(date) ?? [];
     if (waterIsFloor(entries)) return true;
-    const hasWaterLog = input.waterLogs.some(
-      log => log.date === date && validWaterMl(log.amountMl),
-    );
-    const hasKnownFoodWater = entries.length > 0
-      && entries.every(entry => validWaterMl(entry.waterMl));
-    if (!hasWaterLog && !hasKnownFoodWater) return true;
+    if (!waterDayIsKnown(input.waterLogs, entries, date)) return true;
   }
   return false;
 }

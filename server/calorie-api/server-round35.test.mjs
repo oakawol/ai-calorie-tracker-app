@@ -499,7 +499,7 @@ test('round35 packet M&M possessive cache query joined identity', () => {
     r35RescueKey({ brand: 'MM', food_name: 'MM Peanut' }),
   );
   assert.equal(r35Query({ brand: 'MM', food_name: "M&M's Peanut" }), "M&M's Peanut");
-  assert.match(r35ServerSource, /normalizePacketText\(estimate\.brand\)/);
+  assert.match(r35ServerSource, /packetCacheIdentityText\(estimate\.brand\)/);
 });
 
 test('round35 packet negative cache conflict malformed extraction safe', () => {

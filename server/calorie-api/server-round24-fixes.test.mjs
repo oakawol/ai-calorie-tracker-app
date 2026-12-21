@@ -149,7 +149,7 @@ test('packet identity checks printed claims with punctuation folded', () => {
 });
 
 test('a failed Luna extraction never writes a negative cache', () => {
-  assert.match(serverSource, /return \{ candidate: null, providerError: failed \};/);
+  assert.match(serverSource, /return \{ candidate: null, providerError: failed \|\| ambiguous \};/);
   assert.doesNotMatch(serverSource, /providerError: failed && !answered/);
   assert.match(serverSource, /else if \(!providerError\) cachePacketCandidate\(searchEstimate, null, 'none'\);/);
 });

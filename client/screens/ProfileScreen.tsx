@@ -252,7 +252,7 @@ export default function ProfileScreen() {
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
-  const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
+  const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal);
   const journeyPace = useMemo(() => {
     let maintenanceKcal: number | undefined;
     let floorKcal: number | undefined;

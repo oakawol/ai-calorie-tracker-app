@@ -258,8 +258,8 @@ describe('round 19 finding 4 pending room listener', () => {
     expect(screen).toContain('tryOpenPendingRoomRef.current();');
     expect(screen).toContain('peekPendingChatRoomEntry()');
     expect(screen).toContain('pendingChatRoomForAccount(entry, accountId)');
-    expect(screen).toContain('const freshRoom = roomsRef.current.find(item => item.id === pending);');
-    expect(screen).toContain('if (freshRoom && !freshRoom.secret) void openRoom(freshRoom);');
+    expect(screen).toContain('const freshRoom = freshRooms.find(item => item.id === pending);');
+    expect(screen).toContain('if (freshRoom && !freshRoom.secret && !localRoom?.secret) void openRoom(freshRoom);');
     // Secret room pending still drops, secret tap still clears.
     expect(screen).toContain('if (room?.secret) {');
     expect(notifications).toContain('setPendingChatRoom(null);');

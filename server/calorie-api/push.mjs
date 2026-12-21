@@ -361,6 +361,17 @@ export function apnsDeliveredPayload(message) {
   };
 }
 
+// One queued delivered wake per room is enough on iOS too.
+// The newest wake marks every earlier message delivered.
+// Visible alerts keep no collapse identity so a burst never
+// replaces an earlier tray alert.
+export function apnsCollapseId(payload) {
+  if (payload?.type !== 'chat_delivered') return undefined;
+  const roomId = typeof payload.roomId === 'string' ? payload.roomId : '';
+  if (!/^[A-Za-z0-9_-]{1,49}$/.test(roomId)) return undefined;
+  return `chat-delivered-${roomId}`;
+}
+
 export function apnsPayload(message) {
   const image = visiblePushImage(message);
   return {
@@ -424,6 +435,7 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken, re
       return;
     }
     const isBackground = !payload?.aps?.alert && payload?.aps?.['content-available'] === 1;
+    const collapseId = apnsCollapseId(payload);
     let request;
     try {
       request = client.request({
@@ -434,6 +446,7 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken, re
         'apns-push-type': isBackground ? 'background' : 'alert',
         'apns-priority': isBackground ? '5' : '10',
         'apns-expiration': String(Math.floor(Date.now() / 1000) + (safeDurationMs(message.ttl, 2419200) || 86400)),
+        ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
         'content-type': 'application/json',
       });
     } catch {

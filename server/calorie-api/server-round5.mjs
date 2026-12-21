@@ -208,9 +208,16 @@ export function mentionIds(text, members, senderId) {
   const add = id => { if (id && id !== senderId && !ids.includes(id)) ids.push(id); };
   // An at sign inside a link span never pings anyone.
   // A bare domain path counts as a link span too.
-  // The client highlight skips the same spans.
+  // Unicode labels and punycode endings use the same shapes
+  // as the client highlight and suggestion gate.
+  const bareLabel = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}\u200c\u200d-]{0,61}[\p{L}\p{N}\p{M}])?`;
+  const bareEnding = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}\p{L}))`;
+  const urlPattern = new RegExp(
+    String.raw`(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:${bareLabel}\.)+${bareEnding}(?::\d{1,5})?[/?#][^\s<>"']*)`,
+    'gu',
+  );
   const urlSpans = [];
-  for (const match of folded.matchAll(/(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:[\p{L}\p{N}][\p{L}\p{N}-]*\.)+(?:\p{L}{2,}|xn--[\p{L}\p{N}-]+)(?::\d{1,5})?[/?#][^\s<>"']*)/gu)) {
+  for (const match of folded.matchAll(urlPattern)) {
     let end = match.index + match[0].length;
     // Sentence punctuation and unbalanced closing brackets after
     // the link are not part of it, matching the client trim.

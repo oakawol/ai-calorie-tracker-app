@@ -321,6 +321,15 @@ function mentionBoundaryAfter(source: string, endIndex: number): boolean {
   return true;
 }
 
+// One bare domain gate for highlight and suggestion. Labels
+// and endings may carry combining marks and joiners so Indic
+// and other unicode domains count beside punycode endings.
+// The server ping scan uses the same label and ending shapes.
+const BARE_DOMAIN_LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}\u200c\u200d-]{0,61}[\p{L}\p{N}\p{M}])?`;
+const BARE_DOMAIN_ENDING = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}\p{L}))`;
+const BARE_DOMAIN_SOURCE = String.raw`(?:${BARE_DOMAIN_LABEL}\.)+${BARE_DOMAIN_ENDING}(?::\d{1,5})?[/?#][^\s<>"']*`;
+const BARE_DOMAIN_TAIL_PATTERN = new RegExp(`${BARE_DOMAIN_SOURCE}$`, 'iu');
+
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {
   const source = String(text || '');
   if (!source) return [];
@@ -335,7 +344,10 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
   // The at sign inside it names a profile on that site and
   // never highlights here or pings on the server. Only a
   // full web address becomes a tappable link segment.
-  const urlPattern = /(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:[\p{L}\p{N}][\p{L}\p{N}-]*\.)+(?:\p{L}{2,}|xn--[\p{L}\p{N}-]+)(?::\d{1,5})?[/?#][^\s<>"']*)/giu;
+  const urlPattern = new RegExp(
+    String.raw`(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|${BARE_DOMAIN_SOURCE})`,
+    'giu',
+  );
   const segments: RichTextSegment[] = [];
   let offset = 0;
   while (offset < source.length) {
@@ -502,7 +514,7 @@ function mentionQueryMatch(
   ) + 1;
   const tokenBefore = head.slice(tokenStart, atIndex);
   if (/(?:https?:\/\/|www\.)[^\s]*$/i.test(tokenBefore)) return null;
-  if (/^[^\s]*\.[a-z]{2,}(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
+  if (BARE_DOMAIN_TAIL_PATTERN.test(tokenBefore)) return null;
   if (/^[^\s]*(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
   if (/^[^\s]*localhost(?::\d{1,5})?[/?#][^\s]*$/i.test(tokenBefore)) return null;
   return { atIndex, query: (match[1] ?? '').trimStart().toLowerCase(), cursor: at };

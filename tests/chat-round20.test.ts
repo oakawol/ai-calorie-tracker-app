@@ -140,7 +140,7 @@ describe('round 20 finding 2 pending room account guard', () => {
     expect(pending).toContain(
       'pendingChatRoomForAccount(currentEntry, generationAccountRef.current)',
     );
-    expect(pending).toContain('if (freshRoom && !freshRoom.secret) void openRoom(freshRoom);');
+    expect(pending).toContain('if (freshRoom && !freshRoom.secret && !localRoom?.secret) void openRoom(freshRoom);');
   });
 });
 

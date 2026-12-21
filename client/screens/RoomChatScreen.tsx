@@ -111,7 +111,8 @@ import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
-import { chatToggleCommand } from '../../shared/chatCommands';
+import { chatToggleBlockedByQueue, chatToggleCommand } from '../../shared/chatCommands';
+import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
@@ -2157,8 +2158,11 @@ function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
 
 // New messages that arrive from the background refresh slide in once.
 // Cached messages render still so opening a DM never jumps.
-function SlideInMessage({ fresh, children }: { fresh: boolean; children: React.ReactNode }) {
-  const progress = useRef(new Animated.Value(fresh ? 0 : 1)).current;
+// The claim survives a remount inside the fresh window so an
+// Android row recycled while scrolling starts settled.
+function SlideInMessage({ fresh, slideKey, children }: { fresh: boolean; slideKey: string; children: React.ReactNode }) {
+  const [playedBeforeMount] = useState(() => chatSlideInClaimed(slideKey));
+  const progress = useRef(new Animated.Value(fresh && !playedBeforeMount ? 0 : 1)).current;
   useEffect(() => {
     if (!fresh) {
       // Fresh expiry keeps the same wrapper and settles at full
@@ -2166,10 +2170,15 @@ function SlideInMessage({ fresh, children }: { fresh: boolean; children: React.R
       progress.setValue(1);
       return undefined;
     }
+    if (!claimChatSlideIn(slideKey)) {
+      progress.setValue(1);
+      return undefined;
+    }
+    progress.setValue(0);
     const animation = Animated.timing(progress, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
-  }, [fresh, progress]);
+  }, [fresh, progress, slideKey]);
   const style = useMemo(() => ({
     opacity: progress,
     transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
@@ -3627,8 +3636,8 @@ export default function RoomChatScreen() {
 
   applyRoomsRef.current = applyRooms;
 
-  const refreshRooms = useCallback(async () => {
-    if (!signedIn) return;
+  const refreshRooms = useCallback(async (): Promise<ChatRoom[] | null> => {
+    if (!signedIn) return null;
     const captured = captureAccount();
     const seq = ++refreshRoomsSeqRef.current;
     const unreadSeqAtStart = localUnreadSeqRef.current;
@@ -3636,8 +3645,9 @@ export default function RoomChatScreen() {
     const result = await listRooms();
     // An older refresh resolving after a newer one must not revive
     // its stale room list or badge. An account switch drops it too.
-    if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return;
-    if (captured.accountId && result.me && result.me !== captured.accountId) return;
+    // Null tells a caller that this list never became current.
+    if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return null;
+    if (captured.accountId && result.me && result.me !== captured.accountId) return null;
     applyRooms(result.rooms, result.me, { unread: 'server', unreadSeqAtStart, fieldSeqAtStart, captured });
     result.rooms
       .filter(room => room.lastMessage && room.lastMessage.userId !== result.me)
@@ -3667,6 +3677,7 @@ export default function RoomChatScreen() {
         });
       });
     }
+    return result.rooms;
   }, [signedIn, applyRooms, captureAccount, isCapturedAccountCurrent]);
 
   // A socket message or a notification tap can name a room this
@@ -4096,30 +4107,25 @@ export default function RoomChatScreen() {
     const room = roomsRef.current.find(item => item.id === pending);
     if (room?.secret) {
       // Secret rooms open only from the triple tap reveal in Social.
+      // A local secret mark refuses the tap at once. Cache can
+      // refuse but cache can never approve an open.
       consumePendingChatRoom();
       return;
     }
-    if (room) {
-      consumePendingChatRoom();
-      void openRoom(room);
-      return;
-    }
-    // The tapped room is not in the loaded list yet. Refresh once
-    // for this tap so a room joined on another device can open. If
-    // a fresh list still has no such room, it was deleted or left,
-    // so the pending entry drops instead of retrying until expiry.
-    // A failed refresh keeps the entry for a later retry.
+    // Only a fresh server list may approve this open. The loaded
+    // list can be cache from before the room turned secret on
+    // another device. A fresh list with no such room means it
+    // was deleted or left so the entry drops. A failed refresh
+    // keeps the entry for a later retry.
     const refreshKey = `${pending}:${entry.setAt}`;
     if (pendingRefreshKeyRef.current === refreshKey) return;
     pendingRefreshKeyRef.current = refreshKey;
     const seqBefore = refreshRoomsSeqRef.current;
-    void refreshRooms().then(() => {
-      // A newer refresh is in flight and will retry through the
-      // rooms effect. Do not drop the entry on this stale result.
-      if (refreshRoomsSeqRef.current !== seqBefore + 1) return;
+    void refreshRooms().then(freshRooms => {
+      if (pendingRefreshKeyRef.current === refreshKey) pendingRefreshKeyRef.current = '';
       // Recheck the exact entry and the account now signed in. An
-      // account switch during the refresh, or a newer tap replacing
-      // this entry, must never open the room under the new account
+      // account switch during the refresh or a newer tap replacing
+      // this entry must never open the room under the new account
       // from the stale completion.
       const currentEntry = peekPendingChatRoomEntry();
       if (!currentEntry || currentEntry.roomId !== pending || currentEntry.setAt !== entry.setAt) return;
@@ -4127,9 +4133,19 @@ export default function RoomChatScreen() {
         if (currentEntry.accountId) consumePendingChatRoom();
         return;
       }
-      const freshRoom = roomsRef.current.find(item => item.id === pending);
+      if (!freshRooms) {
+        // A refresh overtaken by a newer one never became
+        // current. Retry through the same guard. A list for
+        // another account waits for a later trigger instead.
+        if (refreshRoomsSeqRef.current !== seqBefore + 1) {
+          tryOpenPendingRoomRef.current();
+        }
+        return;
+      }
+      const freshRoom = freshRooms.find(item => item.id === pending);
+      const localRoom = roomsRef.current.find(item => item.id === pending);
       consumePendingChatRoom();
-      if (freshRoom && !freshRoom.secret) void openRoom(freshRoom);
+      if (freshRoom && !freshRoom.secret && !localRoom?.secret) void openRoom(freshRoom);
     }).catch(() => {
       if (pendingRefreshKeyRef.current === refreshKey) pendingRefreshKeyRef.current = '';
     });
@@ -5825,6 +5841,15 @@ export default function RoomChatScreen() {
     if (!command) return false;
     const field = command.kind === 'secret' ? 'secret' : 'silentSend';
     const previous = roomsRef.current.find(room => room.id === roomId)?.[field];
+    // Earlier queued sends in this room belong under the old
+    // setting. The toggle waits until they have all sent.
+    const queuedRoomIds = [
+      ...queueRef.current.map(entry => entry.roomId),
+      ...videoUploads.filter(record => record.state !== 'done').map(record => record.roomId),
+    ];
+    if (chatToggleBlockedByQueue(command, previous, queuedRoomIds, roomId)) {
+      throw new Error('Wait for queued messages in this room to send first.');
+    }
     applyRooms(
       roomsRef.current.map(room => room.id === roomId ? { ...room, [field]: command.value } : room),
       undefined,
@@ -7927,7 +7952,7 @@ export default function RoomChatScreen() {
   const day = item.day;
   const showDay = item.showDay;
   return (
-    <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)}>
+    <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
       {showDay && (
         <View style={[styles.dayChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>

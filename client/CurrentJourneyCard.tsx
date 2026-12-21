@@ -12,6 +12,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { C, Progress, s } from './ui';
 import { bulkPlan } from '../shared/pace';
+import { journeyProgress, maintainWeightRange } from '../shared/journeyProgress';
 import { formatWeightKg, weeklyRateValueKg } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
@@ -30,12 +31,7 @@ export function friendlyJourneyDate(value: string | null): string {
   return JOURNEY_DATE_FORMAT.format(date);
 }
 
-export function journeyProgress(startWeight: number, latestWeight: number, goalWeight: number): number {
-  if (![startWeight, latestWeight, goalWeight].every(value => Number.isFinite(value) && value >= 30 && value <= 400)) return 0;
-  const total = startWeight - goalWeight;
-  if (Math.abs(total) < 0.05) return Math.abs(latestWeight - goalWeight) <= 0.05 ? 1 : 0;
-  return Math.min(1, Math.max(0, (startWeight - latestWeight) / total));
-}
+export { journeyProgress };
 
 export function journeyGoalReached(goal: JourneyGoal, latestWeight: number, goalWeight: number): boolean {
   if (![latestWeight, goalWeight].every(value => Number.isFinite(value) && value >= 30 && value <= 400)) return false;
@@ -208,7 +204,7 @@ export default function CurrentJourneyCard({
   dynamicExtraCalories = 0,
 }: CurrentJourneyCardProps) {
   const { colors, isDark } = useAppTheme();
-  const progress = journeyProgress(startWeight, latestWeight, goalWeight);
+  const progress = journeyProgress(startWeight, latestWeight, goalWeight, goal);
   const remaining = Math.abs(latestWeight - goalWeight);
   const reached = hasWeight && journeyGoalReached(goal, latestWeight, goalWeight);
   const changed = goal === 'gain' ? latestWeight - startWeight : startWeight - latestWeight;
@@ -292,8 +288,7 @@ export default function CurrentJourneyCard({
   }
 
   if (goal === 'maintain') {
-    const low = goalWeight - 0.5;
-    const high = goalWeight + 0.5;
+    const { low, high } = maintainWeightRange(goalWeight);
     const rangeProgress = Math.min(1, Math.max(0, 0.5 + (latestWeight - goalWeight) / 1.5625));
     const inRange = latestWeight >= low && latestWeight <= high;
     return (

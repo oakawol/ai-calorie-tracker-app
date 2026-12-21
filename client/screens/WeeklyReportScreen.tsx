@@ -26,7 +26,9 @@ import { formatWaterMl, formatWeightKg, isValidWeightKg } from '../../shared/app
 import { waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import { FeedbackPressable } from '../Motion';
 import { sha256 } from '../../shared/sha256';
-import { weeklyAverage, weeklyAverageLabel, weeklyProteinAction, weeklyShareAverageLines } from '../../shared/weeklyAverage';
+import { weeklyAverage, weeklyAverageLabel, weeklyProteinAction, weeklyShareAverageLines, weeklyTrendTone } from '../../shared/weeklyAverage';
+import { journeyProgress } from '../../shared/journeyProgress';
+import { waterDayIsKnown } from '../../shared/water';
 
 const TABS = ['Summary', 'Nutrition', 'Activity', 'Trends', 'Other areas', 'Next week'] as const;
 type ReportTab = typeof TABS[number];
@@ -120,11 +122,7 @@ export default function WeeklyReportScreen() {
   const latestWeight = sortedWeights.at(-1)?.weight
     ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
   const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? latestWeight;
-  const journeyPercent = ![startWeight, latestWeight, goalWeight].every((value) => isValidWeightKg(value))
-    ? 0
-    : Math.abs(startWeight - goalWeight) < 0.05
-      ? Math.abs(latestWeight - goalWeight) <= 0.05 ? 100 : 0
-      : Math.min(100, Math.max(0, Math.round(((startWeight - latestWeight) / (startWeight - goalWeight)) * 100)));
+  const journeyPercent = Math.round(journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal) * 100);
   let maintenance: number | null = null;
   try { maintenance = calculateTdee(n.profile); } catch { maintenance = null; }
   const estimatedFatLossKg = maintenance && completedAvgCalories !== null
@@ -249,16 +247,17 @@ export default function WeeklyReportScreen() {
     [days, weekLogsByDate],
   );
   const dayMacrosByDate = useMemo(() => new Map(dayMacros.map((item) => [item.date, item])), [dayMacros]);
-  const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
-    { label: 'Calories', ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
-    { label: 'Protein', ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
-    { label: 'Steps', ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', ratio: (date) => { const water = waterByDay[date] ?? 0; return water > 0 && waterGoal > 0 ? water / waterGoal : null; } },
+  const heatRows: { label: string; atLeast: boolean; ratio: (date: string) => number | null }[] = [
+    { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
+    { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
+    { label: 'Steps', atLeast: true, ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
+    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(n.waterLogs, weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
   ];
-  const heatColor = (ratio: number | null) => {
-    if (ratio === null) return C.cardInner;
-    if (ratio >= 0.85 && ratio <= 1.15) return C.green;
-    if (ratio >= 0.6 && ratio <= 1.35) return C.yellow;
+  const heatColor = (ratio: number | null, atLeast: boolean) => {
+    const tone = weeklyTrendTone(ratio, atLeast);
+    if (tone === null) return C.cardInner;
+    if (tone === 'green') return C.green;
+    if (tone === 'yellow') return C.yellow;
     return C.coral;
   };
 
@@ -430,7 +429,7 @@ export default function WeeklyReportScreen() {
                 <Text style={[s.sub, { width: 70 }]}>{row.label}</Text>
                 {days.map((date) => {
                   const ratio = row.ratio(date);
-                  return <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: heatColor(ratio), opacity: ratio === null ? 0.55 : 0.9 }} />;
+                  return <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: heatColor(ratio, row.atLeast), opacity: ratio === null ? 0.55 : 0.9 }} />;
                 })}
               </View>
             ))}
@@ -519,7 +518,8 @@ export default function WeeklyReportScreen() {
               multiline
               style={[s.input, { minHeight: 76, textAlignVertical: 'top' }]}
             />
-            <Button title={feedbackSaved ? 'Feedback saved. Thank you' : 'Send feedback'} disabled={!rating || feedbackSaved} onPress={() => {
+            <Text style={s.sub}>Your rating and feedback stay on this device. They are not sent anywhere.</Text>
+            <Button title={feedbackSaved ? 'Feedback saved on this device' : 'Save feedback on this device'} disabled={!rating || feedbackSaved} onPress={() => {
               const ownerAtTap = owner;
               const ratingAtTap = rating;
               const feedbackAtTap = feedback;
@@ -532,7 +532,7 @@ export default function WeeklyReportScreen() {
                 .catch(() => { if (ownerRef.current === ownerAtTap) setFeedbackError('Feedback could not save on this device. Please try again.'); });
             }} />
             {!!feedbackError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{feedbackError}</Text>}
-            {feedbackSaved && <Text style={s.sub}>Thanks. Your rating stays on this device with this week report.</Text>}
+            {feedbackSaved && <Text style={s.sub}>Thanks. Your rating stays on this device with this weekly report.</Text>}
           </Card>
           <Card>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>

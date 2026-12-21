@@ -520,16 +520,48 @@ export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline, 
   const pastKnownEnd = current.durationMs > 0 && effective >= current.durationMs + 3000;
   const legacyStale = current.durationMs <= 0 && !hostOnline && effective >= MUSIC_STALE_PLAYING_MS;
   if (!pastKnownEnd && !legacyStale) return { state: current, changed: false };
-  const index = queue.indexOf(current.currentQueueId);
-  const nextId = index >= 0 ? queue[index + 1] || null : null;
+  // An unknown current length cannot be walked. A hostless
+  // session this stale stops instead of reviving the next song
+  // from its start long after the party ended.
+  if (legacyStale) {
+    return {
+      state: {
+        ...current,
+        currentQueueId: null,
+        status: 'idle',
+        positionMs: 0,
+        updatedAt: serverNowMs,
+        durationMs: 0,
+      },
+      changed: true,
+    };
+  }
+  // Walk the elapsed time through every later song whose
+  // length is known. Advancing one song from zero revived a
+  // queue that had already played out while nobody reported
+  // an ending. The walk lands inside the song that would be
+  // playing now or stops idle when the queue has played out.
+  // An unknown later length stops the walk on that song with
+  // the carried position. Its loaded length can repair the
+  // clock once a client reports it.
+  let remainingMs = effective;
+  let index = queue.indexOf(current.currentQueueId);
+  let durationMs = current.durationMs;
+  while (index >= 0 && durationMs > 0 && remainingMs >= durationMs) {
+    remainingMs -= durationMs;
+    index += 1;
+    if (index >= queue.length) break;
+    durationMs = clampPositionMs(durationByQueueId?.[queue[index]]) ?? 0;
+  }
+  const nextId = index >= 0 && index < queue.length ? queue[index] : null;
   return {
     state: {
       ...current,
       currentQueueId: nextId,
       status: nextId ? 'playing' : 'idle',
-      positionMs: 0,
+      positionMs: nextId ? remainingMs : 0,
       updatedAt: serverNowMs,
-      durationMs: nextId ? (clampPositionMs(durationByQueueId?.[nextId]) ?? 0) : 0,
+      durationMs: nextId ? durationMs : 0,
     },
     changed: true,
   };

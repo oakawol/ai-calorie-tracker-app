@@ -56,7 +56,6 @@ const clampInt = (value: number, min: number, max: number, fallback: number) => 
 const preserveNumber = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
 const preserveRate = (goal: Profile['goal'], value: unknown) => {
-  if (goal === 'maintain') return 0;
   if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1) return value;
   return goal === 'gain' ? 0.3 : 0.5;
 };
@@ -403,7 +402,21 @@ export default function OnboardingScreen() {
     } finally { setHealthBusy(false); }
   };
 
+  const pickGoal = (value: Profile['goal']) => {
+    choose(() => {
+      if (value === goal) return;
+      setGoal(value);
+      setPaceAcknowledged(false);
+      if (value === 'gain' && (rate < paceMin('gain') || rate > paceMax('gain'))) setRate(0.3);
+      if (value === 'lose' && (rate < paceMin('lose') || rate > paceMax('lose'))) setRate(0.5);
+    });
+  };
+
   const pickActivity = (item: typeof ACTIVITIES[number]) => {
+    if (item.value === activity) {
+      choose(() => undefined);
+      return;
+    }
     choose(() => {
       const bmrApprox = 10 * weightKg + 6.25 * heightCm - 5 * age + bmrConstant({ sex, calculationBasis });
       const oldBaseline = ACTIVITIES.find(entry => entry.value === activity)?.steps ?? dailySteps;
@@ -510,7 +523,7 @@ export default function OnboardingScreen() {
                         accessibilityRole="radio"
                         accessibilityLabel={title}
                         accessibilityState={{ checked: active }}
-                        onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.3); })}
+                        onPress={() => pickGoal(value)}
                         style={{ borderRadius: 16, padding: windowWidth < 380 ? 14 : 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? colors.coral : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
                       >
                         <Stamp active={active} />

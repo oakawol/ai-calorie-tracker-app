@@ -52,7 +52,7 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isIdentityRescuePlaceholder, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
+  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isIdentityRescuePlaceholder, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, packetCacheIdentityText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetComponentName, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, packetSearchSnippet, parseGroupedNumber, parsePacketNumericValue,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate, rankPacketSearchItems,
 } from './packet-search.mjs';
@@ -1228,6 +1228,7 @@ function logScannerAttemptFailure(scope, provider, model, error, outcome = 'fail
   logScannerAttempt(scope, provider, model, outcome, error?.code || 'unknown', scannerLogReason(error));
 }
 const round1 = n => Math.round(n * 10) / 10;
+const round2 = n => Math.round(n * 100) / 100;
 function macroCaloriesPlausible(calories, protein, carbs, fat, fiber) {
   if (![calories, protein, carbs, fat].every(value => Number.isFinite(value) && value >= 0)) return false;
   if (fiber !== undefined && (!Number.isFinite(fiber) || fiber < 0 || fiber > carbs + 0.2)) return false;
@@ -1716,7 +1717,7 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : 200)
     ? { [field]: value[field].trim() } : {};
   const optionalFields = {
-    ...optionalNumber('price_inr', 100000, round1),
+    ...optionalNumber('price_inr', 100000, round2),
     ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
     ...optionalNumber('label_serving_grams', 5000, round1),
     ...optionalNumber('serving_grams', 5000, round1),
@@ -1911,20 +1912,22 @@ const PACKET_SEARCH_DOMAINS = [
 ];
 
 function packetSearchCacheKey(estimate) {
+  // Joined logo words share one cache identity. CocaCola
+  // beside Coca Cola and ThumsUp beside Thums Up are one.
   const identity = [
-    normalizePacketText(estimate.brand),
-    normalizePacketText(estimate.food_name),
-    normalizePacketText(estimate.product_variant),
-    estimate.price_inr === undefined ? '' : String(estimate.price_inr),
+    packetCacheIdentityText(estimate.brand),
+    packetCacheIdentityText(estimate.food_name),
+    packetCacheIdentityText(estimate.product_variant),
+    estimate.price_inr === undefined ? '' : String(round2(Number(estimate.price_inr))),
     estimate.pack_weight_grams ? String(Math.round(estimate.pack_weight_grams * 10) / 10) : '',
     // Printed per serve calories and its label serving are
     // identity. A candidate cached for one printed serve
     // never answers a scan printing another serve.
     estimate.printed_per_serve_calories ? String(Math.round(estimate.printed_per_serve_calories)) : '',
     estimate.label_serving_grams ? String(Math.round(estimate.label_serving_grams * 10) / 10) : '',
-    ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(canonicalPacketClaim).filter(Boolean))].sort() : []),
+    ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(claim => packetCacheIdentityText(canonicalPacketClaim(claim))).filter(Boolean))].sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v6|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v7|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
@@ -1981,6 +1984,7 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
     if (!extractionAttempts.length) return { candidate: null, providerError: true };
     let answered = false;
     let failed = false;
+    let ambiguous = false;
     for (const attempt of extractionAttempts) {
       throwIfScannerDeadline();
       try {
@@ -2004,7 +2008,18 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
           continue;
         }
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const reason = parsed.confidence === 'low' ? 'low_confidence'
+          // An ambiguous rejection proves no absence. Distinct
+          // sizes or a named ambiguity never write a negative
+          // cache entry for this exact identity.
+          const ambiguityText = typeof parsed.ambiguity === 'string'
+            ? parsed.ambiguity.trim().toLowerCase() : '';
+          if ((ambiguityText && !['none', 'no', 'not ambiguous', 'null'].includes(ambiguityText))
+            || (Array.isArray(parsed.candidate_weights_g)
+              && parsed.candidate_weights_g.length > 1)) {
+            ambiguous = true;
+          }
+          const reason = ambiguous ? 'ambiguous_extraction'
+            : parsed.confidence === 'low' ? 'low_confidence'
             : parsed.exact_match !== true ? 'exact_match_false'
               : !evidenced ? 'source_evidence_missing'
                 : !clean ? 'candidate_invalid' : 'identity_mismatch';
@@ -2023,7 +2038,7 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
     // no match is not proof there is no exact pack, so this
     // never writes a negative cache entry.
     void answered;
-    return { candidate: null, providerError: failed };
+    return { candidate: null, providerError: failed || ambiguous };
   }
   return { candidate: null, providerError: false };
 }
@@ -3061,7 +3076,7 @@ function cleanPacketIdentity(value) {
     brand,
     food_name: foodName,
     ...(variant ? { product_variant: variant } : {}),
-    ...(number('price_inr', 100000) ? { price_inr: round1(number('price_inr', 100000)) } : {}),
+    ...(number('price_inr', 100000) ? { price_inr: round2(number('price_inr', 100000)) } : {}),
     ...(number('pack_weight_grams', 5000) ? { pack_weight_grams: round1(number('pack_weight_grams', 5000)) } : {}),
     ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(number('printed_per_serve_calories', 20000) ? { printed_per_serve_calories: Math.round(number('printed_per_serve_calories', 20000)) } : {}),

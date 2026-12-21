@@ -34,8 +34,7 @@ describe('round ten main screens track', () => {
     const source = read('client/screens/WeeklyReportScreen.tsx');
     expect(source).toContain('item.date <= today && isValidWeightKg(item.weight)');
     expect(source).toContain('isValidWeightKg(n.profile.startWeight)');
-    expect(source).toContain('Math.abs(startWeight - goalWeight) < 0.05');
-    expect(source).toContain('Math.abs(latestWeight - goalWeight) <= 0.05 ? 100 : 0');
+    expect(source).toContain('journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal)');
     expect(source).toContain('draft.rating === ratingAtTap && draft.feedback === feedbackAtTap');
   });
 

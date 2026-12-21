@@ -37,3 +37,13 @@ export function weeklyShareAverageLines(input: {
     `Average protein ${weeklyAverageLabel(input.averageProtein, 'g')} vs goal ${input.goalProtein} g`,
   ];
 }
+
+export type WeeklyTrendTone = 'green' | 'yellow' | 'coral';
+
+export function weeklyTrendTone(ratio: number | null, atLeast = false): WeeklyTrendTone | null {
+  if (ratio === null || !Number.isFinite(ratio) || ratio < 0) return null;
+  if (atLeast) return ratio >= 0.85 ? 'green' : ratio >= 0.6 ? 'yellow' : 'coral';
+  if (ratio >= 0.85 && ratio <= 1.15) return 'green';
+  if (ratio >= 0.6 && ratio <= 1.35) return 'yellow';
+  return 'coral';
+}
