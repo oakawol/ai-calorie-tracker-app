@@ -648,6 +648,52 @@ function flavourIdentityExact(estimateText: unknown, candidateText: unknown) {
     && [...estimate].every(token => candidate.has(token));
 }
 
+// Printed front energy per serve is identity. A candidate
+// whose calories cannot make that printed serve is another
+// SKU or another serving however well the name matches. A
+// known label serving or a candidate serving smaller than
+// the pack pins the expected serve calories. With no known
+// serving the printed serve still cannot pass the whole pack.
+function printedPerServeMatches(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
+  const printed = Number(estimate?.printed_per_serve_calories);
+  if (!(printed > 0)) return true;
+  const per100 = Number(candidate?.nutrition_per_100g?.calories_kcal);
+  if (!(per100 > 0)) return false;
+  const packWeight = Number(candidate?.pack_weight_g) || 0;
+  const labelServing = Number(estimate?.label_serving_grams) || 0;
+  const candidateServing = Number(candidate?.serving_size_g) || 0;
+  const serving = labelServing > 0 ? labelServing
+    : candidateServing > 0 && packWeight > 0 && candidateServing < packWeight - 0.11
+      ? candidateServing : 0;
+  if (serving > 0) {
+    const expected = per100 * serving / 100;
+    return Math.abs(printed - expected) <= Math.max(5, expected * 0.08);
+  }
+  if (!(packWeight > 0)) return false;
+  const whole = per100 * packWeight / 100;
+  return printed <= whole + Math.max(5, whole * 0.08);
+}
+
+// An Open Food Facts candidate with no price cannot pin the
+// pack size from a known printed price. That price waiver
+// needs size proof instead. Printed pack weight matching
+// the candidate weight is proof. Printed energy per serve
+// with label serving grams matching the candidate serving
+// grams is proof. Anything else stays unknown in size.
+function offPriceWaiverSizeProof(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
+  const packWeight = Number(candidate?.pack_weight_g) || 0;
+  const printedWeight = Number(estimate?.pack_weight_grams) || 0;
+  if (printedWeight > 0 && packWeight > 0
+    && Math.abs(printedWeight - packWeight) <= Math.max(0.11, packWeight * 0.01)) return true;
+  const labelServing = Number(estimate?.label_serving_grams) || 0;
+  const candidateServing = Number(candidate?.serving_size_g) || 0;
+  return Number(estimate?.printed_per_serve_calories) > 0
+    && labelServing > 0 && candidateServing > 0
+    && Math.abs(labelServing - candidateServing)
+      <= Math.max(0.11, candidateServing * 0.01)
+    && printedPerServeMatches(estimate, candidate);
+}
+
 export function packetIdentityMatches(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
   if (!estimate || !candidate) return false;
   const estimateBrand = estimate.brand || '';
@@ -692,7 +738,8 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
     (!candidate.variant && packetTextIncludes(candidateName, estimate.product_variant));
   const priceMatches = estimate.price_inr === undefined ||
     (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
-    (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
+    (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85
+      && offPriceWaiverSizeProof(estimate, candidate));
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
   const claimMatches = claimsMatch(estimate.claims, candidate.claims, candidateName);
   // Hindi printed identity beside an English candidate
@@ -710,16 +757,17 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
       && Math.abs(Number(estimate.pack_weight_grams) - candidate.pack_weight_g)
         <= Math.max(0.11, candidate.pack_weight_g * 0.01);
     return brandMatches && (priceExact
-      || (candidate.source_kind === 'open_food_facts' && estimate.price_inr !== undefined && weightExact))
+      || (candidate.source_kind === 'open_food_facts' && estimate.price_inr !== undefined
+        && offPriceWaiverSizeProof(estimate, candidate)))
       && (weightExact || Number(estimate.printed_per_serve_calories) > 0)
-      && claimMatches;
+      && claimMatches && printedPerServeMatches(estimate, candidate);
   }
   const flavourMatches = flavourIdentityExact(
     `${estimateBrand} ${estimateName} ${estimate.product_variant || ''}`,
     candidateName,
   );
   return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
-    && flavourMatches
+    && flavourMatches && printedPerServeMatches(estimate, candidate)
     && (identityEvidence || joinedNameOverlap || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
@@ -1066,12 +1114,16 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
       match => percentValue(match[1]!) / 100],
     [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
       match => countWords[match[1]!] ?? Number(match[1])],
+    // A pack with no count word is one pack.
+    [new RegExp(`\\b(?:a|an)\\s+${containerWord}\\b`, 'g'), () => 1],
   ]);
   // A Hindi fraction word with no exact amount covering
   // it stays unknown and never falls back to one pack.
   for (const match of raw.matchAll(/\b(?:paune|paun|sawa|chauthai|tihai)\b/g)) {
     const at = match.index ?? 0;
     if (!counts.some(item => at >= item.index && at < item.end)
+      && !/^\s*(?:paune|paun|sawa|chauthai|tihai)(?:\s+(?:khaya|khaye|khayi|ate|eaten|had|finished|consumed))?\s*$/.test(raw)
+      && !/\b(?:servings?|serves?|portions?|scoops?|cups?)\s+(?:ka|ki|of)\s*$/.test(raw.slice(0, at))
       && !/\b(?:paune|paun|sawa|chauthai|tihai)\b[^.]{0,24}\b(?:servings?|serves?|portions?|scoops?|cups?)\b/.test(raw.slice(at))) return null;
   }
   if (/\b(?:share|hissa|hisse)\b/.test(raw)
@@ -1093,10 +1145,22 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
       match => Number(match[1]) / Number(match[2])],
     [new RegExp(`([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
       match => unicodeValue(match[1]!)],
-    [new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
-      match => Number(match[1]) / 100],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => Number(match[1]) + unicodeValue(match[2]!)],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => percentValue(match[1]!) / 100],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
+      match => countWords[match[1]!]!],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      match => Number(match[1]) / Number(match[2])],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      match => unicodeValue(match[1]!)],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      match => percentValue(match[1]!) / 100],
     [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       match => countWords[match[1]!] ?? Number(match[1])],
+    // A serving with no count word is one serving.
+    [new RegExp(`\\b(?:a|an|one|ek)\\s+${servingWord}\\b`, 'g'), () => 1],
   ]);
   if (servingCounts.length > 1) return null;
   if (servingCounts.length === 1) {
@@ -1124,6 +1188,37 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
     }
     if (distinctGrams.length === 1) return { grams: distinctGrams[0]!, servingCount };
     return null;
+  }
+  // A bare fraction as the whole ingredient quantity names
+  // the share of the pack eaten. The quantity field holds
+  // the amount alone so no pack word is needed here.
+  if (!counts.length) {
+    const eatenTail = '(?:\\s+(?:khaya|khaye|khayi|ate|eaten|had|finished|consumed|hissa|hisse|share))?(?:\\s*\\(?\\s*\\d+(?:\\.\\d+)?\\s*(?:g|grams?|ml)\\s*\\)?)?';
+    const bareWord = new RegExp(`^\\s*(?:(?:mera|meri|mere|apna|apni|my)\\s+(?:hissa|hisse|share)\\s+)?(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)${eatenTail}\\s*$`).exec(raw);
+    const barePercent = new RegExp(`^\\s*(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)${eatenTail}\\s*$`).exec(raw);
+    const bareFraction = new RegExp(`^\\s*(\\d+)\\s*\\/\\s*(\\d+)${eatenTail}\\s*$`).exec(raw);
+    const bareUnicode = new RegExp(`^\\s*([½¼¾⅓⅔])${eatenTail}\\s*$`).exec(raw);
+    const bareCount = bareWord ? countWords[bareWord[1]!]!
+      : barePercent ? percentValue(barePercent[1]!) / 100
+        : bareFraction ? Number(bareFraction[1]) / Number(bareFraction[2])
+          : bareUnicode ? unicodeValue(bareUnicode[1]!) : null;
+    if (bareCount !== null) {
+      if (!(bareCount > 0 && bareCount <= 20)) return null;
+      const wholeGrams = bareCount * packWeight;
+      if (distinctGrams.length > 1) return null;
+      if (distinctGrams.length === 1) {
+        const grams = distinctGrams[0]!;
+        if (Math.abs(grams - wholeGrams) <= Math.max(0.6, wholeGrams * 0.02)) {
+          return { grams: wholeGrams, count: bareCount };
+        }
+        if (Math.abs(grams - packWeight) <= Math.max(0.6, packWeight * 0.02)) {
+          return { grams: wholeGrams, count: bareCount };
+        }
+        if (bareCount < 1 && grams < packWeight) return { grams, count: bareCount };
+        return null;
+      }
+      return { grams: wholeGrams, count: bareCount };
+    }
   }
   const trailingFraction = /\b(half|quarter)\s+(?:eaten|consumed|finished|had)\b/.exec(raw)
     || /\b(?:ate|had|eaten|consumed)\s+(?:a\s+)?(half|quarter)\b/.exec(raw);
@@ -1323,26 +1418,100 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   if (estimate.pack_weight_grams &&
       Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
   const merged: ScannerEstimate = { ...estimate };
+  if (kind === 'voice' && merged.food_type === 'back_label') merged.food_type = 'packet';
   const fields = merged as unknown as Record<string, unknown>;
-  // Printed macros may be per serve while the pack is larger. Never relabel
-  // them as a whole pack: prove the basis against the exact searched pack,
-  // scale a proven per-serve label to the pack (packet flow), keep a proven
-  // per-serve basis (label flow), or let the exact searched values win.
-  const serveGrams = estimate.label_serving_grams || candidate.serving_size_g ||
-    (estimate.serving_grams && estimate.serving_grams < candidate.pack_weight_g * 0.99 ? estimate.serving_grams : undefined);
   const wholeCalories = searched.estimated_calories;
-  const perServeCalories = serveGrams && wholeCalories ? wholeCalories * serveGrams / candidate.pack_weight_g : undefined;
   const close = (value: number, target?: number) => target !== undefined && Math.abs(value - target) <= Math.max(8, target * 0.15);
-  const printedPerServe = printedCore && Boolean(serveGrams) && close(estimate.estimated_calories, perServeCalories) &&
-    !close(estimate.estimated_calories, wholeCalories);
-  const printedWhole = printedCore && (close(estimate.estimated_calories, wholeCalories) ||
-    (!perServeCalories && Boolean(estimate.pack_weight_grams)));
-  const keepPrinted = printedPerServe || printedWhole;
-  const printedBasisGrams = printedPerServe && serveGrams ? serveGrams
-    : printedWhole ? candidate.pack_weight_g : null;
-  // Per serve optional beside whole pack core, or per
-  // pack optional beside per serve core, converts to the
-  // core basis instead of standing unconverted.
+  // The printed basis is the gram amount whose searched
+  // calories match the printed calories. Options are the
+  // whole pack and the label serving and the estimate
+  // serving and the candidate serving and one hundred
+  // grams. A label read per one hundred grams with a one
+  // hundred gram serving is a one hundred gram basis even
+  // when the searched serving is smaller. Missing values
+  // fill at that scale and never at the serving scale
+  // beside per one hundred gram macros.
+  let printedBasisGrams: number | null = null;
+  if (printedCore && wholeCalories !== undefined) {
+    const basisOptions = [
+      candidate.pack_weight_g,
+      estimate.label_serving_grams,
+      estimate.serving_grams,
+      candidate.serving_size_g,
+      100,
+    ].filter((grams): grams is number => Number.isFinite(grams) && (grams as number) > 0)
+      .filter((grams, index, list) => list.findIndex(other =>
+        Math.abs(other - grams) <= Math.max(0.11, grams * 0.01)) === index);
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const grams of basisOptions) {
+      const expected = wholeCalories * grams / candidate.pack_weight_g;
+      if (!close(estimate.estimated_calories, expected)) continue;
+      const diff = Math.abs(estimate.estimated_calories - expected) / Math.max(expected, 1);
+      if (diff < bestDiff - 0.001) {
+        bestDiff = diff;
+        printedBasisGrams = grams;
+      }
+    }
+    if (printedBasisGrams === null && wholeCalories === 0
+      && estimate.estimated_calories === 0) {
+      // A true zero drink prints zero on every basis. Its
+      // basis is the serving it was read on so missing
+      // optional values fill at that scale.
+      printedBasisGrams = estimate.serving_grams || estimate.label_serving_grams
+        || candidate.serving_size_g || candidate.pack_weight_g;
+    }
+    if (printedBasisGrams === null && wholeCalories > 0
+      && estimate.estimated_calories > 0) {
+      // Printed per serve core with no serving grams
+      // anywhere still names its basis through the core
+      // ratios. Calories give the grams and every printed
+      // macro must agree at that scale. A core whose
+      // macros disagree at that scale stays unproven.
+      const derivedGrams = estimate.estimated_calories / wholeCalories
+        * candidate.pack_weight_g;
+      const macroFields = ['protein_g', 'carbs_g', 'fat_g'] as const;
+      const macrosAgree = derivedGrams >= 1
+        && derivedGrams <= candidate.pack_weight_g * 1.02
+        && macroFields.every(field => {
+          const whole = searched[field];
+          const printed = estimate[field];
+          if (!(whole !== undefined && whole > 0) || !(printed >= 0)) return false;
+          const expected = whole * derivedGrams / candidate.pack_weight_g;
+          return Math.abs(printed - expected) <= Math.max(0.6, expected * 0.2);
+        });
+      if (macrosAgree) printedBasisGrams = Math.round(derivedGrams * 10) / 10;
+    }
+    if (printedBasisGrams === null && kind === 'packet') {
+      // The packet flow reads the whole pack so printed
+      // values matching no searched basis still stand as
+      // whole pack values.
+      printedBasisGrams = candidate.pack_weight_g;
+    }
+    if (printedBasisGrams === null && kind === 'label') {
+      // The label flow reads one serving. The estimate
+      // serving grams are that basis before any searched
+      // serving size.
+      printedBasisGrams = estimate.serving_grams || estimate.label_serving_grams
+        || candidate.serving_size_g || null;
+    }
+  }
+  const printedWhole = printedCore && printedBasisGrams !== null
+    && Math.abs(printedBasisGrams - candidate.pack_weight_g)
+      <= Math.max(0.11, candidate.pack_weight_g * 0.01);
+  const keepPrinted = printedCore;
+  // Scale for filling a missing printed value from
+  // searched whole pack nutrition. Null means the printed
+  // basis is unproven so missing values stay unknown
+  // instead of mixing bases.
+  const fillScale = !keepPrinted ? 1
+    : kind === 'packet' && printedBasisGrams !== null ? 1
+      : printedBasisGrams !== null ? printedBasisGrams / candidate.pack_weight_g
+        : null;
+  // A printed optional value copied from another label
+  // column is known on its own basis. When it matches the
+  // searched value on that other basis and not on the
+  // core basis it converts to the core basis by exact
+  // scaling. A value matching the core basis is untouched.
   if (keepPrinted && printedBasisGrams !== null) {
     const basisGrams = printedBasisGrams;
     for (const field of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
@@ -1364,8 +1533,8 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
       }
     }
   }
-  if (printedPerServe && kind === 'packet' && serveGrams) {
-    const ratio = candidate.pack_weight_g / serveGrams;
+  if (kind === 'packet' && printedCore && printedBasisGrams !== null && !printedWhole) {
+    const ratio = candidate.pack_weight_g / printedBasisGrams;
     for (const [, field, , round] of NUTRIENTS) {
       if (typeof fields[field] === 'number') fields[field] = round((fields[field] as number) * ratio);
     }
@@ -1376,26 +1545,31 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
       if (searched[field] === undefined) delete fields[field];
       else fields[field] = searched[field];
       nutritionFilled = true;
-    } else if (fields[field] === undefined && searched[field] !== undefined
-      && printedBasisGrams !== null) {
-      // Search fills a missing printed value on the printed
-      // basis only. A known printed optional never doubles.
-      fields[field] = printedPerServe && kind !== 'packet' && serveGrams
-        ? round(searched[field]! * serveGrams / candidate.pack_weight_g)
-        : searched[field];
+    } else if (fields[field] === undefined && searched[field] !== undefined && fillScale !== null) {
+      fields[field] = fillScale === 1 ? searched[field] : round(searched[field]! * fillScale);
       nutritionFilled = true;
     }
   }
   merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
-  if (printedPerServe && kind !== 'packet' && serveGrams) {
-    merged.serving_grams = serveGrams;
-    merged.serving_description = kind === 'label' ? `${serveGrams} g` : `1 serving (${serveGrams} g)`;
+  if (keepPrinted && printedBasisGrams !== null && kind === 'label') {
+    merged.serving_grams = printedBasisGrams;
+    merged.serving_description = `${printedBasisGrams} g`;
     merged.quantity = `${merged.pack_weight_grams} g`;
-  } else if (!keepPrinted || printedWhole || (printedPerServe && kind === 'packet')) {
+  } else if (keepPrinted && printedBasisGrams !== null && kind !== 'packet' && !printedWhole) {
+    merged.serving_grams = printedBasisGrams;
+    // Per serve printed values never sit under a whole
+    // pack serving description.
+    if (!merged.serving_description || /\bpack\b/i.test(merged.serving_description)) {
+      merged.serving_description = `1 serving (${printedBasisGrams} g)`;
+    }
+  } else if (!keepPrinted || printedWhole || (keepPrinted && kind === 'packet' && printedBasisGrams !== null)) {
     merged.serving_grams = merged.pack_weight_grams;
     merged.quantity = `${merged.pack_weight_grams} g`;
     merged.serving_description = `1 pack (${merged.pack_weight_grams} g)`;
   }
+  // Printed values with an unproven basis keep their own
+  // serving text. Only the missing pack weight above may
+  // be filled from search.
   delete merged.needs_pack_weight;
   delete (merged as unknown as Record<string, unknown>).identity_rescue_placeholder;
   delete merged.ingredients;

@@ -32,20 +32,21 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
       Math.abs(estimate.serving_grams - estimate.pack_weight_grams) <= 0.11)
     ? estimate.serving_grams
     : undefined;
+  // The serving grams name the basis the nutrition values
+  // were read on. Half a pack read at half the pack grams
+  // keeps that basis in preview. The pack weight fills the
+  // basis only when serving grams are missing.
   const servingGrams = isMixed || isHomeMeal
     ? mealServingGrams
     : needsPackWeight
       ? undefined
-      : options.readingLabel
-        ? (estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined)
-        : wholePackBasis && estimate.pack_weight_grams && estimate.pack_weight_grams > 0 &&
-            !(estimate.serving_grams && estimate.serving_grams > estimate.pack_weight_grams * 1.01)
-          ? estimate.pack_weight_grams
-          : estimate.serving_grams && estimate.serving_grams > 0
-            ? estimate.serving_grams
-            : estimate.pack_weight_grams && estimate.pack_weight_grams > 0
-              ? estimate.pack_weight_grams
-              : undefined;
+      : estimate.serving_grams && estimate.serving_grams > 0
+        ? estimate.serving_grams
+        : options.readingLabel
+          ? undefined
+          : estimate.pack_weight_grams && estimate.pack_weight_grams > 0
+            ? estimate.pack_weight_grams
+            : undefined;
   const per100 = servingGrams ? 100 / servingGrams : undefined;
   const round1 = (value: number) => Math.round(value * 10) / 10;
   const carriedOptional = isMixed || isHomeMeal || !needsPackWeight;

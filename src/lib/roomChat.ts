@@ -17,6 +17,8 @@ import {
   removeCachedChatMediaThumb,
 } from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
+import { bytesToBase64 } from '../../shared/base64';
+import { uploadRoomFile } from './roomFileUpload';
 import { sha256 } from '../../shared/sha256';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
@@ -649,32 +651,26 @@ export async function uploadRoomDocument(
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const { File } = await import('expo-file-system');
-  const bytes = await new File(fileUri).arrayBuffer();
   const params = new URLSearchParams({ name: fileName, caption });
   if (replyTo) params.set('replyTo', replyTo);
   if (clientMessageId) params.set('clientMessageId', clientMessageId);
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/document?${params.toString()}`);
-    xhr.timeout = 120000;
-    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      try {
-        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
-        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(Object.assign(new Error(body.error || 'Document could not be uploaded.'), { status: xhr.status }));
-      } catch { reject(Object.assign(new Error('Document could not be uploaded.'), { status: xhr.status })); }
-    };
-    xhr.onerror = () => reject(new Error('Your document could not reach the Oakawol server. Check your internet connection.'));
-    xhr.onabort = () => reject(new Error('Document upload was cancelled.'));
-    xhr.ontimeout = () => reject(new Error('Document upload timed out. Please try again.'));
-    xhr.send(bytes);
+  const body = await uploadRoomFile({
+    url: `${CALORIE_API_URL}/rooms/${roomId}/messages/document?${params.toString()}`,
+    fileUri,
+    headers: {
+      'Content-Type': mimeType || 'application/octet-stream',
+      Authorization: `Bearer ${token}`,
+    },
+    timeoutMs: 120000,
+    messages: {
+      failed: 'Document could not be uploaded.',
+      unreachable: 'Your document could not reach the Oakawol server. Check your internet connection.',
+      cancelled: 'Document upload was cancelled.',
+      timedOut: 'Document upload timed out. Please try again.',
+    },
+    onProgress,
   });
+  return body.message as RoomMessage;
 }
 
 export async function uploadRoomAudio(
@@ -689,32 +685,26 @@ export async function uploadRoomAudio(
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const { File } = await import('expo-file-system');
-  const bytes = await new File(fileUri).arrayBuffer();
   const params = new URLSearchParams({ name: fileName, caption });
   if (replyTo) params.set('replyTo', replyTo);
   if (clientMessageId) params.set('clientMessageId', clientMessageId);
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/audio?${params.toString()}`);
-    xhr.timeout = 120000;
-    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      try {
-        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
-        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(Object.assign(new Error(body.error || 'Audio could not be uploaded.'), { status: xhr.status }));
-      } catch { reject(Object.assign(new Error('Audio could not be uploaded.'), { status: xhr.status })); }
-    };
-    xhr.onerror = () => reject(new Error('Your audio could not reach the Oakawol server. Check your internet connection.'));
-    xhr.onabort = () => reject(new Error('Audio upload was cancelled.'));
-    xhr.ontimeout = () => reject(new Error('Audio upload timed out. Please try again.'));
-    xhr.send(bytes);
+  const body = await uploadRoomFile({
+    url: `${CALORIE_API_URL}/rooms/${roomId}/messages/audio?${params.toString()}`,
+    fileUri,
+    headers: {
+      'Content-Type': mimeType || 'application/octet-stream',
+      Authorization: `Bearer ${token}`,
+    },
+    timeoutMs: 120000,
+    messages: {
+      failed: 'Audio could not be uploaded.',
+      unreachable: 'Your audio could not reach the Oakawol server. Check your internet connection.',
+      cancelled: 'Audio upload was cancelled.',
+      timedOut: 'Audio upload timed out. Please try again.',
+    },
+    onProgress,
   });
+  return body.message as RoomMessage;
 }
 
 export interface RoomDocumentPreview {
@@ -1254,22 +1244,6 @@ export async function setChatSilentSend(roomId: string, silent: boolean): Promis
 export async function setChatSecret(roomId: string, secret: boolean): Promise<{ secret: boolean; room: ChatRoom }> {
   const body = await post(`/rooms/${roomId}/secret-room`, { secret });
   return { secret: body.secret === true, room: body.room as ChatRoom };
-}
-
-const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-function bytesToBase64(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  let chunk = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!, b = bytes[i + 1], c = bytes[i + 2];
-    chunk += BASE64_CHARS[a >> 2];
-    chunk += BASE64_CHARS[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    chunk += b === undefined ? '=' : BASE64_CHARS[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    chunk += c === undefined ? '=' : BASE64_CHARS[c & 63];
-    if (chunk.length >= 32768) { parts.push(chunk); chunk = ''; }
-  }
-  parts.push(chunk);
-  return parts.join('');
 }
 
 async function fetchBytesWithTimeout(
@@ -2009,14 +1983,14 @@ export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<vo
 
 export async function roomImageLocalBase64(fileUri: string): Promise<string> {
   const { File } = await import('expo-file-system');
-  return bytesToBase64(new Uint8Array(await new File(fileUri).arrayBuffer()));
+  return new File(fileUri).base64();
 }
 
 export async function roomImageBase64(roomId: string, messageId: string, message?: RoomMessage): Promise<string> {
   if (message) {
     const uri = await roomImageFileUri(roomId, message);
     const { File } = await import('expo-file-system');
-    return bytesToBase64(new Uint8Array(await new File(uri).arrayBuffer()));
+    return new File(uri).base64();
   }
   const { bytes } = await roomMediaBytes(roomId, messageId);
   return bytesToBase64(bytes);
@@ -2607,12 +2581,16 @@ export async function uploadRoomImage(
 ): Promise<RoomMessage> {
   if (options?.lensSpec && options.lensOverlayBase64) {
     const { File } = await import('expo-file-system');
-    const bytes = new Uint8Array(await new File(fileUri).arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    const file = new File(fileUri);
+    let head = new Uint8Array();
+    try {
+      const handle = file.open();
+      try { head = handle.readBytes(4096); } finally { handle.close(); }
+    } catch { /* mime falls back to the label below */ }
+    const dataBase64 = await file.base64();
     onProgress(0.5);
-    const detectedMimeType = resolveRoomImageMimeType({ bytes, mimeType, fileName: options.fileName, uri: fileUri }) || mimeType;
-    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original, fileName: options.fileName });
+    const detectedMimeType = resolveRoomImageMimeType({ bytes: head, mimeType, fileName: options.fileName, uri: fileUri }) || mimeType;
+    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64, text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original, fileName: options.fileName });
     onProgress(1);
     return message;
   }
@@ -2683,8 +2661,6 @@ export async function uploadRoomVideo(
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const { File } = await import('expo-file-system');
-  const bytes = await new File(fileUri).arrayBuffer();
   const params = new URLSearchParams({ caption, durationMs: String(Math.round(durationMs)) });
   if (options?.fileName) params.set('name', options.fileName);
   if (options?.clientMessageId) params.set('clientMessageId', options.clientMessageId);
@@ -2704,27 +2680,23 @@ export async function uploadRoomVideo(
       // Lens bake is best effort. The video itself must still send.
     }
   }
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`);
-    xhr.timeout = 300000;
-    xhr.setRequestHeader('Content-Type', mimeType);
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      try {
-        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
-        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(Object.assign(new Error(body.error || 'Video could not be uploaded.'), { status: xhr.status }));
-      } catch { reject(Object.assign(new Error('Video could not be uploaded.'), { status: xhr.status })); }
-    };
-    xhr.onerror = () => reject(new Error('Your video could not reach the Oakawol server. Check your internet connection.'));
-    xhr.onabort = () => reject(new Error('Video upload was cancelled.'));
-    xhr.ontimeout = () => reject(new Error('Video upload timed out. Please try again.'));
-    xhr.send(bytes);
+  const body = await uploadRoomFile({
+    url: `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`,
+    fileUri,
+    headers: {
+      'Content-Type': mimeType,
+      Authorization: `Bearer ${token}`,
+    },
+    timeoutMs: 300000,
+    messages: {
+      failed: 'Video could not be uploaded.',
+      unreachable: 'Your video could not reach the Oakawol server. Check your internet connection.',
+      cancelled: 'Video upload was cancelled.',
+      timedOut: 'Video upload timed out. Please try again.',
+    },
+    onProgress,
   });
+  return body.message as RoomMessage;
 }
 
 export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean; pinnedMessageIds: string[] }> {

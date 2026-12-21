@@ -677,22 +677,7 @@ export async function removeQueuedFile(uri?: string): Promise<void> {
 
 export async function queuedFileBase64(uri: string): Promise<string> {
   const { File } = await import('expo-file-system');
-  const bytes = new Uint8Array(await new File(uri).arrayBuffer());
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const parts: string[] = [];
-  let chunk = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!;
-    const b = bytes[i + 1];
-    const c = bytes[i + 2];
-    chunk += chars[a >> 2];
-    chunk += chars[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    chunk += b === undefined ? '=' : chars[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    chunk += c === undefined ? '=' : chars[c & 63];
-    if (chunk.length >= 32768) { parts.push(chunk); chunk = ''; }
-  }
-  parts.push(chunk);
-  return parts.join('');
+  return new File(uri).base64();
 }
 
 export async function persistQueuedBase64(base64: string, clientId: string, fileName: string): Promise<string> {

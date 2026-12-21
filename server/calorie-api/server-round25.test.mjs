@@ -169,9 +169,14 @@ test('round 25 open food facts controlled labels prove claims and unknown stays 
     claims: ['Made with No Palm Oil'],
     price_inr: 10,
   };
-  // Variant phrase stands in the product name, claim comes
-  // from the controlled label, possessive brand folds.
-  assert.equal(packetIdentityMatches(estimate, candidate), true);
+  // Variant phrase stands in the product name and claim
+  // comes from the controlled label and possessive brand
+  // folds. A known price beside an unknown candidate price
+  // still needs printed size proof.
+  assert.equal(packetIdentityMatches(estimate, candidate), false);
+  assert.equal(packetIdentityMatches(
+    { ...estimate, pack_weight_grams: 42 }, candidate,
+  ), true);
   // A printed claim no controlled label proves is not exact.
   assert.equal(packetIdentityMatches(
     { ...estimate, claims: ['No preservatives'] }, candidate,

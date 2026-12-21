@@ -38,6 +38,29 @@ export function weeklyShareAverageLines(input: {
   ];
 }
 
+/**
+ * Shared weekly steps wording. A partial week only proves a floor.
+ * The total stays exact only when every day was measured.
+ */
+export function weeklyShareStepsLine(input: {
+  averageSteps: number | null;
+  weeklySteps: number;
+  measuredDays: number;
+  totalDays: number;
+  providerName: string;
+}): string {
+  if (input.averageSteps === null || input.measuredDays <= 0) {
+    return `Steps unavailable without ${input.providerName}`;
+  }
+  const dayWord = input.measuredDays === 1 ? 'day' : 'days';
+  const average = input.averageSteps.toLocaleString();
+  const total = input.weeklySteps.toLocaleString();
+  if (input.measuredDays < input.totalDays) {
+    return `Average steps ${average} on measured days. Weekly steps at least ${total} across ${input.measuredDays} measured ${dayWord}.`;
+  }
+  return `Average steps ${average}. Weekly steps ${total} across ${input.measuredDays} measured ${dayWord}.`;
+}
+
 export type WeeklyTrendTone = 'green' | 'yellow' | 'coral';
 
 export function weeklyTrendTone(ratio: number | null, atLeast = false): WeeklyTrendTone | null {

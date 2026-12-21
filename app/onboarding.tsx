@@ -111,7 +111,7 @@ function UnitToggle({ options, value, onChange, colors }: {
 
 export default function OnboardingScreen() {
   const params = useLocalSearchParams<{ mode?: string }>();
-  const n = useNutritionPick(['appSettings', 'completeOnboarding', 'profile', 'ready', 'updateAppSettings', 'user']);
+  const n = useNutritionPick(['appSettings', 'completeOnboarding', 'profile', 'ready', 'syncHealth', 'updateAppSettings', 'user']);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const { colors } = useAppTheme();
@@ -140,6 +140,9 @@ export default function OnboardingScreen() {
   const [healthBusy, setHealthBusy] = useState(false);
   const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const healthSyncedForRef = useRef<string | null>(null);
   // New journey mode belongs to the owner who opened it. An account
   // switch during setup falls back to review, so the next person can
   // never reset a journey they did not ask to restart.
@@ -198,6 +201,7 @@ export default function OnboardingScreen() {
     setDailySteps(8000);
     setActivityHint('');
     setHealthMessage('');
+    setHealthBusy(false);
     setHealthConnected(false);
     if (n.profile.onboardingCompleted) {
       const p = n.profile;
@@ -353,53 +357,94 @@ export default function OnboardingScreen() {
     setStep(value => Math.min(4, value + 1));
   };
 
+  // One health sync starts for this owner in this setup visit.
+  // A failed start clears the mark so finish can try once more.
+  const startHealthSyncOnce = (syncOwner: string) => {
+    if (healthSyncedForRef.current === syncOwner) return;
+    healthSyncedForRef.current = syncOwner;
+    void n.syncHealth().catch(() => {
+      if (healthSyncedForRef.current === syncOwner) healthSyncedForRef.current = null;
+    });
+  };
+
   const finish = async () => {
     if (busy || !n.ready) return;
     const message = validate(1) || validate(2);
     if (message) { setError(message); return; }
     if (!targets) { setError('Your plan could not be calculated. Go back and check your details.'); return; }
+    const finishOwner = owner;
+    const finishAccountId = n.user?.id;
+    const finishDraftKey = draftKey;
     setBusy(true);
     setError('');
     try {
       await n.completeOnboarding(profile, { newJourney: mode === 'new' });
+      if (ownerRef.current !== finishOwner) return;
       await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
+      if (ownerRef.current !== finishOwner) return;
       cancelDraft();
-      await AsyncStorage.removeItem(draftKey).catch(() => undefined);
+      await AsyncStorage.removeItem(finishDraftKey).catch(() => undefined);
+      if (ownerRef.current !== finishOwner) return;
+      // Setup is complete now so a connected health source syncs once.
+      // Fresh status also covers permission granted in system settings.
+      const status = await getHealthStatus(finishAccountId).catch(() => null);
+      if (ownerRef.current !== finishOwner) return;
+      if (status ? status.enabled : healthConnected) startHealthSyncOnce(finishOwner);
       void hapticGoalCelebration();
       router.replace('/');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.');
+      if (ownerRef.current === finishOwner) {
+        setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.');
+      }
     } finally {
-      setBusy(false);
+      if (ownerRef.current === finishOwner) setBusy(false);
     }
   };
 
   const connectHealth = async () => {
     if (healthBusy) return;
+    const connectOwner = owner;
+    const connectAccountId = n.user?.id;
+    const onboardingDone = n.profile.onboardingCompleted;
     setHealthBusy(true);
     try {
-      const status = await requestHealthAccess(n.user?.id);
+      const status = await requestHealthAccess(connectAccountId);
+      if (ownerRef.current !== connectOwner) return;
       setHealthConnected(status.enabled);
       setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message);
-      if (status.enabled) void hapticGoalCelebration();
+      if (status.enabled) {
+        void hapticGoalCelebration();
+        // Review setup can sync now. First setup syncs at finish.
+        if (onboardingDone) startHealthSyncOnce(connectOwner);
+      }
     } catch (reason) {
-      setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
+      if (ownerRef.current === connectOwner) {
+        setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
+      }
     } finally {
-      setHealthBusy(false);
+      if (ownerRef.current === connectOwner) setHealthBusy(false);
     }
   };
 
   const disconnectHealth = async () => {
     if (healthBusy) return;
+    const disconnectOwner = owner;
+    const disconnectAccountId = n.user?.id;
     setHealthBusy(true);
     try {
-      const status = await setHealthEnabled(false, n.user?.id);
+      const status = await setHealthEnabled(false, disconnectAccountId);
+      if (ownerRef.current !== disconnectOwner) return;
+      if (healthSyncedForRef.current === disconnectOwner) healthSyncedForRef.current = null;
       setHealthConnected(status.enabled);
       setHealthMessage(status.message);
       void hapticStrongSelection();
     } catch (reason) {
-      setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be disconnected here.`);
-    } finally { setHealthBusy(false); }
+      if (ownerRef.current === disconnectOwner) {
+        setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be disconnected here.`);
+      }
+    } finally {
+      if (ownerRef.current === disconnectOwner) setHealthBusy(false);
+    }
   };
 
   const pickGoal = (value: Profile['goal']) => {

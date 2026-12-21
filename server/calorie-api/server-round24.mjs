@@ -40,6 +40,7 @@ const PACK_COUNT_WORDS = {
   nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5,
   quarter: 0.25, chauthai: 0.25, 'three quarters': 0.75,
   'one quarter': 0.25, 'one third': 1 / 3, 'two thirds': 2 / 3,
+  'one-half': 0.5, 'one half': 0.5,
   dedh: 1.5, dhai: 2.5, paune: 0.75, paun: 0.75, sawa: 1.25, tihai: 1 / 3,
 };
 const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|sachets?|box(?:es)?|tubs?|jars?|cartons?)';
@@ -95,22 +96,58 @@ function packCountsFromText(rawText) {
       m => (PACK_COUNT_WORDS[m[1]] ?? Number(m[1])) + 0.5],
     [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
       m => Number(m[1]) + Number(m[2]) / Number(m[3])],
-    [new RegExp(`\\b(\\d+)\\s*([½¼¾])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
-      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[m[2]]],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 }[m[2]]],
     [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
-    [new RegExp(`([½¼¾])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
-      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75 })[m[1]]],
+    [new RegExp(`([½¼¾⅓⅔])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
     [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
       m => PACK_COUNT_WORDS[m[1]]],
     [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
     [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
       m => percentValue(m[1]) / 100],
     [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
       m => percentValue(m[1]) / 100],
-    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
       m => PACK_COUNT_WORDS[m[1]] ?? Number(m[1])],
+    // A bare fraction beside an eaten word names the share
+    // of the pack eaten. The pack word itself may be absent
+    // in typed and voice words. A percent claim away from
+    // the eaten word never becomes an amount here.
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])\\s+(?:(?:mera|meri|mere|my)\\s+)?(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`\\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`([½¼¾⅓⅔])\\s*(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b[^;]{0,16}?([½¼¾⅓⅔])`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\s+(?:(?:mera|meri|mere|my)\\s+)?(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    [new RegExp(`\\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|consumed|hissa|hisse|share)\\s+(?:a\\s+)?(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    [new RegExp(`\\b(?:mera|meri|mere|apna|apni|my)\\s+(?:hissa|hisse|share)\\b[^;]{0,16}?\\b(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    // An amount standing alone as its own clause is the
+    // amount eaten after the eaten word before it.
+    [new RegExp(`^\\s*(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\s*$`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    [new RegExp(`^\\s*(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)\\s*$`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`^\\s*(\\d+)\\s*\\/\\s*(\\d+)\\s*$`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`^\\s*([½¼¾⅓⅔])\\s*$`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    // A pack with no count word is one pack.
+    [new RegExp(`\\b(?:a|an)\\s+${PACK_CONTAINER}\\b`, 'g'), () => 1],
   ];
   const occurrences = [];
   for (const [pattern, countOf] of patterns) {
@@ -143,8 +180,23 @@ function amountClauses(text) {
   // Do pack liye ek pack khaya is two clauses with no comma:
   // a new count after an eaten or bought marker starts its
   // own clause, so the eaten count still wins.
-  return text.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+(?!(?:a\s+)?half\b)|(?<=\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|liya|liye|bought|bacha|bache|bachi|remaining|left|diya|diye|gave)\b)\s+(?=(?:\d|ek|one|do|two|teen|three|char|chaar|four|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|pachas|pachaas)\b)/)
-    .map(clause => clause.trim()).filter(Boolean)
+  const parts = text.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+(?!(?:a\s+)?half\b)|(?<=\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|liya|liye|bought|bacha|bache|bachi|remaining|left|diya|diye|gave)\b)\s+(?=(?:\d|ek|one|do|two|teen|three|char|chaar|four|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|pachas|pachaas)\b|[½¼¾⅓⅔])/)
+    .map(clause => clause.trim()).filter(Boolean);
+  // An amount segment with no marker of its own belongs to
+  // the eaten word before it. Ate half Kurkure is one
+  // amount and never a whole pack by default.
+  const mergedParts = [];
+  for (const part of parts) {
+    const previous = mergedParts[mergedParts.length - 1];
+    if (previous
+      && /\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|liya|liye|bought|bacha|bache|bachi|remaining|left|diya|diye|gave)$/.test(previous)
+      && !EATEN_MARKER.test(part) && !NOT_EATEN_MARKER.test(part)) {
+      mergedParts[mergedParts.length - 1] = `${previous} ${part}`;
+    } else {
+      mergedParts.push(part);
+    }
+  }
+  return mergedParts
     .map(clause => ({
       text: clause,
       kind: EATEN_MARKER.test(clause) && !NOT_EATEN_MARKER.test(clause) ? 'eaten'
@@ -263,11 +315,19 @@ function repeatedSameTotal(values) {
   return values.reduce((sum, value) => sum + value, 0);
 }
 
+// A serving share amount is one serving amount only. The
+// bare share word inside it never also counts as a pack.
+function packOccurrencesOutsideServing(text) {
+  const serving = servingCountsFromText(text);
+  return packCountsFromText(text).filter(item =>
+    !serving.some(serve => item.index < serve.end && serve.index < item.end));
+}
+
 export function voicePackCountFromTranscript(transcript) {
   const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
   const clauses = amountClauses(text).map(clause => ({
     ...clause,
-    occurrences: packCountsFromText(clause.text),
+    occurrences: packOccurrencesOutsideServing(clause.text),
     servingOccurrences: servingCountsFromText(clause.text),
     grams: clauseEatenGrams(clause.text),
   }));
@@ -313,10 +373,32 @@ function servingCountsFromText(text) {
       m => (PACK_COUNT_WORDS[m[1]] ?? Number(m[1])) / 4],
     [new RegExp(`\\b${wholeWord}\\s+tihai[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => (PACK_COUNT_WORDS[m[1]] ?? Number(m[1])) / 3],
+    [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) + Number(m[2]) / Number(m[3])],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 }[m[2]]],
     [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
-    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+    [new RegExp(`([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => ({ pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 })[m[1]] !== undefined
+        ? ({ pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 })[m[1]] / 100
+        : Number(m[1]) / 100],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      m => ({ pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 })[m[1]] !== undefined
+        ? ({ pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 })[m[1]] / 100
+        : Number(m[1]) / 100],
+    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => PACK_COUNT_WORDS[m[1]] ?? Number(m[1])],
+    // A serving with no count word is one serving.
+    [new RegExp(`\\b(?:a|an|one|ek)\\s+${servingWord}\\b`, 'g'), () => 1],
   ];
   const occurrences = [];
   for (const [pattern, countOf] of patterns) {
@@ -341,7 +423,7 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams, servi
   const text = normalizeGroupedNumbersInText(String(transcript || '').slice(0, 2000)).toLowerCase();
   const packWeight = Number(packWeightGrams);
   const clauses = amountClauses(text).map(clause => {
-    const occurrences = packCountsFromText(clause.text);
+    const occurrences = packOccurrencesOutsideServing(clause.text);
     return {
       ...clause,
       occurrences,

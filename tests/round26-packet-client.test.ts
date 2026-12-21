@@ -126,7 +126,12 @@ describe('round26 shared packet identity parity with server', () => {
       code: '123',
     });
     expect(off?.claims).toEqual(['No palm oil']);
-    expect(off && packetIdentityMatches(estimate(), off)).toBe(true);
+    // A known price beside an unknown candidate price needs
+    // printed size proof before the size can be exact.
+    expect(off && packetIdentityMatches(estimate(), off)).toBe(false);
+    expect(off && packetIdentityMatches(
+      estimate({ pack_weight_grams: 56.2 }), off,
+    )).toBe(true);
   });
 
   it('zero price and zero placeholder nutrition stay unknown', () => {

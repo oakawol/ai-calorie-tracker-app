@@ -26,7 +26,7 @@ import { formatWaterMl, formatWeightKg, isValidWeightKg } from '../../shared/app
 import { waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import { FeedbackPressable } from '../Motion';
 import { sha256 } from '../../shared/sha256';
-import { weeklyAverage, weeklyAverageLabel, weeklyProteinAction, weeklyShareAverageLines, weeklyTrendTone } from '../../shared/weeklyAverage';
+import { weeklyAverage, weeklyAverageLabel, weeklyProteinAction, weeklyShareAverageLines, weeklyShareStepsLine, weeklyTrendTone } from '../../shared/weeklyAverage';
 import { journeyProgress } from '../../shared/journeyProgress';
 import { waterDayIsKnown } from '../../shared/water';
 
@@ -295,7 +295,7 @@ export default function WeeklyReportScreen() {
     `Logged days ${loggedDays.length} of 7 · meals ${weekLogs.length}`,
     ...weeklyShareAverageLines({ averageCalories: avgCalories, goalCalories: loggedGoalCalories, averageProtein: avgProtein, goalProtein: loggedGoalProtein }),
     `Water ${weekWaterFloor ? '≥' : ''}${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
-    averageSteps !== null ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
+    weeklyShareStepsLine({ averageSteps, weeklySteps, measuredDays: knownSteps.length, totalDays: days.length, providerName: HEALTH_PROVIDER_NAME }),
     `Weight start ${formatWeightKg(startWeight, unitSystem)} · latest ${formatWeightKg(latestWeight, unitSystem)} · goal ${formatWeightKg(goalWeight, unitSystem)}`,
     `Next week: ${nextActions.join(' ')}`,
   ].join('\n');

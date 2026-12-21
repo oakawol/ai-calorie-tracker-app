@@ -13195,6 +13195,7 @@ const server = http.createServer(async (req, res) => {
             sender_name: targetMember.display_name, sender_avatar: targetMember.avatar_id,
             reply_to: null, created_at: now(), edited_at: null, deleted: 0,
             forwarded: 1, client_message_id: clientMessageId,
+            album_id: null, album_index: null, album_count: null,
             mentions_json: JSON.stringify(roomMentions(row.text, roomMembers(targetRoomId), user.id)),
           };
           const cloudVideo = row.kind === 'video' && row.media_storage === 'r2' && validR2VideoKey(row.media_r2_key || '');

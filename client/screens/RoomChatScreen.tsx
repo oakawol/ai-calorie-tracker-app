@@ -60,7 +60,8 @@ import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBe
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
-import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
+import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
+import { roomMusicRenderEqual } from '../../shared/roomMusic';
 import { applyVoicePlaybackRate, claimActiveVoiceNote, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
@@ -2275,7 +2276,7 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   busy: boolean;
   composerBottom: Animated.Value;
   dm: ReturnType<typeof dmChatTheme>;
-  dataRef: React.MutableRefObject<{ durationMs: number; samples: number[] }>;
+  dataRef: React.MutableRefObject<{ durationMs: number; summary: VoiceWaveformSummary }>;
   onStopPreview: () => void;
   onCancel: () => void;
   onTogglePause: () => void;
@@ -2292,12 +2293,17 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
     const elapsed = Math.min(300000, recorderState.durationMillis || 0);
     setRecordElapsedMs(elapsed);
     if (!paused) {
-      const nextSamples = [...samplesRef.current.slice(-119), meteringToLevel(recorderState.metering)];
+      const level = meteringToLevel(recorderState.metering);
+      const nextSamples = [...samplesRef.current.slice(-119), level];
       samplesRef.current = nextSamples;
       setRecordSamples(nextSamples);
-      dataRef.current = { durationMs: elapsed, samples: nextSamples };
+      // Live bars keep the newest samples only. The summary
+      // folds every sample into bounded peak groups so the
+      // sent waveform covers the whole recording.
+      addVoiceWaveformSample(dataRef.current.summary, level);
+      dataRef.current = { durationMs: elapsed, summary: dataRef.current.summary };
     } else {
-      dataRef.current = { durationMs: elapsed, samples: samplesRef.current };
+      dataRef.current = { durationMs: elapsed, summary: dataRef.current.summary };
     }
   }, [dataRef, paused, recorderState.durationMillis, recorderState.metering]);
 
@@ -2873,18 +2879,7 @@ export default function RoomChatScreen() {
   const applyMusic = useCallback((next: RoomMusicState) => {
     const current = musicRef.current;
     if (current && current.roomId === next.roomId && next.version < current.version) return;
-    if (current && current.roomId === next.roomId
-      && current.version === next.version
-      && current.status === next.status
-      && current.currentQueueId === next.currentQueueId
-      && current.positionMs === next.positionMs
-      && current.updatedAt === next.updatedAt
-      && current.durationMs === next.durationMs
-      && current.hostUserId === next.hostUserId
-      && current.hostOnline === next.hostOnline
-      && current.notice === next.notice
-      && JSON.stringify(current.queue) === JSON.stringify(next.queue)
-      && JSON.stringify(current.invite) === JSON.stringify(next.invite)) {
+    if (current && roomMusicRenderEqual(current, next)) {
       musicRef.current = { ...current, serverNow: next.serverNow, effectivePositionMs: next.effectivePositionMs };
       return;
     }
@@ -3023,7 +3018,7 @@ export default function RoomChatScreen() {
   });
   const [recording, setRecording] = useState(false);
   const [recordPaused, setRecordPausedState] = useState(false);
-  const recordDataRef = useRef<{ durationMs: number; samples: number[] }>({ durationMs: 0, samples: [] });
+  const recordDataRef = useRef<{ durationMs: number; summary: VoiceWaveformSummary }>({ durationMs: 0, summary: createVoiceWaveformSummary() });
   const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
   // Voice session tracking so a room switch cancels recording and
   // preview instead of carrying them into the next room. The session
@@ -3069,7 +3064,7 @@ export default function RoomChatScreen() {
     }
     setRecordingBoth(false);
     setRecordPaused(false);
-    recordDataRef.current = { durationMs: 0, samples: [] };
+    recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
   }, [deleteVoiceFile, setRecordPaused, setRecordingBoth, setVoicePreviewBoth]);
   const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
@@ -6582,7 +6577,7 @@ export default function RoomChatScreen() {
       throw new Error('Recording could not start 🐣 Please try again.');
     }
     recordStartRef.current = Date.now();
-    recordDataRef.current = { durationMs: 0, samples: [] };
+    recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
     setRecordPaused(false);
     setVoicePreviewBoth(null);
     setRecordingBoth(true);
@@ -6634,7 +6629,7 @@ export default function RoomChatScreen() {
         deleteVoiceFile(uri);
         throw new Error('Voice note is too short 🐣');
       }
-      const waveform = normalizeWaveform(recordDataRef.current.samples, 32);
+      const waveform = voiceWaveformSummaryBars(recordDataRef.current.summary, 32);
       if (sendAfter && roomId) {
         const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
         const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
@@ -6664,7 +6659,7 @@ export default function RoomChatScreen() {
       voiceSessionRef.current += 1;
       setRecordingBoth(false);
       setRecordPaused(false);
-      recordDataRef.current = { durationMs: 0, samples: [] };
+      recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
       return undefined;
     }
     return act(async () => {
@@ -6675,7 +6670,7 @@ export default function RoomChatScreen() {
         if (recorder.uri) deleteVoiceFile(recorder.uri);
         setRecordingBoth(false);
         setRecordPaused(false);
-        recordDataRef.current = { durationMs: 0, samples: [] };
+        recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       } finally {
         voiceStoppingRef.current = false;

@@ -226,6 +226,9 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
               // Connect resumes and disconnect pauses background steps.
               // Its status rows must be read again right after.
               await refreshBackgroundSteps(account);
+              // A fresh connect starts sync right away once setup is done.
+              // Allowed parts sync even when permission stays partial.
+              if (nextHealth.enabled && n.profile.onboardingCompleted && isCurrent()) await n.syncHealth();
             })}
           />
           {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async (isCurrent) => { await n.syncHealth(); if (!isCurrent()) return; const nextHealth = await getHealthStatus(account); if (isCurrent()) setHealth(nextHealth); })} />}

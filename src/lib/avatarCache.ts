@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { bytesToBase64 } from '../../shared/base64';
 import { Platform } from 'react-native';
 import {
   AVATAR_CACHE_EXTENSIONS,
@@ -190,11 +191,7 @@ export async function loadCachedAvatarUri(
     const directory = accountDirectory(accountId);
     if (!directory) {
       // Web has no private document folder. Keep the bytes in memory only.
-      let binary = '';
-      for (let index = 0; index < bytes.length; index += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-      }
-      const uri = `data:${mimeType || 'image/jpeg'};base64,${btoa(binary)}`;
+      const uri = `data:${mimeType || 'image/jpeg'};base64,${bytesToBase64(bytes)}`;
       setBounded(memory, key, uri);
       fallbackMemory.delete(key);
       return uri;

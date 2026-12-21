@@ -64,6 +64,11 @@ const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+// Authorized nutrition types stay cached for a short window.
+// A ninety day meal export then checks native permission once.
+// The fingerprint still carries the exact authorized type list.
+const AUTHORIZED_TYPES_CACHE_MS = 30 * 1000;
+const authorizedTypesCache = new Map<string, { types: readonly string[]; at: number }>();
 function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
   const existing = map.get(key);
   if (existing) return existing;
@@ -81,6 +86,7 @@ function invalidateHealthCaches(accountId?: string): void {
   summaryCache.clear();
   stepsWindowInFlight.clear();
   stepsWindowCache.clear();
+  authorizedTypesCache.clear();
 }
 async function optedIn(accountId?: string): Promise<boolean> {
   if (Platform.OS === 'android') return healthConnectOptedIn(accountId);
@@ -726,6 +732,7 @@ export function clearHealthSyncCaches(accountId?: string): void {
   const account = scope(accountId);
   optInCache.delete(account);
   optInInFlight.delete(account);
+  authorizedTypesCache.delete(account);
   tombstoneCache.delete(account);
   pendingDeleteCache.delete(account);
   for (const key of [...summaryCache.keys()]) {
@@ -745,9 +752,17 @@ export async function writeMealToHealth(log: FoodLog, accountId?: string, option
   // The fingerprint carries the authorized write types.
   // A partial meal export can never pass as complete later.
   const module = await connected(accountId);
-  const authorizedTypes = module
-    ? ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type))
-    : [];
+  let authorizedTypes: readonly string[] = [];
+  if (module) {
+    const key = scope(accountId);
+    const cached = authorizedTypesCache.get(key);
+    if (cached && Date.now() - cached.at < AUTHORIZED_TYPES_CACHE_MS) {
+      authorizedTypes = cached.types;
+    } else {
+      authorizedTypes = ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type));
+      authorizedTypesCache.set(key, { types: authorizedTypes, at: Date.now() });
+    }
+  }
   return writeWithFingerprint(
     'meal',
     log.id,

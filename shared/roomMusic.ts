@@ -490,3 +490,88 @@ export function musicDurationCorrectionMs(knownMs: number, loadedMs: number): nu
   if (loaded < known / 8 || loaded > known * 8) return 0;
   return loaded;
 }
+
+// Render identity for one music state.
+// Every visible field counts here. Only the two clock fields
+// stay out because the caller refreshes those in its ref
+// without a rerender. Field checks replace string building
+// over the whole queue and invite on every socket event.
+function musicPeopleEqual(
+  first: { userId: string; displayName: string }[],
+  second: { userId: string; displayName: string }[],
+): boolean {
+  if (first === second) return true;
+  if (first.length !== second.length) return false;
+  return first.every((person, index) => {
+    const other = second[index]!;
+    return person.userId === other.userId && person.displayName === other.displayName;
+  });
+}
+
+function musicQueueEqual(first: SanitizedRoomMusicSong[], second: SanitizedRoomMusicSong[]): boolean {
+  if (first === second) return true;
+  if (first.length !== second.length) return false;
+  return first.every((song, index) => {
+    const other = second[index]!;
+    if (song === other) return true;
+    return song.id === other.id
+      && song.songId === other.songId
+      && song.videoId === other.videoId
+      && song.title === other.title
+      && song.thumbnailUrl === other.thumbnailUrl
+      && song.authorName === other.authorName
+      && song.streamUrl === other.streamUrl
+      && song.durationMs === other.durationMs
+      && song.addedBy === other.addedBy
+      && song.addedByName === other.addedByName
+      && song.createdAt === other.createdAt
+      && song.reactions.length === other.reactions.length
+      && song.reactions.every((reaction, reactionIndex) => {
+        const otherReaction = other.reactions[reactionIndex]!;
+        return reaction.userId === otherReaction.userId && reaction.emoji === otherReaction.emoji;
+      });
+  });
+}
+
+function musicInviteEqual(
+  first: SanitizedRoomMusicInvite | null,
+  second: SanitizedRoomMusicInvite | null,
+): boolean {
+  if (first === second) return true;
+  if (!first || !second) return false;
+  return first.id === second.id
+    && first.queueId === second.queueId
+    && first.hostUserId === second.hostUserId
+    && first.hostName === second.hostName
+    && first.createdAt === second.createdAt
+    && first.title === second.title
+    && first.thumbnailUrl === second.thumbnailUrl
+    && first.songId === second.songId
+    && musicPeopleEqual(first.accepted, second.accepted)
+    && musicPeopleEqual(first.declined, second.declined)
+    && musicPeopleEqual(first.waiting, second.waiting);
+}
+
+export function roomMusicRenderEqual(
+  first: SanitizedRoomMusicState,
+  second: SanitizedRoomMusicState,
+): boolean {
+  if (first === second) return true;
+  return first.roomId === second.roomId
+    && first.currentQueueId === second.currentQueueId
+    && first.status === second.status
+    && first.positionMs === second.positionMs
+    && first.updatedAt === second.updatedAt
+    && first.hostUserId === second.hostUserId
+    && first.hostName === second.hostName
+    && first.hostOnline === second.hostOnline
+    && first.durationMs === second.durationMs
+    && first.ownerId === second.ownerId
+    && first.version === second.version
+    && first.searchConfigured === second.searchConfigured
+    && first.durationReportConfigured === second.durationReportConfigured
+    && first.recipientCount === second.recipientCount
+    && first.notice === second.notice
+    && musicQueueEqual(first.queue, second.queue)
+    && musicInviteEqual(first.invite, second.invite);
+}

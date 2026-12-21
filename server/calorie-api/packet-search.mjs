@@ -2720,6 +2720,27 @@ function printedPerServeMatches(estimate, candidate) {
   return printed <= whole + Math.max(5, whole * 0.08);
 }
 
+
+// An Open Food Facts candidate with no price cannot pin the
+// pack size from a known printed price. That price waiver
+// needs size proof instead. Printed pack weight matching
+// the candidate weight is proof. Printed energy per serve
+// with label serving grams matching the candidate serving
+// grams is proof. Anything else stays unknown in size.
+function offPriceWaiverSizeProof(estimate, candidate) {
+  const packWeight = Number(candidate?.pack_weight_g) || 0;
+  const printedWeight = Number(estimate?.pack_weight_grams) || 0;
+  if (printedWeight > 0 && packWeight > 0
+    && Math.abs(printedWeight - packWeight) <= Math.max(0.11, packWeight * 0.01)) return true;
+  const labelServing = Number(estimate?.label_serving_grams) || 0;
+  const candidateServing = Number(candidate?.serving_size_g) || 0;
+  return Number(estimate?.printed_per_serve_calories) > 0
+    && labelServing > 0 && candidateServing > 0
+    && Math.abs(labelServing - candidateServing)
+      <= Math.max(0.11, candidateServing * 0.01)
+    && printedPerServeMatches(estimate, candidate);
+}
+
 export function packetIdentityMatches(estimate, candidate) {
   if (!estimate || !candidate) return false;
   const estimateBrand = estimate.brand || '';
@@ -2758,7 +2779,8 @@ export function packetIdentityMatches(estimate, candidate) {
     (!candidate.variant && packetTextIncludes(candidateName, estimate.product_variant));
   const priceMatches = estimate.price_inr === undefined ||
     (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
-    (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
+    (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85
+      && offPriceWaiverSizeProof(estimate, candidate));
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
   const claimMatches = claimsMatch(estimate.claims, candidate.claims, candidateName);
   // Hindi printed identity beside an English candidate:
@@ -2778,7 +2800,8 @@ export function packetIdentityMatches(estimate, candidate) {
       && Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g)
         <= Math.max(0.11, candidate.pack_weight_g * 0.01);
     const offWeightOnly = candidate.source_kind === 'open_food_facts'
-      && estimate.price_inr !== undefined && weightExact;
+      && estimate.price_inr !== undefined
+      && offPriceWaiverSizeProof(estimate, candidate);
     return brandMatches && (priceExact || offWeightOnly)
       && (weightExact || Number(estimate.printed_per_serve_calories) > 0)
       && claimMatches && printedPerServeMatches(estimate, candidate);
@@ -3234,16 +3257,18 @@ function packetComponentAmount(quantity, candidate) {
       m => (countWords[m[1]] ?? Number(m[1])) + 0.5],
     [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
       m => Number(m[1]) + Number(m[2]) / Number(m[3])],
-    [new RegExp(`\\b(\\d+)\\s*([½¼¾])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
-      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[m[2]]],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
+      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 }[m[2]]],
     [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
-    [new RegExp(`([½¼¾])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
-      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75 })[m[1]]],
+    [new RegExp(`([½¼¾⅓⅔])[\\s-]*${descriptor}${containerWord}\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
     [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
       m => countWords[m[1]]],
     [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
     [new RegExp(`\\b${containerWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
       m => percentValue(m[1]) / 100],
     [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
@@ -3251,6 +3276,8 @@ function packetComponentAmount(quantity, candidate) {
     [new RegExp(
       `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)[\\s-]+${descriptor}${containerWord}\\b`, 'g',
     ), m => countWords[m[1]] ?? Number(m[1])],
+    // A pack with no count word is one pack.
+    [new RegExp(`\\b(?:a|an)\\s+${containerWord}\\b`, 'g'), () => 1],
   ];
   const occurrences = [];
   for (const [pattern, countOf] of occurrencePatterns) {
@@ -3278,6 +3305,8 @@ function packetComponentAmount(quantity, candidate) {
   // stays unknown and never falls back to one whole pack.
   for (const match of raw.matchAll(/\b(?:paune|paun|sawa|chauthai|tihai)\b/g)) {
     if (!counts.some(item => match.index >= item.index && match.index < item.end)
+      && !/^\s*(?:paune|paun|sawa|chauthai|tihai)(?:\s+(?:khaya|khaye|khayi|ate|eaten|had|finished|consumed))?\s*$/.test(raw)
+      && !/\b(?:servings?|serves?|portions?|scoops?|cups?)\s+(?:ka|ki|of)\s*$/.test(raw.slice(0, match.index))
       && !new RegExp(`\\b(?:paune|paun|sawa|chauthai|tihai)\\b[^.]{0,24}\\b(?:servings?|serves?|portions?|scoops?|cups?)\\b`).test(raw.slice(match.index))) return null;
   }
   // A fraction of one pack above the whole pack beside a
@@ -3304,10 +3333,28 @@ function packetComponentAmount(quantity, candidate) {
       m => (countWords[m[1]] ?? Number(m[1])) / 4],
     [new RegExp(`\\b${wholeWord}\\s+tihai[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => (countWords[m[1]] ?? Number(m[1])) / 3],
+    [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) + Number(m[2]) / Number(m[3])],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 }[m[2]]],
     [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
+      m => countWords[m[1]]],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[m[1]]],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      m => percentValue(m[1]) / 100],
     [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       m => countWords[m[1]] ?? Number(m[1])],
+    // A serving with no count word is one serving.
+    [new RegExp(`\\b(?:a|an|one|ek)\\s+${servingWord}\\b`, 'g'), () => 1],
   ];
   const servingOccurrences = [];
   for (const [pattern, countOf] of servingPatterns) {
@@ -3356,6 +3403,37 @@ function packetComponentAmount(quantity, candidate) {
     }
     if (distinctGrams.length === 1) return { grams: distinctGrams[0], servingCount };
     return null;
+  }
+  // A bare fraction as the whole ingredient quantity names
+  // the share of the pack eaten. The quantity field holds
+  // the amount alone so no pack word is needed here.
+  if (!counts.length) {
+    const eatenTail = '(?:\\s+(?:khaya|khaye|khayi|ate|eaten|had|finished|consumed|hissa|hisse|share))?(?:\\s*\\(?\\s*\\d+(?:\\.\\d+)?\\s*(?:g|grams?|ml)\\s*\\)?)?';
+    const bareWord = new RegExp(`^\\s*(?:(?:mera|meri|mere|apna|apni|my)\\s+(?:hissa|hisse|share)\\s+)?(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)${eatenTail}\\s*$`).exec(raw);
+    const barePercent = new RegExp(`^\\s*(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)${eatenTail}\\s*$`).exec(raw);
+    const bareFraction = new RegExp(`^\\s*(\\d+)\\s*\\/\\s*(\\d+)${eatenTail}\\s*$`).exec(raw);
+    const bareUnicode = new RegExp(`^\\s*([½¼¾⅓⅔])${eatenTail}\\s*$`).exec(raw);
+    const bareCount = bareWord ? countWords[bareWord[1]]
+      : barePercent ? percentValue(barePercent[1]) / 100
+        : bareFraction ? Number(bareFraction[1]) / Number(bareFraction[2])
+          : bareUnicode ? ({ '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 })[bareUnicode[1]] : null;
+    if (bareCount !== null && bareCount !== undefined) {
+      if (!(bareCount > 0 && bareCount <= 20)) return null;
+      const wholeGrams = bareCount * packWeight;
+      if (distinctGrams.length > 1) return null;
+      if (distinctGrams.length === 1) {
+        const grams = distinctGrams[0];
+        if (Math.abs(grams - wholeGrams) <= Math.max(0.6, wholeGrams * 0.02)) {
+          return { grams: wholeGrams, count: bareCount };
+        }
+        if (Math.abs(grams - packWeight) <= Math.max(0.6, packWeight * 0.02)) {
+          return { grams: wholeGrams, count: bareCount };
+        }
+        if (bareCount < 1 && grams < packWeight) return { grams, count: bareCount };
+        return null;
+      }
+      return { grams: wholeGrams, count: bareCount };
+    }
   }
   // 1 pack, half eaten is half a pack, never the whole pack
   // beside the fraction. A fraction eaten beside any other

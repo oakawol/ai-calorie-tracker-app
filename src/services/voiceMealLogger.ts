@@ -435,6 +435,8 @@ export function statedPacketCount(
       match => percentValue(match[1]!) / 100],
     [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+${descriptor}${containerWord}\\b`, 'g'),
       match => words[match[1]!] ?? Number(match[1])],
+    // A pack with no count word is one pack.
+    [new RegExp(`\\b(?:a|an)\\s+${containerWord}\\b`, 'g'), () => 1],
   ];
   const servingWord = '(?:servings?|serves?|portions?|scoops?|cups?)';
   const servingPatterns: [RegExp, (match: RegExpMatchArray) => number][] = [
@@ -452,10 +454,22 @@ export function statedPacketCount(
       match => Number(match[1]) / Number(match[2])],
     [new RegExp(`([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
       match => unicodeValue(match[1]!)],
-    [new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
-      match => Number(match[1]) / 100],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾⅓⅔])[\\s-]*(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => Number(match[1]) + unicodeValue(match[2]!)],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      match => percentValue(match[1]!) / 100],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(three quarters|two thirds|one quarter|one third|one-half|one half|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\\b`, 'g'),
+      match => words[match[1]!]!],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      match => Number(match[1]) / Number(match[2])],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+([½¼¾⅓⅔])`, 'g'),
+      match => unicodeValue(match[1]!)],
+    [new RegExp(`\\b${servingWord}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      match => percentValue(match[1]!) / 100],
     [new RegExp(`\\b(?:a\\s+)?${wordCount}[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
       match => words[match[1]!] ?? Number(match[1])],
+    // A serving with no count word is one serving.
+    [new RegExp(`\\b(?:a|an|one|ek)\\s+${servingWord}\\b`, 'g'), () => 1],
   ];
   const eatenWord = '(?:khaya|khaye|khayi|khaye|ate|eaten|had|finished|piya|piye|drank|consumed)';
   type Amount = { scale: number; count?: number; grams?: number };
@@ -473,15 +487,23 @@ export function statedPacketCount(
     const bare: Found[] = [];
     if (isEaten || ownShare) {
       bare.push(...collect(clause, [
-        [new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)(?![a-z])\\s+(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
-          match => Number(match[1]) / 100],
-        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
-          match => Number(match[1]) / 100],
-        [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:${eatenWord})\\b`, 'g'),
+        [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])\\s+(?:(?:mera|meri|mere|my)\\s+)?(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
+          match => percentValue(match[1]!) / 100],
+        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+          match => percentValue(match[1]!) / 100],
+        [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
           match => Number(match[1]) / Number(match[2])],
-        [new RegExp(`([½¼¾⅓⅔])\\s*(?:${eatenWord})\\b`, 'g'),
+        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\b[^;]{0,16}?\\b(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+          match => Number(match[1]) / Number(match[2])],
+        [new RegExp(`([½¼¾⅓⅔])\\s*(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
           match => unicodeValue(match[1]!)],
-        [new RegExp(`\\b(three quarters|two thirds|one quarter|one third|one half|half|aadha|aadhi|quarter|chauthai|tihai|dedh|dhai)\\s+(?:${eatenWord})\\b`, 'g'),
+        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\b[^;]{0,16}?([½¼¾⅓⅔])`, 'g'),
+          match => unicodeValue(match[1]!)],
+        [new RegExp(`\\b(three quarters|two thirds|one quarter|one third|one-half|one half|half|aadha|aadhi|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\s+(?:(?:mera|meri|mere|my)\\s+)?(?:${eatenWord}|hissa|hisse|share)\\b`, 'g'),
+          match => words[match[1]!]!],
+        [new RegExp(`\\b(?:${eatenWord}|hissa|hisse|share)\\s+(?:a\\s+)?(three quarters|two thirds|one quarter|one third|one-half|one half|half|aadha|aadhi|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\b`, 'g'),
+          match => words[match[1]!]!],
+        [new RegExp(`\\b(?:mera|meri|mere|apna|apni|my)\\s+(?:hissa|hisse|share)\\b[^;]{0,16}?\\b(three quarters|two thirds|one quarter|one third|one-half|one half|half|aadha|aadhi|quarter|chauthai|tihai|dedh|dhai|paune|paun|sawa)\\b`, 'g'),
           match => words[match[1]!]!],
       ]).filter(item => !packCounts.some(pack => item.index < pack.end && pack.index < item.end)
         && !servingCounts.some(serve => item.index < serve.end && serve.index < item.end)));

@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { bytesToBase64 } from '../../shared/base64';
 import { Platform } from 'react-native';
 import {
   chatMediaCacheAccountFolder,
@@ -478,11 +479,7 @@ async function loadCachedFile(options: {
     const mimeType = format?.mimeType || download.mimeType;
     const directory = mediaDirectory(accountId, options.roomId, options.kind, thumb);
     if (!directory) {
-      let binary = '';
-      for (let index = 0; index < bytes.length; index += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-      }
-      const uri = `data:${mimeType || 'application/octet-stream'};base64,${btoa(binary)}`;
+      const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(bytes)}`;
       setMemory(key, uri);
       misses.delete(key);
       return uri;

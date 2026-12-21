@@ -947,7 +947,12 @@ export default function LogScreen() {
     ...n.savedFoods.flatMap(routine => routine.foods.length === 1 && routine.foods[0] ? [savedCandidate(routine.foods[0])] : []),
     ...combinedSavedRoutines.map(entry => savedCandidate(entry.combined)),
   ], [combinedSavedRoutines, n.savedFoods]);
-  const baseQuantity = food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const };
+  // Quantity parsing reads serving text with many patterns.
+  // Food identity keeps that work off every preview render.
+  const baseQuantity = useMemo(
+    () => food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const },
+    [food],
+  );
   const knownBaseGrams = baseQuantity.grams;
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;

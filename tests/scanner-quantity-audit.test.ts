@@ -87,13 +87,16 @@ describe('packet merge basis and identity', () => {
     expect(merged?.estimated_calories).toBe(290);
   });
 
-  it('uses exact searched values when the printed basis is unproven', () => {
+  it('derived grams prove the printed basis like the server', () => {
+    // Core ratios name the printed basis grams. Printed
+    // values scale to the whole pack in packet flow and
+    // printed fiber stands on that same proven basis.
     const merged = mergePacketSearchEstimate({
       ...front, needs_pack_weight: undefined, serving_description: '1 serving',
       estimated_calories: 180, protein_g: 2, carbs_g: 20, fat_g: 9, fiber_g: 5,
     }, clean(), 'packet');
     expect(merged?.estimated_calories).toBe(292);
-    expect(merged?.fiber_g).toBeUndefined();
+    expect(merged?.fiber_g).toBe(8.1);
     expect(merged?.serving_grams).toBe(56.2);
   });
 });
