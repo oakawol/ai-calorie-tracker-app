@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
@@ -2282,6 +2282,10 @@ export default function RoomChatScreen() {
   // Handlers defined before the heavy memo read the ref.
   const heavyLatchRef = useRef<HeavyChatLatch>({ roomId: null, heavy: false });
   const heavyChatRef = useRef(false);
+  // Anchor taken in the render heavy latches on while scrolled
+  // up, from the first viewable row, then promoted to state.
+  const heavyLatchAnchorRef = useRef<{ roomId: string; key: string; ids: string[] } | null>(null);
+  const previousHeavyChatRef = useRef(false);
   // A sheet, viewer, panel, search or another tab covering
   // the chat means arrivals are not seen, however the list
   // underneath reports viewable rows or the bottom position.
@@ -2498,7 +2502,7 @@ export default function RoomChatScreen() {
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
-  const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
+  const [activeAlbumUpload, setActiveAlbumUpload] = useState<AlbumUploadTrack | null>(null);
   const fullImageRequestRef = useRef(0);
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
   const fullImageControlsVisibleRef = useRef(true);
@@ -2811,7 +2815,9 @@ export default function RoomChatScreen() {
   const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadFailedAlbumId, setUploadFailedAlbumId] = useState<string | null>(null);
+  // Failed state is per album id. One shared slot let a second
+  // album clear or overwrite the first album paused state.
+  const [uploadFailedAlbumIds, setUploadFailedAlbumIds] = useState<Set<string>>(new Set());
   const reportUploadProgress = useCallback((value: number) => {
     const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
     setUploadProgress(current => current === next ? current : next);
@@ -2894,11 +2900,17 @@ export default function RoomChatScreen() {
   };
   showRoomSearchRef.current = showRoomSearch;
   const screenFocused = useIsFocused();
+  // Emoji, sticker and attach panels sit in flow above the
+  // composer and shrink the list, so the rows still viewable
+  // are really seen and swipes still work. Only true overlays
+  // cover the chat: sheets, viewers, search, another tab and
+  // the expanded music modal. The music mini player is in
+  // flow too and never covers.
   const chatCovered = !screenFocused || showAiChat || showRoomSearch
     || !!actionFor || !!reactionFor || !!fullImage || !!fullVideo
     || !!albumDraft || !!pfpView || showMembers || showWallpaper
     || showIcon || showCamera || !!notificationRoomId
-    || showEmoji || showAttach || stickerMode || musicExpanded
+    || musicExpanded
     || !!voicePreview;
   chatCoveredRef.current = chatCovered;
 
@@ -3650,7 +3662,7 @@ export default function RoomChatScreen() {
       setAlbumDraft(null);
       setActiveAlbumUpload(null);
       setUploadProgress(null);
-      setUploadFailedAlbumId(null);
+      setUploadFailedAlbumIds(new Set());
       setVideoUploads([]);
       setExpandedStacks(new Set());
       setFullImageReply('');
@@ -4698,7 +4710,7 @@ export default function RoomChatScreen() {
     if (force) {
       clearAllQueueEntryRetries();
       queueRetryAtRef.current = 0;
-      setUploadFailedAlbumId(null);
+      setUploadFailedAlbumIds(new Set());
     }
     flushingRef.current = true;
     let uploadedAny = false;
@@ -4867,7 +4879,7 @@ export default function RoomChatScreen() {
             const landed = landedAlbumRef.current.get(entry.albumId) ?? { roomId: entry.roomId, ids: new Set<string>() };
             landed.ids.add(message.id);
             landedAlbumRef.current.set(entry.albumId, landed);
-            setUploadFailedAlbumId(current => current === entry.albumId ? null : current);
+            setUploadFailedAlbumIds(current => { if (!current.has(entry.albumId!)) return current; const next = new Set(current); next.delete(entry.albumId!); return next; });
           }
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
           void removeQueuedFile(entry.fileUri);
@@ -4913,7 +4925,7 @@ export default function RoomChatScreen() {
           const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
           const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
           recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);
-          if (entry.albumId) setUploadFailedAlbumId(entry.albumId);
+          if (entry.albumId) setUploadFailedAlbumIds(current => current.has(entry.albumId!) ? current : new Set(current).add(entry.albumId!));
           if (failures >= QUEUE_PARK_AFTER_FAILURES) {
             setError('One message could not send yet. It is saved here and will retry later.');
           }
@@ -4936,11 +4948,26 @@ export default function RoomChatScreen() {
     const owner = queueOwnerRef.current;
     if (!isCapturedAccountCurrent(captured)) return;
     let next = entry;
-    if (entry.fileUri) {
-      next = { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) };
+    // A failed durable copy fails the enqueue before any queue
+    // row or queued bubble exists, and clears the copy already
+    // made for the other file. Queueing the volatile source
+    // uri left a saved looking message that could never send
+    // once the picker cache was cleaned.
+    try {
+      if (entry.fileUri) {
+        next = { ...next, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) };
+      }
+      if (entry.lensOverlayUri) {
+        next = { ...next, lensOverlayUri: await persistQueuedFile(entry.lensOverlayUri, `${entry.clientId}-lens`, 'lens.png') };
+      }
+    } catch (error) {
+      void removeQueuedFile(next.fileUri);
+      void removeQueuedFile(next.lensOverlayUri);
+      throw error;
     }
     if (!isCapturedAccountCurrent(captured) || (owner && queueOwnerRef.current !== owner)) {
       void removeQueuedFile(next.fileUri);
+      void removeQueuedFile(next.lensOverlayUri);
       return;
     }
     persistQueue([...queueRef.current.filter(item => item.clientId !== next.clientId), next]);
@@ -4961,16 +4988,28 @@ export default function RoomChatScreen() {
     // heavy chat. Three at a time keeps order and stays smooth.
     const persisted = new Array<QueuedRoomEntry>(entries.length);
     let cursor = 0;
+    let copyFailure: unknown = null;
     const workers = Array.from({ length: Math.min(3, entries.length) }, async () => {
-      while (cursor < entries.length) {
+      while (cursor < entries.length && !copyFailure) {
         const index = cursor++;
         const entry = entries[index]!;
-        persisted[index] = entry.fileUri
-          ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) }
-          : entry;
+        try {
+          persisted[index] = entry.fileUri
+            ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) }
+            : entry;
+        } catch (error) {
+          copyFailure ??= error;
+        }
       }
     });
     await Promise.all(workers);
+    // One failed copy fails the whole album enqueue. Clear
+    // every copy already made and queue nothing, instead of a
+    // partial album or rows pointing at volatile picker uris.
+    if (copyFailure) {
+      persisted.forEach(entry => { if (entry) void removeQueuedFile(entry.fileUri); });
+      throw copyFailure;
+    }
     if (!isCapturedAccountCurrent(captured) || (owner && queueOwnerRef.current !== owner)) {
       persisted.forEach(entry => { void removeQueuedFile(entry.fileUri); });
       return;
@@ -5027,13 +5066,27 @@ export default function RoomChatScreen() {
     return () => { alive = false; };
   }, [signedIn, n.user?.id, flushQueue, queuedToMessage]);
 
+  // The bar tracks the earliest queued album in this room and
+  // advances to the next album only when the tracked one
+  // drains or is cancelled. A second album sent while the
+  // first uploads waits its turn instead of stealing the bar,
+  // its progress and its cancel button. A drained album with
+  // nothing behind it keeps the sent flash, then clears.
   useEffect(() => {
+    const next = chooseAlbumUploadTrack(activeAlbumUpload, queue, activeRoomId);
+    if (next !== activeAlbumUpload) {
+      setActiveAlbumUpload(next);
+      return undefined;
+    }
     if (activeAlbumUpload && !queue.some(entry => entry.albumId === activeAlbumUpload.albumId)) {
-      const timer = setTimeout(() => setActiveAlbumUpload(null), 1200);
+      const albumId = activeAlbumUpload.albumId;
+      const timer = setTimeout(() => {
+        setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
+      }, 1200);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [activeAlbumUpload, queue]);
+  }, [activeAlbumUpload, activeRoomId, queue]);
 
   useEffect(() => {
     if (!queue.length) return;
@@ -5435,14 +5488,31 @@ export default function RoomChatScreen() {
       createdAt: baseAt + index,
       attempts: 0,
     }));
+    const draft = albumDraft;
     setAlbumDraft(null);
-    setUploadFailedAlbumId(null);
     if (activeRoomRef.current === roomId) setDraft('');
     setReplyTo(current => current?.id === replyToId ? null : current);
     void hapticButtonPress();
     try {
+      // The upload bar derives its tracked album from the
+      // queue, earliest first, so this album never steals the
+      // bar from an album already uploading.
       await enqueueAlbum(entries, captured);
-      if (isCapturedAccountCurrent(captured)) setActiveAlbumUpload({ albumId, total });
+    } catch (error) {
+      // A failed durable copy queued nothing and cleared its
+      // copies. Restore the draft so the album can retry, and
+      // clear any bar or failed state naming this album id.
+      if (isCapturedAccountCurrent(captured)) {
+        setAlbumDraft(current => current ?? draft);
+        setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
+        setUploadFailedAlbumIds(current => {
+          if (!current.has(albumId)) return current;
+          const next = new Set(current);
+          next.delete(albumId);
+          return next;
+        });
+        setError(error instanceof Error ? error.message : 'Album could not be saved for sending. Please try again.');
+      }
     } finally {
       albumSendingRef.current = false;
     }
@@ -5464,9 +5534,11 @@ export default function RoomChatScreen() {
     });
   }, [handleDeletedMessage]);
 
-  const cancelAlbumUpload = () => {
-    if (!activeAlbumUpload) return;
-    const albumId = activeAlbumUpload.albumId;
+  // Cancel names the album id the bar rendered, never whatever
+  // album happens to be tracked when the tap lands. A second
+  // queued album keeps uploading and the bar advances to it.
+  const cancelAlbumUpload = (albumId: string) => {
+    if (!albumId) return;
     markQueueAlbumCancelled(albumId);
     const removed = queueRef.current.filter(entry => entry.albumId === albumId);
     persistQueue(queueRef.current.filter(entry => entry.albumId !== albumId));
@@ -5479,8 +5551,8 @@ export default function RoomChatScreen() {
     });
     setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId && message.userId === meRef.current)));
     unsendLandedAlbum(albumId);
-    setUploadFailedAlbumId(current => current === albumId ? null : current);
-    setActiveAlbumUpload(null);
+    setUploadFailedAlbumIds(current => { if (!current.has(albumId)) return current; const next = new Set(current); next.delete(albumId); return next; });
+    setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
     showToast('Album upload cancelled');
   };
 
@@ -5510,7 +5582,7 @@ export default function RoomChatScreen() {
       });
       setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId && message.userId === meRef.current)));
       unsendLandedAlbum(albumId);
-      setUploadFailedAlbumId(current => current === albumId ? null : current);
+      setUploadFailedAlbumIds(current => { if (!current.has(albumId)) return current; const next = new Set(current); next.delete(albumId); return next; });
       setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
       showToast('Album sending cancelled');
       return;
@@ -6814,6 +6886,35 @@ export default function RoomChatScreen() {
     return latch.heavy;
   }, [activeRoomId, messages, roomImageCount, roomLargeAlbum]);
   heavyChatRef.current = heavyChat;
+  // Heavy latching on while scrolled up in a light chat used
+  // to slice the window to the newest rows in that render and
+  // jump away from the row being read. Take the anchor from
+  // the first viewable row in the same render, only while
+  // heavy and not searching, then promote it to state below.
+  if (heavyChat && !previousHeavyChatRef.current && activeRoomId
+    && !heavyAnchorKey && !atBottomRef.current) {
+    const stored = lastViewableRef.current;
+    const anchor = stored && stored.roomId === activeRoomId
+      ? firstViewableHeavyAnchor(
+        stored.info.viewableItems.map(entry => entry.item),
+        heavyChat,
+        !!roomSearch.trim(),
+        chatDisplayItemKey,
+        displayItemMessageIds,
+      )
+      : null;
+    heavyLatchAnchorRef.current = anchor
+      ? { roomId: activeRoomId, key: anchor.key, ids: anchor.ids }
+      : null;
+  }
+  if (!heavyChat || (heavyLatchAnchorRef.current
+    && heavyLatchAnchorRef.current.roomId !== activeRoomId)) {
+    heavyLatchAnchorRef.current = null;
+  }
+  previousHeavyChatRef.current = heavyChat;
+  const latchAnchorKey = !heavyAnchorKey && heavyLatchAnchorRef.current?.roomId === activeRoomId
+    ? heavyLatchAnchorRef.current.key
+    : null;
   // The anchored row can disappear or change identity while
   // scrolled up, or a load older album page can merge into a
   // row with a different key. Reanchor to the row carrying
@@ -6821,17 +6922,20 @@ export default function RoomChatScreen() {
   // same render, so the window never jumps to the newest rows
   // for one frame and then back.
   const effectiveHeavyAnchorKey = useMemo(() => {
-    if (!heavyAnchorKey || roomSearch.trim()) return heavyAnchorKey;
-    if (displayItems.some(item => chatDisplayItemKey(item) === heavyAnchorKey)) return heavyAnchorKey;
-    const anchoredIds = new Set(heavyAnchorIdentityRef.current);
+    const anchorKey = heavyAnchorKey ?? latchAnchorKey;
+    if (!anchorKey || roomSearch.trim()) return anchorKey;
+    if (displayItems.some(item => chatDisplayItemKey(item) === anchorKey)) return anchorKey;
+    const anchoredIds = new Set(
+      heavyAnchorKey ? heavyAnchorIdentityRef.current : heavyLatchAnchorRef.current?.ids ?? [],
+    );
     if (anchoredIds.size) {
       const sameRow = displayItems.find(item => displayItemMessageIds(item).some(id => anchoredIds.has(id)));
       if (sameRow) return chatDisplayItemKey(sameRow);
     }
     const previous = previousDisplayItemsRef.current;
     if (previous.roomId !== activeRoomId) return null;
-    return heavyReanchorKey(previous.items, displayItems, heavyAnchorKey, chatDisplayItemKey, displayItemMessageIds);
-  }, [activeRoomId, displayItems, heavyAnchorKey, roomSearch]);
+    return heavyReanchorKey(previous.items, displayItems, anchorKey, chatDisplayItemKey, displayItemMessageIds);
+  }, [activeRoomId, displayItems, heavyAnchorKey, latchAnchorKey, roomSearch]);
   useEffect(() => {
     // Search rows never replace the pre search snapshot. The
     // anchor is validated against that snapshot when search
@@ -6841,12 +6945,15 @@ export default function RoomChatScreen() {
     // the newest rows, and a non heavy search list made the
     // anchor look gone altogether.
     if (roomSearch.trim()) return;
+    // Promotes the latch anchor to state in the same key, so
+    // the derived anchor and the state anchor never disagree.
     if (effectiveHeavyAnchorKey !== heavyAnchorKey) {
       setHeavyAnchorKey(effectiveHeavyAnchorKey);
       const anchoredRow = effectiveHeavyAnchorKey
         ? displayItems.find(item => chatDisplayItemKey(item) === effectiveHeavyAnchorKey)
         : null;
       heavyAnchorIdentityRef.current = anchoredRow ? displayItemMessageIds(anchoredRow) : [];
+      heavyLatchAnchorRef.current = null;
     }
     previousDisplayItemsRef.current = { roomId: activeRoomId, items: displayItems };
   }, [activeRoomId, displayItems, effectiveHeavyAnchorKey, heavyAnchorKey, roomSearch]);
@@ -6927,7 +7034,7 @@ export default function RoomChatScreen() {
           const next = new Set(current);
           if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
           return next;
-        })} style={[styles.systemChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
+        })} style={[styles.systemChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderWidth: 2, borderColor: group.some(entry => entry.id === highlightId) ? dm.accent : dm.line }]}>
           <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
         </FeedbackPressable>
         {expanded && group.map(entry => (
@@ -6955,6 +7062,14 @@ export default function RoomChatScreen() {
     ? { ...message, reactions: displayReactions as RoomMessage['reactions'] }
     : message;
   const hasReactions = displayReactions.length > 0;
+  // Highlight flags scan the whole album: the unread or jump
+  // target can be any photo, not only the album head row.
+  const unreadHighlighted = unreadHighlight.has(message.id)
+    || (albumMessages?.some(entry => unreadHighlight.has(entry.id)) ?? false);
+  const jumpHighlighted = highlightId === message.id
+    || (albumMessages?.some(entry => entry.id === highlightId) ?? false);
+  const mentionHighlighted = (message.mentions?.includes(me) ?? false)
+    || (albumMessages?.some(entry => entry.mentions?.includes(me)) ?? false);
   const day = item.day;
   const showDay = item.showDay;
   return (
@@ -7004,9 +7119,23 @@ export default function RoomChatScreen() {
             { maxWidth: '100%' },
             own
               ? { borderTopRightRadius: firstOfRun ? 20 : 7, borderBottomRightRadius: lastOfRun ? 7 : 7 }
-              : { borderTopLeftRadius: firstOfRun ? 20 : 7, borderBottomLeftRadius: lastOfRun ? 7 : 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, (unreadHighlight.has(message.id) || (albumMessages?.some(entry => unreadHighlight.has(entry.id)) ?? false)) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
-            ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own, borderColor: 'transparent', borderWidth: 0 }
-            : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other, borderColor: activeTheme && !bareMedia ? activeTheme.rxBorder : 'transparent', borderWidth: activeTheme && !bareMedia ? 1 : 0 }]}>
+              : { borderTopLeftRadius: firstOfRun ? 20 : 7, borderBottomLeftRadius: lastOfRun ? 7 : 7 },
+            bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null,
+            own
+              ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own }
+              : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other },
+            // Border space is always reserved and the highlight
+            // color applies last. The own and other styles used
+            // to override the highlight border away, and a border
+            // appearing only while highlighted shifted the row.
+            {
+              borderWidth: 2,
+              borderColor: unreadHighlighted ? UNREAD_ACCENT
+                : jumpHighlighted || mentionHighlighted ? dm.accent
+                : !own && activeTheme && !bareMedia ? activeTheme.rxBorder
+                : 'transparent',
+            },
+          ]}>
           {!!message.forwarded && !message.deleted && (
             <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
           )}
@@ -7123,15 +7252,28 @@ export default function RoomChatScreen() {
       <MemoChatRow
         item={item}
         contextKey={chatRowContextKey}
-        fresh={item.kind === 'message' || item.kind === 'album' ? freshIds.has(item.message.id) : false}
+        fresh={item.kind === 'message'
+          ? freshIds.has(item.message.id)
+          : item.kind === 'album'
+            ? item.messages.some(entry => freshIds.has(entry.id))
+            : false}
         highlighted={item.kind === 'message'
           ? unreadHighlight.has(item.message.id)
           : item.kind === 'album'
             ? item.messages.some(entry => unreadHighlight.has(entry.id))
             : false}
         expanded={item.kind === 'stack' && expandedStacks.has(item.key)}
-        jumpHighlighted={(item.kind === 'message' || item.kind === 'album') && highlightId === item.message.id}
-        pinned={(item.kind === 'message' || item.kind === 'album') && pinnedIdSet.has(item.message.id)}
+        jumpHighlighted={item.kind === 'message'
+          ? highlightId === item.message.id
+          : item.kind === 'album' || item.kind === 'stack'
+            ? item.messages.some(entry => entry.id === highlightId)
+            : false}
+        pinned={item.kind === 'message'
+          ? pinnedIdSet.has(item.message.id)
+          : item.kind === 'album'
+            ? item.messages.some(entry => pinnedIdSet.has(entry.id))
+              || (!!item.message.albumCanonicalId && pinnedIdSet.has(item.message.albumCanonicalId))
+            : false}
         gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && (busy || gameBusyId !== null)}
         renderRowRef={renderChatRowRef}
       />
@@ -7709,6 +7851,8 @@ export default function RoomChatScreen() {
   }
 
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
+  // Overlay clearance for jump targets and the skeleton only.
+  // List padding stays fixed so overlays never shift rows.
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
@@ -7922,17 +8066,23 @@ export default function RoomChatScreen() {
           // window start to the first rendered row with the
           // shared display key, so arrivals while scrolled up
           // grow below instead of dropping that row and jumping.
-          // Back at the real bottom the plain newest window
-          // takes over again. The capped end is not the real
-          // bottom: the anchor and new below count stay until
-          // the pill tap clears them.
+          // Only while heavy and not searching: an anchor taken
+          // in a light chat or from search rows went stale and
+          // sliced the window when heavy latched on or search
+          // closed. Back at the real bottom the plain newest
+          // window takes over again. The capped end is not the
+          // real bottom: the anchor and new below count stay
+          // until the pill tap clears them.
           if (wasAtBottom && !atBottomRef.current) {
-            const first = displayItemsRef.current[0];
+            const first = heavyChat && !roomSearch.trim()
+              ? displayItemsRef.current[0]
+              : undefined;
             if (first) {
               heavyAnchorIdentityRef.current = displayItemMessageIds(first);
               setHeavyAnchorKey(chatDisplayItemKey(first));
             }
           } else if (!wasAtBottom && atBottomRef.current) {
+            heavyLatchAnchorRef.current = null;
             setHeavyAnchorKey(null);
             setHeavyDisplayLimit(25);
           }
@@ -7977,7 +8127,12 @@ export default function RoomChatScreen() {
         ref={listRef}
         data={visibleDisplayItems}
         keyExtractor={chatDisplayItemKey}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: chatTopClearance, paddingBottom: (!!activeAlbumUpload || uploadProgress !== null) ? 76 : 12 }}
+        // Fixed list padding. Search, pinned and error bars and
+        // the upload bar are absolute overlays: growing the top
+        // or bottom padding when one appeared shifted every row
+        // under the finger. The bottom reserve is always there
+        // for the upload bar, the top only clears the header.
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance, paddingBottom: 76 }}
         onScrollToIndexFailed={info => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           if (scrollToIndexRetryRef.current >= 2) return;
@@ -7995,7 +8150,11 @@ export default function RoomChatScreen() {
         }}
         ListHeaderComponent={hiddenHeavyItems > 0 ? (
           <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => {
-            if (effectiveHeavyAnchorKey) {
+            // Search rows never move or clear the pre search
+            // anchor. Growing the limit is enough there.
+            if (roomSearch.trim()) {
+              setHeavyDisplayLimit(current => current + 25);
+            } else if (effectiveHeavyAnchorKey) {
               const anchorIndex = displayItems.findIndex(item => chatDisplayItemKey(item) === effectiveHeavyAnchorKey);
               if (anchorIndex < 0) {
                 // The anchor row left the list, for example it
@@ -8047,7 +8206,11 @@ export default function RoomChatScreen() {
             // Anchor the window at the first fetched row instead.
             setHeavyDisplayLimit(current => current + 50);
             const firstOlder = older[0] ?? result.messages[0];
-            if (firstOlder) {
+            // Only a latched heavy chat takes the anchor. In a
+            // light chat the full list already shows the page,
+            // and a stale anchor sliced the window the moment
+            // heavy latched on later.
+            if (firstOlder && heavyChatRef.current) {
               // An album page can merge into an album row that
               // was already loaded, or complete a partial album
               // so the row key flips. The anchor names the
@@ -8075,19 +8238,20 @@ export default function RoomChatScreen() {
         renderItem={renderChatItem}
       />
       )}
-      {(!!activeAlbumUpload || uploadProgress !== null) && (() => {
-        const remaining = activeAlbumUpload ? queue.filter(entry => entry.albumId === activeAlbumUpload.albumId).length : 0;
-        const done = activeAlbumUpload ? Math.max(0, activeAlbumUpload.total - remaining) : 0;
+      {((!!activeAlbumUpload && activeAlbumUpload.roomId === activeRoom.id) || uploadProgress !== null) && (() => {
+        const albumUpload = activeAlbumUpload?.roomId === activeRoom.id ? activeAlbumUpload : null;
+        const remaining = albumUpload ? queue.filter(entry => entry.albumId === albumUpload.albumId).length : 0;
+        const done = albumUpload ? Math.max(0, albumUpload.total - remaining) : 0;
         const activeFraction = uploadProgress ?? 0;
-        const barFraction = activeAlbumUpload
-          ? (activeAlbumUpload.total ? Math.min(1, (done + (remaining ? activeFraction : 0)) / activeAlbumUpload.total) : 1)
+        const barFraction = albumUpload
+          ? (albumUpload.total ? Math.min(1, (done + (remaining ? activeFraction : 0)) / albumUpload.total) : 1)
           : Math.min(1, Math.max(0, activeFraction));
-        const isPaused = !!activeAlbumUpload && remaining > 0 && uploadFailedAlbumId === activeAlbumUpload.albumId;
-        const labelText = activeAlbumUpload
+        const isPaused = !!albumUpload && remaining > 0 && uploadFailedAlbumIds.has(albumUpload.albumId);
+        const labelText = albumUpload
           ? (remaining
             ? (isPaused
               ? `Upload paused · ${remaining} left`
-              : `Uploading ${Math.min(activeAlbumUpload.total, done + 1)} of ${activeAlbumUpload.total} · ${Math.round(activeFraction * 100)}%`)
+              : `Uploading ${Math.min(albumUpload.total, done + 1)} of ${albumUpload.total} · ${Math.round(activeFraction * 100)}%`)
             : 'Album sent')
           : `${uploadLabel} · ${Math.round(activeFraction * 100)}%`;
         const pillDark = activeTheme || presetWallpaper ? presetWallpaperDark : colorScheme !== 'light';
@@ -8123,19 +8287,19 @@ export default function RoomChatScreen() {
                 <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: floatingGlass.text, fontSize: 13, fontWeight: '700' }}>
                   {labelText}
                 </Text>
-                {!!activeAlbumUpload && !!remaining && isPaused && (
+                {!!albumUpload && !!remaining && isPaused && (
                   <FeedbackPressable
                     accessibilityLabel="Retry failed album photos"
-                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumId(null); void flushQueue(true); }}
+                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumIds(current => { const next = new Set(current); next.delete(albumUpload.albumId); return next; }); void flushQueue(true); }}
                     style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.16)' }}
                   >
                     <RotateCw size={15} color="#F59E0B" />
                   </FeedbackPressable>
                 )}
-                {!!activeAlbumUpload && !!remaining && (
+                {!!albumUpload && !!remaining && (
                   <FeedbackPressable
                     accessibilityLabel="Cancel album upload"
-                    onPress={cancelAlbumUpload}
+                    onPress={() => cancelAlbumUpload(albumUpload.albumId)}
                     style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.08)' }}
                   >
                     <X size={16} color={floatingGlass.text} />

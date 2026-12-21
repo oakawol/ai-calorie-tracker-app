@@ -67,7 +67,7 @@ describe('multi ingredient macro validation', () => {
     expect(result.unknown_nutrients).toEqual(['fiber', 'sugar']);
   });
 
-  it('accepts a searched packet without ingredient cards', () => {
+  it('accepts a server searched packet without ingredient cards', () => {
     const result = validateEstimate({
       food_name: 'Kurkure Jowar Puffs Chatpata Masala',
       brand: 'Kurkure',
@@ -85,7 +85,7 @@ describe('multi ingredient macro validation', () => {
       saturated_fat_g: 3.5,
       source_badges: ['front', 'web_search', 'unknown'],
       confidence: 'high',
-    }, { requireIngredients: true });
+    }, { requireIngredients: true, origin: 'server', kind: 'photo' });
     expect(result.pack_weight_grams).toBe(56.2);
     expect(result.source_badges).toContain('web_search');
     expect(result.ingredients).toBeUndefined();

@@ -63,6 +63,113 @@ function writeInOrder(action: () => Promise<void>): Promise<void> {
   return operation;
 }
 
+export interface ScannerDraftDirty {
+  mode: boolean;
+  baseUrl: boolean;
+  model: boolean;
+}
+
+/**
+ * Focus reload merge for the settings screen. Saved truth always
+ * refreshes, so the check mark and saved key notes stay honest, but a
+ * field the user edited and has not saved yet keeps the draft value.
+ * Typed keys are never part of saved settings, so the screen simply
+ * does not touch them on focus and an unsaved key draft survives.
+ */
+export function scannerFocusSync(
+  saved: ScannerSettings,
+  draft: { mode: ScannerMode; baseUrl: string; model: string },
+  dirty: ScannerDraftDirty,
+): { mode: ScannerMode; savedMode: ScannerMode; hasApiKey: boolean; hasOpenAiKey: boolean; baseUrl: string; model: string } {
+  return {
+    mode: dirty.mode ? draft.mode : saved.mode,
+    savedMode: saved.mode,
+    hasApiKey: saved.hasApiKey,
+    hasOpenAiKey: saved.hasOpenAiKey,
+    baseUrl: dirty.baseUrl ? draft.baseUrl : saved.openAiBaseUrl,
+    model: dirty.model ? draft.model : saved.openAiModel,
+  };
+}
+
+/**
+ * Privacy copy for the mode on screen. Each mode names only where its
+ * own scans go, so the server mode never claims a key goes to Google
+ * and the provider mode never claims Google receives anything. An
+ * unsaved pick says plainly that it is not active yet.
+ */
+export function scannerPrivacyLines(mode: ScannerMode, savedMode: ScannerMode, isWeb: boolean): string[] {
+  const lines = mode === 'proxy'
+    ? [
+        'Server scanner runs on your private server and needs your Oakawol email sign in. No key is needed for it.',
+        isWeb
+          ? 'Meal photos, typed meals and voice recordings go to your private server for scanning. Saved keys stay in this browser memory until you remove them or reload and are not used by Server scanner.'
+          : 'Meal photos, typed meals and voice recordings go to your private server for scanning. Saved keys stay on this device until you remove them and are not used by Server scanner.',
+      ]
+    : mode === 'byok'
+      ? [
+          'No Gemini key is built into this app. Get a free key from Google AI Studio, then paste it here.',
+          'With your own key, meal photos, typed meals and voice recordings are sent directly to Google and use your personal API quota.',
+          isWeb
+            ? 'In this browser, your key stays in memory and clears on reload.'
+            : 'Your key stays in secure device storage and is sent to Google when scanning.',
+        ]
+      : [
+          'Works with OpenAI, OpenRouter, Groq, Together and other OpenAI compatible APIs. Pick a model that supports images.',
+          'Photos and typed meals go only to your provider. Voice recording needs Server scanner or your Gemini key.',
+          isWeb
+            ? 'In this browser, your key stays in memory and clears on reload.'
+            : 'Your key stays in secure device storage and is sent only to your provider when scanning.',
+        ];
+  if (mode !== savedMode) lines.push('This choice is not active until you save scanner settings.');
+  return lines;
+}
+
+interface SecureEntry {
+  key: string;
+  value: string | null;
+}
+
+/**
+ * All or nothing secure store write for one save or clear. Every
+ * touched key is snapshotted raw first, then written in caller order.
+ * Save puts the mode last as the commit point. Clear puts the mode
+ * first, so a crash mid clear leaves the safe server scanner with a
+ * key still to remove, never a key mode with no key. If any write
+ * throws, every
+ * attempted key is restored to its raw previous value in reverse
+ * order, including the write that threw because it may have landed.
+ * Restoring raw values keeps legacy and hidden mode setup exact.
+ */
+async function writeSecureEntriesWithRollback(entries: SecureEntry[], failureMessage: string): Promise<void> {
+  let previous: (string | null)[];
+  try {
+    previous = await Promise.all(entries.map(entry => SecureStore.getItemAsync(entry.key, KEY_OPTIONS)));
+  } catch {
+    throw new Error(failureMessage);
+  }
+  const attempted: number[] = [];
+  try {
+    for (let index = 0; index < entries.length; index += 1) {
+      attempted.push(index);
+      const entry = entries[index]!;
+      if (entry.value === null) await SecureStore.deleteItemAsync(entry.key, KEY_OPTIONS);
+      else await SecureStore.setItemAsync(entry.key, entry.value, KEY_OPTIONS);
+    }
+  } catch {
+    for (const index of [...attempted].reverse()) {
+      try {
+        const old = previous[index] ?? null;
+        if (old === null) await SecureStore.deleteItemAsync(entries[index]!.key, KEY_OPTIONS);
+        else await SecureStore.setItemAsync(entries[index]!.key, old, KEY_OPTIONS);
+      } catch {
+        // Best effort per key. Keep restoring the rest so one stuck
+        // key cannot leave every other key half saved.
+      }
+    }
+    throw new Error(failureMessage);
+  }
+}
+
 export async function getScannerSettings(): Promise<ScannerSettings> {
   await pendingWrite;
   const config = await readConfiguration();
@@ -107,18 +214,20 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
       browserModeChosen = true;
       return;
     }
-    try {
-      if (newKey) await SecureStore.setItemAsync(API_KEY, newKey, KEY_OPTIONS);
-      if (newOpenAiKey) await SecureStore.setItemAsync(OPENAI_KEY, newOpenAiKey, KEY_OPTIONS);
-      if (mode === 'openai') {
-        await SecureStore.setItemAsync(OPENAI_BASE, nextBase!, KEY_OPTIONS);
-        await SecureStore.setItemAsync(OPENAI_MODEL, nextModel || DEFAULT_OPENAI_MODEL, KEY_OPTIONS);
-      }
-      await SecureStore.setItemAsync(MODE_KEY, mode, KEY_OPTIONS);
-      await SecureStore.setItemAsync(MODE_SOURCE_KEY, 'manual', KEY_OPTIONS);
-    } catch {
-      throw new Error('Could not save scanner settings securely. Please try again.');
+    // Credentials and provider fields land first and the mode lands
+    // last. A failed write rolls every touched key back, so a new key
+    // can never linger under the old mode and a new mode can never
+    // point at half saved provider fields.
+    const entries: SecureEntry[] = [];
+    if (newKey) entries.push({ key: API_KEY, value: newKey });
+    if (newOpenAiKey) entries.push({ key: OPENAI_KEY, value: newOpenAiKey });
+    if (mode === 'openai') {
+      entries.push({ key: OPENAI_BASE, value: nextBase! });
+      entries.push({ key: OPENAI_MODEL, value: nextModel || DEFAULT_OPENAI_MODEL });
     }
+    entries.push({ key: MODE_KEY, value: mode });
+    entries.push({ key: MODE_SOURCE_KEY, value: 'manual' });
+    await writeSecureEntriesWithRollback(entries, 'Could not save scanner settings securely. Please try again.');
   });
 }
 
@@ -129,19 +238,24 @@ export async function clearScannerApiKey(): Promise<void> {
       browserApiKey = null;
       return;
     }
+    // Only fall back to the server scanner when the Gemini key was the
+    // active mode. Removing an unused key must not silently switch an
+    // OpenAI compatible setup back to proxy. Mode and key clear as one
+    // unit, so a failed delete cannot strand the app on the server
+    // scanner with the key the user asked to remove still saved.
+    let config: Awaited<ReturnType<typeof readConfiguration>>;
     try {
-      // Only fall back to the server scanner when the Gemini key was the
-      // active mode. Removing an unused key must not silently switch an
-      // OpenAI compatible setup back to proxy.
-      const config = await readConfiguration();
-      if (config.mode === 'byok') {
-        await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
-        await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS);
-      }
-      await SecureStore.deleteItemAsync(API_KEY, KEY_OPTIONS);
+      config = await readConfiguration();
     } catch {
       throw new Error('Could not remove the scanner key. Unlock your device and try again.');
     }
+    const entries: SecureEntry[] = [];
+    if (config.mode === 'byok') {
+      entries.push({ key: MODE_KEY, value: 'proxy' });
+      entries.push({ key: MODE_SOURCE_KEY, value: null });
+    }
+    entries.push({ key: API_KEY, value: null });
+    await writeSecureEntriesWithRollback(entries, 'Could not remove the scanner key. Unlock your device and try again.');
   });
 }
 
@@ -167,9 +281,22 @@ export async function testGeminiApiKey(apiKey?: string): Promise<void> {
 export async function clearOpenAiKey(): Promise<void> {
   await writeInOrder(async () => {
     if (Platform.OS === 'web') { browserOpenAi = { ...browserOpenAi, key: null }; if (browserMode === 'openai') { browserMode = 'proxy'; browserModeChosen = false; } return; }
-    const config = await readConfiguration();
-    if (config.mode === 'openai') { await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS); await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS); }
-    await SecureStore.deleteItemAsync(OPENAI_KEY, KEY_OPTIONS);
+    // Same unit clear as the Gemini key. Removing an unused provider
+    // key keeps the saved mode, and a failed delete rolls the mode
+    // back instead of stranding a saved key under the server scanner.
+    let config: Awaited<ReturnType<typeof readConfiguration>>;
+    try {
+      config = await readConfiguration();
+    } catch {
+      throw new Error('Could not remove the scanner key. Unlock your device and try again.');
+    }
+    const entries: SecureEntry[] = [];
+    if (config.mode === 'openai') {
+      entries.push({ key: MODE_KEY, value: 'proxy' });
+      entries.push({ key: MODE_SOURCE_KEY, value: null });
+    }
+    entries.push({ key: OPENAI_KEY, value: null });
+    await writeSecureEntriesWithRollback(entries, 'Could not remove the scanner key. Unlock your device and try again.');
   });
 }
 export async function testOpenAiConnection(input?: { key?: string; baseUrl?: string; model?: string }): Promise<void> {
@@ -205,17 +332,18 @@ export async function clearAllScannerSettings(): Promise<void> {
     browserApiKey = null;
     browserOpenAi = { key: null, baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL };
     if (Platform.OS === 'web') return;
-    try {
-      await Promise.all([
-        SecureStore.deleteItemAsync(MODE_KEY, KEY_OPTIONS),
-        SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS),
-        SecureStore.deleteItemAsync(API_KEY, KEY_OPTIONS),
-        SecureStore.deleteItemAsync(OPENAI_KEY, KEY_OPTIONS),
-        SecureStore.deleteItemAsync(OPENAI_BASE, KEY_OPTIONS),
-        SecureStore.deleteItemAsync(OPENAI_MODEL, KEY_OPTIONS),
-      ]);
-    } catch {
-      throw new Error('Could not remove scanner settings. Unlock your device and try again.');
+    // No rollback here on purpose. This clear guards an account
+    // boundary, so removing as many secrets as possible beats
+    // restoring them for a tidy state. Every delete is attempted
+    // even when an earlier one fails, then the failure is reported.
+    let failed = false;
+    for (const key of [MODE_KEY, MODE_SOURCE_KEY, API_KEY, OPENAI_KEY, OPENAI_BASE, OPENAI_MODEL]) {
+      try {
+        await SecureStore.deleteItemAsync(key, KEY_OPTIONS);
+      } catch {
+        failed = true;
+      }
     }
+    if (failed) throw new Error('Could not remove scanner settings. Unlock your device and try again.');
   });
 }

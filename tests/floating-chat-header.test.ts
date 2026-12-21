@@ -41,7 +41,7 @@ describe('floating chat header', () => {
   it('lets messages scroll under the header and clears the unread divider', () => {
     expect(roomChat).toContain("roomHeader: { position: 'absolute'");
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance');
-    expect(roomChat).toContain('paddingTop: chatTopClearance');
+    expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: 76');
     expect(roomChat).toContain('viewOffset: chatTopClearance');
     expect(roomChat).toContain('height: floatingHeaderClearance + 26');
   });

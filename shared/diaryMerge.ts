@@ -230,6 +230,55 @@ export function withCompletedDayState(
   };
 }
 
+export interface FailedMealRollback {
+  logId: string;
+  historyKey: string;
+  date: string;
+  wasCompletedDay: boolean;
+  /** Food logs on the date before the failed add, as a snapshot. */
+  dayLogsBefore: readonly FoodLog[];
+  /** Version the failed add wrote when it reopened the day. */
+  reopenedVersion: number | null;
+}
+
+/**
+ * Remove one meal whose save failed and restore its history count.
+ * The day is marked complete again only when the failed add is the
+ * whole story: the day was complete before it, the food on the day
+ * is back to exactly what it was before it once failed meals are
+ * removed, and the complete state is still the reopen the failed
+ * add wrote. Any later edit to that day, from this device or a
+ * merge, keeps the day open for the user to confirm again. A later
+ * edit to another day does not block the restore. Other failed
+ * meals on the same day are not later edits because they are being
+ * removed too.
+ */
+export function withoutFailedMeal<
+  T extends Pick<DiaryData, 'logs' | 'foodHistory' | 'completedDays' | 'completedDayStates'>,
+>(data: T, info: FailedMealRollback, otherFailedLogIds: readonly string[] = []): T {
+  if (!data.logs.some(entry => entry.id === info.logId)) return data;
+  const failedIds = new Set([info.logId, ...otherFailedLogIds]);
+  const logs = data.logs.filter(entry => entry.id !== info.logId);
+  const foodHistory = data.foodHistory.flatMap(entry => {
+    if (entry.id !== info.historyKey) return [entry];
+    if (entry.logCount <= 1) return [];
+    return [{ ...entry, logCount: entry.logCount - 1 }];
+  });
+  const dayLogsNow = logs.filter(entry => entry.date === info.date && !failedIds.has(entry.id));
+  const dayLogsBefore = info.dayLogsBefore.filter(entry => !failedIds.has(entry.id));
+  const state = normalizeCompletedDayData(data.completedDays, data.completedDayStates)
+    .completedDayStates.find(entry => entry.date === info.date);
+  const noLaterEdit = diaryValuesEqual(dayLogsNow, dayLogsBefore)
+    && state !== undefined
+    && !state.completed
+    && info.reopenedVersion !== null
+    && state.version === info.reopenedVersion;
+  const completedDayData = info.wasCompletedDay && !data.completedDays.includes(info.date) && noLaterEdit
+    ? withCompletedDayState(data, info.date, true)
+    : { completedDays: data.completedDays, completedDayStates: data.completedDayStates };
+  return { ...data, logs, foodHistory, ...completedDayData };
+}
+
 function mergeCompletedDayData(
   local: DiaryData,
   remote: DiaryData,

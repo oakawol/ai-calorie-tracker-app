@@ -71,7 +71,21 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
   } else if (needsPackWeight && !isHomeMeal && options.kind !== 'voice') {
     badges.add('front');
   }
-  if (isHomeMeal) badges.delete('front');
+  if (isHomeMeal) {
+    // A home meal never searched and never showed a packet
+    // front or back label.
+    badges.delete('front');
+    badges.delete('back_label');
+    badges.delete('google_search');
+    badges.delete('web_search');
+    badges.delete('open_food_facts');
+  }
+  if (options.kind === 'voice') {
+    // Typed and voice words have no packet photo.
+    badges.delete('front');
+    badges.delete('back_label');
+  }
+  if (options.readingLabel) badges.delete('front');
   if (needsPackWeight || missingNutrients.length) badges.add('unknown');
   const packQuantity = estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined;
   const quantity = isMixed || isHomeMeal
@@ -102,16 +116,17 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
     ...(keepOptional && estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
     ...(keepOptional && estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
     ...(options.packet
-      ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
+      ? { category: 'Packaged food', sourceName: searchedPacket && estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
       : options.readingLabel
-        ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read your packet label' }
+        ? { category: 'Packaged food', sourceName: searchedPacket && estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read your packet label' }
         : isMixed && searchedPacket
           ? { sourceName: estimate.source_name ? 'Exact packet part matched from ' + estimate.source_name : 'Exact packet part search' }
           : searchedPacket && !isHomeMeal
             ? { category: 'Packaged food', sourceName: estimate.source_name || 'Exact product search' }
             : {}),
-    ...(estimate.source_url ? { sourceUrl: estimate.source_url } : {}),
-    ...(estimate.source_confidence ? { scanSourceConfidence: estimate.source_confidence } : {}),
+    // Source origin only beside a real searched badge.
+    ...(searchedPacket && !isHomeMeal && estimate.source_url ? { sourceUrl: estimate.source_url } : {}),
+    ...(searchedPacket && !isHomeMeal && estimate.source_confidence ? { scanSourceConfidence: estimate.source_confidence } : {}),
     ...(options.barcodeCode ? { barcode: options.barcodeCode } : {}),
     ...(needsPackWeight ? {
       needsPackWeight: true,

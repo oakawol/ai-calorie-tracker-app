@@ -167,7 +167,7 @@ describe('round 24 finding 4 heavy anchor identity disappear reanchor', () => {
 
   it('screen reanchors in the same render and syncs state', () => {
     expect(screen).toContain('const effectiveHeavyAnchorKey = useMemo(() => {');
-    expect(screen).toContain('heavyReanchorKey(previous.items, displayItems, heavyAnchorKey, chatDisplayItemKey, displayItemMessageIds)');
+    expect(screen).toContain('heavyReanchorKey(previous.items, displayItems, anchorKey, chatDisplayItemKey, displayItemMessageIds)');
     expect(screen).toContain('roomSearch.trim() ? null : effectiveHeavyAnchorKey');
     expect(screen).toContain('if (effectiveHeavyAnchorKey !== heavyAnchorKey) {');
     expect(screen).toContain('setHeavyAnchorKey(effectiveHeavyAnchorKey);');

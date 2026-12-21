@@ -655,7 +655,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       ...(result.brand && food.scanFoodType !== 'mixed' && food.scanFoodType !== 'home_meal'
         ? { category: 'Packaged food' }
         : {}),
-      ...(result.source_name ? { sourceName: result.source_name } : {}),
+      ...(result.source_name && result.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts') ? { sourceName: result.source_name } : {}),
     };
   }, [transcript]);
 

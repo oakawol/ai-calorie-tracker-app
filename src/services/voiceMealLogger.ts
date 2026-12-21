@@ -4,7 +4,7 @@ import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
-import { isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
+import { isBrandedPacketEstimate, isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
@@ -34,7 +34,7 @@ const RESPONSE_SCHEMA = {
   type: ['object', 'null'], additionalProperties: false,
   properties: {
     food_type: { type: 'string', enum: ['packet', 'back_label', 'home_meal', 'mixed', 'unclear', 'not_food'] },
-    food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
+    food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' }, claims: { type: 'array', items: { type: 'string' } }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
     estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
     fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
@@ -302,14 +302,14 @@ async function estimateWithOpenAiCompatible(
     try {
       const estimate = await openAiJson(buildVoiceParsePrompt(transcript, attempt > 0), config, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate, { requireIngredients: true });
+      const validated = validateEstimate(estimate, { requireIngredients: true, kind: 'voice' });
       const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
       if (matched.food_type === 'home_meal') {
         const homeMeal = preserveHomeMealEstimate(matched);
         assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
         return homeMeal;
       }
-      const branded = Boolean(matched.brand || matched.product_variant || matched.needs_pack_weight);
+      const branded = isBrandedPacketEstimate(matched);
       const gated = branded || isMixedPacketEstimate(matched, 'voice')
         ? gateUnsearchedPacket(matched, 'voice')
         : matched;
@@ -337,14 +337,14 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate, { requireIngredients: true });
+      const validated = validateEstimate(estimate, { requireIngredients: true, kind: 'voice' });
       const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
       if (matched.food_type === 'home_meal') {
         const homeMeal = preserveHomeMealEstimate(matched);
         assertFiberSugarKnownOrHonestlyUnknown(homeMeal);
         return homeMeal;
       }
-      const branded = Boolean(matched.brand || matched.product_variant || matched.needs_pack_weight);
+      const branded = isBrandedPacketEstimate(matched);
       if (!branded && !isMixedPacketEstimate(matched, 'voice')) { assertFiberSugarKnownOrHonestlyUnknown(matched); return matched; }
       const enriched = await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
       let gated = gateUnsearchedPacket(enriched, 'voice');
@@ -411,7 +411,7 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     // Gemini key server side and requires the Oakawol email session.
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-    const estimate = validateEstimate(data, { requireIngredients: true });
+    const estimate = validateEstimate(data, { requireIngredients: true, origin: 'server', kind: 'voice' });
     assertFiberSugarKnownOrHonestlyUnknown(estimate);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);

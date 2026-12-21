@@ -313,7 +313,7 @@ describe('round 25 main fixes', () => {
     expect(screen).not.toContain("if (mode === 'openai') { setMode('proxy'); setSavedMode('proxy'); }");
     // Save sends only the selected mode fields.
     expect(screen).toContain("saveScannerSettings(mode, mode === 'byok' ? key : '', mode === 'openai' ? { key: openAiKey, baseUrl, model } : undefined)");
-    expect(screen).toContain('Voice recording needs Server scanner or your Gemini key.');
+    expect(read('src/lib/scannerSettings.ts')).toContain('Voice recording needs Server scanner or your Gemini key.');
   });
 
   it('completed day reopen tombstone beats a stale union and recomplete wins', () => {
@@ -404,7 +404,7 @@ describe('round 25 main fixes', () => {
     expect(store).toContain('...withCompletedDayState(current, deleted.date, false)');
     expect(store).toContain('...withCompletedDayState(current, existing.date, false)');
     expect(store).toContain('...withCompletedDayState(current, date, complete)');
-    expect(store).toContain('withCompletedDayState(next, info.date, true)');
+    expect(store).toContain('withoutFailedMeal(next, info.rollback, otherFailedLogIds)');
     const guards = read('server/calorie-api/server-guards.mjs');
     expect(guards).toContain("field: 'completedDayStates'");
     expect(guards).toContain('state.version > 1000000000');

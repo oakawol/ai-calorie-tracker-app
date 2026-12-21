@@ -118,7 +118,7 @@ describe('round 16 list and header', () => {
   });
 
   it('upload pill and error reserve list space with a solid error pill', () => {
-    expect(screen).toContain("paddingBottom: (!!activeAlbumUpload || uploadProgress !== null) ? 76 : 12");
+    expect(screen).toContain('paddingTop: floatingHeaderClearance, paddingBottom: 76');
     expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
     expect(screen).toContain('(error ? 52 : 0)');
     expect(screen).toContain('backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10');

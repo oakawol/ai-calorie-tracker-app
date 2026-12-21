@@ -97,7 +97,7 @@ test('packet optional unknown keeps core, copy guard and mirror align', () => {
   assert.doesNotMatch(sharedPacketSource, /nutrition\.fiber_g > \(nutrition\.carbs_g \?\? 0\) \+ 0\.2\) return null/);
   assert.doesNotMatch(sharedPacketSource, /102000/);
   // Manufacturer domain mirror: exact brand label, not contains.
-  assert.match(sharedPacketSource, /registrableLabel\(host\)\.replace\(\/-\/g, ''\) === brandToken/);
+  assert.match(sharedPacketSource, /hostToken === brandToken/);
   assert.doesNotMatch(sharedPacketSource, /host\.replace\(\/\[\^a-z0-9\]\/g, ''\)\.includes\(brandToken\)/);
 });
 

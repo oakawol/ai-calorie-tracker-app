@@ -62,7 +62,7 @@ describe('round 10 chat client', () => {
   it('repaints only fresh or highlighted rows and clears fresh state', () => {
     expect(roomChat).toContain('prev.fresh === next.fresh');
     expect(roomChat).toContain('prev.highlighted === next.highlighted');
-    expect(roomChat).toContain('fresh={item.kind === \'message\' || item.kind === \'album\' ? freshIds.has(item.message.id) : false}');
+    expect(roomChat).toContain('item.messages.some(entry => freshIds.has(entry.id))');
     expect(roomChat).toContain('item.messages.some(entry => unreadHighlight.has(entry.id))');
     expect(roomChat).toContain('a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun');
     expect(roomChat).toContain('setTimeout(() => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) setFreshIds(new Set()); }, 700);');

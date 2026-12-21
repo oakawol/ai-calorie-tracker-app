@@ -671,6 +671,30 @@ export function latchedHeavyChat(
   return { roomId, heavy: previous.heavy || computed };
 }
 
+// The heavy window anchor may only be taken while the latched
+// heavy mode is on and search is closed, and it names the
+// first row actually viewable, never the first rendered row.
+// Anchoring in a light chat left a stale key that sliced the
+// window the moment heavy latched on, anchoring from search
+// rows named a row the real list never made, and anchoring to
+// the rendered window start pinned rows far above the finger.
+// Rows with no message ids, like the unread divider, are
+// skipped so the anchor always names a real message row.
+export function firstViewableHeavyAnchor<T>(
+  viewableItems: readonly T[],
+  heavy: boolean,
+  searching: boolean,
+  keyOf: (item: T) => string,
+  identitiesOf: (item: T) => readonly string[],
+): { key: string; ids: string[] } | null {
+  if (!heavy || searching) return null;
+  for (const item of viewableItems) {
+    const ids = identitiesOf(item);
+    if (ids.length) return { key: keyOf(item), ids: [...ids] };
+  }
+  return null;
+}
+
 // Following the newest message: at the bottom everything
 // follows, and my own new send follows from anywhere. My own
 // queued message confirming is not a new send. Its server copy
@@ -761,6 +785,47 @@ export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | '
   entries: readonly T[],
 ): T[] {
   return [...entries].sort(compareQueuedEntries);
+}
+
+// The album upload bar tracks one album at a time: the
+// earliest queued album in the open room, because queue order
+// is upload order. Sending a second album used to overwrite
+// the tracked album, so the bar showed the waiting album with
+// the uploading album progress, cancel cancelled the waiting
+// album instead of the uploading one, and the first album
+// failed state was cleared or overwritten by the second. The
+// tracked album only advances once its queue rows drain, and
+// a drained tracked album with nothing behind it stays for
+// the sent flash until the screen clears it.
+export interface AlbumUploadTrack {
+  albumId: string;
+  total: number;
+  roomId: string;
+}
+
+export function earliestQueuedAlbumUpload(
+  entries: readonly QueuedRoomEntry[],
+  roomId: string | null,
+): AlbumUploadTrack | null {
+  if (!roomId) return null;
+  for (const entry of sortQueuedEntries(entries)) {
+    if (entry.roomId === roomId && entry.albumId && (entry.albumCount ?? 0) > 1) {
+      return { albumId: entry.albumId, total: entry.albumCount as number, roomId };
+    }
+  }
+  return null;
+}
+
+export function chooseAlbumUploadTrack(
+  current: AlbumUploadTrack | null,
+  entries: readonly QueuedRoomEntry[],
+  roomId: string | null,
+): AlbumUploadTrack | null {
+  const earliest = earliestQueuedAlbumUpload(entries, roomId);
+  if (!current || current.roomId !== roomId) return earliest;
+  const stillQueued = entries.some(entry => entry.albumId === current.albumId);
+  if (stillQueued) return current;
+  return earliest ?? current;
 }
 
 export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {

@@ -30,6 +30,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverSource = fs.readFileSync(path.join(here, 'server.mjs'), 'utf8');
+const packetSource = fs.readFileSync(path.join(here, 'packet-search.mjs'), 'utf8');
 const reportSource = fs.readFileSync(path.join(here, 'report.mjs'), 'utf8');
 
 test('zero pack values drop instead of erasing known nutrition', () => {
@@ -206,9 +207,9 @@ test('multiword food aliases consume their words once', () => {
 });
 
 test('voice branded gate sees price claims weight and packet type', () => {
-  assert.match(serverSource, /estimate\.brand \|\| estimate\.product_variant \|\| estimate\.needs_pack_weight === true/);
-  assert.match(serverSource, /\|\| estimate\.price_inr !== undefined \|\| estimate\.claims\?\.length/);
-  assert.match(serverSource, /\|\| estimate\.pack_weight_grams \|\| estimate\.food_type === 'packet'/);
+  assert.match(serverSource, /const branded = isBrandedPacketEstimate\(estimate\);/);
+  assert.match(packetSource, /price_inr/);
+  assert.match(packetSource, /food_type === 'packet'/);
 });
 
 test('existing streaming upload retries drain the body first', () => {

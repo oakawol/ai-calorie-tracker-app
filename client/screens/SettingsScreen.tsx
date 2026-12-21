@@ -813,7 +813,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>
               <Text style={s.sub}>Animated weather icons: Meteocons by Bas Milius. MIT License. Weather data: Open Meteo.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Privacy</Text>
-              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Recent chat photos and videos also stay in private app storage on this phone for offline opening. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
+              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on your private server. Recent chat photos and videos also stay in private app storage on this phone for offline opening. Scanner keys you save stay in secure device storage and are never built into the app. Meal photos go to the scanner saved in AI and scanner settings. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
             </>
           )}
         </Card>

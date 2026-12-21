@@ -52,7 +52,7 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
+  cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
@@ -669,13 +669,11 @@ const SCANNER_SCHEMA = {
     brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' },
     claims: { type: 'array', items: { type: 'string' } }, quantity: { type: 'string' },
     printed_per_serve_calories: { type: 'number' }, label_serving_grams: { type: 'number' },
-    source_name: { type: 'string' }, source_url: { type: 'string' },
-    source_confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
     saturated_fat_g: { type: 'number' }, transcript: { type: 'string' },
     needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
-    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'] } },
+    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'unknown'] } },
     ingredients: {
       type: 'array',
       items: {
@@ -1757,9 +1755,10 @@ function gateUnsearchedPacket(estimate, kind) {
   const searched = estimate.source_badges?.some(badge => ['google_search', 'web_search', 'open_food_facts', 'back_label'].includes(badge));
   const packaged = Boolean(estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
     estimate.claims?.length || estimate.needs_pack_weight === true || estimate.pack_weight_grams ||
+    estimate.food_type === 'packet' ||
     /\bpack\b/i.test(estimate.serving_description || ''));
   if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
-  const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, ingredients, ...clean } = estimate;
+  const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, source_name, source_url, source_confidence, ingredients, ...clean } = estimate;
   return {
     ...clean,
     ...(kind === 'voice' && ingredients?.length
@@ -1807,14 +1806,10 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   }
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
     .some(field => estimate[field] === undefined);
-  const packaged = kind !== 'photo' || estimate.food_type === 'packet' || estimate.food_type === 'back_label' || mixed || Boolean(
-    estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
-    estimate.claims?.length || estimate.needs_pack_weight === true ||
-    estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description || '')
-  );
-  const genericHomeMeal = kind === 'photo' && estimate.food_type !== 'packet' && estimate.food_type !== 'back_label' && !mixed &&
-    !estimate.brand && !estimate.product_variant && estimate.price_inr === undefined && !estimate.claims?.length &&
-    !estimate.pack_weight_grams && estimate.needs_pack_weight !== true;
+  const packaged = kind !== 'photo' || mixed || isBrandedPacketEstimate(estimate) ||
+    /\bpack\b/i.test(estimate.serving_description || '');
+  const genericHomeMeal = kind === 'photo' && !mixed && !isBrandedPacketEstimate(estimate) &&
+    !/\bpack\b/i.test(estimate.serving_description || '');
   console.log(`meal decision type=${estimate.food_type || 'missing'} search=${genericHomeMeal ? 'no' : 'check'}`);
   if (genericHomeMeal) return preserveHomeMealEstimate(estimate);
   // A complete printed back label needs no search at all. Printed
@@ -1836,10 +1831,13 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     console.log('meal decision type=mixed_printed_label search=no reason=complete');
     return preserveMixedPacketEstimate(estimate, kind);
   }
+  // A branded front photo and a branded typed or voice item
+  // search once even when the model invented a complete exact
+  // pack. Only a true printed label can finish without search.
   const needsSearch = packaged && (
     mixed
       ? estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional
-      : kind === 'photo' || estimate.needs_pack_weight === true ||
+      : kind === 'photo' || kind === 'voice' || estimate.needs_pack_weight === true ||
         !estimate.pack_weight_grams || missingOptional
   );
   if (!needsSearch || !(estimate.brand || estimate.food_name)) {
@@ -2080,16 +2078,9 @@ async function cloudflareTextEstimate(prompt, options = {}) {
 }
 async function enrichVoiceEstimate(transcript, estimate) {
   if (estimate.food_type === 'home_meal') return preserveHomeMealEstimate(estimate);
-  // Every packet signal gates the voice estimate into search:
-  // brand, variant, stated price, stated claims, stated pack
-  // weight and the packet food type itself. A price or claim
-  // alone must never slip past as an ungated exact estimate.
-  const branded = Boolean(
-    estimate.brand || estimate.product_variant || estimate.needs_pack_weight === true
-    || estimate.price_inr !== undefined || estimate.claims?.length
-    || estimate.pack_weight_grams || estimate.food_type === 'packet'
-    || estimate.food_type === 'back_label' || estimate.food_type === 'mixed',
-  );
+  // One shared branded predicate, same as the client typed and
+  // voice gate. Every packet signal gates into search once.
+  const branded = isBrandedPacketEstimate(estimate);
   if (!branded && !isMixedPacketEstimate(estimate, 'voice')) return estimate;
   const enriched = await enrichPacketEstimate(estimate, [{ text: transcript }], 'voice');
   if (!enriched || enriched.needs_pack_weight === true || !enriched.source_badges?.some(badge => badge === 'web_search' || badge === 'google_search' || badge === 'open_food_facts')) {
@@ -2225,10 +2216,14 @@ function cleanPhotoEstimate(estimate, kind) {
   if (kind === 'packet') {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
-    const badges = new Set(['front', 'back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown')]);
+    const badges = new Set(['front', 'back_label',
+      ...(estimate.needs_pack_weight ? [] : (estimate.source_badges || []).filter(badge => badge !== 'unknown'))]);
     if (estimate.needs_pack_weight || missingOptional) badges.add('unknown');
     const { ingredients, unknown_nutrients, ...clean } = estimate;
     if (clean.needs_pack_weight) {
+      delete clean.source_name;
+      delete clean.source_url;
+      delete clean.source_confidence;
       clean.serving_description = '1 pack';
       delete clean.quantity;
       delete clean.pack_weight_grams;
@@ -2245,7 +2240,7 @@ function cleanPhotoEstimate(estimate, kind) {
   if (kind === 'label') {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
-    const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown')]);
+    const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown' && badge !== 'front')]);
     if (missingOptional) badges.add('unknown');
     const { ingredients, unknown_nutrients, ...clean } = estimate; return { ...clean, source_badges: [...badges] };
   }
@@ -2266,14 +2261,17 @@ function cleanPhotoEstimate(estimate, kind) {
     if (!estimate.ingredients?.length && !searchedPacket) throw new ScannerError(502, 'The ingredient breakdown was missing. Please try again.', 'scanner_bad_estimate');
     return estimate;
   }
-  const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, ingredients, unknown_nutrients, ...clean } = estimate;
+  const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, source_name, source_url, source_confidence, ingredients, unknown_nutrients, ...clean } = estimate;
   if (clean.needs_pack_weight) {
     clean.serving_description = '1 pack';
     delete clean.pack_weight_grams;
     delete clean.serving_grams;
     delete clean.quantity;
     if (clean.confidence === 'high') clean.confidence = 'medium';
-    clean.source_badges = [...new Set(['front', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown'), 'unknown'])];
+    // Unknown pack, unknown origin. A back label food type
+    // from this one photo keeps the back badge, never front.
+    clean.source_badges = estimate.food_type === 'back_label'
+      ? ['back_label', 'unknown'] : ['front', 'unknown'];
   }
   return clean;
 }

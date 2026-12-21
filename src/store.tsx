@@ -27,7 +27,7 @@ import { sha256 } from '../shared/sha256';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
-import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, type DiarySectionEdits } from '../shared/diaryMerge';
+import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, withoutFailedMeal, type DiarySectionEdits, type FailedMealRollback } from '../shared/diaryMerge';
 import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
 export { pickNutritionFields };
@@ -283,7 +283,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const mealAddStatusRef = useRef<MealAddStatus | null>(null);
   const recentMealAddsRef = useRef(new Map<string, RecentMealAdd & { log: FoodLog; pending: Promise<unknown> }>());
   const mealAddLocalSavedRef = useRef(new Set<string>());
-  const failedMealRollbacksRef = useRef(new Map<string, { owner?: string; turn: number; historyKey: string; date: string; wasCompletedDay: boolean }>());
+  const failedMealRollbacksRef = useRef(new Map<string, { owner?: string; turn: number; rollback: FailedMealRollback }>());
   const setMealAddStatus = useCallback((status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); }, []);
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
@@ -338,16 +338,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     let next = data;
     for (const [logId, info] of failedMealRollbacksRef.current) {
       if (info.owner !== owner || info.turn !== turn || !next.logs.some(entry => entry.id === logId)) continue;
-      const logs = next.logs.filter(entry => entry.id !== logId);
-      const foodHistory = next.foodHistory.flatMap(entry => {
-        if (entry.id !== info.historyKey) return [entry];
-        if (entry.logCount <= 1) return [];
-        return [{ ...entry, logCount: entry.logCount - 1 }];
-      });
-      const completedDayData = info.wasCompletedDay && !next.completedDays.includes(info.date)
-        ? withCompletedDayState(next, info.date, true)
-        : { completedDays: next.completedDays, completedDayStates: next.completedDayStates };
-      next = { ...next, logs, foodHistory, ...completedDayData };
+      // Other failed meals on the same day are removed too, so they
+      // do not count as a later edit. Any surviving later edit to
+      // the day keeps it open instead of marking it complete again.
+      const otherFailedLogIds = [...failedMealRollbacksRef.current.values()]
+        .filter(other => other.owner === owner && other.turn === turn
+          && other.rollback.date === info.rollback.date && other.rollback.logId !== logId)
+        .map(other => other.rollback.logId);
+      next = withoutFailedMeal(next, info.rollback, otherFailedLogIds);
     }
     return next;
   }, []);
@@ -1521,10 +1519,22 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const owner = userRef.current?.id;
       const turn = revision.current;
       const wasCompletedDay = dataRef.current.completedDays.includes(date);
+      // Snapshot the day before the optimistic add. If the save
+      // fails, the rollback compares against this exact food list
+      // and the reopen version below, so only a day nobody touched
+      // after this add is marked complete again.
+      const dayLogsBefore: FoodLog[] = wasCompletedDay
+        ? JSON.parse(JSON.stringify(dataRef.current.logs.filter(entry => entry.date === date))) as FoodLog[]
+        : [];
       void hapticStrongSelection();
       setMealAddStatus(makeMealAddStatus('saving', log.id, meal, date, log.name, now));
       // mutate applies the next diary synchronously. Only storage waits here.
       const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), ...withCompletedDayState(current, date, false) }));
+      // mutate applies in the tap frame, so the reopen version this
+      // add wrote is already the current state here.
+      const reopenedVersion = wasCompletedDay
+        ? dataRef.current.completedDayStates?.find(entry => entry.date === date)?.version ?? null
+        : null;
       recentMealAddsRef.current.set(fingerprint, { fingerprint, logId: log.id, log, at: now, pending });
       for (const [key, entry] of recentMealAddsRef.current) {
         if (now - entry.at > 10_000) recentMealAddsRef.current.delete(key);
@@ -1545,7 +1555,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       }).catch(async () => {
         recentMealAddsRef.current.delete(fingerprint);
         mealAddLocalSavedRef.current.delete(log.id);
-        failedMealRollbacksRef.current.set(log.id, { owner, turn, historyKey: snapshot.id, date, wasCompletedDay });
+        failedMealRollbacksRef.current.set(log.id, { owner, turn, rollback: { logId: log.id, historyKey: snapshot.id, date, wasCompletedDay, dayLogsBefore, reopenedVersion } });
         const rollback = mutationQueue.current.catch(() => undefined).then(async () => {
           if (turn !== revision.current) return;
           const rolledBack = withoutFailedMeals(dataRef.current, owner, turn);

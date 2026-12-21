@@ -501,10 +501,37 @@ export function isMixedPacketEstimate(estimate, kind = 'photo') {
   );
 }
 
+/**
+ * One branded packet predicate for typed and voice meals, the
+ * same on the client and the server. Every packet signal gates
+ * the estimate into search or the unknown gate: brand, variant,
+ * stated price, stated claims, stated pack weight, the needs
+ * flag and the packet food type itself. A price or claim alone
+ * must never slip past as an ungated exact estimate, and a
+ * back_label food type from words alone is a claim, never a
+ * printed label photo.
+ */
+export function isBrandedPacketEstimate(estimate) {
+  if (!estimate) return false;
+  return Boolean(
+    estimate.brand || estimate.product_variant || estimate.needs_pack_weight === true
+    || estimate.price_inr !== undefined || estimate.claims?.length
+    || estimate.pack_weight_grams || estimate.food_type === 'packet'
+    || estimate.food_type === 'back_label' || estimate.food_type === 'mixed',
+  );
+}
+
 export function preserveHomeMealEstimate(estimate) {
-  const { needs_pack_weight: _needs, pack_weight_grams: _packWeight, source_badges: _badges, ...clean } = estimate;
+  // A home meal never searched and never showed a packet front
+  // or back label, so searched and packet badges and any source
+  // origin are stale or invented and never survive here.
+  const {
+    needs_pack_weight: _needs, pack_weight_grams: _packWeight, source_badges: _badges,
+    source_name: _sourceName, source_url: _sourceUrl, source_confidence: _sourceConfidence,
+    ...clean
+  } = estimate;
   const badges = (estimate.source_badges || []).filter(badge =>
-    badge !== 'front' && (badge !== 'unknown' || Boolean(estimate.unknown_nutrients?.length)));
+    badge === 'unknown' && Boolean(estimate.unknown_nutrients?.length));
   return {
     ...clean,
     food_type: 'home_meal',
@@ -583,7 +610,7 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
   const ingredients = (estimate.ingredients || []).map(item => ({ ...item }));
   const proven = estimate.needs_pack_weight !== true && Boolean(estimate.source_badges?.some(badge =>
     badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label'));
-  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   if (kind === 'photo') badges.add('front');
   if (proven) {
     const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
@@ -706,7 +733,7 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
       };
   const ingredients = estimate.ingredients.map((item, itemIndex) =>
     itemIndex === index ? nextIngredient : { ...item });
-  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   badges.add(candidate.source_kind);
   if (kind === 'photo') badges.add('front');
   const base = {
@@ -815,8 +842,17 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     merged.source_name = candidate.source_name;
     merged.source_url = candidate.source_url;
     merged.source_confidence = candidate.confidence;
+  } else {
+    // Search filled nothing, so no searched origin may ride
+    // along from the estimate. Printed values stand alone.
+    delete merged.source_name;
+    delete merged.source_url;
+    delete merged.source_confidence;
   }
-  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'
+    && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))
+    && (kind !== 'label' || badge !== 'front')
+    && (searchFilled || !['google_search', 'web_search', 'open_food_facts'].includes(badge))));
   if (searchFilled) badges.add(candidate.source_kind);
   if (kind === 'photo') badges.add('front');
   if (kind === 'packet') {

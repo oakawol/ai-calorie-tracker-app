@@ -30,8 +30,8 @@ describe('round 12 chat client', () => {
 
   it('rerenders only the chat row whose stack, pin, highlight or game busy changed', () => {
     expect(roomChat).toContain('expanded={item.kind === \'stack\' && expandedStacks.has(item.key)}');
-    expect(roomChat).toContain('jumpHighlighted={(item.kind === \'message\' || item.kind === \'album\') && highlightId === item.message.id}');
-    expect(roomChat).toContain('pinned={(item.kind === \'message\' || item.kind === \'album\') && pinnedIdSet.has(item.message.id)}');
+    expect(roomChat).toContain('item.messages.some(entry => entry.id === highlightId)');
+    expect(roomChat).toContain('item.messages.some(entry => pinnedIdSet.has(entry.id))');
     expect(roomChat).toContain('gameBusy={(item.kind === \'message\' || item.kind === \'album\') && item.message.kind === \'game\' && (busy || gameBusyId !== null)}');
     expect(roomChat).not.toContain('expandedStacks.size');
     expect(roomChat).not.toContain('pinnedIds.join');

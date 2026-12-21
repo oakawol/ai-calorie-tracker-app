@@ -48,21 +48,67 @@ function cleanNumber(value: unknown, max: number) {
 }
 
 export function normalizePacketText(value: unknown) {
-  return String(value || '')
+  const joined = String(value || '')
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/[!|]/g, 'i')
+    // A stylised brand letter, NO!CE, reads as i only between
+    // letters. A trailing mark is plain punctuation.
+    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i')
+    // A possessive ending is not part of the identity. The
+    // printed logo Haldiram's and a listing Haldiram are one
+    // brand, and Lay's beside Lay is one brand too. Drop the
+    // possessive s first, then join any other apostrophe inside
+    // a word. Other punctuation only separates words. A logo
+    // read with a spaced s, Haldiram s, lands the same way.
+    .replace(/['’]s(?![a-z0-9])/g, '')
+    .replace(/['’](?=[a-z0-9])/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+  // The same possessive read without its apostrophe, Haldirams
+  // or Lays, lands on the same canonical token as Haldiram or
+  // Lay. A trailing s on a longer token folds the same way on
+  // both sides of every comparison.
+  return joined.split(' ')
+    .filter(token => token && token !== 's')
+    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+      ? token.slice(0, -1)
+      : token)
+    .join(' ');
 }
 
-function tokens(value: unknown) {
-  return new Set(normalizePacketText(value).split(' ').filter(token => token.length > 1));
+function canonicalBrandText(value: unknown) {
+  return normalizePacketText(value).split(' ')
+    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+      ? token.slice(0, -1)
+      : token)
+    .join(' ');
 }
 
-function tokenOverlap(left: unknown, right: unknown) {
-  const a = tokens(left);
-  const b = tokens(right);
+function brandTextIncludes(text: unknown, brand: unknown) {
+  const haystack = canonicalBrandText(text);
+  const needle = canonicalBrandText(brand);
+  if (!haystack || !needle) return false;
+  return ` ${haystack} `.includes(` ${needle} `);
+}
+
+// Whole phrase match on normalized text. A plain substring let a
+// claim match inside a longer word, sugar free inside sugar
+// freely, and let a variant match inside another word, classic
+// inside classical. The phrase must sit on word boundaries.
+export function packetTextIncludes(text: unknown, phrase: unknown) {
+  const haystack = normalizePacketText(text);
+  const needle = normalizePacketText(phrase);
+  if (!haystack || !needle) return false;
+  return ` ${haystack} `.includes(` ${needle} `);
+}
+
+function tokens(value: unknown, canonicalize: (value: unknown) => string = normalizePacketText) {
+  return new Set(canonicalize(value).split(' ').filter(token => token.length > 1));
+}
+
+function tokenOverlap(left: unknown, right: unknown, canonicalize: (value: unknown) => string = normalizePacketText) {
+  const a = tokens(left, canonicalize);
+  const b = tokens(right, canonicalize);
   if (!a.size || !b.size) return 0;
   let matches = 0;
   for (const token of a) if (b.has(token)) matches += 1;
@@ -103,7 +149,7 @@ function reliableSource(candidate: PacketSearchCandidate, groundingSources: Arra
   const grounded = groundingSources.some(source => {
     const groundedHost = sourceHost(source?.uri || source?.url);
     const title = normalizePacketText(source?.title);
-    return groundedHost === host || title === normalizePacketText(host) || title.endsWith(` ${normalizePacketText(host)}`);
+    return groundedHost === host || title === normalizePacketText(host);
   });
   if (groundingSources.length && !grounded) return false;
   if (RETAIL_HOSTS.some(retail => host === retail || host.endsWith(`.${retail}`))) return true;
@@ -111,9 +157,13 @@ function reliableSource(candidate: PacketSearchCandidate, groundingSources: Arra
   // label must be exactly the brand, at least 3 characters. A host
   // that merely contains the brand text, like fakeamul.com or
   // amul.example.com, is not the manufacturer.
-  const brandToken = normalizePacketText(candidate.brand).replace(/ /g, '');
+  const brandToken = canonicalBrandText(candidate.brand).replace(/ /g, '');
   if (brandToken.length < 3) return false;
-  return registrableLabel(host).replace(/-/g, '') === brandToken;
+  // The domain carries the possessive form, haldirams.com for the
+  // logo Haldiram's. Fold the label through the same canonical
+  // form as the brand so both spellings name one manufacturer.
+  const hostToken = canonicalBrandText(registrableLabel(host).replace(/-/g, '')).replace(/ /g, '');
+  return hostToken === brandToken;
 }
 
 export function cleanPacketSearchCandidate(value: unknown, groundingSources: Array<{ uri?: string; url?: string; title?: string }> = [], sourceKind: PacketSearchCandidate['source_kind'] = 'google_search'): PacketSearchCandidate | null {
@@ -129,7 +179,9 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   const variant = cleanText(input.variant, 160);
   const packWeight = cleanNumber(input.pack_weight_g, 5000);
   const servingSize = cleanNumber(input.serving_size_g, 5000);
-  const price = cleanNumber(input.price_inr, 100000);
+  // A zero price is a missing price, never a printed price.
+  const rawPrice = cleanNumber(input.price_inr, 100000);
+  const price = rawPrice !== undefined && rawPrice > 0 ? rawPrice : undefined;
   const sourceName = cleanText(input.source_name, 160);
   const sourceUrl = cleanText(input.source_url, 1000);
   if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
@@ -171,7 +223,13 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   if (perPackCopiesPer100) return null;
   for (const [key] of NUTRIENTS) {
     const number = cleanNumber(perPack[key], perPackCap(key));
-    if (number !== undefined) exactPack[key] = number;
+    if (number === undefined) continue;
+    // A zero per pack value is an unknown placeholder unless the
+    // printed per 100 g value is also zero. It must never erase a
+    // known per 100 g value or dress unknown fiber, sugar or
+    // sodium up as an exact zero.
+    if (number === 0 && cleanNumber(per100[key], Number.POSITIVE_INFINITY) !== 0) continue;
+    exactPack[key] = number;
   }
   // Per-serve numbers copied into nutrition_per_pack must never become a
   // whole pack. Trust per-pack values only when the serving is the pack, or
@@ -196,6 +254,9 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     }
   }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
+  // An all zero core is a placeholder block, not exact nutrition.
+  if (nutrition.calories_kcal === 0 && nutrition.protein_g === 0
+    && nutrition.carbs_g === 0 && nutrition.fat_g === 0) return null;
   if ((nutrition.calories_kcal ?? 0) > 950) return null;
   if ((nutrition.protein_g ?? 0) + (nutrition.carbs_g ?? 0) + (nutrition.fat_g ?? 0) > 102) return null;
   // Converted per 100 g values must fit one hundred grams on their own
@@ -257,11 +318,67 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     const host = sourceHost(candidate.source_url);
     const groundedHost = sourceHost(source?.uri || source?.url);
     const title = normalizePacketText(source?.title);
-    return groundedHost === host || title === normalizePacketText(host) || title.endsWith(` ${normalizePacketText(host)}`);
+    return groundedHost === host || title === normalizePacketText(host);
   });
   const groundedUrl = groundedSource?.uri || groundedSource?.url;
   if (groundedUrl) candidate.source_url = groundedUrl;
   return candidate;
+}
+
+// One canonical claim form. Punctuation never changes a claim:
+// No palm-oil, No Palm Oil and No palm oil! are one claim. A
+// filler made with in front of the printed claim is not part of
+// it, so Made with No Palm Oil and the Open Food Facts label
+// No palm oil are one claim. Flavour spelling folds too.
+function canonicalClaim(claim: unknown) {
+  return normalizePacketText(claim)
+    .replace(/^made with /, '')
+    .replace(/\bflavours?\b/g, 'flavor')
+    .replace(/\bcolours?\b/g, 'color')
+    .replace(/\bfibres?\b/g, 'fiber')
+    // Claim plurals fold, no preservatives beside no
+    // preservative. This is claim text only, never variant.
+    .split(' ')
+    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+      ? token.slice(0, -1)
+      : token)
+    .join(' ');
+}
+
+const CLAIM_NEGATIONS = new Set(['not', 'never', 'no', 'without', 'non']);
+
+// A claim phrase inside running text counts only on word
+// boundaries and only when the text does not negate it. Sugar
+// free inside sugar freely is another word, and not sugar free
+// or no added sugar in front of a wanted added sugar claim is
+// the opposite claim, never proof of it.
+function claimPhraseInText(text: unknown, claim: string) {
+  const haystack = ` ${canonicalClaim(text)} `;
+  const needle = ` ${claim} `;
+  let index = haystack.indexOf(needle);
+  while (index >= 0) {
+    const before = haystack.slice(0, index).trim().split(' ').filter(Boolean);
+    const previous = before.at(-1) || '';
+    // A negation inside the claim itself, baked not fried, is
+    // part of the needle. Only a negation word standing right
+    // before the whole phrase turns it into its opposite.
+    if (!CLAIM_NEGATIONS.has(previous)) return true;
+    index = haystack.indexOf(needle, index + 1);
+  }
+  return false;
+}
+
+function claimsMatch(estimateClaims: unknown, candidateClaims: unknown, candidateText = '') {
+  const wanted = (Array.isArray(estimateClaims) ? estimateClaims : [])
+    .map(canonicalClaim).filter(Boolean);
+  if (!wanted.length) return true;
+  const offered = (Array.isArray(candidateClaims) ? candidateClaims : [])
+    .map(canonicalClaim).filter(Boolean);
+  // A printed claim the candidate does not carry, in its claims
+  // or its name, is another SKU. A longer offered claim can carry
+  // the wanted phrase, but a negated phrase never does.
+  return wanted.every(claim => offered.some(entry => entry === claim || claimPhraseInText(entry, claim))
+    || claimPhraseInText(candidateText, claim));
 }
 
 export function packetIdentityMatches(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
@@ -269,21 +386,29 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
   const estimateBrand = estimate.brand || '';
   const estimateName = estimate.food_name || '';
   const candidateName = `${candidate.brand} ${candidate.product_name} ${candidate.variant || ''}`;
-  const brandMatches = tokenOverlap(estimateBrand, candidate.brand) >= 0.99 ||
-    normalizePacketText(estimateName).includes(normalizePacketText(candidate.brand));
+  const brandMatches = tokenOverlap(estimateBrand, candidate.brand, canonicalBrandText) >= 0.99 ||
+    brandTextIncludes(estimateName, candidate.brand);
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
   const variantTokens = (value: unknown) => new Set([...tokens(value)].filter(token => !['flavour', 'flavor', 'taste'].includes(token)));
   const estimateVariant = variantTokens(estimate.product_variant);
   const candidateVariant = variantTokens(candidate.variant);
+  // A known printed variant is exact identity. A candidate with
+  // a known variant must carry the same variant tokens. A
+  // candidate with an unknown variant, Open Food Facts carries
+  // no variant field, is exact only when the variant phrase
+  // itself stands in the product name on word boundaries. An
+  // unknown variant never matches a known one by absence.
   const variantMatches = !estimate.product_variant ||
     (candidateVariant.size > 0 && estimateVariant.size === candidateVariant.size &&
       [...estimateVariant].every(token => candidateVariant.has(token))) ||
-    (!candidate.variant && normalizePacketText(candidateName).includes(normalizePacketText(estimate.product_variant)));
+    (!candidate.variant && packetTextIncludes(candidateName, estimate.product_variant));
   const priceMatches = estimate.price_inr === undefined ||
     (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
     (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
-  return brandMatches && productMatches && variantMatches && priceMatches && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
+  const claimMatches = claimsMatch(estimate.claims, candidate.claims, candidateName);
+  return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
+    && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
 const BADGE_ORDER: ScanSourceBadge[] = ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'];
@@ -317,10 +442,37 @@ export function isMixedPacketEstimate(estimate: ScannerEstimate, kind = 'photo')
   );
 }
 
+/**
+ * One branded packet predicate for typed and voice meals, the
+ * same on the client and the server. Every packet signal gates
+ * the estimate into search or the unknown gate: brand, variant,
+ * stated price, stated claims, stated pack weight, the needs
+ * flag and the packet food type itself. A price or claim alone
+ * must never slip past as an ungated exact estimate, and a
+ * back_label food type from words alone is a claim, never a
+ * printed label photo.
+ */
+export function isBrandedPacketEstimate(estimate: ScannerEstimate): boolean {
+  if (!estimate) return false;
+  return Boolean(
+    estimate.brand || estimate.product_variant || estimate.needs_pack_weight === true
+    || estimate.price_inr !== undefined || estimate.claims?.length
+    || estimate.pack_weight_grams || estimate.food_type === 'packet'
+    || estimate.food_type === 'back_label' || estimate.food_type === 'mixed',
+  );
+}
+
 export function preserveHomeMealEstimate(estimate: ScannerEstimate): ScannerEstimate {
-  const { needs_pack_weight: _needs, pack_weight_grams: _packWeight, source_badges: _badges, ...clean } = estimate;
+  // A home meal never searched and never showed a packet front
+  // or back label, so searched and packet badges and any source
+  // origin are stale or invented and never survive here.
+  const {
+    needs_pack_weight: _needs, pack_weight_grams: _packWeight, source_badges: _badges,
+    source_name: _sourceName, source_url: _sourceUrl, source_confidence: _sourceConfidence,
+    ...clean
+  } = estimate;
   const badges = (estimate.source_badges || []).filter(badge =>
-    badge !== 'front' && (badge !== 'unknown' || Boolean(estimate.unknown_nutrients?.length)));
+    badge === 'unknown' && Boolean(estimate.unknown_nutrients?.length));
   return {
     ...clean,
     food_type: 'home_meal',
@@ -352,14 +504,9 @@ function withMixedIngredientTotals(estimate: ScannerEstimate, ingredients: NonNu
 
 function ingredientMatchesBrand(name: string, brand?: string): boolean {
   if (!brand) return false;
-  const normalizedName = normalizePacketText(name);
-  const normalizedBrand = normalizePacketText(brand);
-  return Boolean(normalizedBrand && (
-    normalizedName === normalizedBrand ||
-    normalizedName.startsWith(`${normalizedBrand} `) ||
-    normalizedName.includes(` ${normalizedBrand} `) ||
-    normalizedName.endsWith(` ${normalizedBrand}`) ||
-    tokenOverlap(brand, name) >= 0.99
+  return Boolean(canonicalBrandText(brand) && (
+    brandTextIncludes(name, brand) ||
+    tokenOverlap(brand, name, canonicalBrandText) >= 0.99
   ));
 }
 
@@ -405,7 +552,7 @@ export function preserveMixedPacketEstimate(estimate: ScannerEstimate, kind = 'p
   const ingredients = (estimate.ingredients || []).map(item => ({ ...item }));
   const proven = estimate.needs_pack_weight !== true && Boolean(estimate.source_badges?.some(badge =>
     badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label'));
-  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   if (kind === 'photo') badges.add('front');
   if (proven) {
     const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
@@ -531,7 +678,7 @@ export function mergeMixedPacketComponentEstimate(
       };
   const ingredients = estimate.ingredients!.map((item, itemIndex) =>
     itemIndex === index ? nextIngredient : { ...item });
-  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   badges.add(candidate.source_kind);
   if (kind === 'photo') badges.add('front');
   const base: ScannerEstimate = {
@@ -621,7 +768,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   merged.source_name = candidate.source_name;
   merged.source_url = candidate.source_url;
   merged.source_confidence = candidate.confidence;
-  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  const badges = new Set<ScanSourceBadge>((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   badges.add(candidate.source_kind);
   if (kind === 'photo') badges.add('front');
   if (kind === 'packet') {
@@ -659,6 +806,69 @@ source_url must be copied from a grounded result. Never invent a product path or
 ${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
 }
 
+// Open Food Facts labels are a controlled vocabulary, not free
+// claim text. Only a known label tag becomes a claim, in the
+// printed words a front photo would carry. An unknown label,
+// an origin label or a certification label stays unknown: it
+// never invents a claim, so a printed claim it cannot prove
+// keeps the candidate from matching that exact SKU.
+const OPEN_FOOD_FACTS_LABEL_CLAIMS = new Map([
+  ['no-palm-oil', 'No palm oil'],
+  ['palm-oil-free', 'Palm oil free'],
+  ['no-added-sugar', 'No added sugar'],
+  ['no-added-sugars', 'No added sugar'],
+  ['sugar-free', 'Sugar free'],
+  ['no-sugar', 'No sugar'],
+  ['no-sugars', 'No sugar'],
+  ['gluten-free', 'Gluten free'],
+  ['no-gluten', 'No gluten'],
+  ['no-preservatives', 'No preservatives'],
+  ['no-artificial-flavours', 'No artificial flavours'],
+  ['no-artificial-flavors', 'No artificial flavors'],
+  ['no-artificial-colours', 'No artificial colours'],
+  ['no-artificial-colors', 'No artificial colors'],
+  ['no-msg', 'No MSG'],
+  ['no-trans-fat', 'No trans fat'],
+  ['trans-fat-free', 'Trans fat free'],
+  ['vegan', 'Vegan'],
+  ['vegetarian', 'Vegetarian'],
+  ['organic', 'Organic'],
+  ['whole-grain', 'Whole grain'],
+  ['wholegrain', 'Whole grain'],
+  ['high-protein', 'High protein'],
+  ['high-proteins', 'High protein'],
+  ['source-of-fibre', 'Source of fibre'],
+  ['source-of-fiber', 'Source of fiber'],
+  ['low-fat', 'Low fat'],
+  ['low-sugar', 'Low sugar'],
+  ['low-salt', 'Low salt'],
+  ['baked-not-fried', 'Baked not fried'],
+]);
+
+function openFoodFactsClaims(product: Record<string, any>): string[] {
+  const claims: string[] = [];
+  const add = (claim: string | undefined) => {
+    if (claim && !claims.some(entry => canonicalClaim(entry) === canonicalClaim(claim))) {
+      claims.push(claim);
+    }
+  };
+  const tags = Array.isArray(product.labels_tags) ? product.labels_tags : [];
+  for (const tag of tags) {
+    // Tags carry a language prefix, en:no-palm-oil. Only the
+    // controlled tag itself maps. Anything else is unknown.
+    const key = String(tag || '').toLowerCase().replace(/^[a-z]{2,3}:/, '').trim();
+    add(OPEN_FOOD_FACTS_LABEL_CLAIMS.get(key));
+  }
+  // The human labels string counts only when a whole comma
+  // separated label is exactly a controlled claim phrase.
+  const knownPhrases = new Map([...OPEN_FOOD_FACTS_LABEL_CLAIMS.values()]
+    .map(claim => [canonicalClaim(claim), claim]));
+  for (const label of String(product.labels || '').split(',')) {
+    add(knownPhrases.get(canonicalClaim(label)));
+  }
+  return claims;
+}
+
 export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate | null {
   if (!product || typeof product !== 'object') return null;
   const input = product as Record<string, any>;
@@ -677,6 +887,11 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
     exact_match: true,
     brand: Array.isArray(input.brands) ? String(input.brands[0] || '').replace(/^..:/, '') : String(input.brands || '').split(',')[0],
     product_name: input.product_name,
+    // No variant field exists on Open Food Facts, so variant
+    // stays unknown here and identity must find the printed
+    // variant phrase in the product name. Claims come only
+    // from the controlled label vocabulary above.
+    claims: openFoodFactsClaims(input),
     pack_weight_g: packWeight,
     serving_size_g: servingMatch ? Number(servingMatch[1]) : undefined,
     nutrition_per_100g: {

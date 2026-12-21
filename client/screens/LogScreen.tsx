@@ -1467,7 +1467,7 @@ export default function LogScreen() {
             ? item.scanFoodType === 'mixed'
               ? 'Exact pack part could not be matched safely. Your mixed meal is preserved. Check the pack weight and label numbers for the packet part before saving.'
               : 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
-            : estimate.source_name
+            : estimate.source_name && estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')
               ? (item.scanFoodType === 'mixed' ? 'Exact packet part matched from ' : 'Exact pack matched from ') + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
               : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.', 'info');
       },

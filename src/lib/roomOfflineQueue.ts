@@ -339,12 +339,18 @@ export function mergeLoadedQueue(saved: QueuedRoomEntry[], live: QueuedRoomEntry
 
 // One send failure rule for both flushers. Retryable failures
 // never burn an attempt: offline, a 429, a timeout or a 5xx
-// used to delete a queued photo after a few tries. A real
-// client error is poison: it burns one persisted attempt and
-// drops after two, so a 400, 403, 404 or 413 entry cannot
-// block its room head forever. The headless flush used to
-// retry poison entries with only an in memory park, resetting
-// on every cold start and never dropping the entry.
+// used to delete a queued photo after a few tries. A 401 is
+// retryable too: the session expired, not the message, and
+// the entry sends after signing in again. An upload that did
+// not finish is retryable even though the server answers 400
+// for the truncated body: the file is fine, the transfer was
+// cut, and burning poison attempts dropped real photos. A
+// real client error is poison: it burns one persisted
+// attempt and drops after two, so a 400, 403, 404 or 413
+// entry cannot block its room head forever. The headless
+// flush used to retry poison entries with only an in memory
+// park, resetting on every cold start and never dropping the
+// entry.
 export interface QueueSendFailure {
   retryable: boolean;
   attempts: number;
@@ -358,8 +364,9 @@ export function queueSendFailure(
 ): QueueSendFailure {
   const isClientHttpError = typeof status === 'number'
     && status >= 400 && status < 500 && status !== 408 && status !== 429;
-  const retryable = status === 429 || status === 408
+  const retryable = status === 429 || status === 408 || status === 401
     || (typeof status === 'number' && status >= 500)
+    || /upload (part )?did not finish|will retry automatically/i.test(message)
     || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(message));
   const attempts = retryable ? entry.attempts : entry.attempts + 1;
   return { retryable, attempts, drop: !retryable && attempts >= 2 };
@@ -377,22 +384,33 @@ function safeClientId(clientId: string): string {
   return clientId.replace(/[^\w-]/g, '_').slice(0, 80) || 'media';
 }
 
+// Copying into the durable queue folder must succeed before
+// an entry is queued. Returning the picker or cache uri on a
+// copy failure queued a volatile path: the entry looked saved,
+// then the source was cleaned up and the queued photo could
+// never send. Fail the enqueue instead, and clear any partial
+// copy so a retry starts clean.
 export async function persistQueuedFile(uri: string, clientId: string, fileName?: string): Promise<string> {
+  const { Directory, File, Paths } = await import('expo-file-system');
+  let target: InstanceType<typeof File> | null = null;
   try {
-    const { Directory, File, Paths } = await import('expo-file-system');
     const dir = new Directory(Paths.document, 'room-queue');
     if (!dir.exists) dir.create({ intermediates: true });
     const safeName = (fileName || uri.split('/').pop() || 'media.bin').replace(/[^\w. -]/g, '_').slice(-80);
-    const target = new File(dir, `${safeClientId(clientId)}-${safeName}`);
+    target = new File(dir, `${safeClientId(clientId)}-${safeName}`);
     // Re-persisting an already queued file must not delete the source.
     if (uri === target.uri) return uri;
     if (target.exists) target.delete();
     const source = new File(uri);
     source.copy(target);
-    return target.uri;
+    if (!target.exists || !((target.size ?? 0) > 0)) {
+      throw new Error('Queued file copy was empty.');
+    }
   } catch {
-    return uri;
+    try { if (target?.exists) target.delete(); } catch { /* partial copy cleanup */ }
+    throw new Error('That file could not be saved for sending. Free some phone storage and try again.');
   }
+  return target.uri;
 }
 
 export async function removeQueuedFile(uri?: string): Promise<void> {
