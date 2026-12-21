@@ -109,7 +109,7 @@ test('round28 server printed trans added schema prompts completeness', () => {
 });
 
 test('round28 server Exa query and snippet terms carry trans and added', () => {
-  assert.match(serverSource, /saturated fat trans fat added sugar exact pack weight/);
+  assert.match(serverSource, /saturated fat trans fat added sugar pack sizes weight/);
   assert.match(serverSource, /saturated fat trans fat added sugar serving size/);
   assert.match(packetSource, /fiber\|fibre\|sugar\|saturated\|trans fat\|added sugar/);
 });

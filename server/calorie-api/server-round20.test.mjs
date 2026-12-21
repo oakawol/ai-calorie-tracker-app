@@ -224,8 +224,8 @@ test('scanner queue wait ends at the deadline and removes the waiter', async () 
   assert.equal(short.remainingMs(), 0);
   short.dispose();
 
-  assert.match(serverSource, /SCANNER_PHOTO_DEADLINE_MS \|\| 85000/);
-  assert.match(serverSource, /SCANNER_IDENTITY_DEADLINE_MS \|\| 14000/);
+  assert.match(serverSource, /SCANNER_PHOTO_DEADLINE_MS, 85000/);
+  assert.match(serverSource, /SCANNER_IDENTITY_DEADLINE_MS, 14000/);
   assert.match(serverSource, /waitTimeoutMs: deadline\?\.remainingMs\(\)/);
   assert.match(serverSource, /signal: deadline\?\.signal/);
   assert.match(serverSource, /remainingMs: deadline \? \(\) => deadline\.remainingMs\(\) : null/);

@@ -91,9 +91,9 @@ test('packet optional unknown keeps core, copy guard and mirror align', () => {
   // Shared client mirror carries the same guards.
   for (const source of [packetSource, sharedPacketSource]) {
     assert.match(source, /perPackCopiesPer100/);
-    assert.match(source, /packWeight \* 9\.5 \+ 10/);
-    assert.doesNotMatch(source, /Math\.min\(20000, packWeight/);
-    assert.match(source, /packWeight \* 400/);
+    assert.match(source, /capWeight \* 9\.5 \+ 10/);
+    assert.doesNotMatch(source, /Math\.min\(20000, capWeight/);
+    assert.match(source, /capWeight \* 400/);
     assert.match(source, /sodium_mg > 40000/);
     assert.match(source, /[Ff]iber plus sugar past total carbs/);
   }
