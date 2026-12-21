@@ -137,3 +137,32 @@ export function appVersionStatusLabel(input: {
   if (input.isChecking) return 'Checking';
   return 'Up to date';
 }
+
+export type AppUpdateCardState =
+  | 'unsupported'
+  | 'idle'
+  | 'checking'
+  | 'upToDate'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'applying'
+  | 'error';
+
+export function appUpdateCardState(
+  localState: AppUpdateCardState,
+  nativeState: {
+    isChecking: boolean;
+    isDownloading: boolean;
+    isUpdateAvailable: boolean;
+    isUpdatePending: boolean;
+  },
+): AppUpdateCardState {
+  if (localState === 'unsupported' || localState === 'applying') return localState;
+  if (nativeState.isUpdatePending) return 'ready';
+  if (nativeState.isDownloading) return 'downloading';
+  if (nativeState.isChecking) return 'checking';
+  if (nativeState.isUpdateAvailable) return 'available';
+  if (localState === 'available' || localState === 'ready') return 'idle';
+  return localState;
+}

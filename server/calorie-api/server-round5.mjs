@@ -159,9 +159,13 @@ export function dedupeInFlight(map, key, run) {
 // email or domain, and joining punctuation followed by a word
 // character glues the name to a longer hyphenated or dotted
 // word. A possessive apostrophe s still pings that person.
+// Greek sigma has two lowercase forms. The final form
+// depends on word position so both lowercase forms and
+// the capital form fold to one shared form like the client.
 const MENTION_FOLD_SPECIALS = {
   'ß': 'ss', 'ẞ': 'ss', 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl',
   'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st',
+  'Σ': 'σ', 'ς': 'σ',
 };
 const MENTION_WORD_CHAR = /[\p{L}\p{N}\p{M}\p{Pc}]/u;
 

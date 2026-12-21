@@ -141,7 +141,9 @@ export function eligibleChatLinkUrl(candidate: string): string | null {
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
     if (!host || PRIVATE_HOST.test(host)) return null;
     if (privateIpHost(host)) return null;
-    parsed.hash = '';
+    // The fragment stays. It names the section or screen
+    // the sender shared and only the opening browser uses
+    // it. Preview fetching strips it on the server side.
     return parsed.toString();
   } catch {
     return null;
@@ -166,6 +168,43 @@ export function loadingChatLinkPreview(text: string): ChatLinkPreview | undefine
   let host = '';
   try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return undefined; }
   return { status: 'loading', url, host };
+}
+
+// The address a preview card opens. Stored previews from
+// before fragment keeping lost the shared section. The
+// message text still carries it so a matching base address
+// lends its fragment back to the card open address. A
+// fragment on the final address always wins on its own.
+export function linkPreviewOpenUrl(
+  preview: ChatLinkPreview | null | undefined,
+  text: string,
+): string | null {
+  if (!preview) return null;
+  const open = eligibleChatLinkUrl(preview.finalUrl || '')
+    || eligibleChatLinkUrl(preview.url || '');
+  if (!open) return null;
+  try {
+    const openParsed = new URL(open);
+    if (openParsed.hash) return open;
+    const shared = firstChatLinkUrl(text);
+    if (!shared) return open;
+    const sharedParsed = new URL(shared);
+    if (!sharedParsed.hash) return open;
+    const bases = [preview.url, preview.finalUrl]
+      .map(value => eligibleChatLinkUrl(value || ''))
+      .filter(Boolean)
+      .map(value => {
+        const parsed = new URL(value as string);
+        parsed.hash = '';
+        return parsed.toString();
+      });
+    sharedParsed.hash = '';
+    if (!bases.includes(sharedParsed.toString())) return open;
+    openParsed.hash = new URL(shared).hash;
+    return openParsed.toString();
+  } catch {
+    return open;
+  }
 }
 
 // Identity of one preview generation for image caching. An edit

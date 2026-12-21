@@ -4,7 +4,7 @@ import { AppState, Platform } from 'react-native';
 
 import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
-import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
+import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory, sameGeneratedFoodIdentity } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
 import { checkedFoodNutrition, estimateCapsForGrams, fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
@@ -1647,7 +1647,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         });
         const historyId = foodSnapshot(target).id;
         const foodHistory = current.foodHistory.map(entry => {
-          if (entry.id !== historyId || entry.photoId || entry.image) return entry;
+          if (entry.id !== historyId || entry.photoId || entry.image || !sameGeneratedFoodIdentity(entry, target)) return entry;
           const generatedSpriteKey = key ?? entry.generatedSpriteKey;
           if (entry.generatedSpriteKey === generatedSpriteKey && !entry.generatedImagePending) return entry;
           historyChanged = true;
@@ -1656,7 +1656,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const savedFoods = current.savedFoods.map(routine => {
           let routineChanged = false;
           const foods = routine.foods.map(food => {
-            if (food.name !== target.name || food.serving !== target.serving || food.photoId || food.image) return food;
+            if (!sameGeneratedFoodIdentity(food, target) || food.photoId || food.image) return food;
             const generatedSpriteKey = key ?? food.generatedSpriteKey;
             if (food.generatedSpriteKey === generatedSpriteKey && !food.generatedImagePending) return food;
             routineChanged = true;

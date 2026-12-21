@@ -782,7 +782,7 @@ function RoomMusicPartyInner({
                             x: e.nativeEvent.pageX,
                             y: e.nativeEvent.pageY,
                           })) return;
-                          if (!canControl || controlBusy || effectiveDurationMs <= 0 || seekWidth <= 0) return;
+                          if (!canControl || controlBusy || music.status === 'idle' || effectiveDurationMs <= 0 || seekWidth <= 0) return;
                           const frac = Math.min(1, Math.max(0, e.nativeEvent.locationX / seekWidth));
                           const targetMs = Math.round(frac * effectiveDurationMs);
                           void runAction('seek', async () => {

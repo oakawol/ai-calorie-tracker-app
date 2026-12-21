@@ -56,6 +56,45 @@ export function sameSavedFood(a: Food, b: Food): boolean {
     && a.macros.fat === b.macros.fat;
 }
 
+const sameOptionalNumber = (a: number | undefined, b: number | undefined) =>
+  a === b || (a !== undefined && b !== undefined && Number.isFinite(a) && Number.isFinite(b) && a === b);
+
+export function sameGeneratedFoodIdentity(a: Food, b: Food): boolean {
+  const per100A = a.nutritionPer100g;
+  const per100B = b.nutritionPer100g;
+  const samePer100 = per100A === undefined && per100B === undefined
+    ? true
+    : per100A !== undefined && per100B !== undefined
+      && sameOptionalNumber(per100A.calories, per100B.calories)
+      && sameOptionalNumber(per100A.protein, per100B.protein)
+      && sameOptionalNumber(per100A.carbs, per100B.carbs)
+      && sameOptionalNumber(per100A.fat, per100B.fat)
+      && sameOptionalNumber(per100A.fiber, per100B.fiber)
+      && sameOptionalNumber(per100A.sugar, per100B.sugar)
+      && sameOptionalNumber(per100A.sodiumMg, per100B.sodiumMg)
+      && sameOptionalNumber(per100A.saturatedFat, per100B.saturatedFat)
+      && sameOptionalNumber(per100A.transFat, per100B.transFat)
+      && sameOptionalNumber(per100A.addedSugar, per100B.addedSugar);
+  return normalize(a.name) === normalize(b.name)
+    && normalize(a.brand ?? '') === normalize(b.brand ?? '')
+    && normalize(a.foodId ?? '') === normalize(b.foodId ?? '')
+    && normalizeBarcode(a.barcode) === normalizeBarcode(b.barcode)
+    && normalizeServing(a.serving) === normalizeServing(b.serving)
+    && normalize(a.quantity ?? '') === normalize(b.quantity ?? '')
+    && sameOptionalNumber(a.servingGrams, b.servingGrams)
+    && sameOptionalNumber(a.macros.calories, b.macros.calories)
+    && sameOptionalNumber(a.macros.protein, b.macros.protein)
+    && sameOptionalNumber(a.macros.carbs, b.macros.carbs)
+    && sameOptionalNumber(a.macros.fat, b.macros.fat)
+    && sameOptionalNumber(a.fiber, b.fiber)
+    && sameOptionalNumber(a.sugar, b.sugar)
+    && sameOptionalNumber(a.sodiumMg, b.sodiumMg)
+    && sameOptionalNumber(a.saturatedFat, b.saturatedFat)
+    && sameOptionalNumber(a.transFat, b.transFat)
+    && sameOptionalNumber(a.addedSugar, b.addedSugar)
+    && samePer100;
+}
+
 export function findSavedFoodRoutine(savedFoods: readonly SavedFood[], food: Food): SavedFood | undefined {
   return savedFoods.find(routine => routine.foods.length === 1 && routine.foods[0] !== undefined && sameSavedFood(routine.foods[0], food));
 }

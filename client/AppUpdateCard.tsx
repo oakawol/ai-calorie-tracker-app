@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 import * as Updates from 'expo-updates';
 import {
   applyAppUpdate,
   checkForAppUpdate,
   downloadAppUpdate,
+  downloadPercent,
   getAppUpdateInfo,
   type AppUpdateState,
 } from '../src/services/appUpdates';
 import { getInstalledAppVersion, getUpdateTargetVersion } from '../src/services/appVersion';
+import { appUpdateCardState } from '../shared/appVersion';
 import { Button, Card, s } from './ui';
 
 const STATE_TEXT: Record<AppUpdateState, string> = {
@@ -28,12 +30,24 @@ export function AppUpdateCard() {
   const version = getInstalledAppVersion();
   const updates = Updates.useUpdates();
   const targetVersion = getUpdateTargetVersion(updates.downloadedUpdate) ?? getUpdateTargetVersion(updates.availableUpdate);
-  const [state, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
+  const [localState, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
   const [message, setMessage] = useState('');
+  // The card follows the live native update state.
+  // A background check or download must show here at once.
+  const state = appUpdateCardState(localState, updates);
+  useEffect(() => {
+    if (localState === 'error' && state !== 'error') {
+      setState('idle');
+      setMessage('');
+    }
+  }, [localState, state]);
+  const percent = downloadPercent(updates.downloadProgress);
   const busy = state === 'checking' || state === 'downloading' || state === 'applying';
-  const stateText = targetVersion && (state === 'available' || state === 'downloading' || state === 'ready')
-    ? `${STATE_TEXT[state]} Version ${targetVersion}.`
-    : STATE_TEXT[state];
+  const stateText = state === 'downloading' && percent !== null
+    ? `Downloading the update. ${percent}% done.${targetVersion ? ` Version ${targetVersion}.` : ''}`
+    : targetVersion && (state === 'available' || state === 'downloading' || state === 'ready')
+      ? `${STATE_TEXT[state]} Version ${targetVersion}.`
+      : STATE_TEXT[state];
 
   const run = async (action: () => Promise<void>) => {
     setMessage('');
@@ -56,7 +70,7 @@ export function AppUpdateCard() {
       {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
       {info.supported && state !== 'available' && state !== 'ready' && (
         <Button
-          title={state === 'checking' ? 'Checking...' : 'Check for updates'}
+          title={state === 'checking' ? 'Checking...' : state === 'downloading' ? 'Downloading...' : state === 'applying' ? 'Restarting...' : 'Check for updates'}
           disabled={busy}
           onPress={() => void run(async () => {
             setState('checking');

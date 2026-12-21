@@ -6,7 +6,9 @@ import {
   chatMediaCacheFileIsRole,
   chatMediaCacheFileName,
   chatMediaCacheFilesToPrune,
+  chatMediaCacheIdentities,
   chatMediaCacheIdentity,
+  chatMediaCacheIdentityGroup,
   chatMediaCacheRoomFolder,
   findChatMediaCacheFile,
   parseChatMediaCacheFileName,
@@ -266,9 +268,16 @@ function pruneDirectory(
   }
   if (!thumb && prunedIdentities.size) {
     // One thumbnail listing for every pruned identity, not one per file.
+    // Groups match across identity generations so a legacy
+    // original prunes its renamed thumbnail and the reverse.
+    const prunedGroups = new Set(
+      [...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)),
+    );
     for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
       const identity = parseChatMediaCacheFileName(candidate.name)?.identity;
-      if (identity && prunedIdentities.has(identity)) deleteFile(candidate);
+      if (identity && prunedGroups.has(chatMediaCacheIdentityGroup(identity))) {
+        deleteFile(candidate);
+      }
     }
   }
   const survivors = files.filter(file => !deleted.has(file));
@@ -281,17 +290,21 @@ function pruneDirectory(
     if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
     const messageId = key.split('|').pop() || '';
     const isThumb = key.includes('|thumb|');
-    const identity = chatMediaCacheIdentity(messageId);
+    const identities = chatMediaCacheIdentities(messageId);
     if (isThumb !== thumb) {
       // Pruning originals also deleted their thumbnails above. Drop
       // those marks too, or verify once would serve a deleted thumb.
-      if (!thumb && isThumb && prunedIdentities.has(identity)) {
+      const prunedGroups = new Set(
+        [...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)),
+      );
+      if (!thumb && isThumb
+        && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
         forgetMemory(key);
         addMiss(key);
       }
       continue;
     }
-    if (!remainingIdentities.has(identity)) {
+    if (!identities.some(identity => remainingIdentities.has(identity))) {
       forgetMemory(key);
       addMiss(key);
     }
@@ -576,9 +589,9 @@ export function removeCachedChatMediaThumb(
   }
   forgetMemory(key);
   addMiss(key);
-  const identity = chatMediaCacheIdentity(messageId);
   for (const file of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
-    if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+    const parsed = parseChatMediaCacheFileName(file.name);
+    if (parsed && chatMediaCacheFileIsPair(parsed, messageId)) deleteFile(file);
   }
 }
 
@@ -628,7 +641,8 @@ export function chatMediaCacheStats(
         if (kind === 'photo') {
           photos += new Set(originals
             .map(file => parseChatMediaCacheFileName(file.name)?.identity)
-            .filter(Boolean)).size;
+            .filter((identity): identity is string => Boolean(identity))
+            .map(identity => chatMediaCacheIdentityGroup(identity))).size;
         } else videos += originals.length;
         if (originals.length) roomHasMedia = true;
         bytes += originals.reduce((sum, file) => sum + (file.size ?? 0), 0);

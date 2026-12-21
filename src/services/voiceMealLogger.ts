@@ -327,6 +327,76 @@ async function estimateWithOpenAiCompatible(
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please try again.');
 }
 
+
+// Stated pack amount from the transcript only. Hindi
+// fraction words are exact. Paune do is one and three
+// quarters. Sawa do is two and a quarter. Teen chauthai
+// is three quarters. Do tihai is two thirds. The same
+// eaten amount repeated counts with multiplicity.
+// Sharing a pack does not name the share eaten. A share
+// above the whole pack is out of bound. Those amounts
+// stay unknown and never fall back to one whole pack.
+function statedPacketCount(transcript: string): { count: number } | { ambiguous: true } | null {
+  const raw = transcript.toLowerCase();
+  const words: Record<string, number> = {
+    ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4,
+    paanch: 5, panch: 5, five: 5, chhe: 6, six: 6, saat: 7, seven: 7,
+    aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10,
+    aadha: 0.5, aadhi: 0.5, half: 0.5, quarter: 0.25, chauthai: 0.25,
+    tihai: 1 / 3, paune: 0.75, paun: 0.75, sawa: 1.25, dedh: 1.5, dhai: 2.5,
+  };
+  const whole = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
+  const wholeValue = (token: string) => words[token] ?? Number(token);
+  const ownShare = /\b(?:mera|meri|mere|apna|apni|my)\s+(?:hissa|hisse|share)\b|\b(?:hissa|share)\s+(?:mera|meri|my)\b/.test(raw);
+  if (/\b(?:share|shared|sharing|baanta|baant|bantwara|split|divided|divide)\b/.test(raw) && !ownShare) {
+    const separateEaten = /\b(?:share|shared|sharing|baanta|baant)\b[^,;]*[,;][^,;]*\b(?:khaya|khaye|khayi|ate|eaten|had)\b/.test(raw);
+    if (!separateEaten) return { ambiguous: true };
+  }
+  if (/\b(?:share|hissa|hisse)\b/.test(raw)) {
+    for (const match of raw.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent|per cent)(?![a-z])/g)) {
+      const value = Number(match[1]);
+      if (!(value > 0 && value <= 100)) return { ambiguous: true };
+    }
+    for (const match of raw.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)) {
+      if (Number(match[2]) > 0 && Number(match[1]) / Number(match[2]) > 1) return { ambiguous: true };
+    }
+  }
+  const counted = raw
+    .replace(new RegExp(`\\b(?:packs?|packets?|bars?)\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
+      (_match, token: string, part: string) => `${wholeValue(token) / (part === 'chauthai' ? 4 : 3)} pack`)
+    .replace(/\b(?:packs?|packets?|bars?)\s+(?:ka|ki|of)\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\b/g,
+      (_match, token: string) => `${words[token]} pack`)
+    .replace(new RegExp(`\\b(?:paune|paun)\\s+${whole}\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) - 0.25))
+    .replace(new RegExp(`\\bsawa\\s+${whole}\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) + 0.25))
+    .replace(new RegExp(`\\b${whole}\\s+chauthai\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) / 4))
+    .replace(new RegExp(`\\b${whole}\\s+tihai\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) / 3));
+  if (/\b(?:paune|paun|sawa)\b/.test(counted)
+    && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?)\b/.test(counted)) return { ambiguous: true };
+  const clauses = counted.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+/).filter(Boolean);
+  const eatenValues: number[] = [];
+  const neutralValues: number[] = [];
+  for (const clause of clauses) {
+    const values = [...clause.matchAll(/\b(\d+(?:\.\d+)?|aadha|aadhi|half|quarter|chauthai|tihai|paune|paun|sawa|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|five)\s*(?:packs?|packets?|bars?)\b/g)]
+      .map(match => words[match[1]!] ?? Number(match[1]));
+    if (!values.length) continue;
+    if (values.some(value => !Number.isFinite(value) || value <= 0 || value > 20)) return { ambiguous: true };
+    if (/\b(?:khaya|khaye|khayi|ate|eaten|had|finished|piya|piye|drank)\b/.test(clause)) eatenValues.push(...values);
+    else if (!/\b(?:liya|liye|bought|bacha|bache|remaining|left|diya|gave)\b/.test(clause)) neutralValues.push(...values);
+  }
+  const values = eatenValues.length ? eatenValues : neutralValues;
+  if (!values.length) return null;
+  if (!values.every(value => value === values[0])) return { ambiguous: true };
+  const count = eatenValues.length ? values.reduce((sum, value) => sum + value, 0) : values[0]!;
+  if (!(count > 0 && count <= 20)) return { ambiguous: true };
+  if (/\b(?:share|hissa|hisse)\b/.test(raw)
+    && /\b(?:packs?|packets?|bars?)\s+(?:ka|ki|of)\b/.test(raw) && count > 1) return { ambiguous: true };
+  return { count };
+}
+
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
   if (!input.correction) {
@@ -370,11 +440,22 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
       // A mixed component merge already accounts for the amount eaten.
       // Scaling here would multiply the home food by the pack count as well.
       if (!gated.needs_pack_weight && !isMixedPacketEstimate(gated, 'voice')) {
+        const stated = statedPacketCount(transcript);
+        if (stated && 'ambiguous' in stated) {
+          const unknown = { ...gated } as unknown as Record<string, unknown>;
+          for (const field of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g', 'source_name', 'source_url', 'source_confidence', 'quantity', 'serving_grams', 'pack_weight_grams', 'label_serving_grams']) delete unknown[field];
+          unknown.needs_pack_weight = true;
+          unknown.confidence = gated.confidence === 'high' ? 'medium' : gated.confidence;
+          unknown.source_badges = ['unknown'];
+          unknown.unknown_nutrients = ['fiber', 'sugar'];
+          gated = unknown as unknown as ScannerEstimate;
+        }
         const text = `${matched.serving_description} ${matched.ingredients?.[0]?.quantity ?? ''} ${transcript}`.toLowerCase();
         const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|five|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
         const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5, aadha: 0.5, aadhi: 0.5, half: 0.5 };
-        const count = countMatch ? (words[countMatch[1]!] ?? Number(countMatch[1])) : 1;
-        if (Number.isFinite(count) && count > 0 && count <= 20 && count !== 1) {
+        const count = stated && 'count' in stated ? stated.count
+          : countMatch ? (words[countMatch[1]!] ?? Number(countMatch[1])) : 1;
+        if (!gated.needs_pack_weight && Number.isFinite(count) && count > 0 && count <= 20 && count !== 1) {
           const scaled = { ...gated } as unknown as Record<string, unknown>;
           for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']) {
             if (typeof scaled[field] === 'number') {

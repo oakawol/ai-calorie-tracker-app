@@ -101,6 +101,43 @@ export function normalizeLinkUrl(value) {
   }
 }
 
+// The address a card opens keeps its fragment. Fetching
+// and cache keys use the plain form above since a fragment
+// never reaches the site. Only the opening browser uses it.
+export function normalizeLinkOpenUrl(value) {
+  try {
+    const parsed = new URL(value);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    parsed.hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if ((parsed.protocol === 'https:' && parsed.port === '443') ||
+        (parsed.protocol === 'http:' && parsed.port === '80')) parsed.port = '';
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+// One fetched preview can serve many messages sharing one
+// page. Each message keeps its own shared address and its
+// fragment rides onto the final address when the redirect
+// named no fragment of its own.
+export function mergeLinkPreviewForMessage(current, preview) {
+  if (!preview || typeof preview !== 'object') return preview;
+  const ownUrl = normalizeLinkOpenUrl(current?.url || '');
+  if (!ownUrl) return preview;
+  const own = new URL(ownUrl);
+  const merged = { ...preview, url: ownUrl };
+  if (preview.finalUrl) {
+    const finalUrl = normalizeLinkOpenUrl(preview.finalUrl);
+    if (finalUrl) {
+      const finalParsed = new URL(finalUrl);
+      if (!finalParsed.hash && own.hash) finalParsed.hash = own.hash;
+      merged.finalUrl = finalParsed.toString();
+    }
+  }
+  return merged;
+}
+
 export function linkHostLabel(value) {
   try {
     return new URL(value).hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
@@ -580,7 +617,7 @@ export async function fetchLinkPreviewData(value, { lookup, request, deadlineAt 
 }
 
 export function fallbackLinkPreview(value) {
-  const normalized = normalizeLinkUrl(value) || value;
+  const normalized = normalizeLinkOpenUrl(value) || value;
   return {
     status: 'fallback',
     url: normalized,
@@ -589,7 +626,7 @@ export function fallbackLinkPreview(value) {
 }
 
 export function loadingLinkPreview(value) {
-  const normalized = normalizeLinkUrl(value) || value;
+  const normalized = normalizeLinkOpenUrl(value) || value;
   return {
     status: 'loading',
     url: normalized,

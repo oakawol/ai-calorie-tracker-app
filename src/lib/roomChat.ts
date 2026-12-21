@@ -32,7 +32,7 @@ import {
   recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
   nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   HEADLESS_QUEUE_RETRY_MS, headlessQueueRetryDelayMs,
-  QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueEntryFailure, releaseQueueEntryClaim,
+  QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueClaimRacePark, recordQueueEntryFailure, releaseQueueEntryClaim,
   removeRoomQueueEntries, saveRoomQueue, type QueuedRoomEntry,
 } from './roomOfflineQueue';
 
@@ -2920,11 +2920,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         // Claim race lost to the screen flush. That room head
         // uploads there; park this pick briefly so the loop
         // moves to other rooms instead of stopping or spinning.
-        recordQueueEntryFailure(
-          entry.clientId,
-          queueEntryRetry(entry.clientId)?.failures ?? 0,
-          Date.now() + 2000,
-        );
+        noteRetry(recordQueueClaimRacePark(entry.clientId));
         continue;
       }
       try {

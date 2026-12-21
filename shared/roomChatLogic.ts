@@ -236,9 +236,14 @@ export function extractFirstUrl(text: string): string | null {
 // mention after such a character and sliced the wrong name.
 // Fold once with an index map back to the original text, so a
 // folded match always slices the exact original name.
+// Greek sigma has two lowercase forms. The final form depends
+// on word position so per character folding must map both
+// lowercase forms and the capital form to one shared form.
+// A name ending in final sigma then matches typed capitals.
 const FOLD_SPECIALS: Record<string, string> = {
   'ß': 'ss', 'ẞ': 'ss', 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl',
   'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st',
+  'Σ': 'σ', 'ς': 'σ',
 };
 
 export function foldMentionText(value: string): string {
@@ -996,6 +1001,27 @@ export function firstViewableHeavyAnchor<T>(
     ? sortChatViewableByDisplayOrder(viewableItems, orderedItems, keyOf)
     : viewableItems;
   for (const item of ordered) {
+    const ids = identitiesOf(item);
+    if (ids.length) return { key: keyOf(item), ids: [...ids] };
+  }
+  return null;
+}
+
+// Leaving the bottom is different from heavy latching on.
+// The rendered rows are already the newest window so the
+// anchor names its first real row. The slice then keeps
+// every rendered row and the newest rows until the anchor
+// clears. Anchoring at the first viewable row dropped the
+// rendered rows above the viewport and Android wobbled.
+export function heavyBottomExitAnchor<T>(
+  renderedItems: readonly T[],
+  heavy: boolean,
+  searching: boolean,
+  keyOf: (item: T) => string,
+  identitiesOf: (item: T) => readonly string[],
+): { key: string; ids: string[] } | null {
+  if (!heavy || searching) return null;
+  for (const item of renderedItems) {
     const ids = identitiesOf(item);
     if (ids.length) return { key: keyOf(item), ids: [...ids] };
   }

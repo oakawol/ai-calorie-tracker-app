@@ -277,8 +277,11 @@ export function fcmPayload(message) {
           sound: 'default',
           visibility: 'PUBLIC',
           // Badge rides the visible alert only. A silent ack wake
-          // must never move the tray badge by itself.
-          notification_count: message.ackOnly ? undefined : cappedPushBadge(message.badge) || undefined,
+          // must never move the tray badge by itself. A supplied
+          // zero stays explicit so Android clears a stale count.
+          notification_count: message.ackOnly || message.badge === undefined
+            ? undefined
+            : cappedPushBadge(message.badge),
           // One tag per message. A room tag replaced the previous tray
           // notification, so a burst could hide every earlier alert.
           // Secret alerts get no tag at all, so no message id rides

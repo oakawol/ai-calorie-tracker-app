@@ -64,11 +64,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const [message, setMessage] = useState('');
   const [backgroundSteps, setBackgroundSteps] = useState<BackgroundStepsStatus | null>(null);
 
-  const busyRef = useRef(false);
+  const busyRef = useRef<{ owner: string | undefined; token: number } | null>(null);
+  const busyTokenRef = useRef(0);
   const accountRef = useRef(account);
   accountRef.current = account;
-  async function refreshBackgroundSteps() {
-    const targetAccount = account;
+  async function refreshBackgroundSteps(targetAccount = account) {
     const status = await getBackgroundStepsStatus(targetAccount).catch(() => null);
     if (accountRef.current === targetAccount) setBackgroundSteps(status);
   }
@@ -82,7 +82,8 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     setHealth(null);
     setBackgroundSteps(null);
     setMessage('');
-    setBusy(false);
+    if (busyRef.current?.owner !== account) busyRef.current = null;
+    setBusy(busyRef.current !== null);
     void getBackgroundStepsStatus(account).then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
     void getHealthStatus(account)
       .then(h => { if (active) setHealth(h); })
@@ -94,8 +95,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
-      void getHealthStatus(account).then(setHealth).catch(() => undefined);
-      void refreshBackgroundSteps();
+      const targetAccount = account;
+      void getHealthStatus(targetAccount)
+        .then(status => { if (accountRef.current === targetAccount) setHealth(status); })
+        .catch(() => undefined);
+      void refreshBackgroundSteps(targetAccount);
     });
     return () => subscription.remove();
   // refreshBackgroundSteps reads the current account each call.
@@ -116,12 +120,23 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, automaticReminders, reminderFrequency, sleepingTime, wakingTime]);
 
-  async function act(fn: () => Promise<void>) {
-    if (busyRef.current) return;
-    busyRef.current = true;
+  async function act(fn: (isCurrent: () => boolean) => Promise<void>) {
+    const owner = account;
+    if (busyRef.current?.owner === owner) return;
+    const token = busyTokenRef.current + 1;
+    busyTokenRef.current = token;
+    busyRef.current = { owner, token };
+    const isCurrent = () => accountRef.current === owner && busyRef.current?.token === token;
     setBusy(true);
     setMessage('');
-    try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { busyRef.current = false; setBusy(false); }
+    try {
+      await fn(isCurrent);
+    } catch (e) {
+      if (isCurrent()) setMessage(e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      if (busyRef.current?.token === token) busyRef.current = null;
+      if (accountRef.current === owner && busyRef.current === null) setBusy(false);
+    }
   }
 
   // Map the saved provider name to this phone first. A priority saved
@@ -135,7 +150,10 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item!);
     void hapticTabSelect();
-    void n.updateAppSettings({ healthSourcePriority: next }).then(() => n.syncHealth()).catch(() => undefined);
+    const owner = account;
+    void n.updateAppSettings({ healthSourcePriority: next })
+      .then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; })
+      .catch(() => undefined);
   };
 
   const backgroundOn = backgroundSteps?.enabled === true;
@@ -171,8 +189,9 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           title={reminders?.enabled ? 'Turn off reminders' : 'Turn on reminders'}
           secondary
           disabled={busy || !reminders?.supported}
-          onPress={() => void act(async () => {
+          onPress={() => void act(async (isCurrent) => {
             const next = await setRemindersEnabled(!reminders?.enabled, account, n.appSettings);
+            if (!isCurrent()) return;
             setReminders(next);
             await n.updateAppSettings({ automaticReminders: next.enabled });
           })}
@@ -200,20 +219,22 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
             title={health?.enabled ? 'Disconnect' : 'Connect'}
             secondary
             disabled={busy || !health?.available}
-            onPress={() => void act(async () => {
-              setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account));
-              // Connect resumes and disconnect pauses background steps,
-              // so its status rows must be re-read right after.
-              await refreshBackgroundSteps();
+            onPress={() => void act(async (isCurrent) => {
+              const nextHealth = health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account);
+              if (!isCurrent()) return;
+              setHealth(nextHealth);
+              // Connect resumes and disconnect pauses background steps.
+              // Its status rows must be read again right after.
+              await refreshBackgroundSteps(account);
             })}
           />
-          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async () => { await n.syncHealth(); setHealth(await getHealthStatus(account)); })} />}
+          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async (isCurrent) => { await n.syncHealth(); if (!isCurrent()) return; const nextHealth = await getHealthStatus(account); if (isCurrent()) setHealth(nextHealth); })} />}
         </View>
         {Platform.OS === 'android' && health?.available && (
           <Button title="Manage permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />
         )}
         {Platform.OS === 'ios' && health?.enabled && health.partial && (
-          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async () => { setHealth(await requestHealthAccess(account)); await refreshBackgroundSteps(); })} />
+          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async (isCurrent) => { const nextHealth = await requestHealthAccess(account); if (!isCurrent()) return; setHealth(nextHealth); await refreshBackgroundSteps(account); })} />
         )}
       </InnerCard>
 
@@ -244,10 +265,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
                 title="Turn off"
                 secondary
                 disabled={busy}
-                onPress={() => void act(async () => {
+                onPress={() => void act(async (isCurrent) => {
                   await disableBackgroundSteps();
+                  if (!isCurrent()) return;
                   setMessage('Background Steps is off.');
-                  await refreshBackgroundSteps();
+                  await refreshBackgroundSteps(account);
                 })}
               />
             ) : (
@@ -255,9 +277,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
                 style={{ flex: 1, minWidth: 0 }}
                 title="Turn on"
                 disabled={busy || !health?.enabled}
-                onPress={() => void act(async () => {
-                  setMessage(await enableBackgroundSteps(n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000, account));
-                  await refreshBackgroundSteps();
+                onPress={() => void act(async (isCurrent) => {
+                  const nextMessage = await enableBackgroundSteps(n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000, account);
+                  if (!isCurrent()) return;
+                  setMessage(nextMessage);
+                  await refreshBackgroundSteps(account);
                 })}
               />
             )}
@@ -266,10 +290,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
               title="Send test"
               secondary
               disabled={busy}
-              onPress={() => void act(async () => {
+              onPress={() => void act(async (isCurrent) => {
                 await sendTestStepNotification();
+                if (!isCurrent()) return;
                 setMessage('Test notification sent.');
-                await refreshBackgroundSteps();
+                await refreshBackgroundSteps(account);
               })}
             />
           </View>
@@ -302,7 +327,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           </View>
           );
         })}
-        <FeedbackPressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => n.syncHealth()).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+        <FeedbackPressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); const owner = account; void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; }).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
         </FeedbackPressable>

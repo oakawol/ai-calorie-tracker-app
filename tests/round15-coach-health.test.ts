@@ -71,7 +71,7 @@ describe('round fifteen coach and health fixes', () => {
   it('background steps status refreshes after health connect and disconnect', () => {
     const card = read('client/NativeIntegrationsCard.tsx');
     const toggle = between(card, 'title={health?.enabled ? \'Disconnect\' : \'Connect\'}', '{health?.enabled && <Button');
-    expect(toggle.indexOf('setHealth(')).toBeLessThan(toggle.indexOf('await refreshBackgroundSteps();'));
+    expect(toggle.indexOf('setHealth(')).toBeLessThan(toggle.indexOf('await refreshBackgroundSteps(account);'));
   });
 
   it('notification tap listener removes itself when it resolves after cleanup', () => {

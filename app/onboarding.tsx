@@ -534,7 +534,7 @@ export default function OnboardingScreen() {
                 <>
                   <UnitToggle options={['kg', 'lb']} value={targetUnit} onChange={setTargetUnit} colors={colors} />
                   {targetUnit === 'kg' ? (
-                    <WheelPicker label="Target weight" value={targetKg} min={30} max={400} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
+                    <WheelPicker key={`${owner}:target`} label="Target weight" value={targetKg} min={30} max={400} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
                   ) : (
                     <WheelPicker
                       label="Target weight"
@@ -568,14 +568,14 @@ export default function OnboardingScreen() {
               {step === 2 && (
                 <>
                   <Field label="Your name" value={name} onChange={value => { setName(value); setCompanionFocus('name'); }} onFocus={() => setCompanionFocus('name')} onBlur={() => setCompanionFocus('none')} />
-                  <WheelPicker label="Age" value={age} min={18} max={100} unit="years" onChange={setAge} onFocus={() => setCompanionFocus('age')} colors={colors} />
+                  <WheelPicker key={`${owner}:age`} label="Age" value={age} min={18} max={100} unit="years" onChange={setAge} onFocus={() => setCompanionFocus('age')} colors={colors} />
                   <View style={{ gap: 8 }}>
                     <View style={s.row}>
                       <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Height</Text>
                       <UnitToggle options={['cm', 'ft/in']} value={heightUnit} onChange={setHeightUnit} colors={colors} />
                     </View>
                     {heightUnit === 'cm' ? (
-                      <WheelPicker label="Height in cm" value={heightCm} min={100} max={250} unit="cm" onChange={setHeightCm} onFocus={() => setCompanionFocus('height')} colors={colors} />
+                      <WheelPicker key={`${owner}:height`} label="Height in cm" value={heightCm} min={100} max={250} unit="cm" onChange={setHeightCm} onFocus={() => setCompanionFocus('height')} colors={colors} />
                     ) : (
                       <WheelPicker
                         label="Height in feet and inches"
@@ -596,7 +596,7 @@ export default function OnboardingScreen() {
                       <UnitToggle options={['kg', 'lb']} value={weightUnit} onChange={setWeightUnit} colors={colors} />
                     </View>
                     {weightUnit === 'kg' ? (
-                      <WheelPicker label="Current weight" value={weightKg} min={30} max={400} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
+                      <WheelPicker key={`${owner}:weight`} label="Current weight" value={weightKg} min={30} max={400} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
                     ) : (
                       <WheelPicker
                         label="Current weight"

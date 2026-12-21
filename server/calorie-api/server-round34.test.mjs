@@ -264,7 +264,7 @@ test('round34 amount voice mixed multiple counts percent pack ka aadha grams', (
   }
   assert.equal(mixed('pack ka aadha, 28.1 g').ingredients[0].estimated_calories, 146);
   assert.equal(mixed('1 pack and 2 packs'), null);
-  assert.equal(mixed('half pack and half pack'), null);
+  assert.equal(mixed('half pack and half pack').ingredients[0].estimated_calories, 292);
 });
 
 test('round34 approx bound colon onwards', () => {

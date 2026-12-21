@@ -79,7 +79,7 @@ describe('round 26 finding 2 heavy anchor only heavy nonsearch first viewable on
     expect(screen).toContain('if (heavyChat && !previousHeavyChatRef.current && activeRoomId');
     expect(screen).toContain('firstViewableHeavyAnchor(');
     expect(screen).toContain('stored.info.viewableItems.map(entry => entry.item)');
-    expect(screen).toContain('const anchor = heavyChat && !roomSearch.trim()');
+    expect(screen).toContain('const anchor = heavyBottomExitAnchor(');
     expect(screen).toContain('if (firstOlder && heavyChatRef.current) {');
     expect(screen).toContain('if (roomSearch.trim()) {\n              setHeavyDisplayLimit(current => current + 25);');
     expect(screen).toContain('const anchorKey = heavyAnchorKey ?? latchAnchorKey;');

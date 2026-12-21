@@ -48,7 +48,7 @@ describe('round35 main', () => {
     expect(background).toContain('await AsyncStorage.multiRemove(keys)');
     // The settings card shows the real result, never a stale on message.
     const card = source('client/NativeIntegrationsCard.tsx');
-    expect(card).toContain('setMessage(await enableBackgroundSteps(');
+    expect(card).toContain('const nextMessage = await enableBackgroundSteps(');
   });
 
   it('android steps cap keeps newest records like ios and notes it', () => {

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
+import { boundedStepMilestoneSeen, crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
 import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
@@ -766,7 +766,8 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
     const day = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
     const key = `@oakawol/step-milestones/${accountId || 'guest'}/${day}`;
     try {
-      const seen = new Set<string>(JSON.parse(await AsyncStorage.getItem(key) || '[]') as string[]);
+      const storedSeen: unknown = JSON.parse(await AsyncStorage.getItem(key) || '[]');
+      const seen = new Set<string>(boundedStepMilestoneSeen(Array.isArray(storedSeen) ? storedSeen : []));
       const highest = highestFreshStepMilestone(steps, goal, seen);
       if (!highest) return null;
       const module = await notifications();
@@ -784,7 +785,7 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
       });
       for (const item of crossedStepMilestones(steps, goal)) seen.add(item);
-      await AsyncStorage.setItem(key, JSON.stringify([...seen]));
+      await AsyncStorage.setItem(key, JSON.stringify(boundedStepMilestoneSeen(seen)));
       return highest;
     } catch {
       return null;

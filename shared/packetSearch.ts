@@ -70,6 +70,13 @@ export function normalizePacketText(value: unknown) {
     // name match, same as the server.
     .replace(/(?<![a-z0-9])([a-z])\s*&\s*([a-z])s(?![a-z0-9])/g, '$1$2')
     .replace(/(?<![a-z0-9])([a-z])\s*&\s*([a-z])(?![a-z0-9])/g, '$1$2')
+    // A logo ampersand reads as the word and. Ben and Jerry
+    // and the ampersand spelling name one brand. A plus sign
+    // after a word reads as plus. Protein plus stays distinct
+    // from plain Protein in every identity match.
+    .replace(/&/g, ' and ')
+    .replace(/(?<=[a-z0-9])\+(?![a-z0-9])/g, ' plus')
+    .replace(/(?<=[a-z])\+(?=[a-z])/g, ' plus ')
     // Hindi printed identity stays identity, same as server.
     .replace(/[^a-z0-9\u0900-\u0963\u0970-\u097f]+/g, ' ')
     // A numeric variant token is identity, joined or spaced:
@@ -101,15 +108,24 @@ export function normalizePacketText(value: unknown) {
 function foldTrailingS(token: string) {
   if (token === 'mms') return 'mm';
   if (token === '7ups') return '7up';
-  return token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+  return token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
     ? token.slice(0, -1)
     : token;
 }
 
 function canonicalBrandText(value: unknown) {
-  return normalizePacketText(value).split(' ')
-    .map(token => foldTrailingS(token))
-    .join(' ');
+  // The word and is logo filler in a brand. Single letter
+  // runs join so A and W lands on the same form as the
+  // ampersand logo. Ben and Jerry lands beside Ben Jerry.
+  const words = normalizePacketText(value).split(' ')
+    .filter(token => token && token !== 'and')
+    .map(token => foldTrailingS(token));
+  const joined: string[] = [];
+  for (const word of words) {
+    if (word.length === 1 && joined.at(-1)?.length === 1) joined[joined.length - 1] += word;
+    else joined.push(word);
+  }
+  return joined.join(' ');
 }
 
 function brandTextIncludes(text: unknown, brand: unknown) {
@@ -136,7 +152,8 @@ function tokens(value: unknown, canonicalize: (value: unknown) => string = norma
   // collapse to the shared word alone. Only the articles a and
   // i stay filler, same as the server.
   return new Set(canonicalize(value).split(' ')
-    .filter(token => token.length > 1 || (token && token !== 'a' && token !== 'i')));
+    .filter(token => token !== 'and'
+      && (token.length > 1 || (token && token !== 'a' && token !== 'i'))));
 }
 
 function tokenOverlap(left: unknown, right: unknown, canonicalize: (value: unknown) => string = normalizePacketText) {
@@ -191,6 +208,14 @@ function reliableSource(candidate: PacketSearchCandidate, groundingSources: Arra
   // that merely contains the brand text, like fakeamul.com or
   // amul.example.com, is not the manufacturer.
   const brandToken = canonicalBrandText(candidate.brand).replace(/ /g, '');
+  // Known logo domains stay trusted even when the joined
+  // brand is short. The ampersand logo maker page is aw.com
+  // and the Ben Jerry maker page is benjerry.com.
+  const knownLogoDomains: Record<string, string> = { aw: 'aw.com', benjerry: 'benjerry.com' };
+  if (knownLogoDomains[brandToken]) {
+    const domain = knownLogoDomains[brandToken]!;
+    return host === domain || host.endsWith(`.${domain}`);
+  }
   if (brandToken.length < 3) return false;
   // The domain carries the possessive form, haldirams.com for the
   // logo Haldiram's. Fold the label through the same canonical
@@ -405,7 +430,7 @@ export function canonicalPacketClaim(claim: unknown) {
     // Claim plurals fold, no preservatives beside no
     // preservative. This is claim text only, never variant.
     .split(' ')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+    .map(token => token !== 'plus' && token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
       ? token.slice(0, -1)
       : token)
     .join(' ');
@@ -517,8 +542,8 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
   // A category name carrying a number or a single letter
   // is that exact variant, same as the server: Biscuit 7,
   // Parle G and Vitamin D never collapse to the category.
-  const estimateWords = normalizePacketText(`${estimateName} ${estimate.product_variant || ''}`).split(' ').filter(Boolean);
-  const candidateWords = new Set(normalizePacketText(candidateName).split(' ').filter(Boolean));
+  const estimateWords = canonicalBrandText(`${estimateName} ${estimate.product_variant || ''}`).split(' ').filter(Boolean);
+  const candidateWords = new Set(canonicalBrandText(candidateName).split(' ').filter(Boolean));
   const categoryIdentity = estimateWords.filter((word, index) =>
     (word.length === 1 && word !== 'a' && word !== 'i'
       && !/^\d+$/.test(estimateWords[index - 1] || ''))
@@ -779,6 +804,20 @@ function ambiguousPacketAmount(raw: string) {
 function packetComponentAmount(quantity: string, candidate: PacketSearchCandidate): { grams: number; count?: number } | null {
   const raw = String(quantity || '').toLowerCase().replace(/,/g, '');
   if (ambiguousPacketAmount(raw)) return null;
+  // Sharing a pack does not name the share eaten. An own
+  // share amount is exact. A share above the whole pack is
+  // out of bound and stays unknown.
+  const ownShare = /\b(?:mera|meri|mere|apna|apni|my)\s+(?:hissa|hisse|share)\b|\b(?:hissa|share)\s+(?:mera|meri|my)\b/.test(raw);
+  if (/\b(?:share|shared|sharing|baanta|baant|bantwara|split|divided|divide)\b/.test(raw) && !ownShare) return null;
+  if (/\b(?:share|hissa|hisse)\b/.test(raw)) {
+    for (const match of raw.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent|per cent)(?![a-z])/g)) {
+      const value = Number(match[1]);
+      if (!(value > 0 && value <= 100)) return null;
+    }
+    for (const match of raw.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)) {
+      if (Number(match[2]) > 0 && Number(match[1]) / Number(match[2]) > 1) return null;
+    }
+  }
   const packWeight = candidate.pack_weight_g;
   const gramUnitFactor = (unit: string) => unit === 'kg' || unit.startsWith('kilogram')
     || unit === 'l' || unit.startsWith('lit') ? 1000
@@ -791,13 +830,48 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
     .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
   const distinctGrams = [...new Set(gramValues.map(value => Math.round(value * 10) / 10))];
   const countWords: Record<string, number> = {
-    half: 0.5, aadha: 0.5, aadhi: 0.5, ek: 1, one: 1, do: 2, two: 2,
-    teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5,
+    half: 0.5, aadha: 0.5, aadhi: 0.5, quarter: 0.25, chauthai: 0.25,
+    tihai: 1 / 3, paune: 0.75, paun: 0.75, sawa: 1.25,
+    ek: 1, one: 1, do: 2, two: 2,
+    teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5,
+    chhe: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8,
+    nau: 9, nine: 9, das: 10, ten: 10,
   };
-  const container = raw.match(/\b(\d+(?:\.\d+)?|half|aadha|aadhi|ek|one|do|two|teen|three|char|chaar|four|paanch|five)\s+(?:whole\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/);
-  if (container) {
-    const count = countWords[container[1]!] ?? Number(container[1]);
+  // Hindi fraction words are exact amounts. Paune do is
+  // one and three quarters. Sawa do is two and a quarter.
+  // Teen chauthai is three quarters. Do tihai is two thirds.
+  const whole = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
+  const wholeValue = (token: string) => countWords[token] ?? Number(token);
+  const counted = raw
+    .replace(new RegExp(`\\b(?:packs?|packets?|bars?|bottles?|cans?)\\s+(?:ka|ki|of)\\s+${whole}\\s+(chauthai|tihai)\\b`, 'g'),
+      (_match, token: string, part: string) => `${wholeValue(token) / (part === 'chauthai' ? 4 : 3)} pack`)
+    .replace(/\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\s+(aadha|aadhi|half|quarter|chauthai|tihai|paune|paun)\b/g,
+      (_match, token: string) => `${countWords[token]} pack`)
+    .replace(new RegExp(`\\b(?:paune|paun)\\s+${whole}\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) - 0.25))
+    .replace(new RegExp(`\\bsawa\\s+${whole}\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) + 0.25))
+    .replace(new RegExp(`\\b${whole}\\s+chauthai\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) / 4))
+    .replace(new RegExp(`\\b${whole}\\s+tihai\\b`, 'g'),
+      (_match, token: string) => String(wholeValue(token) / 3));
+  // A Hindi fraction word left with no exact amount stays
+  // unknown and never falls back to one whole pack.
+  if (/\b(?:paune|paun|sawa)\b/.test(counted)
+    && !/\b(?:paune|paun|sawa)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?|servings?|serves?|portions?|scoops?|cups?)\b/.test(counted)) return null;
+  const countPattern = '(\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|tihai|paune|paun|sawa|ek|one|do|two|teen|three|char|chaar|four|paanch|five)';
+  const containers = [...counted.matchAll(new RegExp(`\\b${countPattern}\\s+(?:whole\\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\\b`, 'g'))]
+    .map(match => countWords[match[1]!] ?? Number(match[1]));
+  if (containers.length) {
+    // The same amount repeated counts with multiplicity.
+    // Two halves make one whole. Different amounts stay
+    // ambiguous and never scale by the first amount alone.
+    if (!containers.every(value => value === containers[0])) return null;
+    const count = containers.reduce((sum, value) => sum + value, 0);
     if (!Number.isFinite(count) || count <= 0 || count > 20) return null;
+    if (/\b(?:share|hissa|hisse)\b/.test(raw)
+      && /\b(?:packs?|packets?|bars?|bottles?|cans?)\s+(?:ka|ki|of)\b/.test(raw)
+      && count > 1) return null;
     const wholeGrams = count * packWeight;
     if (distinctGrams.length > 1) return null;
     if (distinctGrams.length === 1) {
@@ -814,12 +888,15 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   }
   if (distinctGrams.length === 1) return { grams: distinctGrams[0]! };
   if (distinctGrams.length > 1) return null;
-  const counted = raw.match(/\b(\d+(?:\.\d+)?|half|aadha|aadhi|ek|one|do|two|teen|three|char|chaar|four|paanch|five)\s+(?:servings?|serves?|portions?|scoops?|cups?)\b/);
-  if (counted && candidate.serving_size_g) {
-    const count = countWords[counted[1]!] ?? Number(counted[1]);
+  const servings = [...counted.matchAll(new RegExp(`\\b${countPattern}\\s+(?:servings?|serves?|portions?|scoops?|cups?)\\b`, 'g'))]
+    .map(match => countWords[match[1]!] ?? Number(match[1]));
+  if (servings.length && candidate.serving_size_g) {
+    if (!servings.every(value => value === servings[0])) return null;
+    const count = servings.reduce((sum, value) => sum + value, 0);
     if (Number.isFinite(count) && count > 0 && count <= 20) {
       return { grams: count * candidate.serving_size_g };
     }
+    return null;
   }
   return null;
 }
@@ -914,12 +991,33 @@ export function mergeMixedPacketComponentEstimate(
   return merged;
 }
 
+// The identity rescue placeholder carries one calorie and
+// zero macros only so the estimate shape stays valid. Those
+// values were never printed on a label. They are never
+// printed proof and searched core always replaces them.
+export function isIdentityRescuePlaceholder(estimate: ScannerEstimate) {
+  if (!estimate || typeof estimate !== 'object') return false;
+  if ((estimate as unknown as Record<string, unknown>).identity_rescue_placeholder === true) return true;
+  return estimate.needs_pack_weight === true
+    && estimate.estimated_calories === 1
+    && estimate.protein_g === 0
+    && estimate.carbs_g === 0
+    && estimate.fat_g === 0
+    && estimate.serving_description === '1 pack'
+    && estimate.fiber_g === undefined
+    && estimate.sugar_g === undefined
+    && estimate.sodium_mg === undefined
+    && !estimate.source_badges?.includes('back_label')
+    && estimate.food_type !== 'back_label';
+}
+
 export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: PacketSearchCandidate, kind = 'photo'): ScannerEstimate | null {
   if (estimate.food_type === 'home_meal') return null;
   if (isMixedPacketEstimate(estimate, kind)) return mergeMixedPacketComponentEstimate(estimate, candidate, kind);
   if (!packetIdentityMatches(estimate, candidate)) return null;
   const searched = searchedPacketNutrition(candidate);
-  const printedCore = (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
+  const rescuePlaceholder = isIdentityRescuePlaceholder(estimate);
+  const printedCore = !rescuePlaceholder && (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
   // A known pack weight is identity in every flow, front
   // photo included, not only a printed back label. A searched
   // pack of another weight is another SKU: its whole pack
@@ -996,6 +1094,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
     merged.serving_description = `1 pack (${candidate.pack_weight_g} g)`;
   }
   delete merged.needs_pack_weight;
+  delete (merged as unknown as Record<string, unknown>).identity_rescue_placeholder;
   delete merged.ingredients;
   delete merged.unknown_nutrients;
   merged.brand = estimate.brand || candidate.brand;
@@ -1011,9 +1110,9 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   if (kind === 'photo') badges.add('front');
   if (kind === 'packet') {
     badges.add('front');
-    badges.add('back_label');
+    if (!rescuePlaceholder) badges.add('back_label');
   }
-  if (kind === 'label') badges.add('back_label');
+  if (kind === 'label' && !rescuePlaceholder) badges.add('back_label');
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => (merged as unknown as Record<string, unknown>)[field] === undefined);
   if (missingOptional) badges.add('unknown');
   else badges.delete('unknown');

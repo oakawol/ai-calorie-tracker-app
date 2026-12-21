@@ -68,12 +68,61 @@ export function chatMediaCacheRole(messageId: string): ChatMediaCacheRole {
   return messageId.endsWith(CHAT_MEDIA_PREVIEW_SUFFIX) ? 'preview' : 'original';
 }
 
+// The old identity was one 32 bit hash. Two photos in one
+// room could share it and serve each other from cache.
+// The new identity is a 64 bit hash plus the last plain
+// characters of the message id itself. Old files still
+// match through the legacy forms below and rename to the
+// new identity on their next touch or rewrite.
+function hashText64(value: string): string {
+  let hash = 14695981039346656037n;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= BigInt(value.charCodeAt(index));
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return hash.toString(36).padStart(13, '0');
+}
+
+function chatMediaCacheIdSuffix(messageId: string): string {
+  const plain = chatMediaCacheBaseMessageId(messageId)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  return plain.slice(-8) || 'media';
+}
+
 export function chatMediaCacheIdentity(messageId: string): string {
-  return hashText(chatMediaCacheBaseMessageId(messageId));
+  const base = chatMediaCacheBaseMessageId(messageId);
+  // The padded legacy hash leads so prune can group a
+  // legacy half with its renamed sibling half below.
+  const legacyLead = hashText(base).padStart(7, '0');
+  return `${legacyLead}${hashText64(base)}${chatMediaCacheIdSuffix(messageId)}`;
+}
+
+// One prune group per photo across identity generations.
+// A legacy identity is the short hash alone. A new
+// identity leads with that same hash padded to seven
+// characters so both forms land in one group and prune
+// never splits a pair only because one half renamed.
+export function chatMediaCacheIdentityGroup(identity: string): string {
+  if (identity.length <= 7) return identity;
+  return identity.slice(0, 7).replace(/^0+(?=.)/, '');
 }
 
 function legacyChatMediaCacheIdentity(messageId: string): string {
   return hashText(messageId);
+}
+
+// Every identity form one message may already sit under
+// on the phone. Prune memory checks use the whole set so
+// a legacy file that survived prune is never marked gone
+// only because its name predates the wider identity.
+export function chatMediaCacheIdentities(messageId: string): string[] {
+  const base = chatMediaCacheBaseMessageId(messageId);
+  return [...new Set([
+    chatMediaCacheIdentity(messageId),
+    legacyChatMediaCacheIdentity(base),
+    legacyChatMediaCacheIdentity(`${base}${CHAT_MEDIA_PREVIEW_SUFFIX}`),
+  ])];
 }
 
 export function chatMediaCacheKind(messageKind: string): ChatMediaCacheKind | null {
@@ -116,7 +165,9 @@ export function chatMediaCacheFileIsRole(
   messageId: string,
 ): boolean {
   const role = chatMediaCacheRole(messageId);
-  const pairMatch = parsed.identity === chatMediaCacheIdentity(messageId)
+  const base = chatMediaCacheBaseMessageId(messageId);
+  const pairMatch = (parsed.identity === chatMediaCacheIdentity(messageId)
+    || parsed.identity === legacyChatMediaCacheIdentity(base))
     && (parsed.role === role || (parsed.role === null && role === 'original'));
   const legacyPreviewMatch = role === 'preview'
     && parsed.role === null
@@ -131,9 +182,7 @@ export function chatMediaCacheFileIsPair(
   parsed: ParsedChatMediaCacheFile,
   messageId: string,
 ): boolean {
-  const base = chatMediaCacheBaseMessageId(messageId);
-  return parsed.identity === chatMediaCacheIdentity(messageId)
-    || parsed.identity === legacyChatMediaCacheIdentity(`${base}${CHAT_MEDIA_PREVIEW_SUFFIX}`);
+  return chatMediaCacheIdentities(messageId).includes(parsed.identity);
 }
 
 export function findChatMediaCacheFile<T extends ChatMediaCacheFileLike>(
@@ -169,9 +218,10 @@ export function chatMediaCacheFilesToPrune<T extends ChatMediaCacheFileLike>(
     .filter((entry): entry is { file: T; meta: ParsedChatMediaCacheFile } => Boolean(entry.meta));
   const groups = new Map<string, typeof parsed>();
   for (const entry of parsed) {
-    const group = groups.get(entry.meta.identity) ?? [];
+    const groupKey = chatMediaCacheIdentityGroup(entry.meta.identity);
+    const group = groups.get(groupKey) ?? [];
     group.push(entry);
-    groups.set(entry.meta.identity, group);
+    groups.set(groupKey, group);
   }
   const ranked = [...groups.values()].sort((a, b) => {
     const newest = (group: typeof parsed) => Math.max(...group.map(entry => entry.meta.lastAccessAt));

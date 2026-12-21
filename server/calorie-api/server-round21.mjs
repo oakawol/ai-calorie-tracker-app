@@ -293,7 +293,10 @@ export function keepBestUnknownEstimate(current, candidate) {
 // every optional value, never a low confidence guess. Anything
 // else stays needs_pack_weight after every fallback.
 export function photoExactPackProof(estimate, kind = 'photo') {
-  if (!estimate || estimate.needs_pack_weight === true) return null;
+  // The identity rescue placeholder is never printed proof.
+  // Its one calorie and zero macros only keep the shape valid.
+  if (!estimate || estimate.identity_rescue_placeholder === true) return null;
+  if (estimate.needs_pack_weight === true) return null;
   if (!(estimate.pack_weight_grams > 0)) return null;
   const core = ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g']
     .every(field => Number.isFinite(estimate[field]) && estimate[field] >= 0);

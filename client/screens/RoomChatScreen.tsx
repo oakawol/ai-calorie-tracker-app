@@ -86,7 +86,7 @@ import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
-import { eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
+import { eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -112,7 +112,7 @@ import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -839,7 +839,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, previewVersion, roomId, status]);
   const previewUrl = preview ? eligibleChatLinkUrl(preview.url) : null;
   if (!preview || !status || !previewUrl) return null;
-  const openUrl = eligibleChatLinkUrl(preview.finalUrl || '') || previewUrl;
+  const openUrl = linkPreviewOpenUrl(preview, message.text) || previewUrl;
   const open = () => void Linking.openURL(openUrl).catch(() => undefined);
   const cardBackground = own ? 'rgba(255,255,255,0.16)' : dm.surface;
   const titleColor = own ? dm.ownText : dm.otherText;
@@ -2709,6 +2709,8 @@ export default function RoomChatScreen() {
   // instead of being swallowed by the in flight guard.
   const flushAgainRef = useRef<{ retryAlbumId: string | null } | null>(null);
   const queueRetryAtRef = useRef(0);
+  const queueClaimRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueClaimRetryAtRef = useRef(0);
   const queueLoadedOwnerRef = useRef<string | null>(null);
   const landedAlbumRef = useRef(new Map<string, { roomId: string; ids: Set<string> }>());
   const seenSocketMessageRef = useRef(new Set<string>());
@@ -5353,11 +5355,22 @@ export default function RoomChatScreen() {
         // pick above skips claimed heads, so this only fires on
         // a race, and the short park stops a spin on this room.
         if (!claimToken) {
-          recordQueueEntryFailure(
-            entry.clientId,
-            queueEntryRetry(entry.clientId)?.failures ?? 0,
-            Date.now() + 2000,
-          );
+          const retryAt = recordQueueClaimRacePark(entry.clientId);
+          // One wake at park expiry. The plain interval
+          // beat could leave this entry sitting long past
+          // the short claim race park.
+          if (!queueClaimRetryTimerRef.current
+            || retryAt < queueClaimRetryAtRef.current) {
+            if (queueClaimRetryTimerRef.current) {
+              clearTimeout(queueClaimRetryTimerRef.current);
+            }
+            queueClaimRetryAtRef.current = retryAt;
+            queueClaimRetryTimerRef.current = setTimeout(() => {
+              queueClaimRetryTimerRef.current = null;
+              queueClaimRetryAtRef.current = 0;
+              void flushQueueRef.current();
+            }, Math.max(0, retryAt - Date.now()));
+          }
           continue;
         }
         claimedEntry = { clientId: entry.clientId, token: claimToken };
@@ -5740,6 +5753,14 @@ export default function RoomChatScreen() {
     return () => clearInterval(timer);
   }, [queue.length, flushQueue]);
 
+  useEffect(() => () => {
+    if (queueClaimRetryTimerRef.current) {
+      clearTimeout(queueClaimRetryTimerRef.current);
+      queueClaimRetryTimerRef.current = null;
+      queueClaimRetryAtRef.current = 0;
+    }
+  }, []);
+
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') { void flushQueue(); void retryPendingUnsends(); }
@@ -5902,6 +5923,16 @@ export default function RoomChatScreen() {
     // messages were still unseen above.
     applyRooms(applyMessageToRooms(roomsRef.current, message, me, null), undefined, { unread: 'local', captured });
   });
+
+  const reopenChatGame = async (message: RoomMessage) => {
+    if (!message.game || gameInFlightRef.current.has(message.id)) return;
+    gameInFlightRef.current.add(message.id);
+    try {
+      await startChatGame(message.game.gameType);
+    } finally {
+      gameInFlightRef.current.delete(message.id);
+    }
+  };
 
   const handleGameAction = useCallback(async (message: RoomMessage, action: ChatGameAction) => {
     if (!message.game || gameInFlightRef.current.has(message.id)) return;
@@ -7967,7 +7998,7 @@ export default function RoomChatScreen() {
               me={me}
               busy={gameBusyIds.has(message.id)}
               namesByUserId={Object.fromEntries(room.members.map(member => [member.userId, memberDisplayName(member)]))}
-              onReopen={() => void startChatGame(message.game!.gameType)}
+              onReopen={() => void reopenChatGame(message)}
               onAction={action => void handleGameAction(message, action)}
             />
           ) : message.kind === 'document' ? (
@@ -8859,23 +8890,19 @@ export default function RoomChatScreen() {
           // real bottom: the anchor and new below count stay
           // until the pill tap clears them.
           if (wasAtBottom && !atBottomRef.current) {
-            // Anchor to the first actually viewable row, never
-            // the first rendered row: the rendered window start
-            // sits far above the finger, and anchoring there
-            // pinned the cap around rows already passed while
-            // the rows being read fell past it.
-            const stored = lastViewableRef.current;
-            const anchor = heavyChat && !roomSearch.trim()
-              && stored && stored.roomId === activeRoomId
-              ? firstViewableHeavyAnchor(
-                stored.info.viewableItems.map(entry => entry.item),
-                heavyChat,
-                !!roomSearch.trim(),
-                chatDisplayItemKey,
-                displayItemMessageIds,
-                displayItems,
-              )
-              : null;
+            // Anchor at the first rendered row. The rendered
+            // rows are the newest window so this slice keeps
+            // every rendered row and the newest rows until
+            // the anchor clears at the real bottom. The
+            // first viewable row dropped rows above the
+            // viewport and the list wobbled on Android.
+            const anchor = heavyBottomExitAnchor(
+              displayItemsRef.current,
+              heavyChat,
+              !!roomSearch.trim(),
+              chatDisplayItemKey,
+              displayItemMessageIds,
+            );
             if (anchor) {
               heavyAnchorIdentityRef.current = anchor.ids;
               setHeavyAnchorKey(anchor.key);

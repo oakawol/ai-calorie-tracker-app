@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { hapticWheelTick } from '../utils/haptics';
-import { wheelValues } from '../../shared/wheel';
+import { isOffWheelStep, wheelValueIndex, wheelValues } from '../../shared/wheel';
 
 const ITEM_HEIGHT = 40;
 const VISIBLE = 5;
@@ -19,8 +19,19 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
   fill?: boolean;
   formatValue?: (value: number) => string;
 }) {
-  const values = useMemo(() => wheelValues(min, max, step), [max, min, step]);
-  const index = Math.max(0, Math.min(values.length - 1, Math.round((value - min) / step)));
+  // A saved decimal stays on the wheel as its own centred row.
+  // The shown value and the saved value then stay the same.
+  const [preservedValue, setPreservedValue] = useState<number | null>(
+    () => isOffWheelStep(value, min, max, step) ? value : null,
+  );
+  if (isOffWheelStep(value, min, max, step) && preservedValue !== value) {
+    setPreservedValue(value);
+  }
+  const values = useMemo(
+    () => wheelValues(min, max, step, preservedValue ?? undefined),
+    [max, min, preservedValue, step],
+  );
+  const index = wheelValueIndex(values, value);
   const scrollRef = useRef<ScrollView>(null);
   const lastIndex = useRef(index);
   const dragging = useRef(false);
@@ -53,7 +64,10 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     scrollRef.current?.scrollTo({ y: next * ITEM_HEIGHT, animated: true });
   };
 
-  const display = useCallback((item: number) => formatValue ? formatValue(item) : `${item}`, [formatValue]);
+  const display = useCallback(
+    (item: number) => formatValue ? formatValue(item) : `${Math.round(item * 1000000) / 1000000}`,
+    [formatValue],
+  );
   const windowStart = Math.max(0, index - 14);
   const windowEnd = Math.min(values.length, index + 15);
   const visibleValues = useMemo(() => values.slice(windowStart, windowEnd), [values, windowEnd, windowStart]);

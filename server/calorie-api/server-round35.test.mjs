@@ -393,7 +393,7 @@ test('round35 packet printed needs flag wins and search fail keeps printed', () 
   // A complete printed label finishes with no search even
   // when the model still flagged needs_pack_weight, and a
   // failed search keeps the printed known values.
-  assert.match(r35ServerSource, /const printedLabel = kind !== 'voice' && \(/);
+  assert.match(r35ServerSource, /const printedLabel = kind !== 'voice' && !isIdentityRescuePlaceholder\(estimate\) && \(/);
   assert.doesNotMatch(r35ServerSource, /printedLabel = kind !== 'voice' && estimate\.needs_pack_weight !== true/);
   assert.match(r35ServerSource, /const printedBackLabel = kind === 'photo'/);
 });

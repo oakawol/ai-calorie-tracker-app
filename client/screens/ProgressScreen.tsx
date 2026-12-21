@@ -269,20 +269,21 @@ export default function ProgressScreen() {
   const loadSteps = useCallback(async () => {
     const request = ++stepsRequest.current;
     const owner = n.user?.id;
+    const isCurrent = () => request === stepsRequest.current && userRef.current === owner;
     try {
       const status = await getHealthStatus(owner);
-      if (request !== stepsRequest.current) return;
+      if (!isCurrent()) return;
       if (!status.enabled) {
         setSteps(null);
         setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
         return;
       }
       const summary = await readHealthSummary(localDate(), owner);
-      if (request !== stepsRequest.current) return;
+      if (!isCurrent()) return;
       setSteps(summary.steps);
       setStepsNote(summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`);
     } catch {
-      if (request !== stepsRequest.current) return;
+      if (!isCurrent()) return;
       setSteps(null);
       setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
@@ -290,7 +291,11 @@ export default function ProgressScreen() {
 
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
-  useEffect(() => { setSteps(null); setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`); }, [n.user?.id, today]);
+  useEffect(() => {
+    stepsRequest.current += 1;
+    setSteps(null);
+    setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
+  }, [n.user?.id, today]);
   useEffect(() => {
     setOpen(false);
     setWrappedOpen(false);

@@ -94,6 +94,22 @@ export function queueEntryRetry(clientId: string): { failures: number; retryAt: 
   return queueRetryByClientId.get(clientId) ?? null;
 }
 
+export const QUEUE_CLAIM_RACE_PARK_MS = 2000;
+
+// Losing the claim race is not a send failure. The failure
+// count stays and a later park expiry already recorded
+// stays too. Only a short park is added so the losing
+// flusher moves on and wakes once at that park expiry.
+export function recordQueueClaimRacePark(
+  clientId: string,
+  now: number = Date.now(),
+): number {
+  const current = queueRetryByClientId.get(clientId);
+  const retryAt = Math.max(current?.retryAt ?? 0, now + QUEUE_CLAIM_RACE_PARK_MS);
+  recordQueueEntryFailure(clientId, current?.failures ?? 0, retryAt);
+  return retryAt;
+}
+
 export function clearQueueEntryRetry(clientId: string): void {
   queueRetryByClientId.delete(clientId);
 }

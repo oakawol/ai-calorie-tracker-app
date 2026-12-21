@@ -473,8 +473,10 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
               onPress={() => {
                 if (effectiveBusy) return;
                 void hapticStrongSelection();
-                pendingRef.current = { version: game.version, game, sawDifferent: false, sawBusy: false };
-                setPending(true);
+                // Reopen creates a fresh invite message. This
+                // old card never changes version so a pending
+                // lock here only greyed it until the safety
+                // timeout. The parent guards repeat taps.
                 onReopen();
               }}
               style={{

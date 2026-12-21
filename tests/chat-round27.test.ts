@@ -51,15 +51,15 @@ describe('round 27 finding 1 anchor trap hiddenBelow pill advance', () => {
 });
 
 describe('round 27 finding 2 anchor first viewable on scroll', () => {
-  it('leaving the bottom anchors to first viewable, never first rendered', () => {
+  it('leaving the bottom anchors without dropping rendered rows', () => {
     const scroll = screen.slice(
       screen.indexOf('if (wasAtBottom && !atBottomRef.current)'),
       screen.indexOf('} else if (!wasAtBottom && atBottomRef.current)'),
     );
-    expect(scroll).toContain('firstViewableHeavyAnchor(');
-    expect(scroll).toContain('stored.info.viewableItems.map(entry => entry.item)');
+    expect(scroll).toContain('heavyBottomExitAnchor(');
+    expect(scroll).toContain('displayItemsRef.current');
     expect(scroll).toContain('setHeavyAnchorKey(anchor.key);');
-    expect(scroll).not.toContain('displayItemsRef.current[0]');
+    expect(scroll).not.toContain('firstViewableHeavyAnchor(');
   });
 });
 

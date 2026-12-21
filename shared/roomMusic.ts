@@ -25,12 +25,16 @@ function parseSaavnUrlCandidate(candidate: string): string | null {
     // accepted lookalike hosts ending in the same letters.
     const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
     if (!saavnHost) return null;
+    if (url.username || url.password) return null;
+    const defaultPort = url.protocol === 'https:' ? '443' : '80';
+    if (url.port && url.port !== defaultPort) return null;
     const segments = url.pathname.split('/').filter(Boolean);
     // Only a song link carries a song id. An album or playlist
     // or artist link ends in its own id and taking that id as
-    // a song queued the wrong thing or failed later.
-    if (segments[0]?.toLowerCase() !== 'song' || segments.length < 2) return null;
-    const last = segments[segments.length - 1] ?? '';
+    // a song queued the wrong thing or failed later. A real
+    // song link has one slug then the id and nothing more.
+    if (segments[0]?.toLowerCase() !== 'song' || segments.length !== 3) return null;
+    const last = segments[2] ?? '';
     return cleanSongId(last);
   } catch {
     return null;

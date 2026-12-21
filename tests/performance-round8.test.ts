@@ -356,7 +356,7 @@ describe('audit round 8 media verify once', () => {
   it('drops verified marks in prune paths', () => {
     const chat = read('src/lib/chatMediaCache.ts');
     expect(chat).toContain('verified.get(key) === remembered');
-    expect(chat).toContain('prunedIdentities.has(identity)');
+    expect(chat).toContain('chatMediaCacheIdentityGroup(identity)');
     const priv = read('src/lib/privatePhotoCache.ts');
     expect(priv).toContain('verified.get(key) === remembered');
     expect(priv).toContain('prunedIdentities.add(parsed.identity)');

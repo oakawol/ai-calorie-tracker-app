@@ -148,7 +148,11 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
           const current = emittedRef.current ?? safeValue;
-          const next = unset ? current : event.nativeEvent.actionName === 'increment' ? Math.min(max, current + step) : Math.max(min, current - step);
+          const gridIndex = (current - min) / step;
+          const nextIndex = event.nativeEvent.actionName === 'increment'
+            ? Math.floor(gridIndex + 0.000001) + 1
+            : Math.ceil(gridIndex - 0.000001) - 1;
+          const next = unset ? current : Math.max(min, Math.min(max, min + nextIndex * step));
           emit(next, unset);
         }}
         onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
@@ -188,7 +192,7 @@ export default function SettingsScreen() {
   // and inches and back keeps the same height. Rounding to whole
   // cm or one inch decimal used to change a saved decimal height.
   const [heightInput, setHeightInput] = useState(formatHeightDraft(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
-  const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+  const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : n.profile.bodyFatPct);
   const [bodyFatTouched, setBodyFatTouched] = useState(false);
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
@@ -241,7 +245,7 @@ export default function SettingsScreen() {
     setName(n.profile.displayName);
     setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
     setHeightInput(formatHeightDraft(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
-    setBodyFat(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+    setBodyFat(n.profile.bodyFatPct === undefined ? null : n.profile.bodyFatPct);
     setBodyFatTouched(false);
     setPendingSex(n.profile.sex);
     setPendingBasis(n.profile.calculationBasis);
@@ -266,8 +270,8 @@ export default function SettingsScreen() {
     if (name === prev.name && source.name !== prev.name) setName(source.name);
     if (pendingSex === prev.sex && source.sex !== prev.sex) setPendingSex(source.sex);
     if (pendingBasis === prev.basis && source.basis !== prev.basis) setPendingBasis(source.basis);
-    const prevBodyFat = prev.bodyFat === undefined ? null : Math.round(prev.bodyFat);
-    const nextBodyFat = source.bodyFat === undefined ? null : Math.round(source.bodyFat);
+    const prevBodyFat = prev.bodyFat === undefined ? null : prev.bodyFat;
+    const nextBodyFat = source.bodyFat === undefined ? null : source.bodyFat;
     if (!bodyFatTouched && bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
     if (source.unitSystem !== prev.unitSystem) {
       const nextUnit = source.unitSystem === 'imperial' ? 'in' : 'cm';

@@ -152,12 +152,16 @@ function parseSaavnUrlCandidate(candidate) {
     // accepted lookalike hosts ending in the same letters.
     const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
     if (!saavnHost) return null;
+    if (url.username || url.password) return null;
+    const defaultPort = url.protocol === 'https:' ? '443' : '80';
+    if (url.port && url.port !== defaultPort) return null;
     const segments = url.pathname.split('/').filter(Boolean);
     // Only a song link carries a song id. An album or playlist
     // or artist link ends in its own id and taking that id as
-    // a song queued the wrong thing or failed later.
-    if ((segments[0] || '').toLowerCase() !== 'song' || segments.length < 2) return null;
-    const last = segments[segments.length - 1] || '';
+    // a song queued the wrong thing or failed later. A real
+    // song link has one slug then the id and nothing more.
+    if ((segments[0] || '').toLowerCase() !== 'song' || segments.length !== 3) return null;
+    const last = segments[2] || '';
     return SAAVN_SONG_ID_PATTERN.test(last) ? last : null;
   } catch {
     return null;
@@ -364,9 +368,16 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
   }
   if (type === 'seek') {
     const target = clampPositionMs(action?.positionMs);
-    if (!current.currentQueueId || target === null) return null;
+    // An idle room has no live song to move inside. A seek
+    // there parked a position the next play resumed from.
+    if (!current.currentQueueId || current.status === 'idle' || target === null) return null;
+    // A known duration bounds the seek. Past the end the
+    // room sat beyond the song and end handling stalled.
+    const bounded = current.durationMs > 0
+      ? Math.min(target, current.durationMs)
+      : target;
     return {
-      state: { ...current, positionMs: target, updatedAt: serverNowMs },
+      state: { ...current, positionMs: bounded, updatedAt: serverNowMs },
       changed: true,
     };
   }

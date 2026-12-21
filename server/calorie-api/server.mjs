@@ -52,7 +52,7 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
+  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isIdentityRescuePlaceholder, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
   packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetComponentName, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, packetSearchSnippet, parseGroupedNumber, parsePacketNumericValue,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate, rankPacketSearchItems,
 } from './packet-search.mjs';
@@ -74,7 +74,7 @@ import {
 import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
-  normalizeLinkUrl,
+  mergeLinkPreviewForMessage, normalizeLinkOpenUrl, normalizeLinkUrl,
 } from './link-preview.mjs';
 import {
   KeyedLock, MemoryRateLimiter, StatementCache, foodSpriteEvictions, makeInviteCode,
@@ -2133,7 +2133,7 @@ function gateUnsearchedPacket(estimate, kind) {
     && !(estimate.pack_weight_grams > 0)
     && !estimate.source_badges?.some(badge =>
       ['google_search', 'web_search', 'open_food_facts'].includes(badge))) {
-    const printedServing = kind !== 'voice' && estimate.serving_grams > 0
+    const printedServing = !isIdentityRescuePlaceholder(estimate) && kind !== 'voice' && estimate.serving_grams > 0
       && (kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
         || estimate.source_badges?.includes('back_label'));
     const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
@@ -2284,7 +2284,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // label only asks for missing values. With nothing
   // missing the printed label finishes with no search, and
   // with something missing search only fills that part.
-  const printedLabel = kind !== 'voice' && (
+  const printedLabel = kind !== 'voice' && !isIdentityRescuePlaceholder(estimate) && (
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
   );
   if (!mixed && printedLabel && estimate.pack_weight_grams && !missingOptional) {
@@ -2342,7 +2342,12 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     let providerError = false;
     let candidate = null;
     let provider = 'none';
-    if (EXA_API_KEY) {
+    // The Exa route always answers here. A missing Exa key
+    // or missing extraction model reports a provider error
+    // inside that route. A negative cache entry needs both
+    // Exa and Open Food Facts clean. Missing Exa never
+    // writes a negative entry on Open Food Facts alone.
+    {
       throwIfScannerDeadline();
       const found = await exaPacketSearch(searchEstimate, kind);
       candidate = found.candidate;
@@ -2711,6 +2716,10 @@ async function cloudflareVisionEstimate(prompt, images, options = {}) {
   return validated;
 }
 function cleanPhotoEstimate(estimate, kind) {
+  if (estimate?.identity_rescue_placeholder) {
+    estimate = { ...estimate };
+    delete estimate.identity_rescue_placeholder;
+  }
   // No pack weight, no exact packet: a packet or back label
   // estimate without a readable pack weight needs the pack
   // weight even when the model forgot the flag. A searched
@@ -3181,6 +3190,7 @@ async function packetIdentityRescue(images, kind) {
       carbs_g: 0,
       fat_g: 0,
       needs_pack_weight: true,
+      identity_rescue_placeholder: true,
       confidence: 'medium',
       source_badges: ['front', 'unknown'],
     };
@@ -4618,7 +4628,9 @@ function initialLinkPreview(text, userId) {
   if (!normalized) return null;
   const allowed = rateLimit(`room-link-preview:${userId}`, 60, 3600000);
   return {
-    preview: allowed ? loadingLinkPreview(normalized) : fallbackLinkPreview(normalized),
+    preview: allowed
+      ? loadingLinkPreview(normalizeLinkOpenUrl(url) || normalized)
+      : fallbackLinkPreview(normalizeLinkOpenUrl(url) || normalized),
     urlHash: linkPreviewUrlHash(normalized),
     queue: allowed,
   };
@@ -4669,11 +4681,11 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
 function applyLinkPreview(urlHash, preview) {
   const rows = db.prepare(`SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0
     AND link_preview_json LIKE '%"status":"loading"%'`).all(urlHash);
-  const previewJson = JSON.stringify(preview);
   const membersByRoom = new Map();
   for (const row of rows) {
     const current = parseJsonColumn(row.link_preview_json);
     if (!current || current.status !== 'loading') continue;
+    const previewJson = JSON.stringify(mergeLinkPreviewForMessage(current, preview));
     db.prepare('UPDATE room_messages SET link_preview_json = ? WHERE id = ?')
       .run(previewJson, row.id);
     const updated = { ...row, link_preview_json: previewJson };
