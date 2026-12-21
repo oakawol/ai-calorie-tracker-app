@@ -144,5 +144,11 @@ describe('round40 main', () => {
     );
     expect(progress.match(/if \(!isCurrent\(\)\) return;/g)).toHaveLength(3);
     expect(progress).toContain('stepsRequest.current += 1;');
+    // A request guard alone cannot protect state already stored before
+    // the account/date transition; render must gate the old snapshot.
+    expect(progress).toContain('visibleStepsSnapshot(stepsSnapshot, n.user?.id, localDate())');
+    expect(progress).toContain('const steps = visibleSteps?.steps ?? null;');
+    expect(progress).toContain('const stepsNote = visibleSteps?.note ??');
+
   });
 });

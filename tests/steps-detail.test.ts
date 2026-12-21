@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
   bucketSkeleton, deriveWalkingSessions, fillZeroStepBuckets, intervalValueForWindow, mergeBucketValues,
-  paceMinPerKm, stepsRangeWindow, sumNullable,
+  paceMinPerKm, stepsRangeWindow, sumNullable, visibleStepsSnapshot,
 } from '../shared/stepsDetail';
 
 const at = (hour: number, min = 0) => new Date(2026, 11, 15, hour, min).getTime();
+
+describe('steps render scope', () => {
+  it('hides mounted steps after switching accounts, signing out, or rolling over the local date', () => {
+    const saved = { owner: 'old', date: '2026-12-15', steps: 12345, note: 'From Apple Health today.' };
+    expect(visibleStepsSnapshot(saved, 'old', '2026-12-15')).toBe(saved);
+    expect(visibleStepsSnapshot(saved, 'new', '2026-12-15')).toBeNull();
+    expect(visibleStepsSnapshot(saved, undefined, '2026-12-15')).toBeNull();
+    expect(visibleStepsSnapshot(saved, 'old', '2026-12-16')).toBeNull();
+    expect(visibleStepsSnapshot({ ...saved, owner: undefined, steps: 0 }, undefined, '2026-12-15')?.steps).toBe(0);
+  });
+});
 
 describe('steps range windows and buckets', () => {
   it('builds hourly buckets for today and daily buckets for week and month', () => {

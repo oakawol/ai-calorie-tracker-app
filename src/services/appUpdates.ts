@@ -53,10 +53,33 @@ function friendlyError(error: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
+// Settings, the update pill, and quiet foreground sync all share the same
+// native controller. Do not queue duplicate checks or downloads from JS.
+let nativeCheckInFlight: ReturnType<typeof Updates.checkForUpdateAsync> | null = null;
+let nativeDownloadInFlight: ReturnType<typeof Updates.fetchUpdateAsync> | null = null;
+
+function checkNativeUpdate(): ReturnType<typeof Updates.checkForUpdateAsync> {
+  if (nativeCheckInFlight) return nativeCheckInFlight;
+  // Wrap a synchronous bridge throw as a rejection, then release the slot
+  // only after it has been assigned.
+  nativeCheckInFlight = (async () => Updates.checkForUpdateAsync())().finally(() => {
+    nativeCheckInFlight = null;
+  });
+  return nativeCheckInFlight;
+}
+
+function fetchNativeUpdate(): ReturnType<typeof Updates.fetchUpdateAsync> {
+  if (nativeDownloadInFlight) return nativeDownloadInFlight;
+  nativeDownloadInFlight = (async () => Updates.fetchUpdateAsync())().finally(() => {
+    nativeDownloadInFlight = null;
+  });
+  return nativeDownloadInFlight;
+}
+
 export async function checkForAppUpdate(): Promise<'available' | 'upToDate' | 'unsupported'> {
   if (!getAppUpdateInfo().supported) return 'unsupported';
   try {
-    const result = await Updates.checkForUpdateAsync();
+    const result = await checkNativeUpdate();
     return result.isAvailable || result.isRollBackToEmbedded ? 'available' : 'upToDate';
   } catch (error) {
     throw friendlyError(error, 'Update check could not finish. Please try again shortly.');
@@ -66,25 +89,37 @@ export async function checkForAppUpdate(): Promise<'available' | 'upToDate' | 'u
 export async function downloadAppUpdate(): Promise<'ready' | 'upToDate' | 'unsupported'> {
   if (!getAppUpdateInfo().supported) return 'unsupported';
   try {
-    const result = await Updates.fetchUpdateAsync();
+    const result = await fetchNativeUpdate();
     return result.isNew || result.isRollBackToEmbedded ? 'ready' : 'upToDate';
   } catch (error) {
     throw friendlyError(error, 'The update could not download. Check your internet and try again.');
   }
 }
 
-export async function applyAppUpdate(): Promise<void> {
+let nativeReloadInFlight: Promise<void> | null = null;
+
+export function applyAppUpdate(): Promise<void> {
   if (!getAppUpdateInfo().supported) {
-    throw new Error('Updates need a fresh app install built with OTA support. This build cannot apply updates.');
+    return Promise.reject(new Error('Updates need a fresh app install built with OTA support. This build cannot apply updates.'));
   }
-  try {
-    // An OTA reload is not a fresh app open. Suppress the Android open
-    // pulse for the splash that follows this reload.
-    await AsyncStorage.setItem(APP_OPEN_HAPTIC_SUPPRESS_KEY, String(Date.now())).catch(() => undefined);
-    await Updates.reloadAsync();
-  } catch (error) {
-    throw friendlyError(error, 'The update is downloaded but could not restart the app. Close and reopen the app to apply it.');
-  }
+  if (nativeReloadInFlight) return nativeReloadInFlight;
+  nativeReloadInFlight = (async () => {
+    // An OTA reload is not a fresh app open. Suppress the pulse only
+    // for the splash that actually follows a reload.
+    let marked = false;
+    try {
+      await AsyncStorage.setItem(APP_OPEN_HAPTIC_SUPPRESS_KEY, String(Date.now())).then(() => {
+        marked = true;
+      }, () => undefined);
+      await Updates.reloadAsync();
+    } catch (error) {
+      if (marked) await AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
+      throw friendlyError(error, 'The update is downloaded but could not restart the app. Close and reopen the app to apply it.');
+    }
+  })().finally(() => {
+    nativeReloadInFlight = null;
+  });
+  return nativeReloadInFlight;
 }
 
 /** Minimum gap between quiet background checks. Foreground returns inside this window reuse the last attempt. */
@@ -116,9 +151,9 @@ export function checkForAppUpdateInBackground(now = Date.now()): Promise<void> {
   lastBackgroundAttemptAt = now;
   backgroundCheckInFlight = (async () => {
     try {
-      const result = await Updates.checkForUpdateAsync();
+      const result = await checkNativeUpdate();
       if (result.isAvailable || result.isRollBackToEmbedded) {
-        await Updates.fetchUpdateAsync();
+        await fetchNativeUpdate();
       }
     } catch {
       // Offline or no update published yet. The next foreground return or

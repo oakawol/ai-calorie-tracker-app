@@ -45,8 +45,12 @@ describe('voice cancel on room switch', () => {
   });
 
   it('start and stop drop work that finishes after a switch', () => {
-    expect(roomChat).toContain('if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) return;');
-    expect(roomChat).toContain('if (uri) deleteVoiceFile(uri);');
+    const start = roomChat.slice(roomChat.indexOf('const startRecording ='), roomChat.indexOf('const toggleRecordingPause'));
+    expect(start).toContain('voiceSessionRef.current === session && activeRoomRef.current === roomId');
+    expect(start).toContain('if (!permission || !stillCurrent()) return;');
+    const stop = roomChat.slice(roomChat.indexOf('const stopRecordingToPreview ='), roomChat.indexOf('const cancelRecording'));
+    expect(stop).toContain('if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) {');
+    expect(stop).toContain('if (uri) deleteVoiceFile(uri);');
   });
 
   it('preview only sends to the room it was recorded in', () => {

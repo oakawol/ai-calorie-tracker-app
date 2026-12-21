@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, type RecordingOptions } from 'expo-audio';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
@@ -125,7 +125,7 @@ import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, app
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
-import { ROOM_RECORDING_INTERVAL_MS, ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, roomComposerBottomInset, sampleRoomRecording } from '../../shared/roomRecording';
+import { ROOM_RECORDING_INTERVAL_MS, ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, readRoomRecordingStartStatus, roomComposerBottomInset, sampleRoomRecording, stopRoomRecording, waitForRoomRecordingForeground } from '../../shared/roomRecording';
 
 
 // Nested pressables inside a message bubble render plain, with no
@@ -2261,6 +2261,22 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   );
 });
 
+const ROOM_VOICE_RECORDING_OPTIONS: RecordingOptions = {
+  ...RecordingPresets.HIGH_QUALITY,
+  sampleRate: 48000,
+  numberOfChannels: 1,
+  bitRate: 128000,
+  isMeteringEnabled: true,
+  android: {
+    ...RecordingPresets.HIGH_QUALITY.android,
+    audioSource: 'mic',
+  },
+  web: {
+    ...RecordingPresets.HIGH_QUALITY.web,
+    bitsPerSecond: 128000,
+  },
+};
+
 function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef, onStopPreview, onCancel, onTogglePause, onSend, onAutoStop }: {
   recorder: ReturnType<typeof useAudioRecorder>;
   paused: boolean;
@@ -3135,21 +3151,7 @@ export default function RoomChatScreen() {
   const refreshRoomsSeqRef = useRef(0);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordingNativeErrorRef = useRef<(() => void) | null>(null);
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    sampleRate: 48000,
-    numberOfChannels: 1,
-    bitRate: 128000,
-    isMeteringEnabled: true,
-    android: {
-      ...RecordingPresets.HIGH_QUALITY.android,
-      audioSource: 'mic',
-    },
-    web: {
-      ...RecordingPresets.HIGH_QUALITY.web,
-      bitsPerSecond: 128000,
-    },
-  }, status => {
+  const recorder = useAudioRecorder(ROOM_VOICE_RECORDING_OPTIONS, status => {
     if (status.hasError || status.mediaServicesDidReset) recordingNativeErrorRef.current?.();
   });
   const [recording, setRecording] = useState(false);
@@ -3167,6 +3169,8 @@ export default function RoomChatScreen() {
   const voiceStoppingRef = useRef(false);
   const voicePreviewRef = useRef<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
   const voiceSessionRef = useRef(0);
+  const voiceStartingRef = useRef<number | null>(null);
+  const voiceCleanupRef = useRef<Promise<void>>(Promise.resolve());
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
   const setRecordingBoth = useCallback((value: boolean) => {
@@ -3181,28 +3185,40 @@ export default function RoomChatScreen() {
     voicePreviewRef.current = value;
     setVoicePreview(value);
   }, []);
-  const deleteVoiceFile = useCallback((uri: string) => {
-    void import('expo-file-system').then(({ File }) => {
+  const deleteVoiceFile = useCallback((uri: string) => (
+    import('expo-file-system').then(({ File }) => {
       try {
         const file = new File(uri);
         if (file.exists) file.delete();
       } catch { /* voice file cleanup is optional */ }
-    }).catch(() => undefined);
-  }, []);
-  const cancelVoiceSession = useCallback(() => {
+    }).catch(() => undefined)
+  ), []);
+  const restoreVoicePlayback = useCallback(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }), []);
+  const cancelVoiceSession = useCallback((updateUi = true) => {
     recordingNativeErrorRef.current = null;
     voiceSessionRef.current += 1;
     const preview = voicePreviewRef.current;
     if (preview) deleteVoiceFile(preview.uri);
-    setVoicePreviewBoth(null);
     if (recordingRef.current && !voiceStoppingRef.current) {
-      try { void recorderRef.current.stop().catch(() => undefined); } catch { /* already stopped */ }
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      // Own the old stop until it releases the audio session and deletes
+      // its cache file. A mic tap in the next room must wait for it.
+      voiceCleanupRef.current = stopRoomRecording(recorderRef.current, restoreVoicePlayback).then(({ uri }) => {
+        if (uri) return deleteVoiceFile(uri);
+        return undefined;
+      });
     }
-    setRecordingBoth(false);
-    setRecordPaused(false);
+    if (updateUi) {
+      setVoicePreviewBoth(null);
+      setRecordingBoth(false);
+      setRecordPaused(false);
+    } else {
+      voicePreviewRef.current = null;
+      recordingRef.current = false;
+      recordPausedRef.current = false;
+    }
     recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
-  }, [deleteVoiceFile, setRecordPaused, setRecordingBoth, setVoicePreviewBoth]);
+  }, [deleteVoiceFile, restoreVoicePlayback, setRecordPaused, setRecordingBoth, setVoicePreviewBoth]);
+  useLayoutEffect(() => () => cancelVoiceSession(false), [cancelVoiceSession]);
   const videoUploadsRef = useRef<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   // Upload progress is tagged with the entry, album and room
@@ -3324,6 +3340,9 @@ export default function RoomChatScreen() {
   };
   showRoomSearchRef.current = showRoomSearch;
   const screenFocused = useIsFocused();
+  useLayoutEffect(() => {
+    if (!screenFocused && (recordingRef.current || voiceStartingRef.current !== null) && !voicePreviewRef.current) cancelVoiceSession();
+  }, [cancelVoiceSession, screenFocused]);
   // Emoji, sticker and attach panels sit in flow above the
   // composer and shrink the list, so the rows still viewable
   // are really seen and swipes still work. Only true overlays
@@ -4326,6 +4345,10 @@ export default function RoomChatScreen() {
       // or app switcher peek over the app and never hides.
       if (state === 'background') flushRoomMessageCache();
       if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();
+      // Normal rooms stay open, but a foreground-only microphone
+      // must not silently pause and resume after backgrounding.
+      if (state === 'background' && activeRoomRef.current && !isSystemPickerActive()
+        && (recordingRef.current || voiceStartingRef.current !== null) && !voicePreviewRef.current) cancelVoiceSession();
       // No debounced rooms change stays behind on background,
       // where the app may be killed before the timer lands.
       if (state === 'background' && generationAccountRef.current) {
@@ -4334,7 +4357,7 @@ export default function RoomChatScreen() {
       if (state === 'active') tryOpenPendingRoom();
     });
     return () => sub.remove();
-  }, [flushRoomMessageCache, hideSecretReveal, tryOpenPendingRoom]);
+  }, [cancelVoiceSession, flushRoomMessageCache, hideSecretReveal, tryOpenPendingRoom]);
 
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
@@ -6845,57 +6868,72 @@ export default function RoomChatScreen() {
     const roomId = activeRoomRef.current;
     const session = voiceSessionRef.current;
     const captured = captureAccount();
-    if (!roomId || recordingRef.current || voiceStoppingRef.current) return;
-    // The keyboard input is replaced by a taller recording bar. Dismiss
-    // and clear stale iOS keyboard inset before the permission prompt.
-    Keyboard.dismiss();
-    setKeyboardOpen(false);
-    setKeyboardHeight(0);
-    composerBottom.stopAnimation();
-    composerBottom.setValue(Math.max(14, insets.bottom + 8));
-    setShowAttach(false);
-    setShowEmoji(false);
-    // Permission is a system flow, like a photo picker. A secret group
-    // must not disappear if iOS puts its permission UI in front.
-    const permission = await withSystemPicker(() => AudioModule.requestRecordingPermissionsAsync());
-    if (!isCapturedAccountCurrent(captured)) return;
-    if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) return;
-    if (!permission.granted) throw new Error('Microphone permission was not granted.');
+    if (!roomId || !screenFocused || recordingRef.current || voicePreviewRef.current
+      || voiceStartingRef.current !== null || voiceStoppingRef.current) return;
+    voiceStartingRef.current = session;
     const stillCurrent = () => isCapturedAccountCurrent(captured) && voiceSessionRef.current === session && activeRoomRef.current === roomId;
-    let nativeFailed = false;
-    recordingNativeErrorRef.current = () => {
-      if (!stillCurrent()) return;
-      nativeFailed = true;
-      // A native error while actively recording must not leave
-      // the UI's timer advancing or expose a corrupt voice file.
-      if (recordingRef.current && !voiceStoppingRef.current) {
-        cancelVoiceSession();
-        setError('Recording was interrupted. Please try again.');
-      }
-    };
     try {
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      if (!stillCurrent()) throw new Error('Recording cancelled.');
-      await recorder.prepareToRecordAsync();
-      if (!stillCurrent() || nativeFailed) throw new Error('Recording cancelled.');
-      recorder.record();
-      const started = await confirmRoomRecordingStart(
-        () => recorder.getStatus(),
-        () => stillCurrent() && !nativeFailed,
-      );
-      if (!started || !stillCurrent() || nativeFailed) throw new Error('Recording could not start. Please try again.');
-    } catch {
-      recordingNativeErrorRef.current = null;
-      try { await recorder.stop(); } catch { /* not prepared or interrupted */ }
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-      if (stillCurrent()) throw new Error('Recording could not start. Please try again.');
-      return;
+      // Remove stale iOS keyboard inset before the system prompt.
+      Keyboard.dismiss();
+      setKeyboardOpen(false);
+      setKeyboardHeight(0);
+      composerBottom.stopAnimation();
+      composerBottom.setValue(Math.max(14, insets.bottom + 8));
+      setShowAttach(false);
+      setShowEmoji(false);
+      await voiceCleanupRef.current;
+      if (!stillCurrent()) return;
+      // A secret group must not disappear while system permission UI is in front.
+      const permission = await withSystemPicker(() => AudioModule.requestRecordingPermissionsAsync()).catch(error => {
+        if (stillCurrent()) throw error;
+        return null;
+      });
+      if (!permission || !stillCurrent()) return;
+      if (!permission.granted) throw new Error('Microphone permission was not granted.');
+      if (!await waitForRoomRecordingForeground(() => AppState.currentState === 'active', stillCurrent)) return;
+
+      let nativeFailed = false;
+      let preparing = false;
+      recordingNativeErrorRef.current = () => {
+        if (!stillCurrent()) return;
+        nativeFailed = true;
+        if (recordingRef.current && !voiceStoppingRef.current) {
+          cancelVoiceSession();
+          setError('Recording was interrupted. Please try again.');
+        }
+      };
+      try {
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        if (!stillCurrent()) throw new Error('Recording cancelled.');
+        preparing = true;
+        // Expo iOS reuses the recorder's existing URL when options are
+        // omitted. Allocate a fresh take so old cleanup cannot delete it.
+        await recorder.prepareToRecordAsync(Platform.OS === 'ios' ? ROOM_VOICE_RECORDING_OPTIONS : undefined);
+        if (!stillCurrent() || nativeFailed || AppState.currentState !== 'active') throw new Error('Recording cancelled.');
+        recorder.record();
+        const started = await confirmRoomRecordingStart(
+          () => readRoomRecordingStartStatus(recorder),
+          () => stillCurrent() && !nativeFailed,
+        );
+        if (!started || !stillCurrent() || nativeFailed) throw new Error('Recording could not start. Please try again.');
+      } catch {
+        recordingNativeErrorRef.current = null;
+        if (preparing) {
+          const { uri } = await stopRoomRecording(recorder, restoreVoicePlayback);
+          if (uri) await deleteVoiceFile(uri);
+        } else {
+          try { await restoreVoicePlayback(); } catch { /* native audio interrupted */ }
+        }
+        if (stillCurrent()) throw new Error('Recording could not start. Please try again.');
+        return;
+      }
+      recordStartRef.current = Date.now();
+      recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
+      setRecordPaused(false);
+      setRecordingBoth(true);
+    } finally {
+      voiceStartingRef.current = null;
     }
-    recordStartRef.current = Date.now();
-    recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
-    setRecordPaused(false);
-    setVoicePreviewBoth(null);
-    setRecordingBoth(true);
   });
 
   const toggleRecordingPause = () => {
@@ -6925,17 +6963,13 @@ export default function RoomChatScreen() {
       const captured = captureAccount();
       const replyToId = replyTo?.id;
       const durationMs = sampleRoomRecording(() => recorder.getStatus(), recordDataRef.current.durationMs, 0, recordPausedRef.current).durationMillis;
-      let uri: string | null = null;
-      let stopFailed = false;
-      recordingNativeErrorRef.current = () => { stopFailed = true; };
-      try {
-        try { await recorder.stop(); } catch { stopFailed = true; }
-        uri = recorder.uri;
-      } finally {
-        recordingNativeErrorRef.current = null;
+      let nativeFailed = false;
+      recordingNativeErrorRef.current = () => { nativeFailed = true; };
+      const { uri, failed: stopFailed } = await stopRoomRecording(recorder, restoreVoicePlayback);
+      recordingNativeErrorRef.current = null;
+      if (voiceSessionRef.current === session) {
         setRecordingBoth(false);
         setRecordPaused(false);
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       }
       // Cancel or a room switch cancelled this session while stopping. Discard the
       // file quietly instead of previewing or sending it in the new room.
@@ -6944,7 +6978,7 @@ export default function RoomChatScreen() {
         return;
       }
       if (!isCapturedAccountCurrent(captured)) { if (uri) deleteVoiceFile(uri); return; }
-      if (stopFailed || !uri) { if (uri) deleteVoiceFile(uri); throw new Error('Voice note could not be recorded. Please try again.'); }
+      if (nativeFailed || stopFailed || !uri) { if (uri) deleteVoiceFile(uri); throw new Error('Voice note could not be recorded. Please try again.'); }
       if (durationMs < 700) {
         deleteVoiceFile(uri);
         throw new Error('Voice note is too short 🐣');
@@ -6993,12 +7027,13 @@ export default function RoomChatScreen() {
       voiceStoppingRef.current = true;
       try {
         voiceSessionRef.current += 1;
-        try { await recorder.stop(); } catch { /* already stopped */ }
-        if (recorder.uri) deleteVoiceFile(recorder.uri);
+        const session = voiceSessionRef.current;
+        const { uri } = await stopRoomRecording(recorder, restoreVoicePlayback);
+        if (uri) deleteVoiceFile(uri);
+        if (voiceSessionRef.current !== session) return;
         setRecordingBoth(false);
         setRecordPaused(false);
         recordDataRef.current = { durationMs: 0, summary: createVoiceWaveformSummary() };
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
       } finally {
         voiceStoppingRef.current = false;
       }

@@ -20,6 +20,7 @@ import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { latestBodyPerField, newestProgressPhotos } from '../../shared/progressLatest';
 import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { calendarDayNumber, localDate, parseLocalDate, shiftDate, weekDates } from '../../shared/dates';
+import { visibleStepsSnapshot } from '../../shared/stepsDetail';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
@@ -126,8 +127,14 @@ export default function ProgressScreen() {
   const [wrappedOpen, setWrappedOpen] = useState(false);
   const [weight, setWeight] = useState('');
   const [error, setError] = useState('');
-  const [steps, setSteps] = useState<number | null>(null);
-  const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
+  const [stepsSnapshot, setStepsSnapshot] = useState<{
+    owner: string | undefined; date: string; steps: number | null; note: string;
+  } | null>(null);
+  // A mounted tab may render before the owner-change cleanup effect runs.
+  // Keep the previous account's reading and note off that render.
+  const visibleSteps = visibleStepsSnapshot(stepsSnapshot, n.user?.id, localDate());
+  const steps = visibleSteps?.steps ?? null;
+  const stepsNote = visibleSteps?.note ?? `Checking ${HEALTH_PROVIDER_NAME} for today steps.`;
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoBusyRef = useRef(false);
@@ -225,23 +232,22 @@ export default function ProgressScreen() {
   const loadSteps = useCallback(async () => {
     const request = ++stepsRequest.current;
     const owner = n.user?.id;
+    const date = localDate();
     const isCurrent = () => request === stepsRequest.current && userRef.current === owner;
     try {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
       if (!status.enabled) {
-        setSteps(null);
-        setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
+        setStepsSnapshot({ owner, date, steps: null, note: `Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.` });
         return;
       }
-      const summary = await readHealthSummary(localDate(), owner);
+      const summary = await readHealthSummary(date, owner);
       if (!isCurrent()) return;
-      setSteps(summary.steps);
-      setStepsNote(summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`);
+      if (summary.date !== date) return;
+      setStepsSnapshot({ owner, date, steps: summary.steps, note: summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.` });
     } catch {
       if (!isCurrent()) return;
-      setSteps(null);
-      setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
+      setStepsSnapshot({ owner, date, steps: null, note: `${HEALTH_PROVIDER_NAME} steps could not load right now.` });
     }
   }, [n.user?.id]);
 
@@ -249,8 +255,7 @@ export default function ProgressScreen() {
   // another tab would otherwise stay stale until a pull refresh.
   useEffect(() => {
     stepsRequest.current += 1;
-    setSteps(null);
-    setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
+    setStepsSnapshot(null);
   }, [n.user?.id, today]);
   useEffect(() => {
     setOpen(false);
@@ -270,7 +275,7 @@ export default function ProgressScreen() {
     let day = localDate();
     const tick = () => {
       const nextDay = localDate();
-      if (nextDay !== day) { day = nextDay; setSteps(null); void loadSteps(); }
+      if (nextDay !== day) { day = nextDay; setStepsSnapshot(null); void loadSteps(); }
     };
     tick();
     const timer = setInterval(tick, 30000);

@@ -12,6 +12,13 @@
 
 export type StepsRange = 'day' | 'week' | 'month';
 
+/** Use persisted or mounted state only for the requested account and local day. */
+export function visibleStepsSnapshot<T extends { owner: string | undefined; date: string }>(
+  snapshot: T | null, owner: string | undefined, date: string,
+): T | null {
+  return snapshot?.owner === owner && snapshot?.date === date ? snapshot : null;
+}
+
 export interface StepsBucket {
   /** ISO start of the bucket (local hour for day, local day otherwise). */
   start: string;

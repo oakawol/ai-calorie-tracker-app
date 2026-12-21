@@ -2,27 +2,54 @@ import { base64ToBytes } from '../shared/mealPhoto';
 
 /** One camera/picker operation per visible session. Native promises cannot be
  * cancelled, but a closed or replaced session cannot publish their result. */
+type FoodCameraOperation = 'capture' | 'gallery' | 'analyze' | 'other';
+
 export function createFoodCameraSession(initiallyOpen: boolean) {
   let visible = initiallyOpen;
   let nextToken = 0;
-  let activeToken: number | null = null;
+  let active: { token: number; kind: FoodCameraOperation } | null = null;
   return {
     open() { visible = true; },
-    close() { visible = false; activeToken = null; },
+    close() { visible = false; active = null; },
     isOpen() { return visible; },
-    busy() { return activeToken !== null; },
-    begin() {
-      if (!visible || activeToken !== null) return null;
-      activeToken = ++nextToken;
-      return activeToken;
+    busy() { return active !== null; },
+    begin(kind: FoodCameraOperation = 'other') {
+      if (!visible || active !== null) return null;
+      active = { token: ++nextToken, kind };
+      return active.token;
     },
-    isCurrent(token: number) { return visible && token === activeToken; },
+    isCurrent(token: number) { return visible && token === active?.token; },
     finish(token: number) {
-      if (!visible || token !== activeToken) return false;
-      activeToken = null;
+      if (!visible || token !== active?.token) return false;
+      active = null;
+      return true;
+    },
+    interruptCapture() {
+      if (active?.kind !== 'capture') return false;
+      active = null;
       return true;
     },
   };
+}
+
+/** iOS's image-only PHPicker provides access to chosen files without broad
+ * Photos authorization. Keep the existing Android permission behavior. */
+export async function openFoodGallery<T>({
+  platform, isCurrent, requestPermission, launch,
+}: {
+  platform: string;
+  isCurrent: () => boolean;
+  requestPermission: () => Promise<{ granted: boolean }>;
+  launch: () => Promise<T>;
+}): Promise<{ status: 'denied' } | { status: 'stale' } | { status: 'picked'; result: T }> {
+  if (!isCurrent()) return { status: 'stale' };
+  if (platform !== 'ios') {
+    const permission = await requestPermission();
+    if (!isCurrent()) return { status: 'stale' };
+    if (!permission.granted) return { status: 'denied' };
+  }
+  const result = await launch();
+  return isCurrent() ? { status: 'picked', result } : { status: 'stale' };
 }
 
 /** Read the exact, already-oriented JPEG dimensions from the bounded header,

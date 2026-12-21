@@ -2,6 +2,7 @@ import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Animated,
   Image,
   Keyboard,
@@ -31,7 +32,7 @@ import { C } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable, useReducedMotion } from './Motion';
 import { useMotionAppState } from './motionEnvironment';
-import { createFoodCameraSession, jpegPreviewDimensions } from './foodCameraSession';
+import { createFoodCameraSession, jpegPreviewDimensions, openFoodGallery } from './foodCameraSession';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 
 type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
@@ -55,11 +56,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 }) {
   useAppTheme();
   const insets = useSafeAreaInsets();
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, refreshPermission] = useCameraPermissions();
   const [session] = useState(() => createFoodCameraSession(visible));
   const reducedMotion = useReducedMotion();
   const appState = useMotionAppState();
   const cameraActive = appState === 'active' || appState === 'unknown';
+  const previousCameraActive = useRef(cameraActive);
   const cameraRef = useRef<CameraView | null>(null);
   const cameraReadyRef = useRef(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -77,6 +79,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const [zoom, setZoom] = useState(0);
   const zoomRef = useRef(0);
   const [captured, setCaptured] = useState<CapturedPhoto | null>(null);
+  const selectedPhoto = useRef<CapturedPhoto | null>(null);
   const [lastThumb, setLastThumb] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -148,6 +151,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   useEffect(() => {
     if (!visible) {
       session.close();
+      selectedPhoto.current = null;
       setCaptured(null);
       setLastThumb(null);
       setBusy(false);
@@ -158,6 +162,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     permissionRequested.current = false;
     permissionPending.current = null;
     initialGalleryPending.current = initialGallery;
+    selectedPhoto.current = null;
     setCaptured(null);
     setLastThumb(null);
     setBusy(false);
@@ -169,6 +174,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     setGalleryFirst(initialGallery);
     return () => {
       session.close();
+      selectedPhoto.current = null;
       permissionGeneration.current += 1;
       permissionPending.current = null;
       stopCameraMotion();
@@ -192,6 +198,21 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       setAutofocus('off');
     }
   }, [visible, cameraActive, captured, galleryFirst, focusScale]);
+
+  useEffect(() => {
+    const wasActive = previousCameraActive.current;
+    previousCameraActive.current = cameraActive;
+    if (!visible) return;
+    if (!cameraActive && session.interruptCapture()) {
+      setBusy(false);
+      setPreparing(false);
+    }
+    if (!wasActive && cameraActive && !galleryFirst && !captured && permissionPending.current === null) {
+      // useCameraPermissions fetches once on mount. Settings changes require
+      // a silent refresh, not a second permission prompt.
+      void refreshPermission().catch(() => undefined);
+    }
+  }, [cameraActive, captured, galleryFirst, refreshPermission, session, visible]);
 
   const requestCameraAccess = useCallback(async () => {
     if (!session.isOpen() || permissionPending.current !== null || session.busy()) return;
@@ -358,7 +379,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   const pickGallery = async () => {
     if (permissionPending.current !== null) return;
-    const token = session.begin();
+    const token = session.begin('gallery');
     if (token === null) return;
     initialGalleryPending.current = false;
     let webPickerOpen = false;
@@ -369,12 +390,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       if (session.finish(token)) {
         setBusy(false);
         setPreparing(false);
-        setGalleryFirst(false);
       }
     };
     const acceptPhoto = (base64: string, width?: number, height?: number) => {
       if (!session.isCurrent(token)) return;
       const photo = makeCapturedPhoto(base64, width, height);
+      selectedPhoto.current = photo;
       setLastThumb(photo.uri);
       resetPreviewTransform(false);
       setCaptured(photo);
@@ -413,21 +434,25 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         catch (e) { webPickerOpen = false; throw e; }
         return;
       }
-      const mediaPermission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!session.isCurrent(token)) return;
-      if (!mediaPermission.granted) {
+      const picked = await openFoodGallery({
+        platform: Platform.OS,
+        isCurrent: () => session.isCurrent(token),
+        requestPermission: () => ImagePicker.requestMediaLibraryPermissionsAsync(),
+        launch: () => ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          allowsMultipleSelection: false,
+          quality: 0.9,
+          exif: true,
+          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        }),
+      });
+      if (!session.isCurrent(token) || picked.status === 'stale') return;
+      if (picked.status === 'denied') {
         setError('Photo access is off. Allow it in system settings or use the camera.');
         return;
       }
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsMultipleSelection: false,
-        quality: 0.9,
-        exif: true,
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-      });
-      if (!session.isCurrent(token)) return;
-      const asset = picked.canceled ? undefined : picked.assets[0];
+      const asset = picked.result.canceled ? undefined : picked.result.assets[0];
       if (!asset) return;
       setPreparing(true);
       const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, undefined, asset.exif);
@@ -439,25 +464,28 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   const capture = async () => {
     if (!cameraReadyRef.current || !cameraRef.current || !cameraActive) return;
-    const token = session.begin();
+    const token = session.begin('capture');
     if (token === null) return;
     const camera = cameraRef.current;
+    const canPublish = () => session.isCurrent(token) && cameraRef.current === camera
+      && (AppState.currentState === 'active' || AppState.currentState === 'unknown' || AppState.currentState == null);
     void hapticStrongSelection();
     setBusy(true);
     setPreparing(true);
     setError('');
     try {
       const photo = await camera.takePictureAsync({ quality: 0.85, exif: true });
-      if (!session.isCurrent(token)) return;
+      if (!canPublish()) return;
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
       const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, undefined, photo.exif);
-      if (!session.isCurrent(token)) return;
+      if (!canPublish()) return;
       const next = makeCapturedPhoto(base64, photo.width, photo.height);
+      selectedPhoto.current = next;
       setLastThumb(next.uri);
       resetPreviewTransform(false);
       setCaptured(next);
     } catch (e) {
-      if (session.isCurrent(token)) setError(e instanceof Error ? e.message : 'Unable to capture photo. Try again.');
+      if (canPublish()) setError(e instanceof Error ? e.message : 'Unable to capture photo. Try again.');
     } finally {
       if (session.finish(token)) {
         setBusy(false);
@@ -467,8 +495,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   };
 
   const analyze = () => {
-    if (!captured) return;
-    const token = session.begin();
+    if (!captured || selectedPhoto.current !== captured) return;
+    const token = session.begin('analyze');
     if (token === null) return;
     setBusy(true);
     Keyboard.dismiss();
@@ -486,6 +514,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     if (session.busy()) return;
     void hapticTabSelect();
     Keyboard.dismiss();
+    selectedPhoto.current = null;
     setCaptured(null);
     resetPreviewTransform(false);
     setError('');
@@ -497,6 +526,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     permissionGeneration.current += 1;
     permissionPending.current = null;
     stopCameraMotion();
+    selectedPhoto.current = null;
     Keyboard.dismiss();
     void hapticTabSelect();
     setCaptured(null);
@@ -568,6 +598,16 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           style={{ width: '100%', minHeight: 50, borderRadius: 18, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: C.bg, fontSize: 16, fontWeight: '700' }}>Choose from gallery</Text>
         </FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Use camera instead" disabled={busy}
+          onPress={() => {
+            if (!session.isOpen() || session.busy()) return;
+            initialGalleryPending.current = false;
+            setError('');
+            setGalleryFirst(false);
+          }}
+          style={{ width: '100%', minHeight: 50, borderRadius: 18, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: C.text, fontSize: 16, fontWeight: '700' }}>Use camera instead</Text>
+        </FeedbackPressable>
       </View>
       <Text style={{ color: C.muted, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{chipLabel}</Text>
     </View>
@@ -586,10 +626,11 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           blurred bitmap consumed memory/compositing work without helping
           inspect the food or improving the actual scanner input. */}
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Retake photo"
-          disabled={busy} onPress={retake}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={galleryFirst ? 'Choose another photo' : 'Retake photo'}
+          accessibilityState={{ busy, disabled: busy }} disabled={busy}
+          onPress={galleryFirst ? () => void pickGallery() : retake}
           style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.92)', borderColor: darkPreview ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.14)', borderWidth: 1, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, fontWeight: '800' }}>Retake</Text>
+          <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, fontWeight: '800' }}>{galleryFirst ? 'Choose another' : 'Retake'}</Text>
         </FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="Use photo" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={analyze}
           style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? '#FFFFFF' : '#000000', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>

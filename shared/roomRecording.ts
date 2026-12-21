@@ -62,3 +62,44 @@ export async function confirmRoomRecordingStart(
   }
   return false;
 }
+
+/** A permission sheet can resolve during iOS's transient inactive state.
+ * Never start a microphone while backgrounded or after the room was left. */
+export async function waitForRoomRecordingForeground(
+  isActive: () => boolean,
+  stillCurrent: () => boolean,
+  wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 11; attempt++) {
+    if (!stillCurrent()) return false;
+    if (isActive()) return true;
+    if (attempt < 10) await wait(50);
+  }
+  return false;
+}
+
+type RoomRecorderForStop = { stop(): Promise<void>; readonly uri: string | null };
+
+export async function stopRoomRecording(
+  recorder: RoomRecorderForStop,
+  restorePlayback: () => Promise<void>,
+): Promise<{ uri: string | null; failed: boolean }> {
+  // Expo can release the native object between stop and the final URI read.
+  // Keep a usable pre-stop URL for cleanup without trusting it as a success.
+  let uri: string | null = null;
+  let failed = false;
+  try { uri = recorder.uri; } catch { /* URL may only exist after stopping */ }
+  try { await recorder.stop(); } catch { failed = true; }
+  try { uri = recorder.uri ?? uri; } catch { failed = true; }
+  try { await restorePlayback(); } catch { /* native audio interrupted */ }
+  return { uri, failed };
+}
+
+/** iOS's getStatus() reflects Expo's wrapper state, whereas the recorder
+ * property reads AVAudioRecorder.isRecording. Require both to confirm start. */
+export function readRoomRecordingStartStatus(
+  recorder: { readonly isRecording: boolean; getStatus(): { isRecording: boolean; canRecord: boolean; mediaServicesDidReset?: boolean } },
+): { isRecording: boolean; canRecord: boolean } {
+  const status = recorder.getStatus();
+  return { isRecording: status.isRecording && recorder.isRecording, canRecord: status.canRecord && !status.mediaServicesDidReset };
+}

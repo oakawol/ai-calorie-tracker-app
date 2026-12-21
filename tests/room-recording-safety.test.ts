@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, roomComposerBottomInset, sampleRoomRecording } from '../shared/roomRecording';
+import { ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, readRoomRecordingStartStatus, roomComposerBottomInset, sampleRoomRecording, stopRoomRecording, waitForRoomRecordingForeground } from '../shared/roomRecording';
 
 const source = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 
@@ -18,6 +18,72 @@ describe('room voice recorder stays inside the chat', () => {
     expect(sample).toBe(6);
     expect(await confirmRoomRecordingStart(() => ({ isRecording: true, canRecord: false }), () => true, wait)).toBe(false);
     expect(await confirmRoomRecordingStart(() => { throw new Error('cancelled'); }, () => false, wait)).toBe(false);
+  });
+
+  it('does not trust a falsely successful iOS wrapper start or stale audio-service status', async () => {
+    const status = { isRecording: true, canRecord: true, mediaServicesDidReset: false };
+    let nativeIsRecording = false;
+    const recorder = { getStatus: () => status, get isRecording() { return nativeIsRecording; } };
+    const read = () => readRoomRecordingStartStatus(recorder);
+    expect(await confirmRoomRecordingStart(read, () => true, async () => {})).toBe(false);
+    nativeIsRecording = true;
+    expect(await confirmRoomRecordingStart(read, () => true, async () => {})).toBe(true);
+    status.mediaServicesDidReset = true;
+    expect(await confirmRoomRecordingStart(read, () => true, async () => {})).toBe(false);
+  });
+
+  it('waits briefly for iOS permission UI to return to foreground and rejects stale room completions', async () => {
+    let attempts = 0;
+    let active = false;
+    let current = true;
+    const grantWhileInactive = waitForRoomRecordingForeground(() => active, () => current, async () => {
+      if (++attempts === 3) active = true;
+    });
+    expect(await grantWhileInactive).toBe(true);
+    expect(attempts).toBe(3);
+
+    active = false;
+    const roomChanged = waitForRoomRecordingForeground(() => active, () => current, async () => {
+      active = true;
+      current = false;
+    });
+    expect(await roomChanged).toBe(false);
+
+    attempts = 0;
+    expect(await waitForRoomRecordingForeground(() => false, () => true, async () => { attempts++; })).toBe(false);
+    expect(attempts).toBe(10);
+  });
+
+  it('restores the audio session after native stop throws and returns the old cache URI for cleanup', async () => {
+    let reads = 0;
+    const events: string[] = [];
+    const recorder = {
+      async stop() { events.push('stop'); throw new Error('native object released'); },
+      get uri() {
+        if (reads++) throw new Error('native object released');
+        return 'file:///old-voice-note.m4a';
+      },
+    };
+    const result = await stopRoomRecording(recorder, async () => { events.push('restore'); });
+    expect(events).toEqual(['stop', 'restore']);
+    expect(result).toEqual({ uri: 'file:///old-voice-note.m4a', failed: true });
+  });
+
+  it('waits for the old native stop and prefers the final URI from a successful recorder', async () => {
+    let releaseStop!: () => void;
+    const nativeStop = new Promise<void>(resolve => { releaseStop = resolve; });
+    let uri: string | null = null;
+    let restored = false;
+    const pending = stopRoomRecording({
+      stop: () => nativeStop,
+      get uri() { return uri; },
+    }, async () => { restored = true; });
+    await Promise.resolve();
+    expect(restored).toBe(false);
+    uri = 'file:///voice-final.m4a';
+    releaseStop();
+    expect(await pending).toEqual({ uri: 'file:///voice-final.m4a', failed: false });
+    expect(restored).toBe(true);
   });
 
   it('catches a throwing native status getter and maintains bounded elapsed time', () => {
@@ -54,6 +120,15 @@ describe('room voice recorder stays inside the chat', () => {
     expect(source).toContain("audioSource: 'mic'");
     expect(source).not.toContain("audioSource: 'voice_communication'");
     expect(start).toContain('() => stillCurrent() && !nativeFailed');
+    expect(start).toContain('() => readRoomRecordingStartStatus(recorder)');
+    expect(start).toContain("waitForRoomRecordingForeground(() => AppState.currentState === 'active', stillCurrent)");
+    expect(start.indexOf('await voiceCleanupRef.current')).toBeLessThan(start.indexOf('recorder.record()'));
+    expect(start).toContain("prepareToRecordAsync(Platform.OS === 'ios' ? ROOM_VOICE_RECORDING_OPTIONS : undefined)");
+    const cancel = source.slice(source.indexOf('const cancelVoiceSession ='), source.indexOf('const videoUploadsRef'));
+    expect(cancel).toContain('stopRoomRecording(recorderRef.current, restoreVoicePlayback)');
+    expect(cancel).toContain('return deleteVoiceFile(uri)');
+    expect(cancel).toContain('cancelVoiceSession(false)');
+    expect(source).toContain('!screenFocused && (recordingRef.current || voiceStartingRef.current !== null)');
     expect(source).toContain('status.hasError || status.mediaServicesDidReset');
     expect(start).toContain('cancelVoiceSession()');
     const composer = source.slice(source.indexOf('function RecordingComposer'), source.indexOf('function useChatCoachSummary'));

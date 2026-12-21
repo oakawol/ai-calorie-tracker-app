@@ -7,9 +7,10 @@ const state = vi.hoisted(() => ({
   fetchUpdate: vi.fn(),
   reload: vi.fn(),
   setItem: vi.fn(),
+  removeItem: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { get OS() { return state.os; } } }));
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { setItem: state.setItem } }));
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { setItem: state.setItem, removeItem: state.removeItem } }));
 vi.mock('expo-updates', () => ({
   get isEnabled() { return state.isEnabled; },
   runtimeVersion: '1.0.0',
@@ -35,7 +36,7 @@ import {
 } from '../src/services/appUpdates';
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   state.os = 'ios';
   state.isEnabled = true;
 });
@@ -97,6 +98,69 @@ describe('background recheck', () => {
     expect(state.check).toHaveBeenCalledTimes(1);
     state.check.mockResolvedValue({ isAvailable: false, isRollBackToEmbedded: false });
     await checkForAppUpdateInBackground(base + 120_000);
+    expect(state.check).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('iOS OTA bridge concurrency', () => {
+  it('shares the native check between foreground and Settings and shares the pending download', async () => {
+    let releaseCheck!: (result: { isAvailable: boolean }) => void;
+    let releaseDownload!: (result: { isNew: boolean }) => void;
+    const nativeCheck = new Promise<{ isAvailable: boolean }>(resolve => { releaseCheck = resolve; });
+    const nativeDownload = new Promise<{ isNew: boolean }>(resolve => { releaseDownload = resolve; });
+    state.check.mockReturnValue(nativeCheck);
+    state.fetchUpdate.mockReturnValue(nativeDownload);
+    const foreground = checkForAppUpdateInBackground(Date.now() + 600_000);
+    const settings = checkForAppUpdate();
+    releaseCheck({ isAvailable: true });
+    await expect(settings).resolves.toBe('available');
+    await vi.waitFor(() => expect(state.fetchUpdate).toHaveBeenCalledTimes(1));
+    const pill = downloadAppUpdate();
+    const downloadButton = downloadAppUpdate();
+    releaseDownload({ isNew: true });
+    await expect(Promise.all([pill, downloadButton, foreground])).resolves.toEqual(['ready', 'ready', undefined]);
+    expect(state.check).toHaveBeenCalledTimes(1);
+    expect(state.fetchUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a failed shared download so the user can retry', async () => {
+    state.fetchUpdate.mockRejectedValueOnce(new Error('Network timeout')).mockResolvedValueOnce({ isNew: true });
+    const first = downloadAppUpdate();
+    const second = downloadAppUpdate();
+    const result = await Promise.allSettled([first, second]);
+    expect(result.every(item => item.status === 'rejected')).toBe(true);
+    expect(state.fetchUpdate).toHaveBeenCalledTimes(1);
+    await expect(downloadAppUpdate()).resolves.toBe('ready');
+    expect(state.fetchUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares reload across surfaces and removes the cold-open marker after a failed restart', async () => {
+    const key = '@oakawol/app-open-haptic-suppress/v1';
+    let rejectReload!: (error: Error) => void;
+    const pending = new Promise<void>((_resolve, reject) => { rejectReload = reject; });
+    state.setItem.mockResolvedValue(undefined);
+    state.removeItem.mockResolvedValue(undefined);
+    state.reload.mockReturnValue(pending);
+    const fromPill = applyAppUpdate();
+    const fromSettings = applyAppUpdate();
+    await vi.waitFor(() => expect(state.reload).toHaveBeenCalled());
+    rejectReload(new Error('reload unavailable'));
+    const attempts = await Promise.allSettled([fromPill, fromSettings]);
+    expect(attempts.every(item => item.status === 'rejected')).toBe(true);
+    expect(state.reload).toHaveBeenCalledTimes(1);
+    expect(state.removeItem).toHaveBeenCalledExactlyOnceWith(key);
+    state.reload.mockResolvedValue(undefined);
+    await expect(applyAppUpdate()).resolves.toBeUndefined();
+    expect(state.reload).toHaveBeenCalledTimes(2);
+    expect(state.removeItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries background checks after a synchronous bridge throw', async () => {
+    const t = Date.now() + 900_000;
+    state.check.mockImplementationOnce(() => { throw new Error('bridge unavailable'); });
+    await expect(checkForAppUpdateInBackground(t)).resolves.toBeUndefined();
+    state.check.mockResolvedValueOnce({ isAvailable: false });
+    await expect(checkForAppUpdateInBackground(t + 31_000)).resolves.toBeUndefined();
     expect(state.check).toHaveBeenCalledTimes(2);
   });
 });

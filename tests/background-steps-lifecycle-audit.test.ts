@@ -1,10 +1,15 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 const mocked=vi.hoisted(()=>({
-  store:new Map<string,string>(), summary:vi.fn<()=>Promise<{steps:number|null}>>(),
+  os:'android',store:new Map<string,string>(), summary:vi.fn<()=>Promise<{steps:number|null}>>(),
   milestone:vi.fn<(steps:number|null,goal:number,accountId?:string,current?:()=>boolean)=>Promise<string|null>>(async()=> 'goal'), register:vi.fn(async()=>undefined), unregister:vi.fn(async()=>undefined),
   taskDefined:vi.fn(()=>true),taskRegistered:vi.fn(async()=>true),
 }));
-vi.mock('react-native',()=>({Platform:{OS:'android'}}));
+vi.mock('react-native',()=>({Platform:{get OS(){return mocked.os;}}}));
+vi.mock('@kingstinct/react-native-healthkit',()=>({
+  isHealthDataAvailable:()=>true,UpdateFrequency:{hourly:1},configureBackgroundTypes:async()=>true,
+  enableBackgroundDelivery:async()=>true,clearBackgroundTypes:async()=>true,disableBackgroundDelivery:async()=>true,
+  subscribeToChanges:()=>({remove:()=>undefined}),
+}));
 vi.mock('expo',()=>({isRunningInExpoGo:()=>false}));
 vi.mock('@react-native-async-storage/async-storage',()=>({default:{
   getItem:async(k:string)=>mocked.store.get(k)??null,setItem:async(k:string,v:string)=>{mocked.store.set(k,v);},
@@ -17,7 +22,7 @@ vi.mock('expo-task-manager',()=>({isTaskDefined:mocked.taskDefined,isTaskRegiste
 vi.mock('expo-background-task',()=>({registerTaskAsync:mocked.register,unregisterTaskAsync:mocked.unregister,getStatusAsync:async()=>1,BackgroundTaskStatus:{Available:1},BackgroundTaskResult:{Success:1,Failed:2}}));
 const key='@oakawol/background-steps/v1';
 beforeEach(()=>{
-  vi.resetModules();vi.clearAllMocks();mocked.store.clear();
+  vi.resetModules();vi.clearAllMocks();mocked.store.clear();mocked.os='android';
   mocked.store.set(key,JSON.stringify({enabled:true,goal:8000,accountId:'old'}));
   mocked.summary.mockReset().mockResolvedValue({steps:9000});
 });
@@ -33,6 +38,24 @@ describe('background steps owner and resource lifecycle',()=>{
     expect(await reading).toBeNull();
     expect(mocked.milestone).not.toHaveBeenCalled();
     expect(JSON.parse(mocked.store.get(key)!).lastSteps).toBeUndefined();
+  });
+  it.each(['ios', 'android'])('enabling for a different owner on %s never carries over a previous step check', async os => {
+    mocked.os=os;
+    mocked.store.set(key,JSON.stringify({enabled:true,goal:8000,accountId:'old',lastSteps:12345,lastCheckAt:'2026-06-08T08:00:00.000Z'}));
+    let finish!:(value:{steps:number})=>void;
+    mocked.summary.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+    const service=await import('../src/services/backgroundSteps');
+    expect(await service.enableBackgroundSteps(9000,'new')).toBe('Background Steps is on.');
+    const activeCheck=service.runBackgroundStepCheck();
+    try {
+      const status=await service.getBackgroundStepsStatus('new');
+      expect(status.lastSteps).toBeNull();
+      expect(status.lastCheckAt).toBeNull();
+    } finally {
+      finish({steps:2345});
+      await activeCheck;
+    }
+    expect((await service.getBackgroundStepsStatus('new')).lastSteps).toBe(2345);
   });
   it('an unchanged registered Android task is not registered again on a normal foreground sync',async()=>{
     const service=await import('../src/services/backgroundSteps');

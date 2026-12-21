@@ -79,7 +79,9 @@ describe('scanner presentation wiring', () => {
     expect(camera).toContain('onMountError={() =>');
     expect(camera).toContain('if (!cameraReadyRef.current || !cameraRef.current || !cameraActive) return;');
     expect(camera).toContain('disabled={busy || !cameraReady}');
-    expect(camera).toContain('session.begin()');
+    expect(camera).toContain("session.begin('capture')");
+    expect(camera).toContain("session.begin('gallery')");
+    expect(camera).toContain("session.begin('analyze')");
     expect(camera).toContain('if (!session.isCurrent(token)) return;');
     expect(camera).toContain('session.close()');
   });

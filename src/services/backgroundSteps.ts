@@ -160,6 +160,12 @@ async function writeConfig(
     const { config } = await readConfigRaw();
     if (epoch !== configEpoch) return config;
     const next = { ...config, ...patch };
+    if (next.accountId !== config.accountId) {
+      // The registered task is device-wide, but its step history is not.
+      // Reset it in the same serialized write that transfers ownership.
+      delete next.lastCheckAt;
+      next.lastSteps = null;
+    }
     await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(next));
     return next;
   });
