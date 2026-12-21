@@ -48,6 +48,7 @@ describe('performance jump guards', () => {
 
   it('drops the widget minute timer and shortens return splash', () => {
     expect(widget).not.toContain('setInterval');
-    expect(rootLayout).toContain('firstLaunch ? 4000 : 950');
+    expect(rootLayout).toContain('if (ready) dismiss()');
+    expect(rootLayout).not.toContain('firstLaunch ? 4000 : 950');
   });
 });

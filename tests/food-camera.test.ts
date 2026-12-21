@@ -71,6 +71,7 @@ describe('page touch recovery', () => {
   it('does not freeze screens or leave the splash overlay blocking touches', () => {
     expect(layout).toContain('enableFreeze(false)');
     expect(layout).toContain("pointerEvents={fading ? 'none' : 'auto'}");
-    expect(layout).toContain('duration + 700');
+    expect(layout).toContain('SPLASH_FADE_MS + 250');
+    expect(layout).toContain('stopIntro();');
   });
 });

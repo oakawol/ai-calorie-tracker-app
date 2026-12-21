@@ -186,7 +186,7 @@ describe('round eighteen food search personal index', () => {
     expect(log).not.toContain('logs={n.logs}');
     expect(log).toContain('Type one more letter to search Indian foods.');
     const chat = read('client/screens/AiChatScreen.tsx');
-    expect(chat).toContain('searchIndianFoods(action.query, getBundledIndianFoods(), n.recentFoods, 5)');
+    expect(chat).toContain('searchIndianFoods(action.query, catalogue, diaryRef.current.recentFoods, 5)');
   });
 });
 

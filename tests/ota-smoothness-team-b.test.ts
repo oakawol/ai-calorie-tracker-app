@@ -23,11 +23,12 @@ describe('OTA smoothness team B', () => {
   it('defers non Home startup bridges past first paint', () => {
     const layout = read('app/_layout.tsx');
     expect(layout).toContain('bridgesReady');
-    // Interactions settled and a minimum delay past the splash,
-    // whichever is later, with a hard fallback so bridges always start.
-    expect(layout).toContain('InteractionManager.runAfterInteractions(() => { interactionsDone = true; maybeStart(); })');
-    expect(layout).toContain('setTimeout(() => { minDelayDone = true; maybeStart(); }, 1600)');
-    expect(layout).toContain('setTimeout(start, 4000)');
+    const idle = read('src/utils/uiIdle.ts');
+    expect(layout).toContain('if (!splashDone || !ready || bridgesReady) return;');
+    expect(layout).toContain('scheduleAfterUiIdle(() => setBridgesReady(true))');
+    expect(idle).toContain('InteractionManager.runAfterInteractions');
+    expect(idle).toContain('requestAnimationFrame');
+    expect(idle).toContain('fallback = setTimeout(fire, maxWaitMs)');
     expect(layout).toContain('{bridgesReady && <UpdatePill />}');
     expect(layout).toContain('<ChatNotificationBridge />');
     expect(layout).not.toContain('{bridgesReady && <ChatNotificationBridge />}');

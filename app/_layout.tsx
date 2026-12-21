@@ -2,15 +2,16 @@ import { useStableAnimatedValue } from '../client/useStableAnimatedValue';
 // Side effect first: defines and registers the closed app delivered
 // receipt task synchronously for headless Android notification wakes.
 import '../src/services/chatDeliveredTask';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { AccessibilityInfo, Animated, AppState, Easing, InteractionManager, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NutritionProvider } from '../src/store';
+import { NutritionProvider, useNutritionPick } from '../src/store';
+import { enqueueIdleWork, scheduleAfterUiIdle } from '../src/utils/uiIdle';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import ThemeLogo from '../client/ThemeLogo';
 import { getSplashAppIconSlug } from '../src/services/appIcon';
@@ -21,7 +22,7 @@ import type { AppIconSlug } from '../src/data/appIcons';
 // module graph is not even evaluated during startup.
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
 import { AiProcessingProvider } from '../client/AiProcessing';
-import { hapticAppOpenStrong, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
+import { hapticAppOpenStrong, hapticWheelTick } from '../src/utils/haptics';
 import { APP_OPEN_HAPTIC_SUPPRESS_KEY, isAppOpenHapticSuppressed, shouldFireWarmOpenHaptic } from '../shared/appOpenHaptic';
 import { getInstalledAppVersion } from '../src/services/appVersion';
 import './global.css';
@@ -32,7 +33,8 @@ import '../src/services/backgroundSteps';
 
 enableFreeze(false);
 
-const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
+const SPLASH_MAX_WAIT_MS = 5500;
+const SPLASH_FADE_MS = 180;
 const STARS = [
   { left: '8%', top: '12%', size: 4 },
   { left: '18%', top: '24%', size: 3 },
@@ -51,90 +53,88 @@ const FIREFLIES = [
   { left: '88%', top: '78%' },
 ] as const;
 
-function SplashOverlay() {
+function SplashOverlay({ ready, onDismiss }: { ready: boolean; onDismiss: () => void }) {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const appVersion = getInstalledAppVersion();
-  const [visible, setVisible] = useState(true);
   const [fading, setFading] = useState(false);
   const [iconSlug, setIconSlug] = useState<AppIconSlug>('winter');
   const fade = useStableAnimatedValue(1);
-  const stars = useStableAnimatedValue(0);
-  const logo = useStableAnimatedValue(0);
-  const title = useStableAnimatedValue(0);
-  const subtitle = useStableAnimatedValue(0);
+  const stars = useStableAnimatedValue(1);
+  const logo = useStableAnimatedValue(1);
+  const title = useStableAnimatedValue(1);
+  const subtitle = useStableAnimatedValue(1);
   const drift = useStableAnimatedValue(0);
+  const animations = useRef<Animated.CompositeAnimation[]>([]);
+  const fadeAnimation = useRef<Animated.CompositeAnimation | null>(null);
+  const fadeFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fadingRef = useRef(false);
+  const dismissed = useRef(false);
+  const reducedMotionRef = useRef(false);
+
+  const finish = useCallback(() => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    if (fadeFallback.current) clearTimeout(fadeFallback.current);
+    fadeFallback.current = null;
+    fadeAnimation.current?.stop();
+    fadeAnimation.current = null;
+    onDismiss();
+  }, [onDismiss]);
+  const stopIntro = useCallback(() => {
+    animations.current.forEach(animation => animation.stop());
+    animations.current = [];
+    stars.stopAnimation(); logo.stopAnimation(); title.stopAnimation(); subtitle.stopAnimation(); drift.stopAnimation();
+  }, [drift, logo, stars, subtitle, title]);
+  const dismiss = useCallback(() => {
+    if (fadingRef.current || dismissed.current) return;
+    fadingRef.current = true;
+    setFading(true);
+    stopIntro();
+    if (reducedMotionRef.current) { finish(); return; }
+    fadeFallback.current = setTimeout(finish, SPLASH_FADE_MS + 250);
+    fadeAnimation.current = Animated.timing(fade, { toValue: 0, duration: SPLASH_FADE_MS, easing: Easing.inOut(Easing.quad), useNativeDriver: true });
+    fadeAnimation.current.start(({ finished }) => { if (finished) finish(); });
+  }, [fade, finish, stopIntro]);
 
   useEffect(() => {
     let cancelled = false;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const loops: Animated.CompositeAnimation[] = [];
-    timers.push(setTimeout(() => { if (!cancelled) { setFading(true); setVisible(false); } }, 5500));
-
+    // Safety cap only: the existing diary loading screen can take over
+    // if storage/network recovery takes longer than the branded splash.
+    const safety = setTimeout(dismiss, SPLASH_MAX_WAIT_MS);
     const run = async () => {
-      let firstLaunch = false;
-      let openHapticSuppressed = false;
-      try {
-        const [seen, splashIcon, suppressOpenHaptic] = await Promise.all([
-          AsyncStorage.getItem(SPLASH_SEEN_KEY),
-          getSplashAppIconSlug().catch(() => 'winter' as AppIconSlug),
-          AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null),
-        ]);
-        firstLaunch = seen !== 'true';
-        openHapticSuppressed = isAppOpenHapticSuppressed(suppressOpenHaptic);
-        if (suppressOpenHaptic) void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
-        if (!cancelled) setIconSlug(splashIcon);
-      } catch {
-        firstLaunch = false;
-      }
+      const [splashIcon, reducedMotion] = await Promise.all([
+        getSplashAppIconSlug().catch(() => 'winter' as AppIconSlug),
+        AccessibilityInfo.isReduceMotionEnabled().catch(() => false),
+      ]);
       if (cancelled) return;
-      const reducedMotion = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
-      const duration = reducedMotion ? 650 : firstLaunch ? 4000 : 950;
-
-      if (Platform.OS === 'android') {
-        if (!openHapticSuppressed) void hapticAppOpenStrong();
-      } else {
-        void hapticWheelTick();
-        timers.push(setTimeout(() => { void hapticGoalCelebration(); }, Math.max(0, duration - 500)));
-      }
-
-      if (reducedMotion) { stars.setValue(1); logo.setValue(1); title.setValue(1); subtitle.setValue(1); } else {
-        Animated.timing(stars, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
-        Animated.spring(logo, { toValue: 1, damping: 11, stiffness: 150, mass: 0.82, useNativeDriver: true }).start();
-        Animated.timing(title, { toValue: 1, duration: 450, delay: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-        Animated.timing(subtitle, { toValue: 1, duration: 450, delay: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-      }
-
+      reducedMotionRef.current = reducedMotion;
+      if (fadingRef.current) return;
+      setIconSlug(splashIcon);
+      if (reducedMotion) return;
+      // Show the brand immediately. Animate only while hydration is pending.
+      logo.setValue(0.72);
+      const intro = Animated.spring(logo, { toValue: 1, damping: 11, stiffness: 150, mass: 0.82, useNativeDriver: true, isInteraction: false });
       const driftLoop = Animated.loop(Animated.sequence([
-        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
+        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
       ]));
-      loops.push(driftLoop);
-      if (!reducedMotion) driftLoop.start();
-
-      timers.push(setTimeout(() => {
-        if (!cancelled) setFading(true);
-        Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
-          if (!cancelled) setVisible(false);
-        });
-      }, Math.max(0, duration - 320)));
-      timers.push(setTimeout(() => {
-        if (!cancelled) setVisible(false);
-      }, duration + 700));
-      timers.push(setTimeout(() => {
-        void AsyncStorage.setItem(SPLASH_SEEN_KEY, 'true').catch(() => undefined);
-      }, duration));
+      animations.current.push(intro, driftLoop);
+      intro.start();
+      driftLoop.start();
     };
-
     void run();
     return () => {
       cancelled = true;
-      timers.forEach(clearTimeout);
-      loops.forEach(loop => loop.stop());
+      clearTimeout(safety);
+      if (fadeFallback.current) clearTimeout(fadeFallback.current);
+      fadeFallback.current = null;
+      stopIntro();
+      fadeAnimation.current?.stop();
+      fadeAnimation.current = null;
     };
-  }, [drift, fade, logo, stars, subtitle, title]);
-
-  if (!visible) return null;
+  }, [dismiss, drift, logo, stopIntro]);
+  useEffect(() => { if (ready) dismiss(); }, [ready, dismiss]);
 
   const logoScale = logo.interpolate({ inputRange: [0, 0.72, 1], outputRange: [0.78, 1.045, 1] });
   const logoLift = logo.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
@@ -218,6 +218,23 @@ function AppOpenHapticBridge() {
   const previousState = useRef<string | null>(AppState.currentState);
   const hasBeenActive = useRef(AppState.currentState === 'active');
 
+  // Cold open is independent of splash lifetime: a fast local restore
+  // must still consume the OTA suppression marker exactly once.
+  useEffect(() => {
+    let alive = true;
+    void AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null).then(suppressOpenHaptic => {
+      if (!alive) return;
+      if (suppressOpenHaptic) void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
+      const openHapticSuppressed = isAppOpenHapticSuppressed(suppressOpenHaptic);
+      if (Platform.OS === 'android') {
+        if (!openHapticSuppressed) void hapticAppOpenStrong();
+      } else if (!openHapticSuppressed) {
+        void hapticWheelTick();
+      }
+    });
+    return () => { alive = false; };
+  }, []);
+
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const subscription = AppState.addEventListener('change', nextState => {
@@ -235,100 +252,72 @@ function AppOpenHapticBridge() {
 
 type BridgeComponent = React.ComponentType<Record<string, never>>;
 
-/**
- * One nonessential bridge, loaded on demand.
- *
- * The wrapper only mounts once the startup gate opens, then waits its
- * stagger slot before the dynamic import, so five module graphs and
- * their first effects never land in the same frame as Home or each
- * other. A failed import renders nothing: a broken bridge must never
- * take Home down with it. The loaded component is cached at module
- * level, so a remount is instant and never re-evaluates the graph.
- */
-function lazyBridge(load: () => Promise<{ default: BridgeComponent }>, delayMs: number): BridgeComponent {
+/** Keep nonessential bridge module evaluation outside the first paint. */
+function lazyBridge(load: () => Promise<{ default: BridgeComponent }>, name: string): BridgeComponent {
   let cached: BridgeComponent | null = null;
   return function LazyBridge() {
     const [Loaded, setLoaded] = useState<BridgeComponent | null>(() => cached);
     useEffect(() => {
       if (cached) return undefined;
       let alive = true;
-      const timer = setTimeout(() => {
-        load()
-          .then(module => {
-            cached = module.default;
-            if (alive) setLoaded(() => module.default);
-          })
-          .catch(() => undefined);
-      }, delayMs);
-      return () => { alive = false; clearTimeout(timer); };
+      const cancel = enqueueIdleWork(async () => {
+        try {
+          const module = await load();
+          cached = module.default;
+          if (alive) setLoaded(() => module.default);
+        } catch {
+          // No payloads, tokens or exception details in production logs.
+          if (__DEV__) console.warn(`Optional startup feature unavailable: ${name}`);
+        }
+      });
+      return () => { alive = false; cancel(); };
     }, []);
     return Loaded ? <Loaded /> : null;
   };
 }
 
-const ReminderPrompt = lazyBridge(() => import('../client/ReminderPrompt'), 0);
-const VideoUploadBridge = lazyBridge(() => import('../client/VideoUploadBridge'), 120);
-const WidgetSync = lazyBridge(() => import('../client/WidgetSync'), 240);
-const UpdatePill = lazyBridge(() => import('../client/UpdatePill'), 360);
+const ReminderPrompt = lazyBridge(() => import('../client/ReminderPrompt'), 'reminders');
+const VideoUploadBridge = lazyBridge(() => import('../client/VideoUploadBridge'), 'video uploads');
+const WidgetSync = lazyBridge(() => import('../client/WidgetSync'), 'widget');
+const UpdatePill = lazyBridge(() => import('../client/UpdatePill'), 'updates');
 const GlobalCompanion = lazyBridge(
   () => import('../src/components/GlobalCompanion').then(module => ({ default: module.GlobalCompanion as BridgeComponent })),
-  480,
+  'companion',
 );
 
-function RootNavigatorInner() {
+function RootNavigator() {
   const { isDark, colors } = useAppTheme();
-  // Startup budget: Home paints first and the splash finishes. Non Home
-  // bridges (companion, reminders, video reconcile, widget sync, update
-  // check) wait for interactions to settle and a minimum delay past the
-  // returning user splash, whichever is later, with a hard fallback so
-  // they always start. Chat notifications, auth and splash stay
-  // immediate.
+  const { ready } = useNutritionPick(['ready']);
+  const [splashDone, setSplashDone] = useState(false);
   const [bridgesReady, setBridgesReady] = useState(false);
+  const onSplashDismiss = useCallback(() => setSplashDone(true), []);
   useEffect(() => {
-    let done = false;
-    let interactionsDone = false;
-    let minDelayDone = false;
-    const start = () => { if (!done) { done = true; setBridgesReady(true); } };
-    const maybeStart = () => { if (interactionsDone && minDelayDone) start(); };
-    const task = InteractionManager.runAfterInteractions(() => { interactionsDone = true; maybeStart(); });
-    const minTimer = setTimeout(() => { minDelayDone = true; maybeStart(); }, 1600);
-    const fallback = setTimeout(start, 4000);
-    return () => { done = true; task.cancel(); clearTimeout(minTimer); clearTimeout(fallback); };
-  }, []);
+    if (!splashDone || !ready || bridgesReady) return;
+    return scheduleAfterUiIdle(() => setBridgesReady(true));
+  }, [bridgesReady, ready, splashDone]);
+  useEffect(() => {
+    if (!bridgesReady) return;
+    // Warm after the first paint and real hydration, without a fixed delay.
+    return enqueueIdleWork(async () => {
+      await import('../src/services/indianFoods')
+        .then(module => module.preloadIndianFoods())
+        .catch(() => undefined);
+    });
+  }, [bridgesReady]);
   return (
     <AiProcessingProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
-      {bridgesReady && <GlobalCompanion />}
-      {bridgesReady && <ReminderPrompt />}
       <ChatNotificationBridge />
       {bridgesReady && <VideoUploadBridge />}
+      {bridgesReady && <ReminderPrompt />}
       {bridgesReady && <WidgetSync />}
       {bridgesReady && <UpdatePill />}
+      {bridgesReady && <GlobalCompanion />}
       <AppOpenHapticBridge />
-      <SplashOverlay />
+      {!splashDone && <SplashOverlay ready={ready} onDismiss={onSplashDismiss} />}
     </AiProcessingProvider>
   );
-}
-
-function RootNavigator() {
-  useEffect(() => {
-    // The food catalogue is megabytes of JSON plus a merge pass. It is
-    // only a warm up here: Nutrition and search load it on first focus,
-    // and Home micronutrients fill in when it lands. Keep the parse
-    // well past splash and first scroll, and keep the service module
-    // itself out of the startup graph.
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const task = InteractionManager.runAfterInteractions(() => {
-      timer = setTimeout(() => {
-        void import('../src/services/indianFoods')
-          .then(module => module.preloadIndianFoods())
-          .catch(() => undefined);
-      }, 2600);
-    });
-    return () => { task.cancel(); if (timer) clearTimeout(timer); };
-  }, []);
-  return <RootNavigatorInner />;
 }
 
 export default function RootLayout() {

@@ -1,21 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import catalogue from '../data/indian-foods.json';
-import extraCatalogue from '../data/extra-foods.json';
-import usdaCatalogue from '../data/usda-foods.json';
-import type { IndianFood } from '../shared/types';
+import { getBundledIndianFoods } from '../src/services/indianFoods';
 import { searchIndianFoods } from '../src/utils/foodSearch';
 
 describe('expanded bundled food database', () => {
-  const byName = new Map<string, IndianFood>();
-  for (const food of [...catalogue, ...extraCatalogue, ...usdaCatalogue] as IndianFood[]) {
-    const key = food.name.toLowerCase();
-    const current = byName.get(key);
-    byName.set(key, current ? { ...current, local_names: [...new Set([...current.local_names, ...food.local_names])] } : food);
-  }
-  const foods = [...byName.values()];
-  it('has a large deduplicated catalogue', () => {
-    expect(foods.length).toBeGreaterThan(2300);
-    expect(new Set(foods.map(food => food.name.toLowerCase())).size).toBe(foods.length);
+  const foods = getBundledIndianFoods();
+  it('preserves distinct IDs and nutritional variants of the same name', () => {
+    expect(foods.length).toBeGreaterThan(3400);
+    expect(new Set(foods.map(food => food.id)).size).toBe(foods.length);
+    const poha = foods.filter(food => food.name === 'Poha');
+    expect(poha.map(food => food.serving_grams)).toContain(200);
+    expect(poha.map(food => food.serving_grams)).toContain(220);
+    expect(poha.map(food => food.calories)).toContain(264);
+    expect(poha.map(food => food.calories)).toContain(320);
+    expect(searchIndianFoods('poha', foods, [], 20).filter(food => food.name === 'Poha')).toHaveLength(2);
   });
   it.each([
     ['maggi', 'Instant Masala Noodles'],

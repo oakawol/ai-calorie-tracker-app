@@ -2,64 +2,119 @@ import type { IndianFood } from '../../shared/types';
 import { warmFoodSearchIndex } from '../utils/foodSearch';
 export { searchIndianFoods } from '../utils/foodSearch';
 
-const catalogueKey = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
-function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
-  const byName = new Map<string, IndianFood>();
-  for (const food of groups.flat()) {
-    const key = catalogueKey(food.name);
-    const current = byName.get(key);
-    if (!current) {
-      byName.set(key, food);
-    } else {
-      const aliases = [...new Set([...current.local_names, ...food.local_names])];
-      byName.set(key, { ...current, local_names: aliases });
-    }
-  }
-  return [...byName.values()];
-}
+type Catalogue = readonly IndianFood[];
+type CatalogueLoader = () => IndianFood[];
+type SliceScheduler = (step: () => void) => void;
+const EMPTY_CATALOGUE: Catalogue = Object.freeze([]);
+const CATALOGUE_SLICE = 128;
 
 /**
- * The catalogue JSON is large. It loads lazily on first real use instead of
- * during app startup, then stays cached for the whole session. The complete
- * catalogue still ships with the app and works offline.
+ * Distinct source IDs are distinct food variants, even if their normalized
+ * display names match. Name-based dedup used to discard serving and nutrient
+ * differences (e.g. two distinct Poha servings). Aliases are merged only
+ * for repeated IDs, never borrowed from a different recipe.
  */
-let bundled: IndianFood[] | null = null;
-let loadPromise: Promise<IndianFood[]> | null = null;
-const EMPTY_CATALOGUE: IndianFood[] = [];
-
-export function isBundledFoodsLoaded(): boolean {
-  return bundled !== null;
-}
-
-export function getBundledIndianFoods(): IndianFood[] {
-  if (!bundled) {
-    const catalogue = require('../../data/indian-foods.json') as IndianFood[];
-    const extraCatalogue = require('../../data/extra-foods.json') as IndianFood[];
-    const usdaCatalogue = require('../../data/usda-foods.json') as IndianFood[];
-    bundled = mergeCatalogues(catalogue, extraCatalogue, usdaCatalogue);
+function addFood(byId: Map<string, IndianFood>, food: IndianFood): void {
+  const current = byId.get(food.id);
+  if (current) {
+    const aliases = [...new Set([...current.local_names, ...food.local_names])];
+    Object.freeze(aliases);
+    byId.set(food.id, Object.freeze({ ...current, local_names: aliases }));
+  } else {
+    // Bundled source data is immutable. Avoid deep copies of thousands of
+    // nutrient objects while preventing mutations through the shared cache.
+    Object.freeze(food.local_names);
+    if (food.micronutrients) Object.freeze(food.micronutrients);
+    byId.set(food.id, Object.freeze(food));
   }
-  return bundled;
 }
 
-/** Loaded catalogue only. Never triggers the lazy load during render. */
-export function getLoadedBundledFoods(): IndianFood[] {
-  return bundled ?? EMPTY_CATALOGUE;
+/** Create a coalesced, retryable offline catalogue loader. Injected
+ * sources/scheduler make the lifecycle deterministic in regression tests. */
+export function createCatalogueLoader(
+  sources: readonly CatalogueLoader[],
+  schedule: SliceScheduler = step => { setTimeout(step, 0); },
+) {
+  let bundled: Catalogue | null = null;
+  let loadPromise: Promise<Catalogue> | null = null;
+  const listeners = new Set<() => void>();
+  type Build = { source: number; offset: number; group: IndianFood[] | null; byId: Map<string, IndianFood> };
+  let build: Build | null = null;
+
+  const getBuild = () => build ??= { source: 0, offset: 0, group: null, byId: new Map() };
+  const advance = (state: Build, limit: number): void => {
+    if (state.source >= sources.length) return;
+    // Each JSON module is loaded in a separate turn when loading async.
+    state.group ??= sources[state.source]!();
+    const end = Math.min(state.offset + limit, state.group.length);
+    while (state.offset < end) addFood(state.byId, state.group[state.offset++]!);
+    if (state.offset === state.group.length) {
+      state.source += 1;
+      state.offset = 0;
+      state.group = null;
+    }
+  };
+  const finish = (state: Build): Catalogue => {
+    bundled = Object.freeze([...state.byId.values()]);
+    build = null;
+    listeners.forEach(listener => { try { listener(); } catch { /* notification does not invalidate the data */ } });
+    return bundled;
+  };
+  const get = (): Catalogue => {
+    if (bundled) return bundled;
+    const state = getBuild();
+    try {
+      while (state.source < sources.length) advance(state, Infinity);
+      return finish(state);
+    } catch (error) {
+      build = null;
+      throw error;
+    }
+  };
+  const load = (): Promise<Catalogue> => {
+    if (bundled) return Promise.resolve(bundled);
+    if (loadPromise) return loadPromise;
+    const job = new Promise<Catalogue>((resolve, reject) => {
+      const step = () => {
+        try {
+          if (bundled) { resolve(bundled); return; }
+          const state = getBuild();
+          advance(state, CATALOGUE_SLICE);
+          if (state.source >= sources.length) resolve(finish(state));
+          else schedule(step);
+        } catch (error) {
+          build = null;
+          reject(error);
+        }
+      };
+      schedule(step);
+    });
+    loadPromise = job;
+    // Clear both success and failure. A rejected load never poisons the
+    // only shared promise, and a new attempt starts from a clean builder.
+    const clear = () => { if (loadPromise === job) loadPromise = null; };
+    void job.then(clear, clear);
+    return job;
+  };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  return { get, load, subscribe, loaded: () => bundled ?? EMPTY_CATALOGUE, isLoaded: () => bundled !== null };
 }
 
-export function getBundledFoodCount(): number { return getBundledIndianFoods().length; }
+const catalogue = createCatalogueLoader([
+  () => require('../../data/indian-foods.json') as IndianFood[],
+  () => require('../../data/extra-foods.json') as IndianFood[],
+  () => require('../../data/usda-foods.json') as IndianFood[],
+]);
 
-/** Loads after the current frame so first paint is never blocked. */
-export async function loadIndianFoods(): Promise<IndianFood[]> {
-  if (bundled) return bundled;
-  loadPromise ??= new Promise<IndianFood[]>((resolve, reject) => {
-    setTimeout(() => {
-      try { resolve(getBundledIndianFoods()); }
-      catch (error) { reject(error); }
-    }, 0);
-  }).catch(error => { loadPromise = null; throw error; });
-  return loadPromise;
-}
-
+export const isBundledFoodsLoaded = catalogue.isLoaded;
+export const subscribeBundledFoodsLoaded = catalogue.subscribe;
+export const getBundledIndianFoods = catalogue.get;
+export const getLoadedBundledFoods = catalogue.loaded;
+export const loadIndianFoods = catalogue.load;
+export function getBundledFoodCount(): number { return catalogue.get().length; }
 export function preloadIndianFoods(): void {
   void loadIndianFoods().then(foods => warmFoodSearchIndex(foods)).catch(() => undefined);
 }

@@ -11,13 +11,14 @@ describe('startup lazy bridges', () => {
     for (const bridge of ['ReminderPrompt', 'UpdatePill', 'WidgetSync', 'VideoUploadBridge', 'GlobalCompanion']) {
       expect(layout).not.toMatch(new RegExp(`^import .*${bridge}`, 'm'));
     }
-    expect(layout).toContain("lazyBridge(() => import('../client/ReminderPrompt'), 0)");
-    expect(layout).toContain("lazyBridge(() => import('../client/VideoUploadBridge'), 120)");
-    expect(layout).toContain("lazyBridge(() => import('../client/WidgetSync'), 240)");
-    expect(layout).toContain("lazyBridge(() => import('../client/UpdatePill'), 360)");
+    expect(layout).toContain("lazyBridge(() => import('../client/ReminderPrompt'), 'reminders')");
+    expect(layout).toContain("lazyBridge(() => import('../client/VideoUploadBridge'), 'video uploads')");
+    expect(layout).toContain("lazyBridge(() => import('../client/WidgetSync'), 'widget')");
+    expect(layout).toContain("lazyBridge(() => import('../client/UpdatePill'), 'updates')");
     expect(layout).toContain("import('../src/components/GlobalCompanion')");
     // A failed bridge import renders nothing instead of crashing Home.
-    expect(layout).toContain('.catch(() => undefined)');
+    expect(layout).toContain('Optional startup feature unavailable:');
+    expect(layout).toContain('enqueueIdleWork(async () =>');
   });
 
   it('keeps notifications, headless tasks and splash immediate', () => {
@@ -28,21 +29,21 @@ describe('startup lazy bridges', () => {
     // Headless Android wakes need these defined synchronously.
     expect(layout).toContain("import '../src/services/chatDeliveredTask';");
     expect(layout).toContain("import '../src/services/backgroundSteps';");
-    expect(layout).toContain('<SplashOverlay />');
+    expect(layout).toContain('<SplashOverlay ready={ready} onDismiss={onSplashDismiss} />');
     expect(layout).toContain('<NutritionProvider>');
   });
 
   it('defers the food catalogue warm up past splash and first scroll', () => {
     const layout = read('app/_layout.tsx');
     expect(layout).not.toContain("from '../src/services/indianFoods'");
-    expect(layout).toContain("void import('../src/services/indianFoods')");
+    expect(layout).toContain("await import('../src/services/indianFoods')");
     expect(layout).toContain('module.preloadIndianFoods()');
-    expect(layout).toContain('}, 2600);');
+    expect(layout).toContain('if (!bridgesReady) return;');
     // Home mounting the catalogue hook must not parse it at t=0 either.
     const micro = read('client/MicronutrientsCard.tsx');
-    expect(micro).toContain('InteractionManager.runAfterInteractions');
-    expect(micro).toContain('delayTimer = setTimeout(load, 1400)');
-    expect(micro).toContain('const fallback = setTimeout(load, 3200)');
+    expect(micro).toContain('scheduleAfterUiIdle');
+    expect(micro).toContain('subscribeBundledFoodsLoaded');
+    expect(micro).not.toContain('delayTimer = setTimeout(load, 1400)');
   });
 
   it('defers only the non urgent chat bridge work', () => {

@@ -60,7 +60,7 @@ import {
 } from '../../src/lib/oracleAuth';
 import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
-import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
+import { loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1007,7 +1007,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
     if (action.kind === 'add_food') {
       try {
-        const found = searchIndianFoods(action.query, getBundledIndianFoods(), n.recentFoods, 5)[0];
+        const catalogue = await loadIndianFoods();
+        if (ownerRef.current !== ownerAtStart) return;
+        const found = searchIndianFoods(action.query, catalogue, diaryRef.current.recentFoods, 5)[0];
         if (!found) {
           appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key, ownerAtStart);
           return;

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { AppState, InteractionManager, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
+import { scheduleAfterUiIdle } from '../src/utils/uiIdle';
 import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
@@ -29,24 +30,8 @@ function appForeground(): boolean {
  * sync and the health milestone read are deferred, each with a hard
  * fallback so it always runs.
  */
-function deferNonUrgent(run: () => void, delayMs: number): () => void {
-  let done = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const fire = () => {
-    if (done) return;
-    done = true;
-    run();
-  };
-  const task = InteractionManager.runAfterInteractions(() => {
-    timer = setTimeout(fire, delayMs);
-  });
-  const fallback = setTimeout(fire, delayMs + 2500);
-  return () => {
-    done = true;
-    task.cancel();
-    clearTimeout(fallback);
-    if (timer) clearTimeout(timer);
-  };
+function deferNonUrgent(run: () => void): () => void {
+  return scheduleAfterUiIdle(run);
 }
 
 /**
@@ -405,7 +390,7 @@ export default function ChatNotificationBridge() {
       subscription = AppState.addEventListener('change', state => {
         if (state === 'active') void syncFestivalAppIcon().catch(() => undefined);
       });
-    }, 1500);
+    });
     return () => { cancelDefer(); subscription?.remove(); };
   }, [n.ready, owner, stepsGoal]);
 
@@ -426,7 +411,7 @@ export default function ChatNotificationBridge() {
       subscription = AppState.addEventListener('change', state => {
         if (state === 'active') void checkSteps();
       });
-    }, 1800);
+    });
     return () => { alive = false; cancelDefer(); subscription?.remove(); };
   }, [n.ready, owner, stepsGoal]);
 

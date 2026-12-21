@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { InteractionManager, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Text, View } from 'react-native';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import type { FoodLog } from '../shared/types';
 import { formatMicroValue, microPercentSpokenLabel, microRowTone, MICRO_TARGETS, microSummary as summarizeMicros, spokenMicroLabel, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
-import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
+import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods, subscribeBundledFoodsLoaded } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
+import { scheduleAfterUiIdle } from '../src/utils/uiIdle';
 import { C, Card, Progress, s } from './ui';
 import { FeedbackPressable } from './Motion';
 
@@ -33,32 +34,12 @@ export function microSummary(entries: readonly FoodLog[]): MicroSummary {
 }
 
 export function useFoodCatalogueReady(): boolean {
-  const [ready, setReady] = useState(isBundledFoodsLoaded);
+  const ready = useSyncExternalStore(subscribeBundledFoodsLoaded, isBundledFoodsLoaded, isBundledFoodsLoaded);
   useEffect(() => {
-    if (ready) return undefined;
-    // Home mounts this hook on the first frame, but the catalogue parse
-    // must not compete with splash and first scroll. Totals render from
-    // the entries alone, then recompute when the catalogue lands. A
-    // screen that truly needs search loads it on its own first focus,
-    // and the hard fallback guarantees this still fills in on its own.
-    let active = true;
-    let started = false;
-    let delayTimer: ReturnType<typeof setTimeout> | null = null;
-    const load = () => {
-      if (started) return;
-      started = true;
-      void loadIndianFoods().then(() => { if (active) setReady(true); }).catch(() => undefined);
-    };
-    const task = InteractionManager.runAfterInteractions(() => {
-      delayTimer = setTimeout(load, 1400);
-    });
-    const fallback = setTimeout(load, 3200);
-    return () => {
-      active = false;
-      task.cancel();
-      clearTimeout(fallback);
-      if (delayTimer) clearTimeout(delayTimer);
-    };
+    if (ready) return;
+    // Never block the first paint or active gesture. Other consumers can
+    // initiate the same coalesced load; every subscriber sees completion.
+    return scheduleAfterUiIdle(() => { void loadIndianFoods().catch(() => undefined); });
   }, [ready]);
   return ready;
 }

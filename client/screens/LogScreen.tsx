@@ -589,7 +589,7 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
 });
 
 type FoodSearchPanelProps = {
-  indianFoods: IndianFood[];
+  indianFoods: readonly IndianFood[];
   // Aggregated food history feeds both the recent list and the search
   // personal boost index. The raw logs no longer enter this panel, so
   // a diary edit that does not change history cannot rerender search.
