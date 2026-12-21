@@ -11,7 +11,12 @@ describe('lottie playback performance', () => {
 
   it('shares one environment subscription across players', () => {
     expect(player).toContain('useSyncExternalStore');
-    expect(player).toContain('environmentListeners');
+    expect(player).toContain('batteryListeners');
+    const environment = readFileSync('client/motionEnvironment.ts', 'utf8');
+    expect(environment).toContain('motionListeners');
+    expect(environment).toContain('stateListeners');
+    expect(player).toContain('useReducedMotion()');
+    expect(player).toContain('useMotionAppState()');
     expect(player).not.toContain('useLowPowerMode');
   });
 
