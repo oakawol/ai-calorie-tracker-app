@@ -263,27 +263,39 @@ export async function disconnectNtfyCompanion(): Promise<void> {
   ntfyCompanionConnected = false;
 }
 
+// Both reminders and chat share one notification handler. In particular
+// a reminder initialization must not replace the secret-room rule.
+const handlerModules = new WeakSet<object>();
+export function installSharedNotificationHandler(module: Notifications): void {
+  if (handlerModules.has(module)) return;
+  module.setNotificationHandler({
+    handleNotification: async notification => {
+      const data = notification.request.content.data;
+      const roomId = data?.roomId;
+      // Secret data has no room id by design, boolean or string
+      // flag alike. While a secret chat is open its steps banner
+      // stays out of the chat.
+      const inOpenRoom = (typeof roomId === 'string' && roomId === activeRoomId)
+        || (isSecretNotificationData(data) && activeRoomSecret);
+      return {
+        shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
+        shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
+      };
+    },
+  });
+  handlerModules.add(module);
+}
+const receiptListenerModules = new WeakSet<object>();
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Notifications are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(async module => {
-    module.setNotificationHandler({
-      handleNotification: async notification => {
-        const data = notification.request.content.data;
-        const roomId = data?.roomId;
-        // Secret data has no room id by design, boolean or string
-        // flag alike. While a secret chat is open its steps banner
-        // stays out of the chat.
-        const inOpenRoom = (typeof roomId === 'string' && roomId === activeRoomId)
-          || (isSecretNotificationData(data) && activeRoomSecret);
-        return {
-          shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
-          shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
-        };
-      },
-    });
-    module.addNotificationReceivedListener(notification => {
-      void ackDeliveredPayload(notification.request.content.data).catch(() => false);
-    });
+    installSharedNotificationHandler(module);
+    if (!receiptListenerModules.has(module)) {
+      module.addNotificationReceivedListener(notification => {
+        void ackDeliveredPayload(notification.request.content.data).catch(() => false);
+      });
+      receiptListenerModules.add(module);
+    }
     await module.setNotificationCategoryAsync('oakawol-chat', [
       { identifier: 'open-chat', buttonTitle: 'Open chat', options: { opensAppToForeground: true } },
     ]).catch(() => undefined);
@@ -299,7 +311,7 @@ async function notifications(): Promise<Notifications> {
       }).catch(() => undefined);
     }
     return module;
-  });
+  }).catch(error => { loaded = undefined; throw error; });
   return loaded;
 }
 
@@ -760,9 +772,9 @@ let milestoneQueue: Promise<unknown> = Promise.resolve();
  * permission is confirmed and the notification is scheduled, so a
  * denied permission does not silently consume today's milestones.
  */
-export function checkStepMilestones(steps: number | null, goal: number, accountId?: string): Promise<string | null> {
+export function checkStepMilestones(steps: number | null, goal: number, accountId?: string, current: () => boolean = () => true): Promise<string | null> {
   const run = milestoneQueue.catch(() => undefined).then(async (): Promise<string | null> => {
-    if (Platform.OS === 'web' || steps === null || !Number.isFinite(steps) || steps <= 0) return null;
+    if (!current() || Platform.OS === 'web' || steps === null || !Number.isFinite(steps) || steps <= 0) return null;
     const today = new Date();
     const day = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
     const key = `@oakawol/step-milestones/${accountId || 'guest'}/${day}`;
@@ -770,9 +782,9 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
       const storedSeen: unknown = JSON.parse(await AsyncStorage.getItem(key) || '[]');
       const seen = new Set<string>(boundedStepMilestoneSeen(Array.isArray(storedSeen) ? storedSeen : []));
       const highest = highestFreshStepMilestone(steps, goal, seen);
-      if (!highest) return null;
+      if (!highest || !current()) return null;
       const module = await notifications();
-      if (!await permissionGranted(module, false)) return null;
+      if (!await permissionGranted(module, false) || !current()) return null;
       const copy = STEP_COPY[highest] ?? {
         title: '👣 Your steps keep adding up',
         body: `${steps.toLocaleString()} steps today. Great work. Keep going.`,
@@ -785,6 +797,7 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         },
         trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
       });
+      if (!current()) return null;
       for (const item of crossedStepMilestoneSeenKeys(steps, goal)) seen.add(item);
       await AsyncStorage.setItem(key, JSON.stringify(boundedStepMilestoneSeen(seen)));
       return highest;

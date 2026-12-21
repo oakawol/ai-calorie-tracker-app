@@ -101,7 +101,8 @@ describe('food unknown safety', () => {
 
 describe('notifications', () => {
   it('uses one open room handler rule and respects mute', () => {
-    expect(read('src/services/notifications.ts')).toContain('getActiveChatRoom()');
+    expect(read('src/services/notifications.ts')).toContain('installSharedNotificationHandler(module)');
+    expect(read('src/services/chatNotifications.ts')).toContain('isSecretNotificationData(data) && activeRoomSecret');
     expect(read('src/services/chatNotifications.ts')).toContain('options?.muted');
     expect(read('client/ChatNotificationBridge.tsx')).toContain('mentionNotifications: room?.mentionNotifications');
     expect(read('server/calorie-api/server.mjs')).toContain('room_members.muted = 0');

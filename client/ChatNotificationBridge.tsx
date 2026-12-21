@@ -6,7 +6,7 @@ import { useNutritionPick } from '../src/store';
 import { scheduleAfterUiIdle } from '../src/utils/uiIdle';
 import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache';
-import { syncBackgroundSteps } from '../src/services/backgroundSteps';
+import { setBackgroundStepsAccount, syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyGameMove, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
 import { getSocialUnreadRevision, isSocialUnreadHydrated, setSocialUnread, subscribeSocialUnread } from '../shared/socialUnread';
@@ -382,6 +382,7 @@ export default function ChatNotificationBridge() {
   // for closed app delivery.
   useEffect(() => {
     if (!n.ready) return undefined;
+    setBackgroundStepsAccount(owner);
     let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
     const cancelDefer = deferNonUrgent(() => {
       void syncBackgroundSteps(stepsGoal, owner);
@@ -397,14 +398,19 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     if (!n.ready) return undefined;
     let alive = true;
+    let checking = false;
+    const current = () => alive && ownerRef.current === owner;
     let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
     const checkSteps = async () => {
+      if (checking || !current()) return;
+      checking = true;
       try {
         const status = await getHealthStatus(owner);
-        if (!alive || !status.enabled) return;
+        if (!current() || !status.enabled) return;
         const summary = await readHealthSummary(localDate(), owner).catch(() => null);
-        if (alive && summary) await checkStepMilestones(summary.steps, stepsGoal, owner);
+        if (current() && summary) await checkStepMilestones(summary.steps, stepsGoal, owner, current);
       } catch { /* health not connected */ }
+      finally { checking = false; }
     };
     const cancelDefer = deferNonUrgent(() => {
       void checkSteps();

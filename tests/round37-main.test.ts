@@ -17,7 +17,7 @@ describe('round37 main', () => {
     expect(reminderPlan('8:00 AM', 3, '11:00 PM')).toHaveLength(3);
 
     const notifications = read('src/services/notifications.ts');
-    expect(notifications).toContain('plan.length > 0 && own.length === plan.length');
+    expect(notifications).toContain('plan.length > 0 && matchesPlan(own, plan, accountId)');
     expect(notifications).toContain(
       "throw new Error('No reminder time fits in your day. Change your waking time first.')",
     );

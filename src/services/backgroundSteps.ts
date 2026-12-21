@@ -80,6 +80,19 @@ export interface BackgroundStepsStatus {
  * explicit tap always wins, on Android and iOS alike.
  */
 let configEpoch = 0;
+// A headless start has no active UI account yet and uses its persisted
+// owner. Once the signed-in account is known, old wakes are invalidated.
+let foregroundOwnerKnown = false;
+let foregroundOwner: string | undefined;
+export function setBackgroundStepsAccount(accountId?: string): void {
+  if (foregroundOwnerKnown && foregroundOwner === accountId) return;
+  foregroundOwnerKnown = true;
+  foregroundOwner = accountId;
+  configEpoch += 1;
+}
+function validGoal(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value)) ? Math.max(1, Math.round(value)) : 8000;
+}
 let configQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueConfig<T>(work: () => Promise<T>): Promise<T> {
@@ -97,10 +110,10 @@ async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy:
         legacy: false,
         config: {
           enabled: saved.enabled === true,
-          goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
-          accountId: saved.accountId,
+          goal: validGoal(saved.goal),
+          accountId: typeof saved.accountId === 'string' && saved.accountId ? saved.accountId : undefined,
           lastCheckAt: saved.lastCheckAt,
-          lastSteps: saved.lastSteps ?? null,
+          lastSteps: typeof saved.lastSteps === 'number' && Number.isFinite(saved.lastSteps) && saved.lastSteps >= 0 ? saved.lastSteps : null,
         },
       };
     }
@@ -113,8 +126,8 @@ async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy:
         legacy: true,
         config: {
           enabled: true,
-          goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
-          accountId: saved.accountId,
+          goal: validGoal(saved.goal),
+          accountId: typeof saved.accountId === 'string' && saved.accountId ? saved.accountId : undefined,
         },
       };
     }
@@ -160,32 +173,38 @@ function configStillCurrent(epoch: number): boolean {
  * One background check: read today's steps and post a deduped milestone.
  * Concurrent wakes (observer event + foreground sync) share one run.
  */
-let wakeInFlight: Promise<string | null> | null = null;
+let wakeInFlight: { epoch: number; promise: Promise<string | null> } | null = null;
 export function runBackgroundStepCheck(): Promise<string | null> {
-  wakeInFlight ??= (async () => {
-    const epoch = configEpoch;
+  const epoch = configEpoch;
+  if (wakeInFlight?.epoch === epoch) return wakeInFlight.promise;
+  const current = () => configStillCurrent(epoch);
+  const promise = (async () => {
     const config = await readConfig();
     if (!config.enabled || !configStillCurrent(epoch)) return null;
+    if (foregroundOwnerKnown && foregroundOwner !== config.accountId) return null;
     const health = await getHealthStatus(config.accountId).catch(() => null);
-    if (!configStillCurrent(epoch)) return null;
-    if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
+    if (!configStillCurrent(epoch) || !health) return null;
+    if (!health.enabled || health.missing?.includes('steps reading')) {
       await pauseBackgroundStepsMechanism();
       return null;
     }
     const summary = Platform.OS === 'android'
       ? await readHealthConnectSummary(localDate(), config.accountId)
       : await readHealthSummary(localDate(), config.accountId);
-    // Off or delete during the health read wins: no milestone and no
-    // last check write for a config the user just turned off.
+    // Off, logout or owner switch during the native read wins.
     if (!configStillCurrent(epoch)) return null;
-    const milestone = await checkStepMilestones(summary.steps, config.goal, config.accountId);
+    const milestone = await checkStepMilestones(summary.steps, config.goal, config.accountId, current);
+    if (!configStillCurrent(epoch)) return null;
     await writeConfig(
       { lastCheckAt: new Date().toISOString(), lastSteps: summary.steps },
       epoch,
     ).catch(() => undefined);
-    return milestone;
-  })().finally(() => { wakeInFlight = null; });
-  return wakeInFlight;
+    return current() ? milestone : null;
+  })();
+  wakeInFlight = { epoch, promise };
+  const clear = () => { if (wakeInFlight?.promise === promise) wakeInFlight = null; };
+  void promise.then(clear, clear);
+  return promise;
 }
 
 // ---------------------------------------------------------------- Android
@@ -311,6 +330,8 @@ if (Platform.OS === 'ios') void ensureIosSubscription();
  * step cannot complete.
  */
 export async function enableBackgroundSteps(goal: number, accountId?: string): Promise<string> {
+  setBackgroundStepsAccount(accountId);
+  goal = validGoal(goal);
   const epoch = configEpoch;
   if (Platform.OS === 'web') throw new Error('Background Steps works in the iOS and Android app.');
   if (!await requestNotificationPermission()) {
@@ -471,6 +492,8 @@ async function pauseBackgroundStepsMechanism(): Promise<void> {
 }
 
 export async function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
+  setBackgroundStepsAccount(accountId);
+  goal = validGoal(goal);
   const epoch = configEpoch;
   if (Platform.OS === 'web') return;
   try {
@@ -493,12 +516,19 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
     }
     if (!configStillCurrent(epoch)) return;
     if (Platform.OS === 'android') {
-      await registerAndroidTask().catch(() => undefined);
-      if (!configStillCurrent(epoch)) {
-        try {
-          const BackgroundTask = await import('expo-background-task');
-          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-        } catch { /* already unregistered */ }
+      if (!await androidTaskRegistered() && configStillCurrent(epoch)) {
+        await registerAndroidTask().catch(() => undefined);
+        if (!configStillCurrent(epoch)) {
+          // A newer owner with an enabled config uses this same task and
+          // interval. Do not unregister their freshly restored task.
+          const latest = await readConfig();
+          if (!latest.enabled || (foregroundOwnerKnown && foregroundOwner !== latest.accountId)) {
+            try {
+              const BackgroundTask = await import('expo-background-task');
+              await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+            } catch { /* already unregistered */ }
+          }
+        }
       }
     } else if (Platform.OS === 'ios' && !iosSubscription) {
       // No live subscription (first enable happened in an older build,
@@ -558,7 +588,11 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
  * Pause only. The saved opt in stays so reconnecting health can resume
  * through the normal sync path without asking again.
  */
-export async function pauseBackgroundSteps(): Promise<void> {
+export async function pauseBackgroundSteps(accountId?: string): Promise<void> {
+  if (foregroundOwnerKnown && foregroundOwner !== accountId) return;
+  const epoch = ++configEpoch;
+  const config = await readConfig();
+  if (!configStillCurrent(epoch) || config.accountId !== accountId) return;
   await pauseBackgroundStepsMechanism();
 }
 
@@ -601,8 +635,10 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
  * Resume after health reconnect using the saved goal and account. A
  * paused opt in comes back without another Settings tap.
  */
-export async function resumeBackgroundSteps(): Promise<void> {
+export async function resumeBackgroundSteps(accountId?: string): Promise<void> {
+  if (foregroundOwnerKnown && foregroundOwner !== accountId) return;
+  const epoch = configEpoch;
   const config = await readConfig().catch(() => null);
-  if (!config?.enabled) return;
+  if (!config?.enabled || config.accountId !== accountId || !configStillCurrent(epoch)) return;
   await syncBackgroundSteps(config.goal, config.accountId);
 }

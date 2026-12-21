@@ -102,8 +102,8 @@ describe('round six store auth wiring', () => {
     expect(background).toContain('export async function deleteBackgroundStepsData');
     expect(background).toContain('LEGACY_ANDROID_CONFIG_KEY');
     expect(background).toContain('@oakawol/step-milestones/');
-    expect(read('src/services/healthKit.ts')).toContain('pauseBackgroundSteps()');
-    expect(read('src/services/healthConnect.ts')).toContain('pauseBackgroundSteps()');
+    expect(read('src/services/healthKit.ts')).toContain('pauseBackgroundSteps(accountId)');
+    expect(read('src/services/healthConnect.ts')).toContain('pauseBackgroundSteps(accountId)');
   });
 
   it('guest draft clears on claim and delete and journey start resets only on explicit start', () => {

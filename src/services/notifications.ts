@@ -4,7 +4,7 @@ import { sha256 } from '../../shared/sha256';
 import { parseReminderPromptState, type ReminderPromptState } from '../../shared/reminderPrompt';
 import { reminderPlan } from '../../shared/appSettingsLogic';
 import type { AppSettingsState } from '../../shared/types';
-import { getActiveChatRoom } from './chatNotifications';
+import { installSharedNotificationHandler } from './chatNotifications';
 
 export type ReminderScheduleSettings = Pick<AppSettingsState, 'wakingTime' | 'sleepingTime' | 'reminderFrequency'>;
 const DEFAULT_SCHEDULE: ReminderScheduleSettings = { wakingTime: '8:00 AM', sleepingTime: '11:00 PM', reminderFrequency: 3 };
@@ -54,21 +54,9 @@ function supersedePendingReschedule(result: Promise<ReminderSettings>): void {
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Local reminders are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(module => {
-    // Same handler as chatNotifications: whichever module loads last
-    // wins globally, so both use the open room rule. Reminders have no
-    // room id and still show.
-    module.setNotificationHandler({
-      handleNotification: async notification => {
-        const roomId = notification.request.content.data?.roomId;
-        const inOpenRoom = typeof roomId === 'string' && roomId === getActiveChatRoom();
-        return {
-          shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
-          shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
-        };
-      },
-    });
+    installSharedNotificationHandler(module);
     return module;
-  });
+  }).catch(error => { loaded = undefined; throw error; });
   return loaded;
 }
 function permissionState(module: Notifications, permission: Awaited<ReturnType<Notifications['getPermissionsAsync']>>): ReminderSettings['permission'] {
@@ -78,6 +66,30 @@ function permissionState(module: Notifications, permission: Awaited<ReturnType<N
     if (status === module.IosAuthorizationStatus.DENIED) return 'denied';
   }
   return permission.granted ? 'granted' : permission.status === 'denied' ? 'denied' : 'undetermined';
+}
+type SavedNotification = Awaited<ReturnType<Notifications['getAllScheduledNotificationsAsync']>>[number];
+type PlannedReminder = ReturnType<typeof planFor>[number];
+
+function matchesDailyTrigger(trigger: SavedNotification['trigger'], reminder: PlannedReminder): boolean {
+  if (!trigger || typeof trigger !== 'object') return false;
+  // The Expo union also includes one-off and channel-only triggers.
+  const value = trigger as unknown as Record<string, unknown>;
+  if (value.type === 'daily') return value.hour === reminder.hour && value.minute === reminder.minute;
+  if (value.type !== 'calendar' || value.repeats !== true) return false;
+  const components = value.dateComponents && typeof value.dateComponents === 'object'
+    ? value.dateComponents as Record<string, unknown> : value;
+  if (components.hour !== reminder.hour || components.minute !== reminder.minute) return false;
+  // iOS represents a DAILY input as a recurring calendar trigger.
+  // A weekly, monthly, or one-time notification is not the right plan.
+  return components.year == null && components.month == null && components.day == null
+    && components.weekday == null && components.weekdayOrdinal == null && components.weekOfMonth == null
+    && components.weekOfYear == null && (components.second == null || components.second === 0);
+}
+function matchesPlan(own: SavedNotification[], plan: PlannedReminder[], accountId?: string): boolean {
+  return own.length === plan.length && plan.every(reminder => {
+    const identifier = `${accountPrefix(accountId)}${reminder.key}`;
+    return own.some(item => item.identifier === identifier && matchesDailyTrigger(item.trigger, reminder));
+  });
 }
 async function readSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
   if (Platform.OS === 'web') return { enabled: false, supported: false, permission: 'unsupported', scheduledCount: 0 };
@@ -90,7 +102,7 @@ async function readSettings(accountId?: string, settings?: ReminderScheduleSetti
   // Zero scheduled matching a zero plan used to report enabled with
   // no reminder ever coming. The device opt in stays saved, so a
   // waking time that fits again restores the schedule on reschedule.
-  return { enabled: optedIn === 'true' && plan.length > 0 && own.length === plan.length && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
+  return { enabled: optedIn === 'true' && plan.length > 0 && matchesPlan(own, plan, accountId) && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
 }
 /** Reads existing permission; never opens the system permission prompt. */
 export async function getReminderSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
@@ -123,6 +135,20 @@ async function schedule(module: Notifications, accountId?: string, settings?: Re
     });
   }
 }
+/** Reconcile on launch without cancelling an already correct schedule. */
+async function reconcileSchedule(module: Notifications, accountId?: string, settings?: ReminderScheduleSettings): Promise<void> {
+  const pending = await module.getAllScheduledNotificationsAsync();
+  const prefix = accountPrefix(accountId);
+  const own = pending.filter(item => item.identifier.startsWith(prefix));
+  for (const item of pending) {
+    if (item.identifier.startsWith(PREFIX) && !item.identifier.startsWith(prefix)) {
+      await module.cancelScheduledNotificationAsync(item.identifier);
+    }
+  }
+  if (matchesPlan(own, planFor(settings), accountId)) return;
+  for (const item of own) await module.cancelScheduledNotificationAsync(item.identifier);
+  await schedule(module, accountId, settings);
+}
 /** Called only from the explicit reminders toggle. Permission is requested here. */
 export function setRemindersEnabled(enabled: boolean, accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
   const result = inOrder(async () => {
@@ -147,8 +173,7 @@ export function setRemindersEnabled(enabled: boolean, accountId?: string, settin
     if (permissionState(module, permission) !== 'granted') throw new Error('Allow notifications in device Settings to receive meal and water reminders.');
     try {
       // A shared device only schedules reminders for the currently selected account.
-      await cancelOwned(module, accountId, true);
-      await schedule(module, accountId, settings);
+      await reconcileSchedule(module, accountId, settings);
       await AsyncStorage.setItem(settingsKey(accountId), 'true');
     } catch {
       await cancelOwned(module, accountId).catch(() => undefined);
@@ -199,12 +224,13 @@ function activateReminderAccountNow(accountId?: string, settings?: ReminderSched
     const module = await notifications();
     const optedIn = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
     const permission = permissionState(module, await module.getPermissionsAsync());
-    await cancelOwned(module, accountId, true);
     if (optedIn && permission === 'granted') {
-      try { await schedule(module, accountId, settings); } catch {
+      try { await reconcileSchedule(module, accountId, settings); } catch {
         await cancelOwned(module, accountId).catch(() => undefined);
         throw new Error('Your reminders could not be restored. Toggle reminders on again in Profile.');
       }
+    } else {
+      await cancelOwned(module, accountId, true);
     }
     return readSettings(accountId, settings);
   });

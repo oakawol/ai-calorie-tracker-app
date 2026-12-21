@@ -187,7 +187,7 @@ export async function requestHealthConnectAccess(accountId?: string): Promise<He
       if (!current()) return;
       invalidateHealthConnectCaches(accountId);
       optInCache.set(scope(accountId), { value: true, at: Date.now() });
-      await import('./backgroundSteps').then(module => current() ? module.resumeBackgroundSteps() : undefined).catch(() => undefined);
+      await import('./backgroundSteps').then(module => current() ? module.resumeBackgroundSteps(accountId) : undefined).catch(() => undefined);
     });
     return getHealthConnectStatus(accountId);
   } finally { intent.finish(); }
@@ -241,7 +241,7 @@ export async function setHealthConnectEnabled(enabled: boolean, accountId?: stri
       if (!current()) return;
       invalidateHealthConnectCaches(accountId);
       optInCache.set(scope(accountId), { value: false, at: Date.now() });
-      await import('./backgroundSteps').then(module => current() ? module.pauseBackgroundSteps() : undefined).catch(() => undefined);
+      await import('./backgroundSteps').then(module => current() ? module.pauseBackgroundSteps(accountId) : undefined).catch(() => undefined);
     });
     return getHealthConnectStatus(accountId);
   } finally { intent.finish(); }
