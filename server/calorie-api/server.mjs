@@ -1981,6 +1981,11 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
         run: () => geminiJson([{ text: prompt }], PACKET_SEARCH_SCHEMA, model),
       })) : []),
     ];
+    // Fast extraction: at most two models read the same search
+    // results, and only a provider failure or malformed answer
+    // moves to the second. A well formed rejection below stops
+    // the chain at once instead of asking every model in turn.
+    extractionAttempts.splice(2);
     if (!extractionAttempts.length) return { candidate: null, providerError: true };
     let answered = false;
     let failed = false;
@@ -2024,6 +2029,14 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
               : !evidenced ? 'source_evidence_missing'
                 : !clean ? 'candidate_invalid' : 'identity_mismatch';
           logScannerAttempt(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, 'rejected', 'packet_candidate_rejected', reason);
+          // Ambiguous is an answer about these results: the
+          // pack itself is not settled, and asking every model
+          // in turn cost about 15 seconds in the slow scan for
+          // the same unknown. Return honest unknown now, with
+          // provider error so no negative cache is written. A
+          // plain exact match false may still flip on the one
+          // remaining attempt.
+          if (ambiguous) return { candidate: null, providerError: true };
           continue;
         }
         logScannerAttempt(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, 'rejected', 'scanner_no_estimate', 'no_estimate');
@@ -2640,6 +2653,7 @@ async function voiceTextEstimate(transcript, correction = false) {
   }
   let lastError;
   let bestUnknown = null;
+  let unknownAttempts = 0;
   for (let index = 0; index < attempts.length; index += 1) {
     const attempt = attempts[index];
     const remaining = attempts.length - index - 1;
@@ -2667,7 +2681,10 @@ async function voiceTextEstimate(transcript, correction = false) {
         // returns at once. The unknown returns only after every
         // model, still unknown.
         bestUnknown = keepBestUnknownEstimate(bestUnknown, enriched);
-        logScannerAttempt('voice parse', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', remaining ? 'exact_pack_fallback' : 'unknown_after_all_attempts');
+        unknownAttempts += 1;
+        const capped = unknownAttempts >= 2;
+        logScannerAttempt('voice parse', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', capped || !remaining ? 'unknown_fast_return' : 'exact_pack_fallback');
+        if (capped) return { ...bestUnknown, transcript };
         continue;
       }
       return { ...enriched, transcript };
@@ -3256,6 +3273,7 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
     ...(COHERE_API_KEY ? [{ provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionEstimate(prompt, images, options) }] : []),
   ];
   let unknownEstimate = null;
+  let unknownAttempts = 0;
   let exactLowEstimate = null;
   let sawHomeOrMixed = false;
   let sawBackLabel = false;
@@ -3298,8 +3316,16 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
         // no identity rescue below.
         unknownEstimate = keepBestUnknownEstimate(unknownEstimate, cleaned);
         foodVotes += 1;
-        logScannerAttempt('meal scan', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', remaining ? 'exact_pack_fallback' : 'unknown_after_all_attempts');
-        if (remaining === 0 && notFoodVotes === 0) return exactLowEstimate || unknownEstimate;
+        // Fast unknown: packet search already ran once and did
+        // not validate an exact pack. One fallback model may
+        // still read a printed weight Luna missed, but running
+        // every vision model cost about 20 more seconds for the
+        // same unknown. After the second attempt, return the
+        // honest unknown and ask for the back label.
+        unknownAttempts += 1;
+        const capped = unknownAttempts >= 2;
+        logScannerAttempt('meal scan', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', capped || remaining === 0 ? 'unknown_fast_return' : 'exact_pack_fallback');
+        if ((capped || remaining === 0) && notFoodVotes === 0) return exactLowEstimate || unknownEstimate;
         continue;
       }
       if (notFoodVotes === 0 && outcome === 'exact') return cleaned;
@@ -7973,6 +7999,7 @@ function mediaFinishStillValid(row) {
   return userStillExists(row.user_id);
 }
 async function finishRoomVideo(row, sourcePath, filterOptions = null) {
+  const finishStartedAt = Date.now();
   let finalPath = sourcePath;
   let stored = null;
   try {
@@ -8034,7 +8061,7 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
         finalBytes = compressed.bytes;
         finalMime = 'video/mp4';
         previewInfo = compressed;
-        console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} qualityFloor=${compressed.plan.qualityFloorApplied} preset=faster crf=${compressed.plan.crf} audioCopy=${compressed.plan.audioCopy}`);
+        console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} qualityFloor=${compressed.plan.qualityFloorApplied} preset=${compressed.plan.preset} crf=${compressed.plan.crf} audioCopy=${compressed.plan.audioCopy}`);
       } catch (error) {
         if ((!filterChain && !lens) || !remuxable) throw error;
         console.log(`room video filter kept original id=${row.id} reason=${error?.message || 'unknown'}`);
@@ -8075,18 +8102,11 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
     const fpsLabel = probe.fps >= 100 ? ` ${Math.round(probe.fps)} fps` : '';
     const formatLabel = [baseLabel, codecLabel].filter(Boolean).join(' ') + fpsLabel + (filteredApplied ? ' filtered' : '');
     const sha256 = await fileSha256(finalPath).catch(() => null);
-    if (sha256 && finalMime === 'video/mp4' && mediaFinishStillValid(row)) {
-      stored = await storeVideoInR2(
-        { ...row, kind: 'video' },
-        finalPath,
-        finalBytes,
-        sha256,
-        VIDEO_R2_LOCAL_GRACE_MS,
-      ).catch(error => {
-        console.log(`room video cloud store deferred id=${row.id} reason=${error?.message || 'unknown'}`);
-        return null;
-      });
-    }
+    // Preview first: the video is ready from the local preview
+    // at once. Cloud store runs behind it in the storage job,
+    // which picks ready local videos up every minute, so a slow
+    // cloud upload never delays the chat bubble.
+    stored = null;
     const finishResult = db.prepare(`
       UPDATE room_messages
       SET mime_type = 'video/mp4', bytes = ?, duration_ms = ?, media_status = 'ready',
@@ -8106,12 +8126,12 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
       probe.width || null,
       probe.height || null,
       formatLabel,
-      stored ? 'r2' : 'local',
-      stored?.key || null,
+      'local',
+      null,
       sha256,
-      stored?.localUntil || null,
-      stored ? 0 : 1,
-      stored ? 0 : now() + 5 * 60 * 1000,
+      null,
+      0,
+      now(),
       row.id,
     );
     if (!finishResult.changes) {
@@ -8122,7 +8142,7 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
     }
     if (stored) releasePendingHolds(stored);
     if (stored) noteR2StorageAlert();
-    console.log(`room video ready id=${row.id} original=${sourceBytes} preview=${finalBytes} kbps=${previewInfo?.videoKbps || 0} scaled720=${previewInfo?.scaledTo720 || false}`);
+    console.log(`room video ready id=${row.id} original=${sourceBytes} preview=${finalBytes} kbps=${previewInfo?.videoKbps || 0} scaled720=${previewInfo?.scaledTo720 || false} prepareMs=${Date.now() - finishStartedAt}`);
   } catch (error) {
     console.log(`room video failed id=${row.id} reason=${error?.message || 'unknown'}`);
     if (stored) releasePendingHolds(stored);
@@ -10904,7 +10924,7 @@ const server = http.createServer(async (req, res) => {
         geminiTranscribeLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL,
         geminiTranscribeModel: GEMINI_TRANSCRIBE_MODEL,
       });
-      const healthPayload = { ok: true, service: 'oakawol-calorie-api', ...healthChains, emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: packetHealth.configured, scannerPacketSearchModel: packetHealth.model, scannerPacketSearchFallbackModel: packetHealth.models[1] || null, scannerPacketSearchModels: packetHealth.models, scannerPacketSearchChain: packetHealth.chain, scannerPacketSearchSources: packetHealth.sources, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, ...voicePacketSearchHealth(packetHealth.sources), cohereConfigured: Boolean(COHERE_API_KEY), updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', ...healthChains, emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerMultiImage: true, scannerImageCopy: { maxSide: SCANNER_IMAGE_COPY.maxSide, mimeType: SCANNER_IMAGE_COPY.mimeType, quality: SCANNER_IMAGE_COPY.quality }, scannerFrontPacketSearch: packetHealth.configured, scannerPacketSearchModel: packetHealth.model, scannerPacketSearchFallbackModel: packetHealth.models[1] || null, scannerPacketSearchModels: packetHealth.models, scannerPacketSearchChain: packetHealth.chain, scannerPacketSearchSources: packetHealth.sources, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, ...voicePacketSearchHealth(packetHealth.sources), cohereConfigured: Boolean(COHERE_API_KEY), updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'veryfast', crf: 23, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive, maxQueued: LINK_PREVIEW_QUEUE_MAX }, voiceCleanQueue: voiceCleanQueue.stats(), documentPreviewCache: documentPreviewCache.stats(), directVideoUploads: directVideoReservations.size, mediaFinish: { active: mediaFinishActive, queued: mediaFinishQueue.length } };
       healthCache = { at: now(), payload: healthPayload };
       return json(res, 200, healthPayload);
     }

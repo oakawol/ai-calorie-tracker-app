@@ -217,11 +217,12 @@ test('exact pack fallback keeps unknown until an exact model answers', () => {
   assert.equal(identityRescueAllowed({ notFoodVotes: 2 }), false);
   assert.equal(identityRescueAllowed({}), true);
 
-  // Wiring: unknown continues to the next attempt on the same
-  // 768 WebP quality 82 copy, returns only after all attempts,
-  // and home meals return before any search.
+  // Wiring: unknown continues to one fallback attempt on the
+  // same 768 WebP quality 82 copy, then returns fast instead
+  // of running every vision model, and home meals return
+  // before any search.
   assert.match(serverSource, /unknownEstimate = keepBestUnknownEstimate\(unknownEstimate, cleaned\)/);
-  assert.match(serverSource, /if \(remaining === 0 && notFoodVotes === 0\) return exactLowEstimate \|\| unknownEstimate/);
+  assert.match(serverSource, /if \(\(capped \|\| remaining === 0\) && notFoodVotes === 0\) return exactLowEstimate \|\| unknownEstimate/);
   assert.match(serverSource, /estimate\.food_type === 'home_meal'\) \{\s*console\.log\('meal decision type=home_meal search=no'\)/);
   assert.match(serverSource, /longest\s*\/\/ side at most 768, WebP, quality 82/);
 

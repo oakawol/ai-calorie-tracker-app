@@ -1,6 +1,7 @@
-// Fast visually lossless chat video compression helpers. The server keeps
-// the source resolution and frame rate. Keep best quality is the default
-// when a hard 100 MB cap would need a bitrate below the quality floor.
+// Fast chat video preview helpers. The preview is the playable
+// copy only: at most 720p, at most 30 fps, veryfast preset. The
+// original file is kept untouched beside it, so preview speed
+// never costs original quality.
 
 export const VIDEO_TARGET_RATIO = 0.97;
 export const VIDEO_SOURCE_MAX_BYTES = 500 * 1024 * 1024;
@@ -88,16 +89,14 @@ export function videoCompressionPlan({
   const width = Math.max(0, number(probe.width));
   const height = Math.max(0, number(probe.height));
   const fps = Math.max(1, Math.min(240, number(probe.fps) || 30));
-  // About 0.055 bits per pixel per frame is the visually lossless floor
-  // for this H264 faster preset. A long detailed video can stay above
-  // 100 MB in Keep best quality mode instead of becoming visibly soft.
-  const qualityFloorKbps = width && height
-    ? Math.max(800, Math.ceil(width * height * fps * 0.055 / 1000))
-    : 2500;
+  // Preview bitrate cap: 720p30 needs far less than the old
+  // full resolution quality floor. A short video no longer gets
+  // a 100 MB budget spread over a few seconds.
+  const qualityFloorKbps = 2500;
   const keepBestQuality = quality !== 'compact';
-  const qualityFloorApplied = Boolean(keepBestQuality && cappedVideoKbps < qualityFloorKbps && retryScale >= 1);
-  const videoKbps = qualityFloorApplied ? qualityFloorKbps : cappedVideoKbps;
-  const scaledTo720 = false;
+  const qualityFloorApplied = false;
+  const videoKbps = Math.min(cappedVideoKbps, 6000);
+  const scaledTo720 = Boolean(width > 1280 || height > 720);
   const isMp4 = mimeType === 'video/mp4' || String(probe.formatName || '').split(',').includes('mp4');
   const isH264 = probe.videoCodec === 'h264';
   const needsEncode = Boolean(
@@ -121,14 +120,14 @@ export function videoCompressionPlan({
     qualityFloorKbps,
     qualityFloorApplied,
     cappedVideoKbps,
-    preset: 'faster',
-    crf: retryScale < 0.85 ? 21 : retryScale < 1 ? 20 : 18,
-    keyframeInterval: Math.max(24, Math.min(480, Math.round((number(probe.fps) || 30) * 2))),
+    preset: 'veryfast',
+    crf: retryScale < 0.85 ? 25 : retryScale < 1 ? 24 : 23,
+    keyframeInterval: 60,
   };
 }
 
 export function videoScaleFilter() {
-  return "scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2'";
+  return "fps=30,scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 }
 
 export function buildVideoEncodeArgs({

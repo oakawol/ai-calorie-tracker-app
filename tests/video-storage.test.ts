@@ -74,8 +74,8 @@ describe('private cloud video storage', () => {
     expect(storage).toContain('R2_STOP_BYTES = 9_500_000_000');
     expect(storage).toContain('7_000_000_000');
     expect(storage).toContain('8_500_000_000');
-    expect(compression).toContain("preset: 'faster'");
-    expect(compression).toContain('crf: retryScale < 0.85 ? 21 : retryScale < 1 ? 20 : 18');
+    expect(compression).toContain("preset: 'veryfast'");
+    expect(compression).toContain('crf: retryScale < 0.85 ? 25 : retryScale < 1 ? 24 : 23');
     expect(compression).toContain("['-c:a', 'copy']");
   });
 });

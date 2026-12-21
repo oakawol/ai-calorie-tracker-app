@@ -4010,8 +4010,8 @@ test('cloud video signed range forward and delete reference checks', async t => 
   assert.equal(health.allFormatsConfigured, true);
   assert.ok(health.allFormatLabels.includes('MKV'));
   assert.equal(health.videoStorage.configured, true);
-  assert.equal(health.videoCompression.preset, 'faster');
-  assert.equal(health.videoCompression.crf, 18);
+  assert.equal(health.videoCompression.preset, 'veryfast');
+  assert.equal(health.videoCompression.crf, 23);
   assert.equal(JSON.stringify(health).includes('test-secret-key'), false);
 
   const roomId = '11111111-1111-4111-8111-111111111111';
