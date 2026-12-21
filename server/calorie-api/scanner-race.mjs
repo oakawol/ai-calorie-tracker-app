@@ -20,6 +20,16 @@ export function startAttemptRace(attempts, runWithSignal) {
     get pendingCount() {
       return entries.filter(entry => !entry.done).length;
     },
+    pendingAttempts() {
+      return entries.filter(entry => !entry.done).map(entry => entry.attempt);
+    },
+    abortAttempt(attempt) {
+      const entry = entries.find(item => item.attempt === attempt && !item.done);
+      if (!entry) return false;
+      entry.done = true;
+      entry.controller.abort(new Error('scanner refinement timeout'));
+      return true;
+    },
     async next() {
       const pending = entries.filter(entry => !entry.done);
       if (!pending.length) return null;

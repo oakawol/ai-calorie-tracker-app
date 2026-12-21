@@ -352,7 +352,7 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
  * sends the meal photo, recording, or text with its Oakawol session token.
  */
 export async function oracleScannerRequest(
-  path: '/scanner/photo' | '/scanner/voice' | '/scanner/identity',
+  path: '/scanner/photo' | '/scanner/voice' | '/scanner/identity' | '/scanner/photo/refinement',
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<unknown> {

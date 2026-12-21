@@ -93,6 +93,7 @@ export interface ScannerEstimate {
   source_badges?: ScanSourceBadge[];
   ingredients?: IngredientEstimate[];
   unknown_nutrients?: UnknownNutrient[];
+  refinement_id?: string;
 }
 export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number | null }
 export interface WeeklySummary {

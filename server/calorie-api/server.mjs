@@ -1177,6 +1177,18 @@ const scannerSemaphore = new ScannerPrioritySemaphore({
   perUserMax: Number(process.env.SCANNER_USER_CONCURRENCY || 3),
 });
 const scannerContextStorage = new AsyncLocalStorage();
+// Background Luna refinement: Gemini fast answer returns first,
+// Luna keeps running a few more seconds and its exact numbers
+// wait here for the app to poll. One record per scan, owner
+// scoped, short lived. Packet exact and printed label results
+// never refine, so exact pack rules stay untouched.
+const SCANNER_REFINEMENT_MS = Number(process.env.SCANNER_REFINEMENT_MS || 20000);
+const scannerRefinements = new Map();
+function pruneScannerRefinements(now = Date.now()) {
+  for (const [id, record] of scannerRefinements) {
+    if (record.expiresAt <= now) scannerRefinements.delete(id);
+  }
+}
 function scannerDeadline() {
   return scannerContextStorage.getStore()?.deadline || null;
 }
@@ -1207,22 +1219,35 @@ function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
     error.scannerBusy = true;
     throw error;
   }
+  let context = null;
   const deadline = createRequestDeadline({
     timeoutMs,
-    onDisconnect: disconnect => res.once('close', () => { if (!res.writableEnded) disconnect(); }),
+    onDisconnect: disconnect => res.once('close', () => {
+      // A background Luna refinement keeps the scan alive after
+      // the fast Gemini answer is sent. The response closing is
+      // expected then and must not abort Luna.
+      if (!res.writableEnded && !context?.keepAlive) disconnect();
+    }),
   });
   // One packet search slot per scan, photo, typed and voice
   // alike. The first identity that reaches search claims it;
   // fallbacks and identity rescue reuse its candidate or finish
   // from the photo or the stated pack, never search a second
   // identity. searchMemo stays for same identity dedupe.
-  const context = { deadline, searchMemo: new Map(), packetSearchOnce: null };
+  context = { deadline, searchMemo: new Map(), packetSearchOnce: null, keepAlive: false };
   return scannerContextStorage.run(context, async () => {
+    let background = null;
     try {
-      return await work(context);
+      const result = await work(context);
+      if (result && typeof result === 'object' && result.background) {
+        background = result.background;
+        return result.estimate;
+      }
+      return result;
     } finally {
-      deadline.dispose();
-      release();
+      const cleanup = () => { deadline.dispose(); release(); };
+      if (background) Promise.resolve(background).catch(() => undefined).finally(cleanup);
+      else cleanup();
     }
   });
 }
@@ -3278,7 +3303,7 @@ async function packetIdentityRescue(images, kind) {
   if (lastError && seenIdentities.size === 0) throw lastError;
   return null;
 }
-async function photoEstimate(prompt, rawImages, kind = 'photo') {
+async function photoEstimate(prompt, rawImages, kind = 'photo', refineOptions = {}) {
   // Meal photo, packet front, back label and barcode label all
   // arrive here. One 768 WebP quality 82 copy each, reused by
   // Luna, every fallback and the identity rescue below.
@@ -3409,6 +3434,65 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
         throw error;
       }
       if (result.done) {
+        // Background Luna refinement. Gemini exact home or mixed
+        // answer shows first. Luna stays running for a few more
+        // seconds, and only an exact Luna answer of the same
+        // food type is kept for the app to poll. Unknown, low
+        // confidence, not food and failure keep the Gemini
+        // numbers. Packet exact, back label and unknown pack
+        // results never refine, so printed and searched exact
+        // pack numbers cannot be overwritten.
+        const lunaPending = race.pendingAttempts().find(attempt => attempt.provider === 'pollinations');
+        const fastType = result.value?.food_type;
+        if (refineOptions.backgroundRefine && kind === 'photo'
+          && settlement.attempt.provider === 'gemini' && lunaPending
+          && (fastType === 'home_meal' || fastType === 'mixed')
+          && scannerEstimateOutcome(result.value) === 'exact') {
+          pruneScannerRefinements();
+          const refinementId = crypto.randomUUID();
+          const record = {
+            userId: refineOptions.userId,
+            status: 'pending',
+            estimate: null,
+            expiresAt: Date.now() + SCANNER_REFINEMENT_MS + 60000,
+          };
+          scannerRefinements.set(refinementId, record);
+          const store = scannerContextStorage.getStore();
+          if (store) store.keepAlive = true;
+          console.log(`meal scan refinement started fast_provider=gemini race_ms=${settlement.ms} window_ms=${SCANNER_REFINEMENT_MS}`);
+          const background = (async () => {
+            let timedOut = false;
+            const timer = setTimeout(() => {
+              timedOut = true;
+              race.abortAttempt(lunaPending);
+            }, SCANNER_REFINEMENT_MS);
+            try {
+              const lunaSettlement = await race.next();
+              if (timedOut || !lunaSettlement || lunaSettlement.attempt !== lunaPending || lunaSettlement.error) {
+                record.status = 'none';
+                console.log(`meal scan refinement none reason=${timedOut ? 'timeout' : 'luna_failed'} race_ms=${lunaSettlement?.ms ?? settlement.ms}`);
+                return;
+              }
+              const enriched = await enrichPacketEstimate(lunaSettlement.estimate, parts, kind);
+              const cleaned = cleanPhotoEstimate(enriched, kind);
+              if (timedOut || cleaned.food_type !== fastType
+                || scannerEstimateOutcome(cleaned) !== 'exact') {
+                record.status = 'none';
+                console.log(`meal scan refinement none reason=not_exact race_ms=${lunaSettlement.ms}`);
+                return;
+              }
+              record.status = 'done';
+              record.estimate = cleaned;
+              console.log(`meal scan refinement done provider=pollinations race_ms=${lunaSettlement.ms}`);
+            } catch (error) {
+              record.status = 'none';
+              logScannerAttemptFailure('meal scan refinement', 'pollinations', POLLINATIONS_MODEL, error);
+            } finally {
+              clearTimeout(timer);
+            }
+          })();
+          return { estimate: { ...result.value, refinement_id: refinementId }, background };
+        }
         const aborted = race.abortOthers(settlement.attempt);
         if (aborted.length) {
           console.log(`meal scan race winner provider=${settlement.attempt.provider} model=${settlement.attempt.model} race_ms=${settlement.ms} aborted=${aborted.map(item => item.provider).join(',')}`);
@@ -13931,6 +14015,30 @@ const server = http.createServer(async (req, res) => {
         throw error;
       }
     }
+    if (req.method === 'POST' && url.pathname === '/scanner/photo/refinement') {
+      if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use the scanner.', code: 'scanner_sign_in_required' });
+      if (!rateLimitAll([[`scanner-refinement-user-hour:${user.id}`, 600, 3600000]])) {
+        return json(res, 429, { error: 'Too many scans. Wait a while and try again.', code: 'scanner_rate_limited' });
+      }
+      try {
+        const body = await readBody(req, 16384);
+        const id = typeof body?.id === 'string' ? body.id.trim() : '';
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+          return json(res, 400, { error: 'Send a valid refinement id.', code: 'scanner_bad_refinement' });
+        }
+        pruneScannerRefinements();
+        const record = scannerRefinements.get(id);
+        if (!record || record.userId !== user.id) return json(res, 200, { status: 'none' });
+        if (record.status === 'done' && record.estimate) {
+          return json(res, 200, { status: 'done', estimate: record.estimate });
+        }
+        return json(res, 200, { status: record.status === 'pending' ? 'pending' : 'none' });
+      } catch (error) {
+        if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large.', code: 'scanner_request_too_large' });
+        if (error?.message === 'bad json') return json(res, 400, { error: 'Send a JSON meal scan request.', code: 'scanner_bad_json' });
+        throw error;
+      }
+    }
     if (req.method === 'POST' && (url.pathname === '/scanner/photo' || url.pathname === '/scanner/voice')) {
       if (!scannerGate(req, res, user, ip, true, url.pathname === '/scanner/voice' ? 'voice' : 'photo')) return;
       const bucketKeys = scannerBucketKeys(user, ip);
@@ -13997,7 +14105,10 @@ const server = http.createServer(async (req, res) => {
               : `${PHOTO_PROMPT}${hintContext}`;
           providerStarted = true;
           const estimate = await runScannerWork(req, res, user, SCANNER_PHOTO_DEADLINE_MS,
-            () => photoEstimate(prompt, images, kind));
+            () => photoEstimate(prompt, images, kind, {
+              backgroundRefine: body.backgroundRefine === true && kind === 'photo',
+              userId: user.id,
+            }));
           return json(res, 200, estimate);
         }
         const hasText = typeof body.text === 'string';

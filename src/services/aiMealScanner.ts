@@ -251,6 +251,9 @@ export function validateEstimate(value: unknown, options: {
     ...optionalNumber('added_sugar_g', caps.optional, round1),
     ...(Array.isArray(data.unknown_nutrients) ? { unknown_nutrients: [...new Set(data.unknown_nutrients.filter((key: unknown) => key === 'fiber' || key === 'sugar'))] } : {}),
     ...(ingredients ? { ingredients } : {}),
+    ...(options.origin === 'server' && typeof data.refinement_id === 'string'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.refinement_id)
+      ? { refinement_id: data.refinement_id } : {}),
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) }), options);
 }
 
@@ -856,7 +859,34 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
 }
 
 export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string, signal?: AbortSignal): Promise<ScannerEstimate> {
-  return scanPhoto(imageBase64, mimeType, buildMealPrompt(hint), { hint: cleanMealHint(hint) || undefined }, signal);
+  return scanPhoto(imageBase64, mimeType, buildMealPrompt(hint), { hint: cleanMealHint(hint) || undefined, backgroundRefine: true }, signal);
+}
+
+export type ScannerRefinementResult =
+  | { status: 'pending' }
+  | { status: 'none' }
+  | { status: 'done'; estimate: ScannerEstimate };
+
+/**
+ * Background Luna refinement poll. The fast Gemini answer is
+ * already on screen. This only asks whether Luna finished an
+ * exact answer in its short window. Any failure means keep the
+ * fast numbers, never an error on screen.
+ */
+export async function pollMealPhotoRefinement(id: string): Promise<ScannerRefinementResult> {
+  try {
+    const data = await oracleScannerRequest('/scanner/photo/refinement', { id });
+    if (!isRecord(data)) return { status: 'none' };
+    if (data.status === 'pending') return { status: 'pending' };
+    if (data.status !== 'done' || !isRecord(data.estimate)) return { status: 'none' };
+    const estimate = cleanPhotoEstimate(
+      validateEstimate(data.estimate, { requireIngredients: true, origin: 'server', kind: 'photo' }),
+      'photo',
+    );
+    return { status: 'done', estimate };
+  } catch {
+    return { status: 'none' };
+  }
 }
 
 /**

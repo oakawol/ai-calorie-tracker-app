@@ -43,7 +43,8 @@ import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
 import { changedExtraExceedsParent, estimateCapsForGrams, fiberExceedsCarbs, mealForNow, physicalNutritionError, resolveFiberGoalG, resolveWaterGoalMl, saturatedFatAfterFatEdit, scaleMacros, sumMacros } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
-import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
+import { identifyMealPhoto, pollMealPhotoRefinement, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
+import { loggedMealUnchanged, refinedMultiplier, refinementNutritionEdited, scaledRefinedFood } from '../../shared/scannerRefinement';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, normalizeBarcodeForLookup, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -539,6 +540,13 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
 
 type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = QuantityUnit;
+type PendingScannerRefinement = {
+  owner: string;
+  original: Food;
+  target: { date: string; meal: MealType };
+  photo: { base64: string; dataUri: string };
+  adding?: { snapshot: Food; multiplier: number; edited: boolean; promise: Promise<FoodLog> };
+};
 
 
 /**
@@ -759,6 +767,14 @@ export default function LogScreen() {
   const previewSessionRef = useRef(0);
   const busySessionRef = useRef(0);
   const previewFingerprintRef = useRef('');
+  const scannerRefinementsRef = useRef(new Map<string, PendingScannerRefinement>());
+  const previewStateRef = useRef<{
+    food: Food | null; editName: string; baseMacros: Macros; baseExtras: PreviewExtras;
+    multiplier: number; unit: Unit; cookingStyle: CookingStyle; favorite: boolean;
+    macroInputs: typeof macroInputs; correction: string;
+  } | null>(null);
+  const logsRef = useRef<FoodLog[]>([]);
+  const updateFoodLogRef = useRef(n.updateFoodLog);
   const [focused, setFocused] = useState(true);
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
@@ -830,6 +846,7 @@ export default function LogScreen() {
     if (previousOwnerRef.current === accountOwnerKey) return;
     previousOwnerRef.current = accountOwnerKey;
     previewSessionRef.current += 1;
+    scannerRefinementsRef.current.clear();
     busySessionRef.current = 0;
     closeFoodCamera();
     setMode(null);
@@ -961,6 +978,12 @@ export default function LogScreen() {
     foodId: food?.id ?? null, editName, baseMacros, baseExtras, unit, qty,
     cookingStyle: effectiveCookingStyle, favorite, saturatedTyped, packWeightChecked,
   });
+  previewStateRef.current = {
+    food, editName, baseMacros, baseExtras, multiplier, unit,
+    cookingStyle: effectiveCookingStyle, favorite, macroInputs, correction,
+  };
+  logsRef.current = n.logs;
+  updateFoodLogRef.current = n.updateFoodLog;
 
   const syncInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras = baseExtras, packaged = isPackagedFood(food)) => {
     const values = applyCookingStyle(scaleMacros(base, Math.max(0.000001, mult)), packaged ? 'normal' : style, Math.max(0.000001, mult));
@@ -1718,6 +1741,103 @@ export default function LogScreen() {
     });
   };
 
+  // Background Luna refinement. The fast Gemini numbers are
+  // already in the preview. Poll quietly for Luna exact
+  // numbers, then update only when the user has not edited
+  // nutrition, name or cooking style. A quantity change is
+  // respected by scaling. A meal logged in the meantime is
+  // updated only while it still carries the snapshot numbers.
+  const startScannerRefinement = (
+    estimate: ScannerEstimate,
+    item: Food,
+    target: { date: string; meal: MealType },
+    photo: { base64: string; dataUri: string },
+    owner: string,
+  ) => {
+    const refinementId = estimate.refinement_id;
+    if (!refinementId) return;
+    const record: PendingScannerRefinement = { owner, original: item, target, photo };
+    scannerRefinementsRef.current.set(item.id, record);
+    void (async () => {
+      try {
+        const deadline = Date.now() + 35000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          if (accountOwnerRef.current !== owner) return;
+          const result = await pollMealPhotoRefinement(refinementId);
+          if (result.status === 'pending') continue;
+          if (result.status !== 'done') return;
+          if (accountOwnerRef.current !== owner) return;
+          const refinedBase = { ...foodFromEstimate(result.estimate, { dataUri: photo.dataUri }), name: item.name };
+          if (record.adding) {
+            if (record.adding.edited) return;
+            let log: FoodLog;
+            try { log = await record.adding.promise; } catch { return; }
+            if (accountOwnerRef.current !== owner) return;
+            const current = logsRef.current.find(entry => entry.id === log.id);
+            if (!current || !loggedMealUnchanged(record.adding.snapshot, current)) return;
+            const mult = refinedMultiplier(item, refinedBase, record.adding.multiplier);
+            await updateFoodLogRef.current(log.id, scaledRefinedFood(current, refinedBase, mult));
+            if (accountOwnerRef.current === owner) {
+              setMessage('Meal numbers updated with the slower exact check.', 'info');
+            }
+            return;
+          }
+          const state = previewStateRef.current;
+          if (!state || state.food?.id !== item.id) return;
+          const edited = refinementNutritionEdited(item, {
+            name: state.editName,
+            baseMacros: state.baseMacros,
+            ...state.baseExtras,
+            cookingStyle: state.cookingStyle,
+          });
+          if (edited) return;
+          // A half typed macro box is an edit in progress even
+          // when the base number has not changed yet.
+          const expectedInput = (value: number | undefined) => value === undefined
+            ? '' : String(Math.round(value * state.multiplier * 1000) / 1000);
+          const inputEdited = ([
+            ['calories', String(Math.round(item.macros.calories * state.multiplier))],
+            ['protein', String(Math.round(item.macros.protein * state.multiplier * 10) / 10)],
+            ['carbs', String(Math.round(item.macros.carbs * state.multiplier * 10) / 10)],
+            ['fat', String(Math.round(item.macros.fat * state.multiplier * 10) / 10)],
+            ['fiber', expectedInput(item.fiber)],
+            ['sugar', expectedInput(item.sugar)],
+            ['sodium', expectedInput(item.sodiumMg)],
+            ['saturated', expectedInput(item.saturatedFat)],
+            ['trans', expectedInput(item.transFat)],
+            ['added', expectedInput(item.addedSugar)],
+          ] as const).some(([key, expected]) => {
+            const typed = state.macroInputs[key].trim();
+            if (!typed && !expected) return false;
+            if (!typed || !expected) return true;
+            return Math.abs(Number(typed) - Number(expected)) > 0.11;
+          });
+          if (inputEdited) return;
+          const refinedItem = { ...refinedBase, id: item.id, favorite: state.favorite };
+          setPendingPhoto(photo);
+          pendingPhotoOwnerRef.current = refinedItem.id;
+          if (packetPhotosOwnerRef.current === item.id) packetPhotosOwnerRef.current = refinedItem.id;
+          openPreview(refinedItem, undefined, true, target, {
+            multiplier: refinedMultiplier(item, refinedBase, state.multiplier),
+            unit: state.unit,
+            cookingStyle: state.cookingStyle,
+            favorite: state.favorite,
+          });
+          if (state.correction) setCorrection(state.correction);
+          setMessage('Numbers updated with the slower exact check. Check quantity before saving.', 'info');
+          return;
+        }
+      } catch {
+        // Refinement is silent. Fast numbers stay.
+      } finally {
+        if (scannerRefinementsRef.current.get(item.id) === record) {
+          scannerRefinementsRef.current.delete(item.id);
+        }
+      }
+    })();
+  };
+
   const analyzePhoto = (base64: string, dataUri: string) => {
     const barcodeCode = missingBarcode;
     const readingLabel = Boolean(barcodeCode || labelScan);
@@ -1766,6 +1886,7 @@ export default function LogScreen() {
           setPacketPhotos({}); packetPhotosOwnerRef.current = null;
         }
         openPreview(item, undefined, false, target);
+        if (!readingLabel) startScannerRefinement(estimate, item, target, { base64, dataUri }, jobOwner);
         setLabelScan(false);
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
@@ -2870,11 +2991,26 @@ export default function LogScreen() {
               const foodToAdd = pendingPhoto && pendingPhotoOwnerRef.current === item.id && item.source === 'ai_scan' && !item.photoId
                 ? { ...item, image: pendingPhoto.dataUri, generatedImagePending: false }
                 : { ...item, generatedImagePending: item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey && !item.barcode };
+              const refinementRecord = scannerRefinementsRef.current.get(item.id);
+              const refinementEdited = refinementRecord
+                ? refinementNutritionEdited(refinementRecord.original, {
+                  name: editName, baseMacros, ...baseExtras, cookingStyle: effectiveCookingStyle,
+                })
+                : false;
+              const refinementMultiplierAtTap = multiplier;
               closePreview();
               setMode(null);
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('');
               const addPromise = n.addFood(foodToAdd, mealAtTap, dateAtTap);
+              if (refinementRecord) {
+                refinementRecord.adding = {
+                  snapshot: foodToAdd,
+                  multiplier: refinementMultiplierAtTap,
+                  edited: refinementEdited,
+                  promise: addPromise,
+                };
+              }
               queueGeneratedFoodImage(foodToAdd, addPromise);
               void addPromise
                 .catch(error => { if (accountOwnerRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'); })
