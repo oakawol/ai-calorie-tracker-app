@@ -65,6 +65,7 @@ import {
 } from './ws-fragments.mjs';
 import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
 import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from './server-guards.mjs';
+import { startAttemptRace } from './scanner-race.mjs';
 import {
   DIARY_BODY_MAX_BYTES, PACKET_NEGATIVE_CACHE_TTL_MS,
   bufferMayHaveSensitiveMetadata, cancelProviderBody, createRequestDeadline,
@@ -1181,7 +1182,18 @@ function scannerDeadline() {
 }
 function scannerSignal(attemptTimeoutMs) {
   const deadline = scannerDeadline();
-  return deadline ? deadline.attemptSignal(attemptTimeoutMs) : AbortSignal.timeout(attemptTimeoutMs);
+  const base = deadline ? deadline.attemptSignal(attemptTimeoutMs) : AbortSignal.timeout(attemptTimeoutMs);
+  // A race loser gets its own abort signal in the scanner
+  // context, so winning aborts only the losing provider call
+  // and never the shared deadline or packet search.
+  const raceSignal = scannerContextStorage.getStore()?.raceSignal;
+  return raceSignal ? AbortSignal.any([base, raceSignal]) : base;
+}
+function startScannerRace(attempts) {
+  const store = scannerContextStorage.getStore();
+  return startAttemptRace(attempts, (attempt, signal) => (store
+    ? scannerContextStorage.run({ ...store, raceSignal: signal }, () => attempt.run())
+    : attempt.run()));
 }
 function throwIfScannerDeadline() {
   if (scannerDeadline()?.expired()) {
@@ -3145,23 +3157,37 @@ async function photoIdentity(rawImages) {
       { inlineData: { mimeType: image.mimeType, data: image.imageBase64 } },
     ]),
   ];
-  const attempts = [
-    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsVisionJson(SCANNER_IDENTITY_PROMPT, images, 'low', 220) }] : []),
-    ...(AI_GATEWAY_API_KEY ? [{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) }] : []),
-    ...(GEMINI_API_KEY ? [{ provider: 'gemini', model: GEMINI_MODEL, run: () => geminiJson(parts, SCANNER_IDENTITY_SCHEMA, GEMINI_MODEL) }] : []),
-    ...(COHERE_API_KEY ? [{ provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) }] : []),
+  const lunaAttempt = POLLINATIONS_API_KEY
+    ? { provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsVisionJson(SCANNER_IDENTITY_PROMPT, images, 'low', 220) } : null;
+  const geminiAttempt = GEMINI_API_KEY
+    ? { provider: 'gemini', model: GEMINI_MODEL, run: () => geminiJson(parts, SCANNER_IDENTITY_SCHEMA, GEMINI_MODEL) } : null;
+  // Luna and Gemini race for the fast name. The first valid
+  // identity wins and the loser is aborted. Qwen and Command
+  // stay sequential fallbacks when both racers fail.
+  const stages = [
+    ...(lunaAttempt && geminiAttempt ? [[lunaAttempt, geminiAttempt]] : []),
+    ...(!lunaAttempt || !geminiAttempt
+      ? [lunaAttempt, geminiAttempt].filter(Boolean).map(attempt => [attempt]) : []),
+    ...(AI_GATEWAY_API_KEY ? [[{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) }]] : []),
+    ...(COHERE_API_KEY ? [[{ provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) }]] : []),
   ];
-  for (const attempt of attempts) {
+  for (const stage of stages) {
     throwIfScannerDeadline();
-    try {
-      const identity = cleanScannerIdentity(await attempt.run());
+    const race = startScannerRace(stage);
+    let settlement;
+    while ((settlement = await race.next())) {
+      const { attempt } = settlement;
+      if (settlement.error) {
+        logScannerAttemptFailure('meal scan identity fast', attempt.provider, attempt.model, settlement.error);
+        continue;
+      }
+      const identity = cleanScannerIdentity(settlement.estimate);
       if (identity) {
-        console.log(`meal scan identity fast provider=${attempt.provider} model=${attempt.model}`);
+        const aborted = race.abortOthers(attempt);
+        console.log(`meal scan identity fast provider=${attempt.provider} model=${attempt.model} race_ms=${settlement.ms}${aborted.length ? ` aborted=${aborted.map(item => item.provider).join(',')}` : ''}`);
         return identity;
       }
       logScannerAttempt('meal scan identity fast', attempt.provider, attempt.model, 'rejected', 'identity_not_found', 'not_food_or_unknown');
-    } catch (error) {
-      logScannerAttemptFailure('meal scan identity fast', attempt.provider, attempt.model, error);
     }
   }
   return null;
@@ -3266,12 +3292,29 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
   ];
   const failures = [];
   const options = { requireIngredients: kind === 'photo', stripIngredients: kind !== 'photo', kind };
-  const attempts = [
-    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsVisionEstimate(prompt, images, options) }] : []),
-    ...(AI_GATEWAY_API_KEY ? [{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelVisionEstimate(prompt, images, options) }] : []),
-    ...(GEMINI_API_KEY ? [{ provider: 'gemini', model: GEMINI_MODEL, run: () => geminiEstimate(parts, false, null, { ...options, models: [GEMINI_MODEL], logAttemptFailure: false }) }] : []),
-    ...(COHERE_API_KEY ? [{ provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionEstimate(prompt, images, options) }] : []),
+  const lunaAttempt = POLLINATIONS_API_KEY
+    ? { provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsVisionEstimate(prompt, images, options) } : null;
+  const qwenAttempt = AI_GATEWAY_API_KEY
+    ? { provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelVisionEstimate(prompt, images, options) } : null;
+  const geminiAttempt = GEMINI_API_KEY
+    ? { provider: 'gemini', model: GEMINI_MODEL, run: () => geminiEstimate(parts, false, null, { ...options, models: [GEMINI_MODEL], logAttemptFailure: false }) } : null;
+  const cohereAttempt = COHERE_API_KEY
+    ? { provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionEstimate(prompt, images, options) } : null;
+  // Luna and Gemini race on the same photo. The first exact
+  // valid result wins and the loser is aborted, so a slow Luna
+  // day no longer sets the scan time. An unknown pack, a low
+  // confidence exact, a not_food vote or a failure from the
+  // first racer waits for the second racer, then Qwen and
+  // Command stay sequential fallbacks. Packet search still
+  // runs once per scan inside enrich, a home meal still never
+  // searches, and an unknown pack still returns unknown.
+  const stages = [
+    ...(lunaAttempt && geminiAttempt ? [[lunaAttempt, geminiAttempt]] : []),
+    ...(!lunaAttempt || !geminiAttempt
+      ? [lunaAttempt, qwenAttempt, geminiAttempt, cohereAttempt].filter(Boolean).map(attempt => [attempt])
+      : [qwenAttempt, cohereAttempt].filter(Boolean).map(attempt => [attempt])),
   ];
+  const totalAttempts = stages.reduce((sum, stage) => sum + stage.length, 0);
   let unknownEstimate = null;
   let unknownAttempts = 0;
   let exactLowEstimate = null;
@@ -3287,16 +3330,9 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
   let foodVotes = 0;
   let disputedEstimate = null;
   const notFoodError = () => new ScannerError(422, 'This photo does not show food. Please take a photo of your meal or food packet.', 'photo_not_food');
-  for (let index = 0; index < attempts.length; index += 1) {
-    try { throwIfScannerDeadline(); } catch (error) {
-      if (exactLowEstimate) return exactLowEstimate;
-      if (unknownEstimate && notFoodVotes === 0) return unknownEstimate;
-      throw error;
-    }
-    const attempt = attempts[index];
-    const remaining = attempts.length - index - 1;
+  const processSettlement = async (attempt, estimate, rawError, remaining) => {
     try {
-      const estimate = await attempt.run();
+      if (rawError) throw rawError;
       if (kind === 'photo' && (estimate.food_type === 'home_meal' || estimate.food_type === 'mixed')) sawHomeOrMixed = true;
       if (estimate.food_type === 'back_label') sawBackLabel = true;
       const enriched = await enrichPacketEstimate(estimate, parts, kind);
@@ -3305,11 +3341,10 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
       if (outcome === 'unknown_pack') {
         // Exact pack fallback: an unknown pack weight is kept as
         // the best unknown and the next model gets the same 768
-        // WebP quality 82 copy to find the exact pack. Luna first,
-        // then Qwen, Gemini and Command in attempt order. Packet
+        // WebP quality 82 copy to find the exact pack. Packet
         // search already ran once for this scan, so a fallback
         // finishes exact only from the photo or that first search
-        // candidate. The unknown only returns after every attempt,
+        // candidate. The unknown only returns after the cap,
         // still unknown.
         // Home meals never reach here as unknown packs and never
         // search, and a back label keeps its printed numbers with
@@ -3317,18 +3352,18 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
         unknownEstimate = keepBestUnknownEstimate(unknownEstimate, cleaned);
         foodVotes += 1;
         // Fast unknown: packet search already ran once and did
-        // not validate an exact pack. One fallback model may
-        // still read a printed weight Luna missed, but running
+        // not validate an exact pack. One more model may still
+        // read a printed weight the first missed, but running
         // every vision model cost about 20 more seconds for the
-        // same unknown. After the second attempt, return the
+        // same unknown. After the second unknown, return the
         // honest unknown and ask for the back label.
         unknownAttempts += 1;
         const capped = unknownAttempts >= 2;
         logScannerAttempt('meal scan', attempt.provider, attempt.model, 'fallback', 'needs_pack_weight', capped || remaining === 0 ? 'unknown_fast_return' : 'exact_pack_fallback');
-        if ((capped || remaining === 0) && notFoodVotes === 0) return exactLowEstimate || unknownEstimate;
-        continue;
+        if ((capped || remaining === 0) && notFoodVotes === 0) return { done: true, value: exactLowEstimate || unknownEstimate };
+        return { done: false };
       }
-      if (notFoodVotes === 0 && outcome === 'exact') return cleaned;
+      if (notFoodVotes === 0 && outcome === 'exact') return { done: true, value: cleaned };
       foodVotes += 1;
       if (outcome === 'exact_low') {
         if (!exactLowEstimate) exactLowEstimate = cleaned;
@@ -3336,20 +3371,56 @@ async function photoEstimate(prompt, rawImages, kind = 'photo') {
       } else if (!disputedEstimate) {
         disputedEstimate = cleaned;
       }
-      if (disputedEstimate && foodVotes > notFoodVotes + remaining) return disputedEstimate;
+      if (disputedEstimate && foodVotes > notFoodVotes + remaining) return { done: true, value: disputedEstimate };
       if (notFoodVotes === 0 && remaining === 0 && (exactLowEstimate || unknownEstimate)) {
-        return exactLowEstimate || unknownEstimate;
+        return { done: true, value: exactLowEstimate || unknownEstimate };
       }
+      return { done: false };
     } catch (error) {
       if (error?.code === 'photo_not_food') {
         notFoodVotes += 1;
         logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', `not_food_vote_${notFoodVotes}`);
         if (notFoodVotes >= 2 && notFoodVotes > foodVotes + remaining) throw notFoodError();
-        continue;
+        return { done: false };
       }
       if (kind === 'photo' && (error?.foodType === 'home_meal' || error?.foodType === 'mixed')) sawHomeOrMixed = true;
       failures.push({ provider: attempt.provider, model: attempt.model, error });
       logScannerAttemptFailure('meal scan', attempt.provider, attempt.model, error);
+      return { done: false };
+    }
+  };
+  let processedAttempts = 0;
+  for (const stage of stages) {
+    try { throwIfScannerDeadline(); } catch (error) {
+      if (exactLowEstimate) return exactLowEstimate;
+      if (unknownEstimate && notFoodVotes === 0) return unknownEstimate;
+      throw error;
+    }
+    const race = startScannerRace(stage);
+    let settlement;
+    while ((settlement = await race.next())) {
+      processedAttempts += 1;
+      const remaining = totalAttempts - processedAttempts;
+      let result;
+      try {
+        result = await processSettlement(settlement.attempt, settlement.estimate, settlement.error, remaining);
+      } catch (error) {
+        race.abortAll();
+        throw error;
+      }
+      if (result.done) {
+        const aborted = race.abortOthers(settlement.attempt);
+        if (aborted.length) {
+          console.log(`meal scan race winner provider=${settlement.attempt.provider} model=${settlement.attempt.model} race_ms=${settlement.ms} aborted=${aborted.map(item => item.provider).join(',')}`);
+        }
+        return result.value;
+      }
+      try { throwIfScannerDeadline(); } catch (error) {
+        race.abortAll();
+        if (exactLowEstimate) return exactLowEstimate;
+        if (unknownEstimate && notFoodVotes === 0) return unknownEstimate;
+        throw error;
+      }
     }
   }
   if (disputedEstimate && foodVotes > notFoodVotes) return disputedEstimate;

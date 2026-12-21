@@ -4604,13 +4604,15 @@ test('round4 scanner sniff optional strings and not food voting', async t => {
   assert.equal(optional.sugar_g, 5);
   assert.equal(optional.sodium_mg, 200);
   assert.equal(optional.saturated_fat_g, undefined);
-  // One not_food vote does not veto food from the fallback models.
+  // Luna and Gemini race. A first exact food result wins and
+  // aborts the other racer, so one not_food vote never vetoes
+  // food and no fallback model needs to run.
   mode = 'vote-food';
   calls.length = 0;
   const voted = await scan(jpeg);
   assert.equal(voted.status, 200);
   assert.equal((await voted.json()).food_name, 'Dal');
-  assert.ok(calls.length >= 3);
+  assert.ok(calls.length >= 2);
   // A not_food majority rejects the photo.
   mode = 'majority-not-food';
   const rejected = await scan(jpeg);

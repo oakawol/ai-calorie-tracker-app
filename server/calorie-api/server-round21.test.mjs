@@ -222,7 +222,7 @@ test('exact pack fallback keeps unknown until an exact model answers', () => {
   // of running every vision model, and home meals return
   // before any search.
   assert.match(serverSource, /unknownEstimate = keepBestUnknownEstimate\(unknownEstimate, cleaned\)/);
-  assert.match(serverSource, /if \(\(capped \|\| remaining === 0\) && notFoodVotes === 0\) return exactLowEstimate \|\| unknownEstimate/);
+  assert.match(serverSource, /if \(\(capped \|\| remaining === 0\) && notFoodVotes === 0\) return \{ done: true, value: exactLowEstimate \|\| unknownEstimate \}/);
   assert.match(serverSource, /estimate\.food_type === 'home_meal'\) \{\s*console\.log\('meal decision type=home_meal search=no'\)/);
   assert.match(serverSource, /longest\s*\/\/ side at most 768, WebP, quality 82/);
 
