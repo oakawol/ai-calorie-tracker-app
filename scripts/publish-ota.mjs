@@ -69,6 +69,7 @@ async function assertVersionIsNewerThanLive() {
     await assertLiveOtaVersion({ baseUrl, runtimeVersion, channel, otaVersion: appVersion.otaVersion });
   } catch (error) {
     console.error(error.message);
+    if (error.message.includes('is not newer than live')) console.error('Run npm run version:ota and commit the version files before publishing.');
     process.exit(1);
   }
 }

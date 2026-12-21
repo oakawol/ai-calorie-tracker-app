@@ -106,7 +106,9 @@ describe('below-fold deferral', () => {
     expect(garden).toContain('stage === 3 && !reducedMotion && focused');
     expect(garden).toContain('cancelAnimation(pulse)');
     // Already focus gated loops stay gated.
-    expect(today).toContain('if (!focused || fill <= 0)');
+    expect(today).toContain("const shimmerActive = focused && appActive && fill > 0 && !reduced && Platform.OS !== 'android'");
+    expect(today).toContain('if (!shimmerActive)');
+    expect(today).toContain('loop.stop(); shimmerAnim.stopAnimation();');
     expect(log).toContain('if (reduced || !focused || !appActive)');
   });
 });

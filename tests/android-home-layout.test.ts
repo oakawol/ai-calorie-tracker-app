@@ -57,7 +57,7 @@ describe('Android effect tone down', () => {
   it('keeps Android glow and loops lighter', () => {
     expect(readFileSync('client/AmbientGlowBackdrop.tsx', 'utf8')).toContain("Platform.OS === 'android' ? (isOled ? 0.13");
     expect(readFileSync('client/screens/RoomChatScreen.tsx', 'utf8')).toContain("reduced || Platform.OS === 'android'");
-    expect(readFileSync('client/screens/TodayScreen.tsx', 'utf8')).toContain("reduced || Platform.OS === 'android'");
+    expect(readFileSync('client/screens/TodayScreen.tsx', 'utf8')).toContain("focused && appActive && fill > 0 && !reduced && Platform.OS !== 'android'");
   });
 });
 
