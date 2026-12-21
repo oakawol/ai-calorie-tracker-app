@@ -524,6 +524,7 @@ const healthOptInKey = (accountId?: string) => Platform.OS === 'android'
   : settingsKey(accountId);
 let exportedCache: { account: string; map: Record<string, string> } | null = null;
 let exportedPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let exportedPersistQueue: Promise<unknown> = Promise.resolve();
 let exportQueue: Promise<unknown> = Promise.resolve();
 function exportOrdered<T>(action: () => Promise<T>): Promise<T> {
   const next = exportQueue.catch(() => undefined).then(action);
@@ -548,18 +549,34 @@ function parseExportedMap(raw: string | null): Record<string, string> {
 async function loadExported(accountId?: string): Promise<Record<string, string>> {
   const account = scope(accountId);
   if (exportedCache?.account === account) return exportedCache.map;
+  // The single in-memory map changes owners only after the old
+  // owner's pending fingerprint write has settled.
+  await flushExportedPersist();
   const map = parseExportedMap(await AsyncStorage.getItem(exportedKey(accountId)).catch(() => null));
   exportedCache = { account, map };
   return map;
 }
-function scheduleExportedPersist(accountId?: string) {
-  if (exportedPersistTimer) clearTimeout(exportedPersistTimer);
-  exportedPersistTimer = setTimeout(() => {
+function flushExportedPersist(): Promise<unknown> {
+  if (exportedPersistTimer) {
+    clearTimeout(exportedPersistTimer);
     exportedPersistTimer = null;
     const cache = exportedCache;
-    if (!cache || cache.account !== scope(accountId)) return;
-    void AsyncStorage.setItem(exportedKey(accountId), JSON.stringify(trimHealthExportMap(cache.map))).catch(() => undefined);
-  }, 600);
+    if (cache) {
+      // Capture the owner and serialized snapshot now, not after another
+      // account has replaced the live map. Serialize disk writes so
+      // an older snapshot cannot finish after a newer one.
+      const key = `@reshape/health-exported/${cache.account}/v1`;
+      const raw = JSON.stringify(trimHealthExportMap(cache.map));
+      exportedPersistQueue = exportedPersistQueue.catch(() => undefined)
+        .then(() => AsyncStorage.setItem(key, raw)).catch(() => undefined);
+    }
+  }
+  return exportedPersistQueue;
+}
+function scheduleExportedPersist(accountId?: string) {
+  if (exportedCache?.account !== scope(accountId)) return;
+  if (exportedPersistTimer) clearTimeout(exportedPersistTimer);
+  exportedPersistTimer = setTimeout(() => { void flushExportedPersist(); }, 600);
 }
 export interface HealthExportOptions { force?: boolean }
 async function writeWithFingerprint(
@@ -725,6 +742,9 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
   const pendingKey = Platform.OS === 'android'
     ? `@reshape/health-connect/${account}/pending-meal-deletes/v1`
     : pendingDeleteKey(accountId);
+  const cacheAtRead = exportedCache;
+  const diskAtRead = exportedPersistQueue;
+  await diskAtRead;
   const entries = await AsyncStorage.multiGet([
     healthOptInKey(accountId), weightTombstoneKey(accountId), pendingKey, exportedKey(accountId),
   ]).catch(() => null);
@@ -743,7 +763,18 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
     catch { /* Damaged outbox still errors on read. */ }
   }
   if (exportedCache?.account !== account) {
-    exportedCache = { account, map: parseExportedMap(raw.get(exportedKey(accountId)) ?? null) };
+    await exportOrdered(async () => {
+      if (exportedCache?.account !== account) {
+        // Keep the one batched read when no owner or disk writer changed
+        // while it was pending. Otherwise reload the latest disk map.
+        if (exportedCache === cacheAtRead && exportedPersistQueue === diskAtRead) {
+          await flushExportedPersist();
+          exportedCache = { account, map: parseExportedMap(raw.get(exportedKey(accountId)) ?? null) };
+        } else {
+          await loadExported(accountId);
+        }
+      }
+    });
   }
 }
 
@@ -769,7 +800,11 @@ export function clearHealthSyncCaches(accountId?: string): void {
   for (const key of [...stepsWindowCache.keys()]) {
     if (key.startsWith(`${account}:`)) stepsWindowCache.delete(key);
   }
-  if (exportedCache?.account === account) exportedCache = null;
+  if (exportedCache?.account === account) {
+    if (exportedPersistTimer) clearTimeout(exportedPersistTimer);
+    exportedPersistTimer = null;
+    exportedCache = null;
+  }
   clearHealthConnectSyncCaches(accountId);
 }
 
