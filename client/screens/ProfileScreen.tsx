@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Switch, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { useIsFocused, router } from 'expo-router';
 import Bell from 'lucide-react-native/icons/bell';
 import CalendarRange from 'lucide-react-native/icons/calendar-range';
 import ChartNoAxesCombined from 'lucide-react-native/icons/chart-no-axes-combined';
@@ -43,6 +43,7 @@ const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', '
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
 
 export default function ProfileScreen() {
+  const focused = useIsFocused();
   useAppTheme();
   const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'todayDate', 'updateAppSettings', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
   const pullRefresh = usePullRefresh();
@@ -610,7 +611,7 @@ export default function ProfileScreen() {
             <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: 2, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? '#2A1D12' : '#FDEEE3') : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
+                <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} animated={focused && p.activity === activity} bare interactive={false} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{label}</Text>

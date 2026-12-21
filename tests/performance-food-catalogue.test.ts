@@ -19,3 +19,19 @@ describe('lazy food catalogue', () => {
     expect(getBundledIndianFoods()).toBe(foods);
   });
 });
+
+it('keeps search results identical when warming is interrupted by typing', async () => {
+  const { searchIndianFoods, warmFoodSearchIndex } = await import('../src/utils/foodSearch');
+  const foods = getBundledIndianFoods().slice(0, 400);
+  const reference = searchIndianFoods('paneer', [...foods], [], 20);
+  const steps: (() => void)[] = [];
+  const warming = warmFoodSearchIndex(foods, step => steps.push(step));
+  expect(warmFoodSearchIndex(foods, step => steps.push(step))).toBe(warming);
+  expect(steps.length).toBe(1);
+  steps.shift()!(); // warm only one slice
+  expect(steps.length).toBe(1);
+  expect(searchIndianFoods('paneer', foods, [], 20)).toEqual(reference);
+  while (steps.length) steps.shift()!();
+  await warming;
+  expect(searchIndianFoods('paneer', foods, [], 20)).toEqual(reference);
+});

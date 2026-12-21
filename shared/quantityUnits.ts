@@ -213,20 +213,37 @@ export function servingTextGrams(text: string): number | null {
   const perServing = lower.match(PER_SERVING);
   if (perServing) {
     const unit = /^(serving|portion)$/.test(perServing[1]!) ? PORTION_WORDS : perServing[1]! + 's?';
-    const count = lower.match(new RegExp(`(${QUANTITY})\\s*${unit}\\b`));
+    const count = lower.match(new RegExp(`((?:${QUANTITY}\\s*[x×*]\\s*)*)(${QUANTITY})\\s*${unit}\\b`));
     const grams = gramValue(lower);
     if (COUNT_RANGE.test(lower)) return null;
     if (!count || !grams) return /^(serving|portion)$/.test(perServing[1]!) ? grams : null;
-    return valid(Math.round((quantityValue(count[1]!) ?? 0) * grams * 100) / 100);
+    const factors = count[1]!.split(/[x×*]/).filter(part => part.trim()).map(quantityValue);
+    const amount = quantityValue(count[2]!);
+    if (amount === null || factors.some(factor => factor === null || factor <= 0)) return null;
+    return valid(Math.round((factors as number[]).reduce((total, factor) => total * factor, amount * grams) * 100) / 100);
   }
-  // Explicit nested multiplication, not just the rightmost pair.
-  const nested = lower.match(new RegExp(`^\\s*((?:${QUANTITY}\\s*[x×*]\\s*){2,})(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`));
-  if (nested) {
-    const factors = nested[1]!.split(/[x×*]/).filter(part => part.trim()).map(quantityValue);
-    const weight = quantityValue(nested[2]!);
-    if (weight !== null && factors.every(factor => factor !== null && factor > 0)) {
-      return valid((factors as number[]).reduce((total, factor) => total * factor, weightGrams(weight, nested[3]!)));
-    }
+  // Explicit multiplication supports decimal and fractional counts in
+  // either direction; never fall through to the first weight for zero
+  // or otherwise invalid counts.
+  const forward = lower.match(new RegExp(`^\\s*((?:${QUANTITY}\\s*[x×*]\\s*)+)(${QUANTITY})\\s*${WEIGHT_UNIT}\\b(?:\\s*each)?\\s*$`));
+  if (forward) {
+    const factors = forward[1]!.split(/[x×*]/).filter(part => part.trim()).map(quantityValue);
+    const weight = quantityValue(forward[2]!);
+    return weight !== null && factors.every(factor => factor !== null && factor > 0)
+      ? valid((factors as number[]).reduce((total, factor) => total * factor, weightGrams(weight, forward[3]!)))
+      : null;
+  }
+  const reverse = lower.match(new RegExp(`^\\s*(${QUANTITY})\\s*${WEIGHT_UNIT}\\b\\s*[x×*]\\s*(${QUANTITY})\\s*$`));
+  if (reverse) {
+    const weight = quantityValue(reverse[1]!);
+    const count = quantityValue(reverse[3]!);
+    return weight !== null && count !== null && count > 0 ? valid(weightGrams(weight, reverse[2]!) * count) : null;
+  }
+  const metric = lower.match(new RegExp(`^\\s*(${QUANTITY})\\s*(?:kg|kilograms?)\\s+(?:and\\s+)?(${QUANTITY})\\s*(?:g|gm|grams?)\\s*$`));
+  if (metric) {
+    const kilos = quantityValue(metric[1]!);
+    const grams = quantityValue(metric[2]!);
+    if (kilos !== null && grams !== null) return valid(kilos * 1000 + grams);
   }
   // Pounds and ounces in a single compound measure are additive.
   const compound = lower.match(new RegExp(`(${QUANTITY})\\s*(?:lbs?|pounds?)\\s+(${QUANTITY})\\s*(?:oz|ounces?)\\b`));
@@ -238,11 +255,20 @@ export function servingTextGrams(text: string): number | null {
   // A range of pieces can still have a precise total weight. A range
   // of multipliers, on the other hand, has no single total.
   if (COUNT_RANGE.test(lower) && /[x×*]\s*\d/.test(lower)) return null;
+  const perContainer = lower.match(new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\s*(?:per\\s+|/\\s*)(box|packet|pack|carton|tray|bag|set)\\b`));
+  if (perContainer) {
+    if (COUNT_RANGE.test(lower)) return null;
+    const unit = perContainer[3] === 'box' ? '(?:box|boxes)' : perContainer[3]! + 's?';
+    const count = lower.match(new RegExp(`(${QUANTITY})\\s*${unit}\\b`));
+    const grams = gramValue(lower);
+    return count && grams ? valid((quantityValue(count[1]!) ?? 0) * grams) : null;
+  }
   const multipack = multipackGrams(lower);
   if (multipack) return valid(multipack.totalGrams);
   const perPiece = perPieceGrams(lower);
   if (perPiece !== null) {
-    const pieces = pieceValue(lower);
+    const containers = COUNT_RANGE.test(lower) ? null : lower.match(new RegExp(`(${QUANTITY})\\s*${CONTAINER_WORDS}\\b`));
+    const pieces = pieceValue(lower) ?? (containers ? valid(quantityValue(containers[1]!), 200) : null);
     return pieces ? valid(Math.round(perPiece * pieces * 100) / 100) : null;
   }
   return gramValue(lower);
@@ -269,7 +295,9 @@ export function quantityBase(food: Food): QuantityBase {
   // a multipack serving names its total. A scaled serving
   // keeps a plain inner weight as the already scaled result.
   let grams = valid(food.servingGrams);
-  if (!grams && scaled && scale !== null) {
+  if (!grams && scaled && !inner) {
+    grams = servingTextGrams(servingText);
+  } else if (!grams && scaled && scale !== null) {
     const innerGrams = servingTextGrams(inner);
     if (innerGrams) grams = innerGrams;
     else {

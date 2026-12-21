@@ -1,4 +1,5 @@
 import type { IndianFood } from '../../shared/types';
+import { warmFoodSearchIndex } from '../utils/foodSearch';
 export { searchIndianFoods } from '../utils/foodSearch';
 
 const catalogueKey = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
@@ -50,12 +51,15 @@ export function getBundledFoodCount(): number { return getBundledIndianFoods().l
 /** Loads after the current frame so first paint is never blocked. */
 export async function loadIndianFoods(): Promise<IndianFood[]> {
   if (bundled) return bundled;
-  loadPromise ??= new Promise<IndianFood[]>(resolve => {
-    setTimeout(() => resolve(getBundledIndianFoods()), 0);
-  });
+  loadPromise ??= new Promise<IndianFood[]>((resolve, reject) => {
+    setTimeout(() => {
+      try { resolve(getBundledIndianFoods()); }
+      catch (error) { reject(error); }
+    }, 0);
+  }).catch(error => { loadPromise = null; throw error; });
   return loadPromise;
 }
 
 export function preloadIndianFoods(): void {
-  void loadIndianFoods().catch(() => undefined);
+  void loadIndianFoods().then(foods => warmFoodSearchIndex(foods)).catch(() => undefined);
 }

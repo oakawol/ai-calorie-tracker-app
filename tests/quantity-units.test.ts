@@ -121,3 +121,17 @@ describe('serving text premium audit regressions', () => {
     expect(serving('1 lb 2 oz').grams).toBeCloseTo(510.2914, 3);
   });
 });
+
+describe('fractional and compound serving stress audit', () => {
+  it.each([
+    ['0.5 × 50 g', 25], ['1.5 × 50 g', 75], ['½ × 100 g', 50],
+    ['100 g × ½', 50], ['50 g × 1.5', 75], ['0 × 50 g', null],
+    ['1 kg 500 g', 1500], ['1 kg and 250 g', 1250],
+    ['2 × 1/2 cup (120 g per cup)', 120], ['2 boxes (30 g per box)', 60],
+    ['2 packets (25 g each)', 50], ['3 x 50 g each', 150],
+  ])('agrees on direct parsing and preview base for %s', async (text, expected) => {
+    const { servingTextGrams } = await import('../shared/quantityUnits');
+    expect(servingTextGrams(text)).toBe(expected);
+    expect(quantityBase({ ...momos, serving: text, ingredients: undefined }).grams).toBe(expected);
+  });
+});

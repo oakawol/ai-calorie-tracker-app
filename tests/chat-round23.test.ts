@@ -359,7 +359,8 @@ describe('round 23 finding 6 swipe scroll lock counted reset', () => {
     expect(messageSwipe).toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
     expect(messageSwipe).toContain('else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');
     expect(messageSwipe).toContain('if (lockedRef.current) return;');
-    expect(screen).toContain('const swipeScrollLockRef = useRef(createSwipeScrollLock());');
+    expect(screen).toContain('const [swipeScrollLock] = useState(createSwipeScrollLock);');
+    expect(screen).toContain('const swipeScrollLockRef = useRef(swipeScrollLock);');
     expect(screen).toContain('onLockChange={handleSwipeLockChange}');
     expect(screen.match(/resetSwipeScrollLock\(\);/g)?.length).toBeGreaterThanOrEqual(4);
   });

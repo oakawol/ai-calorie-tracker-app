@@ -115,7 +115,7 @@ function MusicTimeLabel({ music, durationMs, clockOffsetMs, active, color }: {
 type MusicActionLane = 'search' | 'control';
 
 function RoomMusicPartyInner({
-  roomId, me, memberCount, music: musicProp, onMusic: onMusicProp, expanded, onExpandedChange,
+  roomId, me, memberCount, music: musicProp, onMusic: onMusicProp, expanded, onExpandedChange, visible = true,
 }: {
   roomId: string;
   me: string;
@@ -123,6 +123,7 @@ function RoomMusicPartyInner({
   music: RoomMusicState | null;
   onMusic: (music: RoomMusicState) => void;
   expanded: boolean;
+  visible?: boolean;
   onExpandedChange: (expanded: boolean) => void;
 }) {
   const { colors } = useAppTheme();
@@ -626,7 +627,7 @@ function RoomMusicPartyInner({
                     music={music}
                     durationMs={effectiveDurationMs}
                     clockOffsetMs={clockOffsetMs}
-                    active={clockActive}
+                    active={clockActive && visible}
                     color={colors.coral}
                   />
                 </View>
@@ -801,7 +802,7 @@ function RoomMusicPartyInner({
                             music={music}
                             durationMs={effectiveDurationMs}
                             clockOffsetMs={clockOffsetMs}
-                            active={clockActive}
+                            active={clockActive && visible}
                             color={colors.coral}
                           />
                         </View>
@@ -811,7 +812,7 @@ function RoomMusicPartyInner({
                           music={music}
                           durationMs={effectiveDurationMs}
                           clockOffsetMs={clockOffsetMs}
-                          active={clockActive}
+                          active={clockActive && visible}
                           color={colors.muted}
                         />
                         {pastEnd && (

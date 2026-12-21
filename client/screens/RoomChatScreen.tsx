@@ -2398,11 +2398,21 @@ function useChatCoachSummary() {
 }
 
 function ChatCoachFocusLabel() {
+  const focused = useIsFocused();
+  return focused ? <VisibleChatCoachFocusLabel /> : null;
+}
+
+function VisibleChatCoachFocusLabel() {
   const summary = useChatCoachSummary();
   return <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {summary.focusLabel}</Text>;
 }
 
 function ChatCoachInsight({ muted }: { muted: string }) {
+  const focused = useIsFocused();
+  return focused ? <VisibleChatCoachInsight muted={muted} /> : null;
+}
+
+function VisibleChatCoachInsight({ muted }: { muted: string }) {
   const summary = useChatCoachSummary();
   return <>
     <Text style={{ color: '#EC4899', fontWeight: '900' }}>● {summary.focusLabel} · </Text>
@@ -2418,7 +2428,9 @@ function VideoUploadCards({ accountId, roomId, heavyChat, glass, accent, danger,
   scheme: ReturnType<typeof useColorScheme>;
 }) {
   const [records, setRecords] = useState<VideoUploadRecord[]>([]);
+  const focused = useIsFocused();
   useEffect(() => {
+    if (!focused) return;
     let alive = true;
     const receive = (items: VideoUploadRecord[]) => {
       if (alive) setRecords(items.filter(record => record.accountId === accountId && record.roomId === roomId));
@@ -2427,7 +2439,7 @@ function VideoUploadCards({ accountId, roomId, heavyChat, glass, accent, danger,
     if (accountId) void loadVideoUploads(accountId).then(receive);
     else setRecords([]);
     return () => { alive = false; unsubscribe(); };
-  }, [accountId, roomId]);
+  }, [accountId, roomId, focused]);
   const videoUploads = records.filter(record => record.accountId === accountId && record.roomId === roomId);
   return <>
       {videoUploads.filter(record => record.roomId === roomId && record.state !== 'done').map(record => {
@@ -2982,7 +2994,8 @@ export default function RoomChatScreen() {
   // unlock the list while another swipe still holds it, and
   // leaving the room resets every held lock at once. Finger
   // right is Reply and finger left is Reactions, unchanged.
-  const swipeScrollLockRef = useRef(createSwipeScrollLock());
+  const [swipeScrollLock] = useState(createSwipeScrollLock);
+  const swipeScrollLockRef = useRef(swipeScrollLock);
   const handleSwipeLockChange = useCallback((locked: boolean) => {
     const flipped = locked
       ? swipeScrollLockRef.current.acquire()
@@ -3012,7 +3025,7 @@ export default function RoomChatScreen() {
   // twenty. Leaving or switching rooms flushes at once. A failed
   // send rolls the in memory mark back, only while this room is
   // still open and nothing newer was marked since.
-  const pendingReadBatchRef = useRef(createPendingReadBatch({
+  const [pendingReadBatch] = useState(() => createPendingReadBatch({
     send: (mark, isBatchCurrent) => {
       const captured = captureAccount();
       return markRoomRead(mark.roomId, mark.at, mark.seq, () => isBatchCurrent()
@@ -3030,6 +3043,7 @@ export default function RoomChatScreen() {
       }
     },
   }));
+  const pendingReadBatchRef = useRef(pendingReadBatch);
   const flushPendingRead = useCallback(() => {
     pendingReadBatchRef.current.flush();
   }, []);
@@ -4823,7 +4837,7 @@ export default function RoomChatScreen() {
   // the panel fetches once so the open panel is never stale.
   const musicStatus = music?.status ?? null;
   useEffect(() => {
-    if (!activeRoomId) return undefined;
+    if (!activeRoomId || (!screenFocused && musicStatus !== 'playing' && musicStatus !== 'paused')) return undefined;
     const roomId = activeRoomId;
     const captured = captureAccount();
     const refreshMusic = () => {
@@ -4843,7 +4857,7 @@ export default function RoomChatScreen() {
     if (!musicExpanded && musicStatus !== 'playing' && musicStatus !== 'paused') return undefined;
     const timer = setInterval(refreshMusic, 25000);
     return () => clearInterval(timer);
-  }, [activeRoomId, applyMusic, musicExpanded, musicStatus, captureAccount, isCapturedAccountCurrent]);
+  }, [activeRoomId, applyMusic, musicExpanded, musicStatus, captureAccount, isCapturedAccountCurrent, screenFocused]);
 
   useEffect(() => {
     if (!activeRoomId || !accountId) return;
@@ -8465,7 +8479,7 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
           <View style={{ backgroundColor: colors.card, borderColor: 'transparent', borderWidth: 0, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
             <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-              <PixelAvatar spriteId={spriteId} size={62} />
+              <PixelAvatar spriteId={spriteId} size={62} animated={screenFocused} />
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <Users size={24} color={dm.accent} />
@@ -9527,6 +9541,7 @@ export default function RoomChatScreen() {
       />
       {chatListReady && (
       <RoomMusicParty
+        visible={screenFocused}
         roomId={activeRoom.id}
         me={me}
         memberCount={activeRoom.memberCount}

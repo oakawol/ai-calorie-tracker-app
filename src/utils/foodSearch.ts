@@ -330,24 +330,75 @@ interface FoodWordPosting { word: string; stemmed: string; foods: number[] }
 const FOOD_INDEX_CACHE = new WeakMap<readonly IndianFood[], FoodWordPosting[]>();
 const FOOD_INDEX_MIN_FOODS = 64;
 
-function foodWordPostings(foods: readonly IndianFood[]): FoodWordPosting[] {
-  let postings = FOOD_INDEX_CACHE.get(foods);
-  if (postings) return postings;
-  const byWord = new Map<string, number[]>();
-  foods.forEach((food, index) => {
+interface FoodIndexBuild {
+  next: number;
+  byWord: Map<string, number[]>;
+  warming?: Promise<void>;
+}
+const FOOD_INDEX_BUILD = new WeakMap<readonly IndianFood[], FoodIndexBuild>();
+function getFoodIndexBuild(foods: readonly IndianFood[]): FoodIndexBuild {
+  let build = FOOD_INDEX_BUILD.get(foods);
+  if (!build) {
+    build = { next: 0, byWord: new Map() };
+    FOOD_INDEX_BUILD.set(foods, build);
+  }
+  return build;
+}
+function advanceFoodIndex(foods: readonly IndianFood[], build: FoodIndexBuild, count: number): void {
+  const limit = Math.min(foods.length, build.next + count);
+  for (; build.next < limit; build.next += 1) {
+    const index = build.next;
+    const food = foods[index]!;
     const distinct = new Set<string>();
     for (const name of foodNames(food)) {
       for (const word of name.split(' ')) if (word) distinct.add(word);
     }
     for (const word of distinct) {
-      const list = byWord.get(word);
+      const list = build.byWord.get(word);
       if (list) list.push(index);
-      else byWord.set(word, [index]);
+      else build.byWord.set(word, [index]);
     }
-  });
-  postings = [...byWord].map(([word, list]) => ({ word, stemmed: stemCached(word), foods: list }));
+  }
+}
+function finishFoodIndex(foods: readonly IndianFood[], build: FoodIndexBuild): FoodWordPosting[] {
+  const postings = [...build.byWord].map(([word, list]) => ({ word, stemmed: stemCached(word), foods: list }));
   FOOD_INDEX_CACHE.set(foods, postings);
+  FOOD_INDEX_BUILD.delete(foods);
   return postings;
+}
+function foodWordPostings(foods: readonly IndianFood[]): FoodWordPosting[] {
+  const cached = FOOD_INDEX_CACHE.get(foods);
+  if (cached) return cached;
+  const build = getFoodIndexBuild(foods);
+  // If typing starts during warm up, finish the remaining portion only.
+  advanceFoodIndex(foods, build, foods.length);
+  return finishFoodIndex(foods, build);
+}
+
+/** Prepare the stable bundled index in small slices, leaving frames for
+ * touch/scroll. A real search can safely finish an incomplete index. */
+export function warmFoodSearchIndex(
+  foods: readonly IndianFood[],
+  schedule: (step: () => void) => void = step => { setTimeout(step, 16); },
+): Promise<void> {
+  if (foods.length < FOOD_INDEX_MIN_FOODS || FOOD_INDEX_CACHE.has(foods)) return Promise.resolve();
+  const build = getFoodIndexBuild(foods);
+  if (build.warming) return build.warming;
+  build.warming = new Promise<void>((resolve, reject) => {
+    const step = () => {
+      try {
+        if (FOOD_INDEX_CACHE.has(foods)) { resolve(); return; }
+        advanceFoodIndex(foods, build, 96);
+        if (build.next >= foods.length) { finishFoodIndex(foods, build); resolve(); }
+        else schedule(step);
+      } catch (error) {
+        FOOD_INDEX_BUILD.delete(foods);
+        reject(error);
+      }
+    };
+    schedule(step);
+  });
+  return build.warming;
 }
 
 /**

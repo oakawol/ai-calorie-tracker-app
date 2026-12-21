@@ -1525,6 +1525,26 @@ function roomImageCacheFormat(
 // Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, { job: Promise<string>; uri?: string }>();
 const THUMB_CACHE_MAX = 140;
+const THUMB_DATA_MAX = 6_000_000;
+// In-flight jobs must survive LRU eviction as invalidatable references.
+const pendingThumbJobs = new Map<string, Set<{ cancelled: boolean }>>();
+function invalidateThumbs(matches: (key: string) => boolean): void {
+  for (const key of thumbCache.keys()) if (matches(key)) thumbCache.delete(key);
+  for (const [key, jobs] of pendingThumbJobs) {
+    if (matches(key)) jobs.forEach(job => { job.cancelled = true; });
+  }
+}
+function pruneThumbMemory(): void {
+  let chars = 0;
+  for (const entry of thumbCache.values()) if (entry.uri?.startsWith('data:')) chars += entry.uri.length;
+  while (thumbCache.size > THUMB_CACHE_MAX || chars > THUMB_DATA_MAX) {
+    const oldest = thumbCache.keys().next().value;
+    if (oldest === undefined) break;
+    const uri = thumbCache.get(oldest)?.uri;
+    if (uri?.startsWith('data:')) chars -= uri.length;
+    thumbCache.delete(oldest);
+  }
+}
 const THUMB_DOWNLOAD_LIMIT = 2;
 let thumbDownloadsActive = 0;
 const thumbDownloadWaiters: (() => void)[] = [];
@@ -1547,16 +1567,14 @@ async function withThumbDownloadLimit<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 export function clearRoomThumbCache(): void {
-  thumbCache.clear();
+  invalidateThumbs(() => true);
 }
 
 // Leaving a room drops its thumbnail data uri fallback entries.
 // The key is account, room, message, so only that room entries
 // go and other rooms keep their warm thumbnails.
 export function evictRoomThumbCache(roomId: string): void {
-  for (const key of [...thumbCache.keys()]) {
-    if (key.includes(`:${roomId}:`)) thumbCache.delete(key);
-  }
+  invalidateThumbs(key => key.includes(`:${roomId}:`));
 }
 
 // The thumbnail data uri fallback entries live in thumbCache.
@@ -1564,6 +1582,7 @@ export function evictRoomThumbCache(roomId: string): void {
 // sign out, delete account and account switch drop them with
 // the saved files and the photo bubble cache.
 registerChatMemoryCacheClear(clearRoomThumbCache);
+registerChatMemoryRoomCacheClear(evictRoomThumbCache);
 
 export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): string | null {
   const kind = chatMediaCacheKind(message.kind);
@@ -1592,9 +1611,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
     removeCachedChatMedia(roomId, message.id, kind);
     if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v4`, kind);
   }
-  for (const key of [...thumbCache.keys()]) {
-    if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
-  }
+  invalidateThumbs(key => key.endsWith(`:${roomId}:${message.id}`));
 }
 
 // A shown thumbnail failed to load. Drop the thumbnail copies
@@ -1603,9 +1620,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
 export function evictCachedRoomThumb(roomId: string, message: RoomMessage): void {
   const kind = chatMediaCacheKind(message.kind);
   if (kind) removeCachedChatMediaThumb(roomId, message.id, kind);
-  for (const key of [...thumbCache.keys()]) {
-    if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
-  }
+  invalidateThumbs(key => key.endsWith(`:${roomId}:${message.id}`));
 }
 
 export function removeCachedRoomMediaByIdentity(
@@ -1619,9 +1634,7 @@ export function removeCachedRoomMediaByIdentity(
   removeCachedChatMedia(roomId, identity.id, 'photo');
   removeCachedChatMedia(roomId, `${identity.id}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, identity.id, 'video');
-  for (const key of [...thumbCache.keys()]) {
-    if (key.endsWith(`:${roomId}:${identity.id}`)) thumbCache.delete(key);
-  }
+  invalidateThumbs(key => key.endsWith(`:${roomId}:${identity.id}`));
 }
 
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
@@ -1629,13 +1642,13 @@ export function removeCachedRoomMediaById(roomId: string, messageId: string): vo
   removeCachedChatMedia(roomId, messageId, 'photo');
   removeCachedChatMedia(roomId, `${messageId}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');
-  for (const key of [...thumbCache.keys()]) {
-    if (key.endsWith(`:${roomId}:${messageId}`)) thumbCache.delete(key);
-  }
+  invalidateThumbs(key => key.endsWith(`:${roomId}:${messageId}`));
 }
 
-async function roomThumbBytes(roomId: string, messageId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+async function roomThumbBytes(roomId: string, messageId: string, isCurrent: () => boolean): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  if (!isCurrent()) throw new Error('Chat media cache was cleared.');
   const token = await oracleSessionToken();
+  if (!isCurrent()) throw new Error('Chat media cache was cleared.');
   if (!token) throw new Error('Sign in again.');
   const { bytes, contentType } = await fetchBytesWithTimeout(
     `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`,
@@ -1643,6 +1656,7 @@ async function roomThumbBytes(roomId: string, messageId: string): Promise<{ byte
     30000,
     'Thumbnail not found.',
   );
+  if (!isCurrent()) throw new Error('Chat media cache was cleared.');
   return {
     bytes,
     mimeType: normalizeRoomImageMimeType(contentType) || 'image/jpeg',
@@ -1677,12 +1691,18 @@ function cachedThumb(
       return hit.job;
     }
   }
+  const removal = { cancelled: false };
+  const jobs = pendingThumbJobs.get(key) ?? new Set<{ cancelled: boolean }>();
+  jobs.add(removal);
+  pendingThumbJobs.set(key, jobs);
+  const isCurrent = () => !removal.cancelled && (accountId ?? null) === activeChatMediaCacheAccount();
   const job = withThumbDownloadLimit(async () => {
+    if (!isCurrent()) throw new Error('Chat media cache was cleared.');
     const kind = message ? chatMediaCacheKind(message.kind) : null;
     if (message && kind) {
       let downloaded: { bytes: Uint8Array; mimeType: string } | null = null;
       try {
-        return await loadCachedChatMediaThumb({
+        const uri = await loadCachedChatMediaThumb({
           roomId,
           messageId: message.id,
           kind,
@@ -1691,30 +1711,40 @@ function cachedThumb(
           resolveFormat: download => roomImageCacheFormat(download.bytes ?? download.header ?? new Uint8Array(), download.mimeType, message),
           repairFormat: header => roomImageCacheFormat(header, 'image/jpeg', message),
           download: async () => {
-            downloaded = await roomThumbBytes(roomId, message.id);
+            downloaded = await roomThumbBytes(roomId, message.id, isCurrent);
             return downloaded;
           },
         });
+        if (!isCurrent()) throw new Error('Chat media cache was cleared.');
+        return uri;
       } catch (error) {
         // Only fall back to bytes already downloaded (cache write
         // failed). Re-fetching here doubled every failed thumb load,
         // and serving bytes after an account switch leaks the old
         // account thumb into the new session.
         const fallback = downloaded as { bytes: Uint8Array; mimeType: string } | null;
-        if (!fallback || (accountId && activeChatMediaCacheAccount() !== accountId)) throw error;
+        if (!fallback || !isCurrent() || (error instanceof Error && error.message === 'Chat media cache was cleared.')) throw error;
         return `data:${fallback.mimeType};base64,${bytesToBase64(fallback.bytes)}`;
       }
     }
-    const { bytes, mimeType } = await roomThumbBytes(roomId, messageId);
+    const { bytes, mimeType } = await roomThumbBytes(roomId, messageId, isCurrent);
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   });
   const entry: { job: Promise<string>; uri?: string } = { job };
   thumbCache.set(key, entry);
-  if (thumbCache.size > THUMB_CACHE_MAX) {
-    const oldest = thumbCache.keys().next().value;
-    if (oldest) thumbCache.delete(oldest);
-  }
-  void job.then(uri => { entry.uri = uri; }, () => {
+  pruneThumbMemory();
+  const settle = () => {
+    jobs.delete(removal);
+    if (!jobs.size && pendingThumbJobs.get(key) === jobs) pendingThumbJobs.delete(key);
+  };
+  void job.then(uri => {
+    settle();
+    if (thumbCache.get(key) === entry && isCurrent()) {
+      entry.uri = uri;
+      pruneThumbMemory();
+    }
+  }, () => {
+    settle();
     if (thumbCache.get(key) === entry) thumbCache.delete(key);
   });
   return job;

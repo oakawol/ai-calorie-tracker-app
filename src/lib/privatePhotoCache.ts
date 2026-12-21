@@ -31,6 +31,8 @@ const MEMORY_LIMIT = 200;
 const MISSES_LIMIT = 400;
 // A web data uri is the whole photo in memory. Never retain a large one.
 const WEB_MEMORY_MAX_CHARS = 1_500_000;
+const MEMORY_DATA_LIMIT = 8_000_000;
+let memoryDataSize = 0;
 
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
@@ -43,7 +45,7 @@ const verified = new Map<string, string>();
 const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
-const removedGenerations = new Map<string, number>();
+const pendingRemovals = new Map<string, { cancelled: boolean }>();
 
 /**
  * One directory listing per account, reused by every photo lookup.
@@ -54,22 +56,23 @@ const directoryIndex = new Map<string, File[]>();
 
 function setMemory(key: string, uri: string): void {
   misses.delete(key);
-  memory.delete(key);
-  verified.delete(key);
+  forgetMemory(key);
   if (uri.startsWith('data:') && uri.length > WEB_MEMORY_MAX_CHARS) return;
   memory.set(key, uri);
+  if (uri.startsWith('data:')) memoryDataSize += uri.length;
   // Callers set memory only from a folder listing or a finished
   // write, so the file is verified at this moment.
   if (uri.startsWith('file://')) verified.set(key, uri);
-  while (memory.size > MEMORY_LIMIT) {
+  while (memory.size > MEMORY_LIMIT || memoryDataSize > MEMORY_DATA_LIMIT) {
     const oldest = memory.keys().next().value;
     if (oldest === undefined) break;
-    memory.delete(oldest);
-    verified.delete(oldest);
+    forgetMemory(oldest);
   }
 }
 
 function forgetMemory(key: string): void {
+  const uri = memory.get(key);
+  if (uri?.startsWith('data:')) memoryDataSize -= uri.length;
   memory.delete(key);
   verified.delete(key);
 }
@@ -295,9 +298,10 @@ export async function loadCachedPrivatePhotoUri(
   const running = pending.get(key);
   if (running) return running;
   const accountGeneration = accountGenerations.get(account) ?? 0;
-  const removedGeneration = removedGenerations.get(key) ?? 0;
+  const removal = { cancelled: false };
+  pendingRemovals.set(key, removal);
   const stillCurrent = () => (accountGenerations.get(account) ?? 0) === accountGeneration
-    && (removedGenerations.get(key) ?? 0) === removedGeneration
+    && !removal.cancelled
     && activeAccountId === account;
   const job = (async () => {
     const result = await download();
@@ -310,7 +314,7 @@ export async function loadCachedPrivatePhotoUri(
     return await job;
   } finally {
     if (pending.get(key) === job) pending.delete(key);
-    if ((removedGenerations.get(key) ?? 0) === removedGeneration) removedGenerations.delete(key);
+    if (pendingRemovals.get(key) === removal) pendingRemovals.delete(key);
   }
 }
 
@@ -340,14 +344,8 @@ export function removeCachedPrivatePhoto(
   const account = readableAccount(accountId);
   if (!account || !photoId) return;
   const key = privatePhotoCacheMemoryKey(account, photoId);
-  if (pending.has(key)) {
-    removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
-    while (removedGenerations.size > 500) {
-      const oldest = removedGenerations.keys().next().value;
-      if (oldest === undefined) break;
-      removedGenerations.delete(oldest);
-    }
-  }
+  const removal = pendingRemovals.get(key);
+  if (removal) removal.cancelled = true;
   forgetMemory(key);
   addMiss(key);
   const identity = privatePhotoCacheIdentity(photoId);
