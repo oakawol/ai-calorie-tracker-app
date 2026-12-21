@@ -58,11 +58,11 @@ describe('video retry account and permanent errors', () => {
     expect(screen).toContain("'Video upload stopped'");
   });
 
-  it('replacement task callbacks bind per task object', () => {
-    expect(videoQueue).toContain('const boundTasks = new Map<string, NativeTask>();');
-    expect(videoQueue).toContain('if (boundTasks.get(record.clientMessageId) === task) return;');
-    expect(videoQueue).toContain('const isBoundTask = () => boundTasks.get(record.clientMessageId) === task;');
-    expect(videoQueue).not.toContain('boundTaskIds');
+  it('one foreground upload runs per video', () => {
+    expect(videoQueue).toContain('const activeUploads = new Map<string, Promise<void>>();');
+    expect(videoQueue).toContain('const existing = activeUploads.get(record.clientMessageId);');
+    expect(videoQueue).toContain('if (existing) return existing;');
+    expect(videoQueue).not.toContain('boundTasks');
   });
 });
 

@@ -30,7 +30,7 @@ describe('round 30 finding 1 paused video finish send', () => {
     const reconcile = videoQueue.slice(videoQueue.indexOf('export async function reconcileVideoUploads'));
     expect(reconcile).toContain('if (record.pausedByUser) continue;');
     expect(reconcile.indexOf('if (record.pausedByUser) continue;'))
-      .toBeLessThan(reconcile.indexOf('await completeOnServer(record)'));
+      .toBeLessThan(reconcile.indexOf('await completeOnServer(current)'));
     const complete = videoQueue.slice(
       videoQueue.indexOf('async function completeOnServer'),
       videoQueue.indexOf('function scheduleRetry'),
@@ -39,7 +39,7 @@ describe('round 30 finding 1 paused video finish send', () => {
     // paused instead of restarting the upload.
     expect(complete).toContain("state: 'paused',\n          receivedParts,");
     expect(complete.indexOf("throw new Error('paused');", complete.indexOf('receivedParts,')))
-      .toBeLessThan(complete.indexOf('await startNativeTask'));
+      .toBeLessThan(complete.indexOf('throw error;', complete.indexOf('receivedParts,')));
     const fail = videoQueue.slice(
       videoQueue.indexOf('async function failRecord'),
       videoQueue.indexOf('function bindTask'),
@@ -53,10 +53,10 @@ describe('round 30 finding 1 paused video finish send', () => {
       videoQueue.indexOf('export async function resumeVideoUpload'),
       videoQueue.indexOf('export async function cancelVideoUpload'),
     );
-    expect(resume).toContain('next.receivedParts.length >= next.partCount');
-    expect(resume).toContain("String(task?.state || '').toUpperCase() === 'DONE'");
-    expect(resume.indexOf('await completeOnServer(next);'))
-      .toBeLessThan(resume.indexOf('await task.resume()'));
+    expect(resume).toContain('ready.receivedParts.length >= ready.partCount');
+    expect(resume).toContain('await activeUploads.get(record.clientMessageId)');
+    expect(resume.indexOf('await completeOnServer(ready);'))
+      .toBeLessThan(resume.indexOf('await startForegroundUpload(ready)'));
     expect(resume).toContain("live.state === 'done' || live.state === 'cancelled'");
     const pause = videoQueue.slice(
       videoQueue.indexOf('export async function pauseVideoUpload'),

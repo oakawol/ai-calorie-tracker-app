@@ -11,7 +11,7 @@ import {
 
 const read = (path: string) => readFileSync(`${process.cwd()}/${path}`, 'utf8');
 
-describe('large background video upload', () => {
+describe('large foreground video upload', () => {
   it('uses 500 MB source parts of 8 MB and a 100 MB stored target', () => {
     expect(VIDEO_UPLOAD_SOURCE_MAX_BYTES).toBe(500 * 1024 * 1024);
     expect(VIDEO_UPLOAD_PART_BYTES).toBe(8 * 1024 * 1024);
@@ -37,17 +37,20 @@ describe('large background video upload', () => {
     expect(videoUploadProgress(records[0]!)).toBe(0.25);
   });
 
-  it('keeps native upload gated and reconciles on foreground', () => {
+  it('uploads parts in foreground and reconciles on app open', () => {
     const queue = read('src/lib/videoUploadQueue.ts');
     const bridge = read('client/VideoUploadBridge.tsx');
     const chat = read('client/screens/RoomChatScreen.tsx');
-    expect(queue).toContain('hasBackgroundVideoUploadNative');
-    expect(queue).toContain('partUrls: session.partUrls');
-    expect(queue).toContain('partSize: 8 * 1024 * 1024');
+    expect(queue).not.toContain('hasBackgroundVideoUploadNative');
+    expect(queue).not.toContain('react-native-background-downloader');
+    expect(queue).toContain('runForegroundUpload');
+    expect(queue).toContain('session.partUrls[partNumber - 1]');
+    expect(queue).toContain('VIDEO_UPLOAD_PART_BYTES');
     expect(queue).toContain('reconcileVideoUploads');
     expect(bridge).toContain("state === 'active'");
     expect(chat).toContain('Pause video upload');
     expect(chat).toContain('Cancel video upload');
-    expect(chat).toContain('Upload continues after leaving the app and resumes without asking.');
+    expect(chat).toContain('Keep the app open while this video uploads.');
+    expect(chat).not.toContain('continue in the background');
   });
 });

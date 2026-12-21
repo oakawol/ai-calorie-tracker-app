@@ -34,11 +34,6 @@ function installedNativeBuild(): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-export function hasBackgroundVideoUploadNative(): boolean {
-  const nativeBuild = installedNativeBuild();
-  return Platform.OS !== 'web' && nativeBuild !== null && nativeBuild >= 2;
-}
-
 export function getInstalledAppVersion(): InstalledAppVersion {
   const configured = configuredVersion();
   const nativeBuild = installedNativeBuild() ?? configured.nativeBuild;

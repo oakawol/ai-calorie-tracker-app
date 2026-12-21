@@ -6282,8 +6282,8 @@ export default function RoomChatScreen() {
       setReplyTo(current => current?.id === replyToId ? null : current);
       if (videosStarted > 0) {
         showToast(videosStarted === 1
-          ? 'Video upload started. It will continue in the background.'
-          : `${videosStarted} video uploads started. They will continue in the background.`);
+          ? 'Video upload started. Keep the app open until it finishes.'
+          : `${videosStarted} video uploads started. Keep the app open until they finish.`);
       }
     });
   };
@@ -6853,7 +6853,7 @@ export default function RoomChatScreen() {
           durationMs: 0,
         });
         if (!isCapturedAccountCurrent(captured)) return;
-        showToast('Video upload started. It will continue in the background.');
+        showToast('Video upload started. Keep the app open until it finishes.');
         if (activeRoomRef.current === roomId) setDraft('');
         setReplyTo(current => current?.id === replyToId ? null : current);
         return;
@@ -7158,7 +7158,7 @@ export default function RoomChatScreen() {
       if (!isCapturedAccountCurrent(context)) return;
       if (activeRoomRef.current === context.roomId) setDraft('');
       setReplyTo(current => current?.id === context.replyToId ? null : current);
-      showToast('Video upload started. It will continue in the background.');
+      showToast('Video upload started. Keep the app open until it finishes.');
     });
   };
 
@@ -9477,7 +9477,7 @@ export default function RoomChatScreen() {
           : record.state === 'processing'
             ? 'Preparing video'
             : record.state === 'failed'
-              ? isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will resume automatically'
+              ? isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will retry while the app is open'
               : 'Uploading video';
         return (
           <View key={record.clientMessageId} style={{ ...styles.replyBar, overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' }}>
@@ -9488,7 +9488,7 @@ export default function RoomChatScreen() {
                 <View style={{ height: 4, borderRadius: 2, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
               </View>
               <Text style={{ color: floatingGlass.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
-                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Cancel it or pause and resume to try again.' : 'Upload continues after leaving the app and resumes without asking.'}
+                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Cancel it or pause and resume to try again.' : 'Keep the app open while this video uploads.'}
               </Text>
             </View>
             {record.state !== 'processing' && (

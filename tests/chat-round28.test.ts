@@ -60,24 +60,23 @@ describe('round 28 finding 1 hung chat request timeout', () => {
 describe('round 28 finding 2 video cancel during session creation', () => {
   it('cancelled session creation deletes the session and never starts', () => {
     const start = videoQueue.slice(
-      videoQueue.indexOf('async function startNativeTask'),
+      videoQueue.indexOf('async function runForegroundUpload'),
       videoQueue.indexOf('export interface StartVideoUploadInput'),
     );
-    expect(start).toContain('const live = await currentRecord(record.accountId, record.clientMessageId);');
+    expect(start).toContain('const live = await currentRecord(current.accountId, current.clientMessageId);');
     expect(start).toContain('if (isCancelledRecord(live)) {');
-    expect(start).toContain('await deleteUploadSession(record, session.uploadId);');
+    expect(start).toContain('await deleteUploadSession(current, session.uploadId);');
     expect(start).toContain("throw new Error('cancelled');");
     // No phantom record fallback that resurrects a removed upload.
     expect(start).not.toContain('?? { ...record, uploadId: session.uploadId');
-    // Final check after the last await, before task.start.
-    expect(start.indexOf('const ready = await currentRecord')).toBeLessThan(start.indexOf('task.start()'));
+    expect(start).toContain('await uploadVideoPart(');
     expect(videoQueue).toContain('const live = await currentRecord(record.accountId, record.clientMessageId);');
     expect(videoQueue).toContain('const uploadId = live?.uploadId ?? record.uploadId;');
   });
 
   it('cancelled records do not fail, retry or complete', () => {
     expect(videoQueue).toContain("error.message === 'cancelled'");
-    expect(videoQueue).toContain('if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {');
+    expect(videoQueue).toContain('if (isCancelledRecord(await currentRecord(current.accountId, current.clientMessageId))) {');
     const complete = videoQueue.slice(
       videoQueue.indexOf('async function completeOnServer'),
       videoQueue.indexOf('function scheduleRetry'),

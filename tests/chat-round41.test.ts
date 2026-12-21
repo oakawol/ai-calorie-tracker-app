@@ -86,19 +86,12 @@ describe('round41 cached ready link reuse', () => {
   });
 });
 
-describe('round41 secret video upload notification', () => {
-  it('uses one generic text for every parallel upload', () => {
-    const config = videoQueue.slice(
-      videoQueue.indexOf('showNotificationsEnabled: true,'),
-      videoQueue.indexOf('return native;'),
-    );
-    expect(config).toContain('downloadTitle: SECRET_NOTIFICATION_TEXT');
-    expect(config).toContain('downloadProgress: SECRET_NOTIFICATION_TEXT');
-    expect(config).toContain('downloadFinished: SECRET_NOTIFICATION_TEXT');
-    expect(config).toContain('groupText: SECRET_NOTIFICATION_TEXT');
-    expect(config).not.toContain('Video upload');
-    expect(config).not.toContain('Uploading video');
-    expect(config).toContain('showCancelAction: false');
+describe('round41 video upload has no background notification', () => {
+  it('foreground upload creates no native notification text', () => {
+    expect(videoQueue).not.toContain('showNotificationsEnabled');
+    expect(videoQueue).not.toContain('SECRET_NOTIFICATION_TEXT');
+    expect(videoQueue).not.toContain('react-native-background-downloader');
+    expect(videoQueue).toContain('Normal foreground upload only');
   });
 });
 
