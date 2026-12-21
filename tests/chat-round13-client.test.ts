@@ -111,9 +111,9 @@ describe('round 13 chat client', () => {
 
   it('does not scan every message for heavy mode when no album is viewable', () => {
     expect(roomChat).toContain('const heavy = heavyChatRef.current;');
-    expect(roomChat).toContain('shownAlbum = shownAlbumMessages(item.messages, heavy);');
+    expect(roomChat).toContain('shownAlbum = mediaBatchIdentity(item.message) ? [...item.messages].sort(compareMediaBatchOrder).slice(0, 4) : shownAlbumMessages(item.messages, heavy);');
     expect(roomChat).not.toContain("messagesRef.current.filter(message => message.kind === 'image'");
-    expect(roomChat).toContain('existing.message = albumCanonicalMessage([existing.message, message]) ?? message;');
+    expect(roomChat).toContain('existing.message = mediaBatch ? ([existing.message, message].sort(compareMediaBatchOrder)[0] ?? message) : albumCanonicalMessage([existing.message, message]) ?? message;');
     expect(roomChat).toContain('const memberNamesRef = useRef<string[]>([]);');
   });
 });

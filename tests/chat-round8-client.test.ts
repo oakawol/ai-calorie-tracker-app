@@ -36,7 +36,7 @@ describe('round eight social and profile', () => {
   it('orders social rooms and searches the visible preview', () => {
     expect(screen).toContain('const aAt = a.lastMessage?.createdAt ?? a.createdAt;');
     expect(screen).toContain('previewText(room.lastMessage, me, room.memberCount, room.members)');
-    expect(screen).toContain('const albumTotal = Math.max(sorted.length');
+    expect(screen).toContain('const albumTotal = mixed ? sorted.length : Math.max(sorted.length');
     expect(screen).toContain('Unread rooms ${unreadRoomCount}');
     expect(screen).not.toContain("<Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>1</Text>");
   });

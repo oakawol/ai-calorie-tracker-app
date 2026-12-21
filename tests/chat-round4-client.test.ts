@@ -141,7 +141,7 @@ describe('album viewability only shown', () => {
     }));
     expect(shownAlbumMessages(album).map(item => item.id)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
     expect(shownAlbumMessages(album, true).map(item => item.id)).toEqual(['p0', 'p1', 'p2', 'p3']);
-    expect(screen).toContain('shownAlbum = shownAlbumMessages(item.messages, heavy);');
+    expect(screen).toContain('shownAlbum = mediaBatchIdentity(item.message) ? [...item.messages].sort(compareMediaBatchOrder).slice(0, 4) : shownAlbumMessages(item.messages, heavy);');
   });
 });
 

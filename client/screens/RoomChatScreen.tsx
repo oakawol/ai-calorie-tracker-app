@@ -1,3 +1,4 @@
+import { compareMediaBatchOrder, createMediaBatchClientId, mediaBatchIdentity, sameMinuteChatRun } from '../../shared/mediaBatch';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
@@ -1724,7 +1725,7 @@ function ImageBubbleWithCaption({ roomId, message, own, memberNames, chatFontSiz
   );
 }
 
-function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
+function AlbumTile({ roomId, message, style, overlay, individualReaction = false, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; individualReaction?: boolean; onPress: () => void; onLongPress: () => void }) {
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
   // Same per message cache as the single photo bubble. The tile
@@ -1810,7 +1811,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
     return () => { alive = false; };
   }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, retryAttempt]);
   return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={individualReaction && overlay ? "Show all media" : "Open album photo"} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
       {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -1827,6 +1828,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
           )}
         </View>
       )}
+      {individualReaction && !!message.reactions?.length && <Text style={{position:'absolute',top:5,left:5,color:'#FFFFFF',fontSize:10,backgroundColor:'rgba(0,0,0,0.65)',padding:3,borderRadius:8}}>{reactionChipSummary(message.reactions).label}</Text>}
       {!!overlay && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.52)', alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{overlay}</Text>
@@ -1841,17 +1843,61 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
   );
 }
 
-function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
-  const sorted = useMemo(() => [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages]);
-  const albumTotal = Math.max(sorted.length, ...sorted.map(message => message.albumCount ?? 0));
+function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; overlay?: string; onPress: () => void; onLongPress: () => void }) {
+  const identity = `${roomId}|${message.id}`;
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  const [thumbState, setThumbState] = useState(() => ({identity,uri:roomMediaThumbCachedUriSync(roomId,message)}));
+  const thumb = thumbState.identity === identity ? thumbState.uri : null;
+  const setThumb = useCallback((uri:string|null) => setThumbState({identity,uri}), [identity]);
+  const [retry, setRetry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!failed) return undefined;
+    return subscribePhotoThumbRetry(() => { setFailed(false); setRetry(value => value + 1); });
+  }, [failed]);
+  useEffect(() => {
+    let alive = true;
+    const current = messageRef.current;
+    const cached = roomMediaThumbCachedUriSync(roomId, current);
+    if (cached) { setThumb(cached); setFailed(false); return () => { alive = false; }; }
+    setThumb(null);
+    if (current.mediaStatus !== 'processing' && current.mediaStatus !== 'failed') {
+      void roomVideoThumbDataUri(roomId, current.id, current)
+        .then(value => { if (alive) { setThumb(value); setFailed(false); } })
+        .catch(() => { if (alive) setFailed(true); });
+    }
+    return () => { alive = false; };
+  }, [roomId, identity, message.id, message.mediaStatus, retry, setThumb]);
+  return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : 'Open video'} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
+    {!!thumb && <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="memory-disk" style={StyleSheet.absoluteFillObject} resizeMode="cover" onError={() => {
+      if (retry >= 2) { setThumb(null); setFailed(true); return; }
+      evictCachedRoomThumb(roomId, message); setThumb(null); setRetry(value => value + 1);
+    }} />}
+    {message.mediaStatus === 'processing' ? <ActivityIndicator color="#FFFFFF" /> : message.mediaStatus === 'failed' ? <Text style={{color:'#FFFFFF',fontSize:11}}>Retry video</Text> : <View style={{width:38,height:38,borderRadius:19,backgroundColor:'rgba(0,0,0,0.55)',alignItems:'center',justifyContent:'center'}}><Play size={19} color="#FFFFFF" /></View>}
+    <Text style={{position:'absolute',bottom:5,right:6,color:'#FFFFFF',fontSize:11,fontWeight:'800',backgroundColor:'rgba(0,0,0,0.55)',borderRadius:8,paddingHorizontal:4}}>{durationLabel(message.durationMs)}</Text>
+    {!!message.reactions?.length && <Text style={{position:'absolute',top:5,left:5,color:'#FFFFFF',fontSize:10,backgroundColor:'rgba(0,0,0,0.65)',padding:3,borderRadius:8}}>{reactionChipSummary(message.reactions).label}</Text>}
+    {!!overlay && <View style={[StyleSheet.absoluteFillObject,{backgroundColor:'rgba(0,0,0,0.55)',alignItems:'center',justifyContent:'center'}]}><Text style={{color:'#FFFFFF',fontSize:26,fontWeight:'900'}}>{overlay}</Text></View>}
+  </FeedbackPressable>;
+}
+
+function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeMode = false }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onOpenVideo: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
+  const mixed = Boolean(messages[0] && mediaBatchIdentity(messages[0]));
+  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
+  const sorted = useMemo(() => [...messages].sort(mixed ? compareMediaBatchOrder : (a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages, mixed]);
+  const photos = useMemo(() => sorted.filter(message => message.kind === 'image'), [sorted]);
+  const albumTotal = mixed ? sorted.length : Math.max(sorted.length, ...sorted.map(message => message.albumCount ?? 0));
   // Grid shape and height come from the album total, capped at
   // the tiles shown, four in safe mode and five otherwise. A
   // partly loaded album reserves the full layout height with
   // blank slots, so the row never jumps as photos arrive. The
   // overlay counts the photos past the layout, not past the
   // photos loaded so far.
-  const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode);
-  const shown = sorted.slice(0, layoutCount);
+  const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode || mixed);
+  const lastPage = Math.max(0, Math.ceil(sorted.length / 4) - 1);
+  const currentPage = Math.min(lastPage, page);
+  const shown = expanded && mixed ? sorted.slice(currentPage * 4, currentPage * 4 + 4) : sorted.slice(0, layoutCount);
   const width = 264;
   const gap = 3;
   const tile = (index: number) => {
@@ -1861,20 +1907,39 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
       // reserved area itself.
       return <View key={`reserved-${index}`} style={{ flex: 1, height: '100%' }} />;
     }
+    const overlay = !expanded && index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined;
+    const open = () => {
+      if (mixed && overlay) { setPage(0); setExpanded(true); return; }
+      if (message.kind === 'video') onOpenVideo(message);
+      else onOpen(message, mixed ? photos : sorted);
+    };
+    if (message.kind === 'video') return (
+      <AlbumVideoTile key={`${roomId}:${message.id}`} roomId={roomId} message={message}
+        overlay={overlay} onPress={open} onLongPress={() => onLongPress(message)} />
+    );
     return (
       <AlbumTile
         key={photoBubbleIdentity(message)}
         roomId={roomId}
         message={message}
-        overlay={index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined}
-        onPress={() => onOpen(message, sorted)}
+        overlay={overlay}
+        individualReaction={mixed}
+        onPress={open}
         onLongPress={() => onLongPress(message)}
         style={{ flex: 1, height: '100%' }}
       />
     );
   };
   let grid: React.ReactNode;
-  if (layoutCount <= 1) {
+  if (mixed && expanded) {
+    grid = <View style={{ gap }}>{Array.from({length: Math.ceil(shown.length / 2)}, (_, row) => (
+      <View key={row} style={{ flexDirection: 'row', gap, height: 124 }}>{tile(row * 2)}{tile(row * 2 + 1)}</View>
+    ))}<View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',padding:5,backgroundColor:'#111111'}}>
+      <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} disabled={currentPage===0} onPress={() => setPage(currentPage-1)} accessibilityLabel="Previous media page" style={{padding:8}}><Text style={{color:currentPage===0?'#888888':'#FFFFFF'}}>‹</Text></FeedbackPressable>
+      <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} onPress={() => {setExpanded(false);setPage(0);}} accessibilityLabel="Collapse media group" style={{padding:8}}><Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'700'}}>{currentPage+1}/{lastPage+1} · Show less</Text></FeedbackPressable>
+      <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} disabled={currentPage===lastPage} onPress={() => setPage(currentPage+1)} accessibilityLabel="Next media page" style={{padding:8}}><Text style={{color:currentPage===lastPage?'#888888':'#FFFFFF'}}>›</Text></FeedbackPressable>
+    </View></View>;
+  } else if (layoutCount <= 1) {
     grid = <View style={{ height }}>{tile(0)}</View>;
   } else if (layoutCount === 2) {
     grid = <View style={{ flexDirection: 'row', gap, height }}>{tile(0)}{tile(1)}</View>;
@@ -1903,9 +1968,9 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
   return (
     <View style={{ width, maxWidth: '100%', borderRadius: 22, overflow: 'hidden' }}>
       {grid}
-      <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+      {!mixed && <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
         <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
-      </View>
+      </View>}
     </View>
   );
 }
@@ -4425,13 +4490,13 @@ export default function RoomChatScreen() {
           // already viewable never refired viewability for its
           // new message. Seen needs the actual viewable row, or
           // that row last at the bottom where it follows in.
-          const arrivalAlbumIdentity = event.message.kind === 'image'
+          const arrivalAlbumIdentity = mediaBatchIdentity(event.message) ?? (event.message.kind === 'image'
             && event.message.albumId && (event.message.albumCount ?? 0) > 1
             ? albumIdentity(event.message)
-            : null;
+            : null);
           const previousMessage = messagesRef.current[messagesRef.current.length - 1];
           const joinsAlbumRow = !!arrivalAlbumIdentity && messagesRef.current.some(
-            message => albumIdentity(message) === arrivalAlbumIdentity,
+            message => (mediaBatchIdentity(message) ?? albumIdentity(message)) === arrivalAlbumIdentity,
           );
           const joinsSystemStack = event.message.kind === 'system'
             && previousMessage?.kind === 'system';
@@ -4441,9 +4506,9 @@ export default function RoomChatScreen() {
           const lastDisplayItem = displayItemsRef.current[displayItemsRef.current.length - 1];
           const arrivalRowViewable = joinsAlbumRow
             ? viewableItems.some(item => item.kind === 'album'
-                && albumIdentity(item.message) === arrivalAlbumIdentity)
+                && (mediaBatchIdentity(item.message) ?? albumIdentity(item.message)) === arrivalAlbumIdentity)
               || (trulyAtEndRef.current && !chatDraggingRef.current && lastDisplayItem?.kind === 'album'
-                && albumIdentity(lastDisplayItem.message) === arrivalAlbumIdentity)
+                && (mediaBatchIdentity(lastDisplayItem.message) ?? albumIdentity(lastDisplayItem.message)) === arrivalAlbumIdentity)
             : joinsSystemStack
               ? viewableItems.some(item => item.kind === 'stack'
                   && item.messages.some(message => message.id === previousMessage?.id))
@@ -5203,7 +5268,7 @@ export default function RoomChatScreen() {
       let shownAlbum: RoomMessage[] | null = null;
       if (item.kind === 'message') viewableMessages.push(item.message);
       else if (item.kind === 'album') {
-        shownAlbum = shownAlbumMessages(item.messages, heavy);
+        shownAlbum = mediaBatchIdentity(item.message) ? [...item.messages].sort(compareMediaBatchOrder).slice(0, 4) : shownAlbumMessages(item.messages, heavy);
         viewableMessages.push(...shownAlbum);
       }
       const ids = item.kind === 'message' ? [item.message.id]
@@ -6307,7 +6372,7 @@ export default function RoomChatScreen() {
     const replyToId = replyTo?.id;
     const caption = draftRef.current.trim();
     await act(async () => {
-      const assets = await pickGalleryAssets(ROOM_MEDIA_MAX_ITEMS, mediaTypes);
+      const assets = (await pickGalleryAssets(ROOM_MEDIA_MAX_ITEMS, mediaTypes)).slice(0, ROOM_MEDIA_MAX_ITEMS);
       if (!assets.length || !isCapturedAccountCurrent(captured)) return;
       if (!secretPickerStillOpen(roomId, wasSecret)) return;
       // Photos only with two or more keeps the album tray, where
@@ -6344,7 +6409,14 @@ export default function RoomChatScreen() {
       const baseAt = Date.now();
       let position = 0;
       let videosStarted = 0;
-      for (const group of mixedMediaGroups(assets)) {
+      const mixedBatch = assets.length > 1 && assets.some(asset => asset.type === 'video') ? newClientMessageId() : null;
+      const groups = mixedMediaGroups(assets);
+      // Mixed batches use explicit independent upload identities. Older
+      // app versions still show each item; no native or API change.
+      const sendGroups = mixedBatch
+        ? groups.flatMap(group => group.items.map(asset => ({kind: asset.type === 'video' ? 'video' as const : 'photo' as const, items: [asset] as [ImagePicker.ImagePickerAsset]})))
+        : groups;
+      for (const group of sendGroups) {
         if (!isCapturedAccountCurrent(captured)) return;
         const first = position === 0;
         if (group.kind === 'video') {
@@ -6352,7 +6424,7 @@ export default function RoomChatScreen() {
           await startVideoUpload({
             accountId: captured.accountId,
             roomId,
-            clientMessageId: newClientMessageId(),
+            clientMessageId: mixedBatch ? createMediaBatchClientId(mixedBatch, position, assets.length) : newClientMessageId(),
             fileUri: video.asset.uri,
             fileSize: video.asset.fileSize ?? undefined,
             mimeType: video.mimeType,
@@ -6366,7 +6438,7 @@ export default function RoomChatScreen() {
         } else if (group.kind === 'photo') {
           const photo = ready.get(group.items[0]) as PickedAlbumPhoto;
           await enqueueMessage({
-            clientId: newClientMessageId(), roomId, kind: 'image',
+            clientId: mixedBatch ? createMediaBatchClientId(mixedBatch, position, assets.length) : newClientMessageId(), roomId, kind: 'image',
             text: first ? mediaCaption : '', replyTo: first ? replyToId : undefined,
             mimeType: photo.mimeType, fileUri: photo.uri,
             fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
@@ -7141,8 +7213,8 @@ export default function RoomChatScreen() {
           continue;
         }
         inStack = false;
-        if (item.kind === 'image' && item.albumId && !item.deleted && (item.albumCount ?? 0) > 1) {
-          const identity = albumIdentity(item) ?? item.albumId;
+        if (mediaBatchIdentity(item) || (item.kind === 'image' && item.albumId && !item.deleted && (item.albumCount ?? 0) > 1)) {
+          const identity = mediaBatchIdentity(item) ?? albumIdentity(item) ?? item.albumId!;
           if (!albumCursor.has(identity)) {
             cursor += 1;
             albumCursor.set(identity, cursor);
@@ -7933,20 +8005,21 @@ export default function RoomChatScreen() {
         items.push({ kind: 'unread', key: `unread-${unreadAnchor.firstUnreadId}`, count: unreadAnchor.count });
         dividerPlaced = true;
       }
-      if (message.kind === 'image' && message.albumId && (message.albumCount ?? 0) > 1 && !message.deleted) {
+      const mediaBatch = mediaBatchIdentity(message);
+      if (mediaBatch || (message.kind === 'image' && message.albumId && (message.albumCount ?? 0) > 1 && !message.deleted)) {
         // Group by album id, not only consecutive rows. A reply landing
         // between two uploads of a 30 photo album split it into partial
         // grids with wrong counts and a partial viewer album.
         // Album identity is sender scoped. Two senders with the
         // same album id get two bubbles, never one mixed grid.
-        const identity = albumIdentity(message) ?? message.albumId;
+        const identity = mediaBatch ?? albumIdentity(message) ?? message.albumId!;
         const existing = albumItems.get(identity);
         if (existing) {
           existing.messages.push(message);
           // Canonical album message is the lowest album index, not
           // the last photo grouped. Swipe, reactions, pin and time
           // all target that one message.
-          existing.message = albumCanonicalMessage([existing.message, message]) ?? message;
+          existing.message = mediaBatch ? ([existing.message, message].sort(compareMediaBatchOrder)[0] ?? message) : albumCanonicalMessage([existing.message, message]) ?? message;
         } else {
           const item = { kind: 'album', key: chatDisplayKeyForMessage(message), message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
           albumItems.set(identity, item);
@@ -7982,8 +8055,8 @@ export default function RoomChatScreen() {
         ...item,
         day,
         showDay,
-        firstOfRun: !prevMessage || prevMessage.userId !== message.userId || prevMessage.kind === 'system',
-        lastOfRun: !nextMessage || nextMessage.userId !== message.userId || nextMessage.kind === 'system',
+        firstOfRun: !prevMessage || !sameMinuteChatRun(prevMessage, message),
+        lastOfRun: !nextMessage || !sameMinuteChatRun(message, nextMessage),
       } as ChatDisplayItem;
     });
   }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
@@ -8181,13 +8254,15 @@ export default function RoomChatScreen() {
   const showGroupName = !own && room.memberCount > 2 && firstOfRun && message.kind !== 'voice';
   const hasReply = !!message.replyTo && !message.deleted;
   const albumMessages = item.kind === 'album' ? item.messages : null;
+  const mixedAlbum = !!albumMessages && Boolean(mediaBatchIdentity(message));
+  const displayCaption = albumMessages ? (mixedAlbum ? albumMessages.find(entry => !!entry.text)?.text ?? '' : albumCaptionFor(albumMessages)) : '';
   const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' || message.kind === 'game');
   // Album reactions aggregate across every photo onto the canonical
   // lowest index message, which is also the swipe and chip target.
   // Partial album: my reaction may sit on an unloaded photo.
   // The album state on the loaded rows adds it to the chip.
-  const displayReactions = albumMessages ? albumDisplayReactions(albumMessages, me) : (message.reactions ?? []);
-  const reactionTarget = albumMessages
+  const displayReactions = albumMessages && !mixedAlbum ? albumDisplayReactions(albumMessages, me) : (message.reactions ?? []);
+  const reactionTarget = albumMessages && !mixedAlbum
     ? { ...message, reactions: displayReactions as RoomMessage['reactions'] }
     : message;
   const hasReactions = displayReactions.length > 0;
@@ -8201,6 +8276,23 @@ export default function RoomChatScreen() {
     || (albumMessages?.some(entry => entry.mentions?.includes(me)) ?? false);
   const day = item.day;
   const showDay = item.showDay;
+  const inlineTextMeta = message.kind === 'text' && !message.deleted && !isEmojiOnly(message.text) && !hasReactions;
+  const metaColor = inlineTextMeta ? (own ? dm.ownMeta : dm.otherMeta)
+    : wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
+  const messageMeta = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: inlineTextMeta || own ? 'flex-end' : 'flex-start', marginTop: inlineTextMeta ? 1 : hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: !inlineTextMeta && showWallpaperPhoto ? 22 : 15, paddingHorizontal: inlineTextMeta ? 0 : showWallpaperPhoto ? 9 : 4, paddingVertical: !inlineTextMeta && showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: !inlineTextMeta && showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+      {(pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId))) && <Text style={{ fontSize: 10 }}>📌</Text>}
+      {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 10 }}>edited</Text>}
+      <Text style={{ color: metaColor, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
+      {own && (() => {
+        const tick = roomTickState(message);
+        if (tick === 'queued') return <Check size={15} color={metaColor} accessibilityLabel="Queued. It will send when you are back online" />;
+        if (tick === 'sent') return <Check size={15} color={metaColor} accessibilityLabel="Sent" />;
+        if (tick === 'read') return <CheckCheck size={15} color={wallpaperContrast && !inlineTextMeta ? '#C4B5FD' : dm.accent} accessibilityLabel="Read" />;
+        return <CheckCheck size={15} color={metaColor} accessibilityLabel="Delivered" />;
+      })()}
+    </View>
+  );
   return (
     <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
@@ -8228,14 +8320,14 @@ export default function RoomChatScreen() {
       <MessageSwipe disabled={message.deleted || !!message.queued} guardRef={chatCoveredRef} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={handleSwipeLockChange} onReply={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current) {
         // Album swipe replies to the stable canonical photo,
         // even when the head is not loaded on a partial page.
-        const replyTarget = albumMessages && message.albumCanonicalId && message.albumCanonicalId !== message.id
+        const replyTarget = albumMessages && !mixedAlbum && message.albumCanonicalId && message.albumCanonicalId !== message.id
           ? { ...message, id: message.albumCanonicalId, text: message.albumCaption ?? message.text }
           : message;
         setReplyTo(replyTarget); setEditing(null); composerRef.current?.focus();
       } }} onReact={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current) setReactionFor(reactionTarget); }}>
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
-          <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
+          <View style={{ width: 28, height: lastOfRun ? 28 : 0, flexShrink: 0, marginBottom: lastOfRun ? (inlineTextMeta ? 0 : (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15)) : 0 }}>
             {lastOfRun && <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
           </View>
         )}
@@ -8295,8 +8387,8 @@ export default function RoomChatScreen() {
             </View>
           ) : albumMessages ? (
             <View>
-              <AlbumBubble safeMode={heavyChat} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
-              {!!albumCaptionFor(albumMessages) && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumCaptionFor(albumMessages)} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+              <AlbumBubble safeMode={heavyChat} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onOpenVideo={openFullVideoRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
+              {!!displayCaption && <View style={{ marginTop: 6, maxWidth: 264, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={displayCaption} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
             </View>
           ) : message.kind === 'image' ? (
             <ImageBubbleWithCaption safeMode={heavyChat} roomId={room.id} message={message} own={own} memberNames={memberNames} chatFontSize={chatFontSize} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
@@ -8325,7 +8417,13 @@ export default function RoomChatScreen() {
             </View>
           ) : (
             <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
-              <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
+              {inlineTextMeta && !hasReply && !message.linkPreview && message.text.length <= 28 && !message.text.includes('\n') ? (
+                <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'flex-end',justifyContent:'space-between',columnGap:7}}>
+                  <View style={{flexShrink:1}}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>
+                  {messageMeta}
+                </View>
+              ) : <><RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
+                {inlineTextMeta && messageMeta}</>}
               <LinkPreviewCard roomId={room.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
             </View>
           )}
@@ -8353,19 +8451,7 @@ export default function RoomChatScreen() {
             );
           })()}
           </FeedbackPressable>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
-            {(pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId))) && <Text style={{ fontSize: 10 }}>📌</Text>}
-            {!!message.editedAt && !message.deleted && <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10 }}>edited</Text>}
-            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
-            {own && (() => {
-              const tick = roomTickState(message);
-              const tickColor = wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
-              if (tick === 'queued') return <Check size={15} color={tickColor} accessibilityLabel="Queued. It will send when you are back online" />;
-              if (tick === 'sent') return <Check size={15} color={tickColor} accessibilityLabel="Sent" />;
-              if (tick === 'read') return <CheckCheck size={15} color={wallpaperContrast ? '#C4B5FD' : dm.accent} accessibilityLabel="Read" />;
-              return <CheckCheck size={15} color={tickColor} accessibilityLabel="Delivered" />;
-            })()}
-        </View>
+        {!inlineTextMeta && messageMeta}
         </View>
       </View>
       </MessageSwipe>

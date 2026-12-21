@@ -1,3 +1,4 @@
+import { mediaBatchIdentity } from './mediaBatch';
 // Unread chat opening logic shared by the room list and the room screen.
 // A chat with unread messages opens at the first unread message with a
 // New messages divider. Only messages the user actually views count as
@@ -14,6 +15,7 @@ export interface UnreadMessageLike {
   albumId?: string;
   albumIndex?: number;
   albumCount?: number;
+  clientMessageId?: string;
 }
 
 export interface UnreadAnchor {
@@ -206,6 +208,7 @@ export function albumPhotoIsShown(
 // Name the grouped row instead and place the divider before it.
 export type UnreadDividerGroup =
   | { kind: 'album'; identity: string }
+  | { kind: 'media-batch'; identity: string }
   | { kind: 'stack'; startId: string };
 
 export function unreadDividerGroup(
@@ -219,6 +222,8 @@ export function unreadDividerGroup(
   ));
   if (index < 0) return null;
   const first = messages[index]!;
+  const batch = mediaBatchIdentity(first);
+  if (batch) return {kind: 'media-batch', identity: batch};
   if (first.kind === 'image' && first.albumId && (first.albumCount ?? 0) > 1) {
     return { kind: 'album', identity: `${first.userId}|${first.albumId}` };
   }
@@ -236,6 +241,7 @@ export function messageStartsUnreadDividerGroup(
 ): boolean {
   if (!group) return false;
   if (group.kind === 'stack') return message.id === group.startId;
+  if (group.kind === 'media-batch') return mediaBatchIdentity(message) === group.identity;
   return message.kind === 'image' && !message.deleted && !!message.albumId
     && (message.albumCount ?? 0) > 1
     && `${message.userId}|${message.albumId}` === group.identity;

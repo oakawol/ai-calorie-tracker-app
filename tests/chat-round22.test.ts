@@ -101,7 +101,7 @@ describe('round 22 finding 2 album identity is sender scoped', () => {
   });
 
   it('screen grouping and server counts group by sender and album', () => {
-    expect(screen).toContain('const identity = albumIdentity(message) ?? message.albumId;');
+    expect(screen).toContain('const identity = mediaBatch ?? albumIdentity(message) ?? message.albumId!;');
     expect(screen).toContain('sameAlbum(item, target)');
     const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
     expect(server).toContain('GROUP BY user_id, album_id');

@@ -603,6 +603,8 @@ type FoodSearchPanelProps = {
   onPackagedSearch: (text: string, onFound: (found: Food[]) => void) => void;
   onAiLog: (text: string) => void;
   emptyContent: React.ReactNode;
+  onSearchLayout: (y: number) => void;
+  onSearchFocus: () => void;
 };
 
 /**
@@ -612,7 +614,7 @@ type FoodSearchPanelProps = {
  */
 const FoodSearchPanel = React.memo(function FoodSearchPanel({
   indianFoods, recentFoods, savedFoods, busy,
-  renderFoodRow, onAddSaved, savedAddingIds, onManual, onPackagedSearch, onAiLog, emptyContent,
+  renderFoodRow, onAddSaved, savedAddingIds, onManual, onPackagedSearch, onAiLog, emptyContent, onSearchLayout, onSearchFocus,
 }: FoodSearchPanelProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -683,10 +685,11 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   }, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults]);
 
   return <>
+    <View collapsable={false} onLayout={event => onSearchLayout(event.nativeEvent.layout.y)}>
     <Card>
       <Text style={s.label}>Search meals</Text>
       <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
-        value={query} onChangeText={changeQuery} maxLength={300} returnKeyType="search" autoCorrect={false}
+        value={query} onChangeText={changeQuery} onFocus={onSearchFocus} maxLength={300} returnKeyType="search" autoCorrect={false}
         style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
       <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -701,6 +704,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
         <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={onManual} />
       </View>
     </Card>
+    </View>
     {normalizeFoodName(query) ? <>
       <FeedbackPressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
         onPress={() => onAiLog(queryRef.current.trim())}>
@@ -835,6 +839,25 @@ export default function LogScreen() {
   const previousOwnerRef = useRef(accountOwnerKey);
   const [fastTick, setFastTick] = useState(0);
   const dateStripRef = useRef<ScrollView>(null);
+  const nutritionScrollRef = useRef<ScrollView>(null);
+  const searchCardYRef = useRef(0);
+  const rememberSearchLayout = useCallback((y: number) => {
+    searchCardYRef.current = Math.max(0, y);
+  }, []);
+  const revealSearchInput = useCallback(() => {
+    // Android's resized viewport can otherwise put the focused field below
+    // the keyboard. Move the search card into the visible scroll viewport.
+    nutritionScrollRef.current?.scrollTo({ y: Math.max(0, searchCardYRef.current - 12), animated: false });
+  }, []);
+
+  // Page stays mounted for smooth tab switching. Its old offset belongs to
+  // the diary (or a different add mode), not to a freshly opened add flow.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      nutritionScrollRef.current?.scrollTo({ y: 0, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mode, params.t]);
   const externalAddKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -1965,6 +1988,8 @@ export default function LogScreen() {
     {modeTransitioning && <View style={{ minHeight: 240 }} />}
     {!modeTransitioning && mode === 'Search' && <FoodSearchPanel
       key={accountOwnerKey}
+      onSearchLayout={rememberSearchLayout}
+      onSearchFocus={revealSearchInput}
       indianFoods={indianFoods}
       recentFoods={n.recentFoods}
       savedFoods={n.savedFoods}
@@ -2637,7 +2662,7 @@ export default function LogScreen() {
   ) : undefined;
 
   return <>
-    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop} keyboardShouldPersistTaps="handled">
+    <Page scrollRef={nutritionScrollRef} refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop} keyboardShouldPersistTaps="handled">
       {nutritionView}
       {addFlow}
     </Page>

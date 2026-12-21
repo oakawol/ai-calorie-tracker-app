@@ -1,3 +1,4 @@
+import { mediaBatchIdentity } from './mediaBatch';
 import type { AlbumMyReaction } from './chatReactions';
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
 import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
@@ -905,6 +906,8 @@ export interface ChatDisplayKeyMessage {
 }
 
 export function chatDisplayKeyForMessage(message: ChatDisplayKeyMessage): string {
+  const mediaBatch = mediaBatchIdentity(message);
+  if (mediaBatch) return `media-batch-${mediaBatch}`;
   if (message.kind === 'system') {
     return `stack-${message.userId}|${message.clientMessageId ?? message.id}`;
   }

@@ -251,8 +251,8 @@ describe('round 21 finding 3 album grid height stable from album total', () => {
       screen.indexOf('function AlbumBubble'),
       screen.indexOf('function VideoBubble'),
     );
-    expect(album).toContain('const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode);');
-    expect(album).toContain('const shown = sorted.slice(0, layoutCount);');
+    expect(album).toContain('const { layoutCount, extra, height } = albumGridLayout(albumTotal, safeMode || mixed);');
+    expect(album).toContain('sorted.slice(0, layoutCount);');
     expect(album).toContain('index === layoutCount - 1 && extra > 0');
     expect(album).not.toContain('albumTotal - shown.length');
     expect(album).not.toContain('shown.length ===');

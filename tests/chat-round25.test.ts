@@ -206,7 +206,7 @@ describe('round 25 finding 5 heavy threshold album height latch', () => {
     expect(screen).toContain('const latch = latchedHeavyChat(heavyLatchRef.current, activeRoomId, computed);');
     expect(screen).toContain('heavyChatRef.current = heavyChat;');
     expect(screen).toContain('const heavy = heavyChatRef.current;');
-    expect(screen).toContain('shownAlbum = shownAlbumMessages(item.messages, heavy);');
+    expect(screen).toContain('shownAlbum = mediaBatchIdentity(item.message) ? [...item.messages].sort(compareMediaBatchOrder).slice(0, 4) : shownAlbumMessages(item.messages, heavy);');
   });
 });
 

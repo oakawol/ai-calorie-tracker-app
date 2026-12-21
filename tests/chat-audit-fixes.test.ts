@@ -65,7 +65,7 @@ describe('album canonical message and aggregate reactions', () => {
   it('canonical message is the lowest album index present', () => {
     expect(albumCanonicalMessage(album)?.id).toBe('p1');
     expect(albumCanonicalMessage(album.filter(entry => entry.albumIndex > 0))?.id).toBe('p2');
-    expect(roomChat).toContain('existing.message = albumCanonicalMessage([existing.message, message]) ?? message;');
+    expect(roomChat).toContain('existing.message = mediaBatch ? ([existing.message, message].sort(compareMediaBatchOrder)[0] ?? message) : albumCanonicalMessage([existing.message, message]) ?? message;');
   });
 
   it('reactions aggregate across photos with one per person', () => {

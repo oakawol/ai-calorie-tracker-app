@@ -203,13 +203,15 @@ describe('round 20 finding 4 nested bubble pressables', () => {
     expect(screen).toContain(
       "const BUBBLE_NESTED_RIPPLE = { color: 'rgba(127,127,127,0.16)', borderless: false };",
     );
-    // Fourteen nested pressables keep the animated ripple exactly.
-    expect(screen.match(/android_ripple=\{BUBBLE_NESTED_RIPPLE\}/g)).toHaveLength(14);
+    // Eighteen nested pressables keep the animated ripple exactly.
+    expect(screen.match(/android_ripple=\{BUBBLE_NESTED_RIPPLE\}/g)).toHaveLength(18);
     const slices: [string, string, number][] = [
       ['function LinkPreviewCard', 'function isHeavyRoom', 3],
       ['function DocumentBubble', 'function localPhotoNeedsOrientedDisplay', 2],
       ['function ImageBubble', 'function AlbumTile', 4],
-      ['function AlbumTile', 'function AlbumBubble', 1],
+      ['function AlbumTile', 'function AlbumVideoTile', 1],
+      ['function AlbumVideoTile', 'function AlbumBubble', 1],
+      ['function AlbumBubble', 'function VideoBubble', 3],
       ['function VideoBubble', 'function SheetModal', 1],
     ];
     for (const [from, to, count] of slices) {
