@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createHealthIntentQueue, retryableHealthLoader } from './healthLifecycle';
 import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
@@ -34,20 +35,21 @@ const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
 const settingsKey = (accountId?: string) => `@reshape/health-connect/${scope(accountId)}/v1`;
 const pendingDeleteKey = (accountId?: string) => `@reshape/health-connect/${scope(accountId)}/pending-meal-deletes/v1`;
 const clientId = (kind: string, id: string, accountId?: string) => `reshape:${scope(accountId)}:${kind}:${sha256(id)}`;
-let nativeModule: Promise<HealthConnect | null> | undefined;
+const healthIntents = createHealthIntentQueue();
 let writeQueue: Promise<unknown> = Promise.resolve();
 let backgroundStatusInFlight: Promise<HealthConnectBackgroundStatus> | null = null;
 function ordered<T>(action: () => Promise<T>): Promise<T> {
   const next = writeQueue.catch(() => undefined).then(action); writeQueue = next; return next;
 }
+const loadNative = retryableHealthLoader(async () => {
+  const module = await import('react-native-health-connect');
+  const status = await module.getSdkStatus();
+  if (status !== module.SdkAvailabilityStatus.SDK_AVAILABLE) return null;
+  return await module.initialize() ? module : null;
+});
 async function load(): Promise<HealthConnect | null> {
   if (Platform.OS !== 'android' || isRunningInExpoGo()) return null;
-  nativeModule ??= import('react-native-health-connect').then(async module => {
-    const status = await module.getSdkStatus();
-    if (status !== module.SdkAvailabilityStatus.SDK_AVAILABLE) return null;
-    return await module.initialize() ? module : null;
-  }).catch(() => null);
-  return nativeModule;
+  return loadNative();
 }
 const OPT_IN_CACHE_MS = 60 * 1000;
 const optInCache = new Map<string, { value: boolean; at: number }>();
@@ -63,10 +65,11 @@ const stepsWindowCache = new Map<string, { value: number | null; at: number }>()
 type GrantedPermissions = Awaited<ReturnType<HealthConnect['getGrantedPermissions']>>;
 let grantedCache: { value: GrantedPermissions; at: number } | null = null;
 let grantedInFlight: Promise<GrantedPermissions> | null = null;
-function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
+function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: (current: () => boolean) => Promise<T>): Promise<T> {
   const existing = map.get(key);
   if (existing) return existing;
-  const job = work();
+  let job: Promise<T> | undefined;
+  job = work(() => job !== undefined && map.get(key) === job);
   map.set(key, job);
   const clear = () => { if (map.get(key) === job) map.delete(key); };
   void job.then(clear, clear);
@@ -88,8 +91,9 @@ async function optedIn(accountId?: string): Promise<boolean> {
   const key = scope(accountId);
   const cached = optInCache.get(key);
   if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
-  return dedupeHealth(optInInFlight, key, async () => {
+  return dedupeHealth(optInInFlight, key, async current => {
     const value = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+    if (!current()) return optInCache.get(key)?.value ?? false;
     optInCache.set(key, { value, at: Date.now() });
     return value;
   });
@@ -99,6 +103,7 @@ export function healthConnectOptedIn(accountId?: string): Promise<boolean> {
   return optedIn(accountId);
 }
 export function seedHealthConnectOptIn(accountId: string | undefined, value: boolean): void {
+  optInInFlight.delete(scope(accountId));
   optInCache.set(scope(accountId), { value, at: Date.now() });
 }
 export function healthConnectSyncCachesWarm(accountId?: string): boolean {
@@ -107,10 +112,18 @@ export function healthConnectSyncCachesWarm(accountId?: string): boolean {
   return Boolean(optIn && Date.now() - optIn.at < OPT_IN_CACHE_MS && pendingDeleteCache.has(key));
 }
 export function clearHealthConnectSyncCaches(accountId?: string): void {
+  healthIntents.cancel(scope(accountId));
   const key = scope(accountId);
   optInCache.delete(key);
   optInInFlight.delete(key);
   pendingDeleteCache.delete(key);
+  statusInFlight.delete(key);
+  for (const cacheKey of summaryInFlight.keys()) {
+    if (cacheKey.startsWith(`${key}:`)) summaryInFlight.delete(cacheKey);
+  }
+  for (const cacheKey of stepsWindowInFlight.keys()) {
+    if (cacheKey.startsWith(`${key}:`)) stepsWindowInFlight.delete(cacheKey);
+  }
   for (const cacheKey of [...summaryCache.keys()]) {
     if (cacheKey.startsWith(`${key}:`)) summaryCache.delete(cacheKey);
   }
@@ -120,8 +133,9 @@ export function clearHealthConnectSyncCaches(accountId?: string): void {
 }
 async function grantedPermissions(module: HealthConnect, force = false, maxAgeMs = 0): Promise<GrantedPermissions> {
   if (grantedCache && Date.now() - grantedCache.at < (force ? maxAgeMs : OPT_IN_CACHE_MS)) return grantedCache.value;
-  if (!force && grantedInFlight) return grantedInFlight;
+  if (grantedInFlight) return grantedInFlight;
   const job = module.getGrantedPermissions().then(value => {
+    if (grantedInFlight !== job) return grantedCache?.value ?? [];
     grantedCache = { value, at: Date.now() };
     return value;
   });
@@ -157,18 +171,26 @@ async function getHealthConnectStatusOnce(accountId?: string): Promise<HealthCon
       : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
 export async function requestHealthConnectAccess(accountId?: string): Promise<HealthConnectStatus> {
-  invalidateHealthConnectCaches(accountId);
-  const module = await load();
-  if (!module) throw new Error((await getHealthConnectStatus(accountId)).message);
-  const granted = await module.requestPermission([...READ_PERMISSIONS, ...WRITE_PERMISSIONS]);
-  if (!healthConnectPermissionState(granted).allowed?.length) {
-    throw new Error('No Health Connect permission was allowed. You can allow steps, weight, sleep or saving in Health Connect and try again.');
-  }
-  await AsyncStorage.setItem(settingsKey(accountId), 'true');
-  invalidateHealthConnectCaches(accountId);
-  optInCache.set(scope(accountId), { value: true, at: Date.now() });
-  await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
-  return getHealthConnectStatus(accountId);
+  const intent = healthIntents.begin(scope(accountId));
+  try {
+    invalidateHealthConnectCaches(accountId);
+    const module = await load();
+    if (!intent.current()) return getHealthConnectStatus(accountId);
+    if (!module) throw new Error((await getHealthConnectStatus(accountId)).message);
+    const granted = await module.requestPermission([...READ_PERMISSIONS, ...WRITE_PERMISSIONS]);
+    if (!intent.current()) return getHealthConnectStatus(accountId);
+    if (!healthConnectPermissionState(granted).allowed?.length) {
+      throw new Error('No Health Connect permission was allowed. You can allow steps, weight, sleep or saving in Health Connect and try again.');
+    }
+    await intent.commit(async current => {
+      await AsyncStorage.setItem(settingsKey(accountId), 'true');
+      if (!current()) return;
+      invalidateHealthConnectCaches(accountId);
+      optInCache.set(scope(accountId), { value: true, at: Date.now() });
+      await import('./backgroundSteps').then(module => current() ? module.resumeBackgroundSteps() : undefined).catch(() => undefined);
+    });
+    return getHealthConnectStatus(accountId);
+  } finally { intent.finish(); }
 }
 export interface HealthConnectBackgroundStatus {
   /** False on Health Connect versions without background reads (pre Android 15 era). Null when unknown. */
@@ -211,12 +233,18 @@ export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
 }
 export async function setHealthConnectEnabled(enabled: boolean, accountId?: string): Promise<HealthConnectStatus> {
   if (enabled) return requestHealthConnectAccess(accountId);
-  invalidateHealthConnectCaches(accountId);
-  await AsyncStorage.setItem(settingsKey(accountId), 'false');
-  invalidateHealthConnectCaches(accountId);
-  optInCache.set(scope(accountId), { value: false, at: Date.now() });
-  await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
-  return getHealthConnectStatus(accountId);
+  const intent = healthIntents.begin(scope(accountId));
+  try {
+    invalidateHealthConnectCaches(accountId);
+    await intent.commit(async current => {
+      await AsyncStorage.setItem(settingsKey(accountId), 'false');
+      if (!current()) return;
+      invalidateHealthConnectCaches(accountId);
+      optInCache.set(scope(accountId), { value: false, at: Date.now() });
+      await import('./backgroundSteps').then(module => current() ? module.pauseBackgroundSteps() : undefined).catch(() => undefined);
+    });
+    return getHealthConnectStatus(accountId);
+  } finally { intent.finish(); }
 }
 export async function openHealthConnectSettings(): Promise<void> {
   invalidateHealthConnectCaches();
@@ -256,12 +284,14 @@ export function knownAggregateValue(
   if (known > 0) return known;
   return dataOrigins?.length ? 0 : null;
 }
-export function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
+export function readHealthConnectSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthConnectSummary> {
   const key = `${scope(accountId)}:${date}`;
+  if (options?.fresh) summaryCache.delete(key);
   const cached = summaryCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  return dedupeHealth(summaryInFlight, key, async () => {
+  return dedupeHealth(summaryInFlight, key, async current => {
     const value = await readHealthConnectSummaryOnce(date, accountId);
+    if (!current()) throw new Error('Health summary read superseded');
     summaryCache.set(key, { value, at: Date.now() });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
@@ -323,7 +353,7 @@ export function readHealthConnectStepsWindow(
   if (options?.fresh) stepsWindowCache.delete(key);
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  return dedupeHealth(stepsWindowInFlight, key, async () => {
+  return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
     const granted = await grantedPermissions(module, true, 10000).catch(() => []);
@@ -333,6 +363,7 @@ export function readHealthConnectStepsWindow(
       module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
     ]);
     const value = records && records.records.length ? nonnegative(steps?.COUNT_TOTAL) : null;
+    if (!current()) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;

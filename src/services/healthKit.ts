@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createHealthIntentQueue, retryableHealthLoader } from './healthLifecycle';
 import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
@@ -41,16 +42,19 @@ const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
 const settingsKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/v1`;
 const pendingDeleteKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/pending-meal-deletes/v1`;
 const syncId = (kind: string, id: string, accountId?: string) => `reshape:${scope(accountId)}:${kind}:${sha256(id)}`;
-let nativeModule: Promise<HealthKit | null> | undefined;
+const healthIntents = createHealthIntentQueue();
 let writeQueue: Promise<unknown> = Promise.resolve();
 function ordered<T>(action: () => Promise<T>): Promise<T> {
   const next = writeQueue.catch(() => undefined).then(action); writeQueue = next; return next;
 }
+const loadNative = retryableHealthLoader(async () => {
+  const module = await import('@kingstinct/react-native-healthkit');
+  return module.isHealthDataAvailable() ? module : null;
+});
 async function loadHealthKit(): Promise<HealthKit | null> {
   // Never evaluate the Nitro native module in Expo Go or on other platforms.
   if (Platform.OS !== 'ios' || isRunningInExpoGo()) return null;
-  nativeModule ??= import('@kingstinct/react-native-healthkit').then(module => module.isHealthDataAvailable() ? module : null).catch(() => null);
-  return nativeModule;
+  return loadNative();
 }
 const OPT_IN_CACHE_MS = 60 * 1000;
 const optInCache = new Map<string, { value: boolean; at: number }>();
@@ -69,10 +73,11 @@ const stepsWindowCache = new Map<string, { value: number | null; at: number }>()
 // The fingerprint still carries the exact authorized type list.
 const AUTHORIZED_TYPES_CACHE_MS = 30 * 1000;
 const authorizedTypesCache = new Map<string, { types: readonly string[]; at: number }>();
-function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
+function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: (current: () => boolean) => Promise<T>): Promise<T> {
   const existing = map.get(key);
   if (existing) return existing;
-  const job = work();
+  let job: Promise<T> | undefined;
+  job = work(() => job !== undefined && map.get(key) === job);
   map.set(key, job);
   const clear = () => { if (map.get(key) === job) map.delete(key); };
   void job.then(clear, clear);
@@ -93,8 +98,9 @@ async function optedIn(accountId?: string): Promise<boolean> {
   const key = scope(accountId);
   const cached = optInCache.get(key);
   if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
-  return dedupeHealth(optInInFlight, key, async () => {
+  return dedupeHealth(optInInFlight, key, async current => {
     const value = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+    if (!current()) return optInCache.get(key)?.value ?? false;
     optInCache.set(key, { value, at: Date.now() });
     return value;
   });
@@ -141,28 +147,42 @@ export async function requireHealthConnection(accountId?: string): Promise<Healt
 /** Explicit user action: asks HealthKit to show its type-by-type permission sheet. */
 export async function requestHealthAccess(accountId?: string): Promise<HealthStatus> {
   if (Platform.OS === 'android') return requestHealthConnectAccess(accountId);
-  invalidateHealthCaches(accountId);
-  const module = await loadHealthKit();
-  if (!module) throw new Error(unavailableStatus().message);
-  const completed = await module.requestAuthorization({ toRead: [...READ_TYPES, ...EXTRA_READ_TYPES], toShare: WRITE_TYPES });
-  if (!completed) throw new Error('Apple Health authorization could not finish. Please try connecting again.');
-  // A completed sheet does not mean that every read/write permission was granted.
-  await AsyncStorage.setItem(settingsKey(accountId), 'true');
-  invalidateHealthCaches(accountId);
-  optInCache.set(scope(accountId), { value: true, at: Date.now() });
-  await import('./backgroundSteps').then(module => module.resumeBackgroundSteps()).catch(() => undefined);
-  return getHealthStatus(accountId);
+  const intent = healthIntents.begin(scope(accountId));
+  try {
+    invalidateHealthCaches(accountId);
+    const module = await loadHealthKit();
+    if (!intent.current()) return getHealthStatus(accountId);
+    if (!module) throw new Error(unavailableStatus().message);
+    const completed = await module.requestAuthorization({ toRead: [...READ_TYPES, ...EXTRA_READ_TYPES], toShare: WRITE_TYPES });
+    if (!intent.current()) return getHealthStatus(accountId);
+    if (!completed) throw new Error('Apple Health authorization could not finish. Please try connecting again.');
+    // A completed sheet does not mean that every read/write permission was granted.
+    await intent.commit(async current => {
+      await AsyncStorage.setItem(settingsKey(accountId), 'true');
+      if (!current()) return;
+      invalidateHealthCaches(accountId);
+      optInCache.set(scope(accountId), { value: true, at: Date.now() });
+      await import('./backgroundSteps').then(module => current() ? module.resumeBackgroundSteps() : undefined).catch(() => undefined);
+    });
+    return getHealthStatus(accountId);
+  } finally { intent.finish(); }
 }
 /** Disconnects Oakawol Calorie Tracker; OS permissions are managed separately in Apple Health. */
 export async function setHealthEnabled(enabled: boolean, accountId?: string): Promise<HealthStatus> {
   if (Platform.OS === 'android') return setHealthConnectEnabled(enabled, accountId);
   if (enabled) return requestHealthAccess(accountId);
-  invalidateHealthCaches(accountId);
-  await AsyncStorage.setItem(settingsKey(accountId), 'false');
-  invalidateHealthCaches(accountId);
-  optInCache.set(scope(accountId), { value: false, at: Date.now() });
-  await import('./backgroundSteps').then(module => module.pauseBackgroundSteps()).catch(() => undefined);
-  return getHealthStatus(accountId);
+  const intent = healthIntents.begin(scope(accountId));
+  try {
+    invalidateHealthCaches(accountId);
+    await intent.commit(async current => {
+      await AsyncStorage.setItem(settingsKey(accountId), 'false');
+      if (!current()) return;
+      invalidateHealthCaches(accountId);
+      optInCache.set(scope(accountId), { value: false, at: Date.now() });
+      await import('./backgroundSteps').then(module => current() ? module.pauseBackgroundSteps() : undefined).catch(() => undefined);
+    });
+    return getHealthStatus(accountId);
+  } finally { intent.finish(); }
 }
 function dateRange(date: string): { startDate: Date; endDate: Date; strictStartDate: true; strictEndDate: true } {
   const startDate = parseLocalDate(date); startDate.setHours(0, 0, 0, 0);
@@ -172,27 +192,26 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
 export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthSummary> {
+  if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId, options);
   const key = `${scope(accountId)}:${date}`;
   if (options?.fresh) summaryCache.delete(key);
-  if (Platform.OS !== 'android' && !options?.fresh) {
+  if (!options?.fresh) {
     const cached = summaryCache.get(key);
     if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
   }
-  return dedupeHealth(summaryInFlight, key, async () => {
+  return dedupeHealth(summaryInFlight, key, async current => {
     const value = await readHealthSummaryOnce(date, accountId);
-    if (Platform.OS !== 'android') {
-      summaryCache.set(key, { value, at: Date.now() });
-      while (summaryCache.size > 32) {
-        const oldest = summaryCache.keys().next().value;
-        if (oldest === undefined) break;
-        summaryCache.delete(oldest);
-      }
+    if (!current()) throw new Error('Health summary read superseded');
+    summaryCache.set(key, { value, at: Date.now() });
+    while (summaryCache.size > 32) {
+      const oldest = summaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      summaryCache.delete(oldest);
     }
     return value;
   });
 }
 async function readHealthSummaryOnce(date: string, accountId?: string): Promise<HealthSummary> {
-  if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId);
   const range = dateRange(date); const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   // Wide query with no clipping. Sleep is attributed by wake
@@ -228,7 +247,7 @@ export function readHealthStepsWindow(
   if (options?.fresh) stepsWindowCache.delete(key);
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  return dedupeHealth(stepsWindowInFlight, key, async () => {
+  return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
     const steps = await module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], {
@@ -236,6 +255,7 @@ export function readHealthStepsWindow(
       filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } },
     });
     const value = nonnegative(steps.sumQuantity?.quantity);
+    if (!current()) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
@@ -729,12 +749,20 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
 
 /** Account deletion: forget every in memory health cache for the owner. */
 export function clearHealthSyncCaches(accountId?: string): void {
+  healthIntents.cancel(scope(accountId));
   const account = scope(accountId);
   optInCache.delete(account);
   optInInFlight.delete(account);
   authorizedTypesCache.delete(account);
   tombstoneCache.delete(account);
   pendingDeleteCache.delete(account);
+  statusInFlight.delete(account);
+  for (const key of summaryInFlight.keys()) {
+    if (key.startsWith(`${account}:`)) summaryInFlight.delete(key);
+  }
+  for (const key of stepsWindowInFlight.keys()) {
+    if (key.startsWith(`${account}:`)) stepsWindowInFlight.delete(key);
+  }
   for (const key of [...summaryCache.keys()]) {
     if (key.startsWith(`${account}:`)) summaryCache.delete(key);
   }

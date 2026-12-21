@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+const providerReasons = readFileSync('server/calorie-api/server-round5.mjs', 'utf8');
 const server = readFileSync('server/calorie-api/server.mjs', 'utf8').replace(/\r\n/g, '\n');
 
 function section(startMarker: string, endMarker: string) {
@@ -15,7 +16,7 @@ describe('scanner attempt logging', () => {
   it('logs provider model outcome code and reason in one format', () => {
     expect(server).toContain('function logScannerAttempt(scope, provider, model, outcome, code, reason)');
     expect(server).toContain('attempt provider=${scannerLogToken(provider)} model=${scannerLogToken(model)} outcome=${scannerLogToken(outcome)} code=${scannerLogToken(code)} reason=${cleanReason}');
-    expect(server).toContain("if (error?.code === 'voice_mismatch') return 'voice_mismatch';");
+    expect(providerReasons).toContain('provider_response_too_large|voice_mismatch|ECONNRESET');
     expect(server).toContain("error.scannerReason = 'not_food_low_confidence';");
   });
 

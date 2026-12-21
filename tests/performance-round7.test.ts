@@ -56,12 +56,12 @@ describe('audit round 7 performance', () => {
 
   it('skips identical chat cache writes', async () => {
     const cache = await import('../src/lib/roomCache');
-    const messages = [{ id: 'm1', text: 'hello' }] as never[];
+    const messages = [{ id: 'm1', roomId: 'room1', createdAt: 1, text: 'hello' }] as never[];
     await cache.saveCachedRoomMessages('user1', 'room1', messages, false, []);
     await cache.saveCachedRoomMessages('user1', 'room1', messages, false, []);
     const roomWrites = storage.setItem.mock.calls.filter(([key]) => String(key).includes('room.room1'));
     expect(roomWrites).toHaveLength(1);
-    await cache.saveCachedRoomMessages('user1', 'room1', [{ id: 'm2', text: 'new' }] as never[], false, []);
+    await cache.saveCachedRoomMessages('user1', 'room1', [{ id: 'm2', roomId: 'room1', createdAt: 2, text: 'new' }] as never[], false, []);
     expect(storage.setItem.mock.calls.filter(([key]) => String(key).includes('room.room1'))).toHaveLength(2);
   });
 
