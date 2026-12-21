@@ -1,9 +1,7 @@
-import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import FastImage from '../FastImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
@@ -21,7 +19,7 @@ import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { latestBodyPerField, newestProgressPhotos } from '../../shared/progressLatest';
 import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
-import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
+import { calendarDayNumber, localDate, parseLocalDate, shiftDate, weekDates } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
@@ -34,6 +32,9 @@ import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
 import { useMotionAppState } from '../motionEnvironment';
 import Reanimated, { cancelAnimation, Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+import PhaseOneAnimation from '../PhaseOneAnimation';
+import { convertLengthDraft, formatLengthCm, formatWaterMl, formatWeightKg, isValidWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
+import { playCelebrationChime } from '../../src/utils/sounds';
 
 // Built once. formatChartDate runs for every chart label per render
 // and the locale call it replaces built a fresh Intl formatter each time.
@@ -41,74 +42,6 @@ const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', mon
 const NUMBER_FORMAT = new Intl.NumberFormat();
 const AnimatedChartPath = Reanimated.createAnimatedComponent(Path);
 const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
-
-function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
-  const appActive = useMotionAppState() === 'active';
-  const pulse = useStableAnimatedValue(0);
-  useEffect(() => {
-    if (reduced || !focused || !appActive) { pulse.setValue(0.4); return; }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [appActive, focused, pulse, reduced]);
-  return (
-    <View style={{ position: 'relative', width: '100%' }}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFillObject,
-          {
-            borderRadius: 24,
-            borderWidth: 1.5,
-            borderColor: '#FF7A45',
-            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.62] }),
-            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.008] }) }],
-          },
-        ]}
-      />
-      {children}
-    </View>
-  );
-}
-
-function StaggeredProgressBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
-  const appActive = useMotionAppState() === 'active';
-  const anim = useStableAnimatedValue(reduced || index >= 10 ? 1 : 0);
-  useEffect(() => {
-    if (reduced || !focused || !appActive || index >= 10) { anim.setValue(1); return; }
-    const animation = Animated.timing(anim, {
-      toValue: 1,
-      duration: 260,
-      delay: Math.min(index, 9) * 38,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [anim, appActive, focused, index, reduced]);
-  return (
-    <Animated.View
-      style={[
-        style,
-        {
-          opacity: anim,
-          transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-        },
-      ]}
-    >
-      {children}
-    </Animated.View>
-  );
-}
 
 function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChart> }) {
   const reduced = useReducedMotion();
@@ -126,7 +59,7 @@ function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChar
     if (reduced || !focused || !appActive) { cancelAnimation(progress); progress.value = 1; return; }
     if (!changed) { progress.value = 1; return; }
     progress.value = 0;
-    progress.value = withTiming(1, { duration: 950, easing: ReanimatedEasing.out(ReanimatedEasing.cubic) });
+    progress.value = withTiming(1, { duration: 420, easing: ReanimatedEasing.out(ReanimatedEasing.cubic) });
     return () => cancelAnimation(progress);
   }, [appActive, chart.line, focused, progress, reduced]);
   const lineProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - progress.value) }));
@@ -140,9 +73,6 @@ function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChar
     {!!last && <AnimatedChartCircle cx={last.x} cy={last.y} fill={C.orange} stroke={C.card} strokeWidth={2.5} animatedProps={lastProps} />}
   </>;
 }
-import PhaseOneAnimation from '../PhaseOneAnimation';
-import { convertLengthDraft, formatLengthCm, formatWaterMl, formatWeightKg, isValidWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
-import { playCelebrationChime } from '../../src/utils/sounds';
 
 function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: string }) {
   // Keyed by account and photo, with a synchronous disk lookup, so a
@@ -185,7 +115,7 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutritionPick(['addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'goals', 'healthSyncMessage', 'logs', 'profile', 'refreshData', 'streak', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
-  const { width, height: windowHeight } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 430;
   const today = n.todayDate;
@@ -203,6 +133,7 @@ export default function ProgressScreen() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoBusyRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const [savingWeight, setSavingWeight] = useState(false);
   const savingWeightOwnerRef = useRef<string | null>(null);
   const stepsRequest = useRef(0);
@@ -210,10 +141,17 @@ export default function ProgressScreen() {
   userRef.current = n.user?.id;
   const [goalCelebration, setGoalCelebration] = useState(0);
   const focused = useIsFocused();
+  const appActive = useMotionAppState() === 'active';
 
   const rangeStart = shiftDate(today, -range + 1);
+  const weekDays = useMemo(() => weekDates(today), [today]);
+  const weekStart = weekDays[0]!;
   const sortedWeights = useMemo(
-    () => n.weights.filter((item) => item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)),
+    () => n.weights.filter((item) => {
+      if (!isValidWeightKg(item.weight) || typeof item.date !== 'string' || item.date > today) return false;
+      // Restored records with malformed dates must never reach Intl.format.
+      try { calendarDayNumber(item.date); return true; } catch { return false; }
+    }).sort((a, b) => a.date.localeCompare(b.date)),
     [n.weights, today],
   );
   const data = useMemo(
@@ -225,12 +163,16 @@ export default function ProgressScreen() {
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => CHART_DATE_FORMAT.format(new Date(date + 'T12:00:00')), []);
-  const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
+  const firstChartDate = chart.data[0]?.date;
+  const lastChartDate = chart.data.at(-1)?.date;
+  const candidateMiddleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
+  const middleDate = candidateMiddleDate !== firstChartDate && candidateMiddleDate !== lastChartDate ? candidateMiddleDate : null;
+  const sameChartDay = firstChartDate === lastChartDate;
   const latestWeight = sortedWeights.at(-1);
   const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
   const weekLogs = useMemo(
-    () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
-    [n.logs, today],
+    () => n.logs.filter((log) => log.date >= weekStart && log.date <= today),
+    [n.logs, today, weekStart],
   );
   const week = useMemo(() => calculateWeeklySummary(weekLogs, n.baseGoals, today), [n.baseGoals, today, weekLogs]);
   const todayLogs = useMemo(() => weekLogs.filter((log) => log.date === today), [weekLogs, today]);
@@ -240,10 +182,10 @@ export default function ProgressScreen() {
     [week.loggedDays, weekLogs],
   );
   const weightDeltaKg = useMemo(() => {
-    const weekWeights = sortedWeights.filter((item) => item.date >= shiftDate(today, -6));
+    const weekWeights = sortedWeights.filter((item) => item.date >= weekStart);
     const distinctDays = new Set(weekWeights.map(item => item.date));
     return distinctDays.size > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
-  }, [sortedWeights, today]);
+  }, [sortedWeights, weekStart]);
   const todayWaterLogs = useMemo(() => n.waterLogs.filter((log) => log.date === today), [n.waterLogs, today]);
   const todayWater = useMemo(
     () => waterTotalMl(todayWaterLogs, todayLogs, today),
@@ -256,18 +198,23 @@ export default function ProgressScreen() {
     () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
     [weekLogs],
   );
-  const weekWaterLitres = useMemo(() => {
-    const dates = Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6));
-    if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
-    const logsByDate = new Map<string, typeof weekLogs>();
+  // Reuse the grouped entries for both the weekly total and its floor
+  // indicator instead of scanning the weekly diary on every screen render.
+  const logsByDate = useMemo(() => {
+    const grouped = new Map<string, typeof weekLogs>();
     for (const log of weekLogs) {
-      const dayLogs = logsByDate.get(log.date);
+      const dayLogs = grouped.get(log.date);
       if (dayLogs) dayLogs.push(log);
-      else logsByDate.set(log.date, [log]);
+      else grouped.set(log.date, [log]);
     }
-    const weekWaterLogs = n.waterLogs.filter(log => log.date >= dates[0]! && log.date <= today);
+    return grouped;
+  }, [weekLogs]);
+  const weekWaterLogs = useMemo(() => n.waterLogs.filter(log => log.date >= weekStart && log.date <= today), [n.waterLogs, today, weekStart]);
+  const weekWaterLitres = useMemo(() => {
+    const dates = weekDays;
+    if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
     return dates.reduce((sum, date) => sum + waterTotalMl(weekWaterLogs, logsByDate.get(date) ?? [], date), 0) / 1000;
-  }, [n.waterLogs, today, weekLogs]);
+  }, [n.waterLogs, weekDays, weekLogs, weekWaterLogs, logsByDate]);
 
   const badges = [
     { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },
@@ -297,7 +244,7 @@ export default function ProgressScreen() {
       setSteps(null);
       setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
-  }, [n.user?.id, today]);
+  }, [n.user?.id]);
 
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
@@ -315,10 +262,11 @@ export default function ProgressScreen() {
     setGoalCelebration(0);
     setSavingWeight(false);
   }, [n.user?.id]);
-  useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
-  // Focus gated day clock: no half minute tick while Progress is
-  // hidden behind another tab. Returning checks the day at once.
+  useEffect(() => { if (focused && appActive) void loadSteps(); }, [focused, appActive, loadSteps, n.healthSyncMessage, today]);
+  // Focus and foreground gated day clock: no half minute tick while
+  // Progress is hidden or the app is backgrounded. Returning checks once.
   useEffect(() => {
+    if (!appActive) return undefined;
     if (!focused) return undefined;
     let day = localDate();
     const tick = () => {
@@ -328,11 +276,11 @@ export default function ProgressScreen() {
     tick();
     const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
-  }, [focused, loadSteps]);
+  }, [appActive, focused, loadSteps]);
 
   // Stable so the memoised photos card only rerenders when progressPhotos
   // itself changes, not on every Progress render.
-  const handleAddPhotoPress = useCallback(() => { setError(''); setCameraOpen(true); }, []);
+  const handleAddPhotoPress = useCallback(() => { if (photoBusyRef.current) return; setError(''); setCameraOpen(true); }, []);
   const bodyError = useCallback((owner: string | undefined, message: string) => { if (userRef.current === owner) setError(message); }, []);
   const isCurrentOwner = useCallback((owner: string | undefined) => userRef.current === owner, []);
 
@@ -349,19 +297,29 @@ export default function ProgressScreen() {
   const saveOneProgressPhoto = async (result: ChatCameraPhotoResult, owner: string | undefined) => {
     const uri = result.uri;
     const date = progressPhotoDate(result.createdAt);
+    const assertOwner = () => {
+      if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
+    };
+    assertOwner();
     let base64 = await preparePhotoBase64(uri, undefined, undefined, 1080);
+    assertOwner();
     let photoId: string | null = null;
     try {
       photoId = await n.uploadMealPhoto(base64);
     } catch {
+      // A compression or upload failure can cross an account switch.
+      // Never call the global upload action with another owner's image.
+      assertOwner();
       try {
         base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
+        assertOwner();
         photoId = await n.uploadMealPhoto(base64);
       } catch {
+        assertOwner();
         photoId = null;
       }
     }
-    if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
+    assertOwner();
     await n.addProgressPhoto(photoId ? { date, photoId } : { date, image: `data:image/jpeg;base64,${base64}` });
   };
 
@@ -409,7 +367,12 @@ export default function ProgressScreen() {
   );
 
   return (
-    <Page backdrop={progressBackdrop} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => { setRefreshing(true); void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => setRefreshing(false)); }}>
+    <Page backdrop={progressBackdrop} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => {
+      if (refreshingRef.current) return;
+      refreshingRef.current = true;
+      setRefreshing(true);
+      void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => { refreshingRef.current = false; setRefreshing(false); });
+    }}>
       <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => { setError(''); setOpen(true); }} />} />
       <View style={[s.row, { flexWrap: 'wrap' }]}>
         {[
@@ -417,33 +380,26 @@ export default function ProgressScreen() {
           ['Your goal', weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1), weightUnit],
           ['Days nourished', String(week.loggedDays), 'this week'],
         ].map(([label, value, unit], index) => (
-          <StaggeredProgressBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0 }}>
+          <View key={label} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0 }}>
             <Card style={{ gap: 6 }}>
               <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.5, includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
             </Card>
-          </StaggeredProgressBlock>
+          </View>
         ))}
       </View>
 
       <Deferred cacheKey="progress-chart" minHeight={540}>
-      <ProgressBreathingAura>
-      <Card style={{ borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(255,107,74,0.28)', padding: 0 }}>
-        <LinearGradient
-          colors={isOled ? ['rgba(255,107,74,0.14)', 'rgba(255,255,255,0.03)', 'rgba(56,189,248,0.12)'] : ['rgba(255,237,213,0.42)', 'rgba(255,255,255,0.28)', 'rgba(224,242,254,0.42)']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={{ padding: compact ? 17 : 24, gap: compact ? 14 : 16 }}
-        >
+      <Card style={{ borderColor: C.line, padding: compact ? 17 : 24, gap: compact ? 14 : 16 }}>
         <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 12 }}>
           <View style={{ gap: 5, flex: compact ? undefined : 1, minWidth: 0 }}>
             <Text style={s.label}>Weight trend</Text>
             <Text style={s.sub}>{latestWeight ? `${formatWeightKg(current, unitSystem)} on ${formatChartDate(latestWeight.date)}` : `${formatWeightKg(current, unitSystem)} from your profile`} · target {formatWeightKg(n.profile.targetWeight, unitSystem)}</Text>
           </View>
-          <View style={{ flexDirection: 'row', gap: 6, alignSelf: compact ? 'flex-start' : 'auto' }}>
+          <View style={{ flexDirection: 'row', padding: 3, gap: 3, borderRadius: 13, alignSelf: compact ? 'stretch' : 'auto', backgroundColor: C.cardInner }}>
             {[7, 30, 90].map((days) => (
-              <MotionPressable key={days} accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.orange, borderColor: C.orange }]}>
-                <Text style={[s.pillText, range === days && { color: C.onAccent, fontWeight: '900' }]}>{days}D</Text>
+              <MotionPressable key={days} accessibilityRole="button" accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) { void hapticStrongSelection(); setRange(days); } }} style={{ flex: compact ? 1 : undefined, minWidth: 54, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 10, backgroundColor: range === days ? C.card : 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: range === days ? C.line : 'transparent' }}>
+                <Text style={[s.pillText, { fontVariant: ['tabular-nums'], color: range === days ? C.text : C.muted, fontWeight: range === days ? '700' : '500' }]}>{days}D</Text>
               </MotionPressable>
             ))}
           </View>
@@ -457,13 +413,23 @@ export default function ProgressScreen() {
           ].map(([label, value, color]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
               <Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 17, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 17, lineHeight: 21, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{value}</Text>
             </View>
           ))}
         </View>
 
         {chart.points.length ? (
           <View accessible accessibilityLabel={`Weight chart for the last ${range} days. Change is from the first entry in this range to the latest entry in this range. Latest in range ${chart.data.length ? `${chart.data.at(-1)!.weight.toFixed(1)} ${weightUnit}` : 'unknown'}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 6 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 16, height: 3, backgroundColor: C.orange, borderRadius: 2 }} />
+                <Text style={{ color: C.text, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>Latest {chart.data.at(-1)!.weight.toFixed(1)} {weightUnit}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ flexDirection: 'row', gap: 3 }}><View style={{ width: 8, height: 2, backgroundColor: C.green }} /><View style={{ width: 8, height: 2, backgroundColor: C.green }} /></View>
+                <Text style={{ color: C.green, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] }}>Target {formatWeightKg(n.profile.targetWeight, unitSystem)}</Text>
+              </View>
+            </View>
             <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={Math.round(Math.max(240, Math.min(width, 1180) - (width < 350 ? 28 : width < 400 ? 32 : width < 700 ? 36 : 68) - (compact ? 34 : 48)) * WEIGHT_CHART.height / WEIGHT_CHART.width)}>
               {chart.ticks.map((tick) => (
                 <React.Fragment key={tick.value}>
@@ -473,14 +439,13 @@ export default function ProgressScreen() {
               ))}
               <SvgText x={WEIGHT_CHART.left - 7} y={13} fill={C.muted} fontSize={10} fontWeight="800" textAnchor="end">{weightUnit}</SvgText>
               <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={chart.targetY} y2={chart.targetY} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
-              <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {formatWeightKg(n.profile.targetWeight, unitSystem)}</SvgText>
               <WeightChartMotion chart={chart} />
-              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.abs(chart.points.at(-1)!.y - chart.targetY) < 20 ? Math.min(WEIGHT_CHART.height - 6, chart.points.at(-1)!.y + 22) : Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
+
             </Svg>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>
-              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(chart.data[0]!.date)}</Text>
-              {!!middleDate && <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(middleDate)}</Text>}
-              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{chart.data.at(-1)!.date === today ? 'Today' : formatChartDate(chart.data.at(-1)!.date)}</Text>
+            <View style={{ flexDirection: 'row', justifyContent: sameChartDay ? 'center' : 'space-between', paddingLeft: 38, marginTop: -12, gap: 6 }}>
+              {!sameChartDay && <Text style={[s.sub, { fontSize: 11, fontWeight: '600' }]}>{formatChartDate(firstChartDate!)}</Text>}
+              {!!middleDate && <Text style={[s.sub, { fontSize: 11, fontWeight: '600' }]}>{formatChartDate(middleDate)}</Text>}
+              <Text style={[s.sub, { fontSize: 11, fontWeight: '600' }]}>{lastChartDate === today ? 'Today' : formatChartDate(lastChartDate!)}</Text>
             </View>
             {chart.data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry in this range. Add another weight to see your trend line.</Text>}
           </View>
@@ -490,28 +455,26 @@ export default function ProgressScreen() {
           </View>
         )}
         <Button title="Add weight" secondary onPress={() => { setError(''); setOpen(true); }} />
-        </LinearGradient>
       </Card>
-      </ProgressBreathingAura>
       </Deferred>
 
       <Deferred cacheKey="progress-below-fold" minHeight={1500} delayMs={120}>
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : NUMBER_FORMAT.format(steps)}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{steps === null ? 'Unknown' : NUMBER_FORMAT.format(steps)}</Text>
           <Text style={s.sub}>Goal {NUMBER_FORMAT.format(stepsGoal)} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={stepsGoal > 0 ? steps / stepsGoal : steps > 0 ? 1 : 0} color={C.red} />}
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{todayWaterFloor ? '≥' : ''}{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{todayWaterFloor ? '≥' : ''}{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
           <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from logged water and known food water.{todayWaterFloor ? ' Some food water is unknown.' : ''}</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} active={focused} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
       </View>
@@ -535,7 +498,7 @@ export default function ProgressScreen() {
       <BodyMeasurementsCard key={n.user?.id ?? 'guest'} userId={n.user?.id} unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={bodyError} isCurrentOwner={isCurrentOwner} />
 
       {!!error && <FeedbackBanner kind="error" message={error} />}
-      <ProgressPhotosCard userId={n.user?.id} onAddPhoto={handleAddPhotoPress} />
+      <ProgressPhotosCard userId={n.user?.id} onAddPhoto={handleAddPhotoPress} busy={photoBusy} />
 
       <Card>
         <Text style={s.label}>This week, in balance</Text>
@@ -567,13 +530,10 @@ export default function ProgressScreen() {
         topFood={topFood}
         waterLitres={weekWaterLitres}
         waterIsFloor={weeklyWaterIsFloor({
-          dates: Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6)),
+          dates: weekDays,
           today,
-          waterLogs: n.waterLogs,
-          entriesByDate: new Map(Array.from({ length: 7 }, (_, index) => {
-            const date = shiftDate(today, index - 6);
-            return [date, weekLogs.filter(log => log.date === date)] as const;
-          })),
+          waterLogs: weekWaterLogs,
+          entriesByDate: logsByDate,
         })}
       />
 
@@ -694,8 +654,8 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
   );
 });
 
-const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAddPhoto }: {
-  userId?: string; onAddPhoto: () => void;
+const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAddPhoto, busy }: {
+  userId?: string; onAddPhoto: () => void; busy: boolean;
 }) {
   useAppTheme();
   const d = useNutritionPick(['progressPhotos']);
@@ -721,7 +681,7 @@ const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAd
       ))}
     </View>
     <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. Use the camera or choose from your gallery.</Text>
-    <Button title="Add progress photo" onPress={onAddPhoto} />
+    <Button title={busy ? "Saving progress photos" : "Add progress photo"} disabled={busy} onPress={onAddPhoto} />
   </Card>
   );
 });

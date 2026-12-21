@@ -34,8 +34,10 @@ describe('round thirteen main screens track', () => {
   it('nutrition search data survives busy and like rerenders', () => {
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('const searchData = useMemo(() => {');
-    expect(log).toContain('}, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames, packaged]);');
-    expect(log).toContain('}, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults]);');
+    expect(log).toContain('}, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames]);');
+    expect(log).toContain('const packagedResults = useMemo(');
+    expect(log).toContain('[packaged, searchData]');
+    expect(log).toContain('}, [searchData, packagedResults, indianFoods.length, catalogueError, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults, colors]);');
     expect(log).toContain('const attachGeneratedFoodImage = n.attachGeneratedFoodImage;');
     expect(log).toContain('}, [attachGeneratedFoodImage]);');
     expect(log).not.toContain('  }, [n]);');
@@ -70,7 +72,8 @@ describe('round thirteen main screens track', () => {
 
   it('home health refresh keeps the same state when readings are unchanged', () => {
     const today = read('client/screens/TodayScreen.tsx');
-    expect(today).toContain('prev.steps === summary.steps && prev.activeCalories === summary.activeCalories');
-    expect(today).toContain('prev.weightKg === summary.weightKg && prev.sleepMinutes === summary.sleepMinutes ? prev : summary');
+    expect(today).toContain('prev.owner === owner && prev.date === clock.date');
+    expect(today).toContain('prev.summary.steps === summary.steps && prev.summary.activeCalories === summary.activeCalories ? prev');
+    expect(today).toContain('summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories }');
   });
 });

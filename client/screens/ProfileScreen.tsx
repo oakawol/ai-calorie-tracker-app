@@ -349,7 +349,7 @@ export default function ProfileScreen() {
   const explicitGoalChanged = explicitGoalFields.some(
     field => (p[field] ?? null) !== (savedGoalProfile[field] ?? null),
   );
-  const goalsLookCustom = (() => {
+  const goalsLookCustom = useMemo(() => {
     if (n.baseGoals.manualGoals) return true;
     try {
       const formula = calculateDailyTargets(savedGoalProfile);
@@ -358,7 +358,7 @@ export default function ProfileScreen() {
         || Math.abs(formula.carbs - n.baseGoals.carbs) > 0.5
         || Math.abs(formula.fat - n.baseGoals.fat) > 0.5;
     } catch { return true; }
-  })();
+  }, [savedGoalProfile, n.baseGoals]);
   const manualPreview = goalDirty && goalsLookCustom && !explicitGoalChanged;
   const displayTargets = !goalDirty
     ? savedTargets
@@ -487,8 +487,21 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 27, lineHeight: 34 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
-            <Text style={s.sub}>{formatWeightKg(latestWeight, unitSystem)} · {formatHeightCm(n.profile.height, unitSystem)} · BMI {bmiValue ? bmiValue.toFixed(1) : 'Unknown'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : 'Unknown'}</Text>
+            <Text style={s.sub}>{n.user ? 'Private account' : 'On this device'}</Text>
           </View>
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {[
+            ['Weight', formatWeightKg(latestWeight, unitSystem)],
+            ['Height', formatHeightCm(n.profile.height, unitSystem)],
+            ['BMI', bmiValue !== null ? bmiValue.toFixed(1) : 'Unknown'],
+            ['Resting burn (BMR)', bmr !== null ? `${bmr.toLocaleString()} kcal` : 'Unknown'],
+          ].map(([label, value]) => (
+            <View key={label} style={{ flexGrow: 1, flexBasis: '45%', minWidth: 112, backgroundColor: C.cardInner, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, gap: 2 }}>
+              <Text style={[s.sub, { fontSize: 12, lineHeight: 16 }]}>{label}</Text>
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
+            </View>
+          ))}
         </View>
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           <View style={{ flex: 1, flexBasis: '47%', minWidth: 0 }}>
@@ -758,6 +771,18 @@ const YourStatsSection = React.memo(function YourStatsSection({ onExpand, onLayo
 }) {
   useAppTheme();
   const d = useNutritionPick(['logs', 'streak']);
+  return (
+    <ProfileSection id="your-stats" title="Your stats" summary={`${d.streak.current} day streak · ${d.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} onExpand={onExpand} onLayout={onLayout}>
+      <YourStatsContent />
+    </ProfileSection>
+  );
+});
+
+// The all-time reduction is needed only after the stats section has been
+// opened. The collapsed summary above needs just diary length and streak.
+const YourStatsContent = React.memo(function YourStatsContent() {
+  useAppTheme();
+  const d = useNutritionPick(['logs', 'streak']);
   const stats = useMemo<[string, string, string][]>(() => {
     let firstMealDate: string | undefined;
     let calories = 0;
@@ -775,7 +800,6 @@ const YourStatsSection = React.memo(function YourStatsSection({ onExpand, onLayo
     ];
   }, [d.logs, d.streak.current, d.streak.longest]);
   return (
-  <ProfileSection id="your-stats" title="Your stats" summary={`${d.streak.current} day streak · ${d.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} onExpand={onExpand} onLayout={onLayout}>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
       {stats.map(([label, value, detail]) => (
         <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 3 }}>
@@ -785,6 +809,5 @@ const YourStatsSection = React.memo(function YourStatsSection({ onExpand, onLayo
         </View>
       ))}
     </View>
-  </ProfileSection>
   );
 });

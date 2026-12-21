@@ -229,7 +229,7 @@ describe('round 25 finding 6 own queued confirmation yank bottom', () => {
     expect(shouldFollowAppendedMessage([other], [other, queued], 'me', false)).toBe(true);
     expect(shouldFollowAppendedMessage([queued], [queued, other], 'me', false)).toBe(false);
     expect(shouldFollowAppendedMessage([queued], [queued, other], 'me', true)).toBe(true);
-    expect(screen).toContain('trulyAtEndRef.current, chatDraggingRef.current');
+    expect(screen).toContain('trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current');
   });
 });
 

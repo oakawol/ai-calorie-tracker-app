@@ -97,12 +97,14 @@ describe('round seventeen food camera', () => {
     expect(camera.toLowerCase()).not.toContain('exposure');
     expect(camera).not.toContain("icons/sun");
     expect(camera).toContain('const [galleryFirst, setGalleryFirst] = useState(initialGallery);');
-    expect(camera).toContain('if (!galleryFirst && permission && !permission.granted && permission.canAskAgain)');
+    expect(camera).toContain('!captured && !galleryFirst && !busy');
+    expect(camera).toContain('permission && !permission.granted && permission.canAskAgain && !permissionRequested.current');
     expect(camera).toContain('captured ? capturePreview : galleryFirst ? galleryScreen : permission === null');
     // The web picker stays gallery first until it resolves or cancels.
     expect(camera).toContain('let webPickerOpen = false;');
-    expect(camera).toContain('if (!webPickerOpen) { pickingRef.current = false; setBusy(false); setGalleryFirst(false); }');
-    expect(camera).toContain('input.oncancel = () => { pickingRef.current = false; setBusy(false); setGalleryFirst(false); };');
+    expect(camera).toContain('if (!webPickerOpen) finish();');
+    expect(camera).toContain('if (session.finish(token)) {');
+    expect(camera).toContain('input.oncancel = finish;');
   });
 });
 
@@ -274,7 +276,7 @@ describe('round seventeen coach weather and hidden animations', () => {
   it('today and progress clocks run only while focused', () => {
     const today = read('client/screens/TodayScreen.tsx');
     const progress = read('client/screens/ProgressScreen.tsx');
-    expect(today).toContain('useFocusEffect(useCallback(() => {\n    const tick = () => {');
+    expect(today).toContain('useFocusEffect(useCallback(() => {\n    if (!foreground) return undefined;\n    const tick = () => {');
     expect(today).toContain('const timer = setInterval(tick, 30000);');
     expect(progress).toContain('if (!focused) return undefined;\n    let day = localDate();');
     expect(progress).toContain('const timer = setInterval(tick, 30000);');

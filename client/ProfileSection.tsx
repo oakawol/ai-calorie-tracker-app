@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { Card } from './ui';
 import { FeedbackPressable } from './Motion';
+import { useReducedMotion } from './motionEnvironment';
 
 const expandedThisSession = new Set<string>();
 
@@ -45,7 +46,12 @@ export default function ProfileSection({
   const [internalExpanded, setInternalExpanded] = useState(() => expandedThisSession.has(id));
   const expanded = controlledExpanded ?? internalExpanded;
   const [contentHeight, setContentHeight] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  // One shared reduceMotionChanged listener, not one native listener per card.
+  const reducedMotion = useReducedMotion();
+  // Avoid starting hidden integrations, camera and AI settings work on the
+  // initial Profile paint. Keep a visited section mounted to retain drafts.
+  const [hasOpened, setHasOpened] = useState(expanded);
+  useEffect(() => { if (expanded) setHasOpened(true); }, [expanded]);
   const progress = useSharedValue(expanded ? 1 : 0);
   const animatedHeight = useSharedValue(0);
   const previousExpanded = useRef(expanded);
@@ -53,20 +59,13 @@ export default function ProfileSection({
   const accent = danger ? colors.danger : sectionAccents[[...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % sectionAccents.length]!;
   const horizontalPadding = width < 350 ? 14 : 17;
 
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => { if (active) setReducedMotion(value); })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    return () => {
-      active = false;
-      subscription.remove();
-    };
-  }, []);
+  useEffect(() => () => {
+    cancelAnimation(progress);
+    cancelAnimation(animatedHeight);
+  }, [progress, animatedHeight]);
 
   const animateTo = (next: boolean, measuredHeight = contentHeight) => {
-    const duration = reducedMotion ? 140 : Math.min(560, Math.max(340, 320 + measuredHeight * 0.08));
+    const duration = reducedMotion ? 0 : Math.min(280, Math.max(180, 180 + measuredHeight * 0.025));
     cancelAnimation(progress);
     cancelAnimation(animatedHeight);
     progress.value = withTiming(next ? 1 : 0, { duration, easing: Easing.inOut(Easing.cubic) });
@@ -120,7 +119,7 @@ export default function ProfileSection({
         gap: 0,
         padding: 0,
         overflow: 'hidden',
-        borderRadius: 26,
+        borderRadius: 22,
         ...(danger ? { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: colors.dangerSurface } : null),
       }}
     >
@@ -131,27 +130,27 @@ export default function ProfileSection({
         accessibilityState={{ expanded }}
         onPress={toggle}
         style={({ pressed }) => ({
-          minHeight: 82,
+          minHeight: 72,
           paddingHorizontal: horizontalPadding,
-          paddingVertical: 14,
+          paddingVertical: 11,
           flexDirection: 'row',
           alignItems: 'center',
-          gap: 13,
+          gap: 12,
           opacity: pressed ? 0.82 : 1,
           transform: [{ scale: pressed ? 0.992 : 1 }],
         })}
       >
         <View
           style={{
-            width: 52,
-            height: 52,
+            width: 42,
+            height: 42,
             flexShrink: 0,
-            borderRadius: 17,
+            borderRadius: 13,
             alignItems: 'center',
             justifyContent: 'center',
             backgroundColor: danger ? colors.dangerSurfaceInner : `${accent}22`,
-            borderWidth: 1.5,
-            borderColor: danger ? colors.danger : accent,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: danger ? colors.danger : `${accent}55`,
           }}
         >
           {icon}
@@ -161,7 +160,7 @@ export default function ProfileSection({
             <Text
               numberOfLines={2}
               maxFontSizeMultiplier={1.18}
-              style={{ flexShrink: 1, color: danger ? colors.danger : colors.text, fontSize: width < 380 ? 17 : 18.5, lineHeight: width < 380 ? 22 : 24, fontWeight: '900', includeFontPadding: true }}
+              style={{ flexShrink: 1, color: danger ? colors.danger : colors.text, fontSize: width < 380 ? 16 : 17, lineHeight: width < 380 ? 21 : 23, fontWeight: '700', includeFontPadding: true }}
             >
               {title}
             </Text>
@@ -182,20 +181,18 @@ export default function ProfileSection({
         <Animated.View
           style={[
             {
-              width: 46,
-              height: 46,
+              width: 30,
+              height: 30,
               flexShrink: 0,
-              borderRadius: 23,
+              borderRadius: 15,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: expanded ? accent : colors.cardInner,
-              borderWidth: 1,
-              borderColor: expanded ? accent : colors.line,
+              backgroundColor: expanded ? `${accent}18` : 'transparent',
             },
             chevronStyle,
           ]}
         >
-          <ChevronDown color={expanded ? colors.onAccent : colors.muted} size={22} strokeWidth={2.7} />
+          <ChevronDown color={expanded ? accent : colors.muted} size={18} strokeWidth={2} />
         </Animated.View>
       </FeedbackPressable>
 
@@ -218,7 +215,7 @@ export default function ProfileSection({
             setContentHeight(nextHeight);
             if (expanded) {
               animatedHeight.value = withTiming(nextHeight, {
-                duration: reducedMotion ? 120 : 300,
+                duration: reducedMotion ? 0 : 220,
                 easing: Easing.inOut(Easing.cubic),
               });
             }
@@ -239,7 +236,7 @@ export default function ProfileSection({
             contentStyle,
           ]}
         >
-          {children}
+          {(expanded || hasOpened) && children}
         </Animated.View>
       </Animated.View>
     </Card>

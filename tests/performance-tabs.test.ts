@@ -109,6 +109,8 @@ describe('below-fold deferral', () => {
     expect(today).toContain("const shimmerActive = focused && appActive && fill > 0 && !reduced && Platform.OS !== 'android'");
     expect(today).toContain('if (!shimmerActive)');
     expect(today).toContain('loop.stop(); shimmerAnim.stopAnimation();');
-    expect(log).toContain('if (reduced || !focused || !appActive)');
+    // Nutrition's always-on decorative loops have been removed altogether.
+    expect(log).not.toContain('Animated.loop(');
+    expect(log).not.toContain('AppState.addEventListener');
   });
 });

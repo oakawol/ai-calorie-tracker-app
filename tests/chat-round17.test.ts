@@ -81,7 +81,7 @@ describe('round 17 album reactions and overlay', () => {
 
 describe('round 17 pills, link preview and account switch', () => {
   it('unread and new pills float absolute above the composer', () => {
-    expect(screen.match(/position: 'absolute', alignSelf: 'center', bottom: composerBottomTarget \+ 72/g)).toHaveLength(2);
+    expect(screen.match(/position: 'absolute', alignSelf: 'center', bottom: roomUploadBarVisible \? 82 : 8/g)).toHaveLength(2);
     expect(screen).not.toContain('marginBottom: 8, shadowColor: \'#000\', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}');
   });
 

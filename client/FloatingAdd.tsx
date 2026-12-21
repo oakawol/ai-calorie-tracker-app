@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import Camera from 'lucide-react-native/icons/camera';
-import Check from 'lucide-react-native/icons/check';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Mic from 'lucide-react-native/icons/mic';
 import Plus from 'lucide-react-native/icons/plus';
 import ScanBarcode from 'lucide-react-native/icons/scan-barcode';
@@ -28,6 +28,7 @@ const ACTIONS = [
 export default function FloatingAdd({ variant = 'floating' }: { variant?: 'floating' | 'navbar' }) {
   useAppTheme();
   const [open, setOpen] = useState(false);
+  const navigatingRef = useRef(false);
   // The add sheet subtree is built on first tap only, never on the
   // startup path or on tab chrome rerenders before that. Once built it
   // stays mounted, so the slide out animation keeps working on close.
@@ -39,6 +40,9 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
   const compact = width < 380;
   const go = (mode: string) => {
+    // Two fast taps must not push duplicate Nutrition screens.
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
     void hapticTabSelect();
     setOpen(false);
     // Global add means today from every tab except Nutrition. A past
@@ -47,6 +51,7 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
     router.push({ pathname: '/log', params: { mode, t: String(Date.now()) } });
   };
   const openSheet = () => {
+    navigatingRef.current = false;
     void (tabletLandscape ? hapticStrongSelection() : hapticButtonPress());
     setSheetMounted(true);
     setOpen(true);
@@ -68,14 +73,14 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
       </FeedbackPressable>
     )}
     {sheetMounted && <Modal visible={open} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setOpen(false)}>
-      <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.46)', justifyContent: 'flex-end' }}>
+      <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
           <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
+          <View pointerEvents="none" style={{ width: 34, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: C.muted, opacity: 0.45 }} />
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={s.eyebrow}>ADD FOOD</Text>
-              <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>How are we logging?</Text>
-              <Text style={s.sub}>Meal is picked by time of day. You can change it before saving.</Text>
+              <Text accessibilityRole="header" style={{ color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '700', letterSpacing: -0.6 }}>Add food</Text>
+              <Text style={s.sub}>Choose a method. You can change the meal before saving.</Text>
             </View>
             <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setOpen(false)}
               style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
@@ -86,16 +91,14 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
             {ACTIONS.map(action => {
               const Icon = action.icon;
               return <FeedbackPressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
-                style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: glassTokens(C).inner, borderColor: glassTokens(C).border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
+                style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 104 : 116, backgroundColor: glassTokens(C).inner, borderColor: glassTokens(C).border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C[action.color] }}>
-                    <Icon color={C.onAccent} size={24} />
+                  <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card }}>
+                    <Icon color={C[action.color]} size={24} strokeWidth={2} />
                   </View>
-                  <View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
-                    <Check color={C.text} size={14} strokeWidth={3.4} />
-                  </View>
+                  <ChevronRight color={C.muted} size={18} strokeWidth={2} />
                 </View>
-                <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>{action.label}</Text>
+                <Text style={{ color: C.text, fontSize: 18, fontWeight: '700' }}>{action.label}</Text>
                 <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17, fontWeight: '600' }}>{action.note}</Text>
               </FeedbackPressable>;
             })}

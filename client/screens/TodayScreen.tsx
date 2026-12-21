@@ -85,7 +85,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const compact = width < 380;
   // Unknown steps means unknown percent, never zero percent.
   const percent = steps === null ? null : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
-  const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
+  const fill = steps === null || steps <= 0 ? 0 : Math.min(100, steps / Math.max(1, goal) * 100);
   const fillAnim = useStableAnimatedValue(0);
   const shimmerAnim = useStableAnimatedValue(0);
   const [trackWidth, setTrackWidth] = React.useState(0);
@@ -95,14 +95,16 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   React.useEffect(() => {
     if (!shimmerActive) { shimmerAnim.stopAnimation(); shimmerAnim.setValue(0); return; }
     shimmerAnim.setValue(0);
-    const loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }));
+    // A single highlight reads as polished feedback without keeping an
+    // animation running for the whole time Home is visible.
+    const loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }), { iterations: 1 });
     loop.start();
     return () => { loop.stop(); shimmerAnim.stopAnimation(); };
   }, [shimmerActive, shimmerAnim]);
   React.useEffect(() => {
     fillAnim.stopAnimation();
     if (!focused || !appActive || reduced) { fillAnim.setValue(fill); return; }
-    const animation = Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(fillAnim, { toValue: fill, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [appActive, fill, fillAnim, focused, reduced]);
@@ -112,7 +114,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const glassBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)';
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={percent === null ? { text: 'Steps unknown. Percent of steps goal unknown.' } : { min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
-    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassCardBg, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassCardBg, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.99 : 1 }] })}>
     <GuardedBlurView tier="card" intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
     <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: 'transparent' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
@@ -126,17 +128,13 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
             backgroundColor: isDarkTheme ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)',
             alignItems: 'center',
             justifyContent: 'center',
-            shadowColor: C.orange,
-            shadowOpacity: isDarkTheme ? 0.35 : 0.18,
-            shadowRadius: 10,
-            shadowOffset: { width: 0, height: 2 },
           }}
         >
           <Footprints color={C.coral} size={compact ? 22 : 25} strokeWidth={2.2} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.8 }}>
             {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: C.muted, fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
           </Text>
         </View>
@@ -147,14 +145,14 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
       </View>
 
       <View>
-        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder, overflow: 'hidden' }}>
-          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
+        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 12, borderRadius: 999, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder, overflow: 'hidden' }}>
+          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 100], outputRange: [0, 1], extrapolate: 'clamp' }) }] }}>
             {shimmerActive && <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />}
           </Animated.View>
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
-          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent !== null && percent >= mark ? C.text : C.muted, fontSize: 9.5, fontWeight: '900' }}>{mark}%</Text>)}
+          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent !== null && percent >= mark ? C.text : C.muted, fontSize: 10, fontWeight: '600' }}>{mark}%</Text>)}
         </View>
       </View>
 
@@ -164,8 +162,8 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           ['Est. distance', distanceKm === null ? 'Unknown' : formatDistanceKm(distanceKm, unitSystem), 1.05],
           ['Left', steps === null ? 'Unknown' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
         ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder }}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.muted, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }}>{label}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13.5, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 2 }}>{value}</Text>
         </View>)}
       </View>
       {steps === null && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
@@ -179,16 +177,19 @@ function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boole
   return <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
     <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
       value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => { if (submittingRef.current) return; submittingRef.current = true; void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); }).finally(() => { submittingRef.current = false; }); }} />
+    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => { if (submittingRef.current) return; submittingRef.current = true; const submitted = routineInput.trim(); void onAdd(submitted).then(done => { if (done) setRoutineInput(current => current.trim() === submitted ? '' : current); }).finally(() => { submittingRef.current = false; }); }} />
   </View>;
 }
 
 export default function TodayScreen() {
-  useAppTheme(); // rerender in place on theme change, keep scroll position
+  const { colors } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutritionPick(['appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'setSelectedDate', 'todayDate', 'user', 'waterLogs']);
   const today = n.todayDate;
   const owner = n.user?.id;
-  const [health, setHealth] = useState<HealthSummary | null>(null);
+  const [healthSnapshot, setHealthSnapshot] = useState<{ owner: string | undefined; date: string; summary: Pick<HealthSummary, 'date' | 'steps' | 'activeCalories'> } | null>(null);
+  const appState = useMotionAppState();
+  const reducedMotion = useReducedMotion();
+  const foreground = appState !== 'background' && appState !== 'inactive';
   const [burnOpen, setBurnOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -208,8 +209,6 @@ export default function TodayScreen() {
     };
   }, []);
   const healthRequestRef = useRef(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 380;
@@ -224,6 +223,7 @@ export default function TodayScreen() {
   // half minute tick runs only while focused. Returning catches the
   // date and hour up immediately instead of waiting for a tick.
   useFocusEffect(useCallback(() => {
+    if (!foreground) return undefined;
     const tick = () => {
       const next = { date: localDate(), hour: new Date().getHours() };
       setClock(prev => (prev.date === next.date && prev.hour === next.hour ? prev : next));
@@ -231,30 +231,44 @@ export default function TodayScreen() {
     tick();
     const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
-  }, []));
-  useEffect(() => { setHealth(null); }, [clock.date, owner]);
+  }, [foreground]));
+  // Validate the rendered value as well as the async request; a mounted
+  // tab must not briefly paint the previous user's or previous day's steps.
+  const health = healthSnapshot?.owner === owner && healthSnapshot?.date === clock.date ? healthSnapshot.summary : null;
+  useEffect(() => {
+    setHealthSnapshot(previous => previous && (previous.owner !== owner || previous.date !== clock.date) ? null : previous);
+  }, [owner, clock.date]);
+  const healthScopeRef = useRef({ owner, date: clock.date, foreground });
+  healthScopeRef.current = { owner, date: clock.date, foreground };
   const refreshHealth = useCallback(async () => {
+    if (!foreground) return;
     const request = ++healthRequestRef.current;
+    const isCurrent = () => request === healthRequestRef.current
+      && healthScopeRef.current.owner === owner
+      && healthScopeRef.current.date === clock.date
+      && healthScopeRef.current.foreground;
     try {
       const status = await getHealthStatus(owner);
-      if (request !== healthRequestRef.current) return;
-      if (!status.enabled) { setHealth(null); return; }
+      if (!isCurrent()) return;
+      if (!status.enabled) { setHealthSnapshot(null); return; }
       const summary = await readHealthSummary(clock.date, owner).catch(() => null);
-      if (request === healthRequestRef.current) {
-        setHealth(prev => prev && summary && prev.date === summary.date && prev.steps === summary.steps && prev.activeCalories === summary.activeCalories && prev.weightKg === summary.weightKg && prev.sleepMinutes === summary.sleepMinutes ? prev : summary);
+      if (isCurrent()) {
+        if (!summary || summary.date !== clock.date) { setHealthSnapshot(null); return; }
+        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.summary.steps === summary.steps && prev.summary.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
       }
     } catch {
-      if (request === healthRequestRef.current) setHealth(null);
+      if (isCurrent()) setHealthSnapshot(null);
     }
-  }, [clock.date, owner]);
+  }, [clock.date, foreground, owner]);
   useFocusEffect(useCallback(() => {
+    if (!foreground) return undefined;
     void n.healthSyncMessage;
     void today; // diary date roll also refreshes health readings
     void refreshHealth();
     // Walking with Home open should move the steps card without a pull.
     const timer = setInterval(() => { void refreshHealth(); }, 60000);
-    return () => clearInterval(timer);
-  }, [refreshHealth, today, n.healthSyncMessage]));
+    return () => { clearInterval(timer); healthRequestRef.current += 1; };
+  }, [foreground, refreshHealth, today, n.healthSyncMessage]));
   const pullRefresh = usePullRefresh(refreshHealth);
 
   const entries = useMemo(() => n.logs.filter(l => l.date === today), [n.logs, today]);
@@ -303,11 +317,11 @@ export default function TodayScreen() {
   }, [n.profile, steps, total.calories, total.protein, total.carbs, total.fat]);
 
   const targets = useMemo(() => [
-    { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
-    { label: 'Protein', value: formatMacroPair(total.protein, goal.protein), fraction: goal.protein ? total.protein / goal.protein : 0, done: goal.protein > 0 && total.protein >= goal.protein, color: C.peach },
-    { label: 'Steps', value: steps === null ? 'Unknown of ' + stepsGoal.toLocaleString() + ' goal' : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red, unknown: steps === null },
-    { label: 'Water', value: (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
-  ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
+    { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: colors.blue },
+    { label: 'Protein', value: formatMacroPair(total.protein, goal.protein), fraction: goal.protein ? total.protein / goal.protein : 0, done: goal.protein > 0 && total.protein >= goal.protein, color: colors.peach },
+    { label: 'Steps', value: steps === null ? 'Unknown of ' + stepsGoal.toLocaleString() + ' goal' : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: colors.red, unknown: steps === null },
+    { label: 'Water', value: (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: colors.blue },
+  ], [colors, goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
   const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
   celebrationScopeRef.current = { owner, today, completedGoals };
@@ -410,44 +424,45 @@ export default function TodayScreen() {
     ['Water', waterTotal, waterGoal, C.blue, (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
   ] as const;
 
-  // Stable so the memoised routines card below only rerenders when its own
-  // picked slices (routines, todayDate) change, not on every Home render.
-  const act = useCallback(async (fn: () => Promise<void>) => {
-    setBusy(true); setError('');
-    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
-  }, []);
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
   const openSteps = useCallback(() => setStepsOpen(true), []);
-  const homeBackdrop = (
+  const homeBackdrop = useMemo(() => (
     <AmbientGlowBackdrop
       topLeftColor="#FF6B4A"
       midRightColor="#38BDF8"
       bottomLeftColor="#22C55E"
-      isOled={C.bg === '#000000'}
+      isOled={colors.bg === '#000000'}
     />
-  );
+  ), [colors.bg]);
 
   return <>
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={homeBackdrop}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: C.text, fontSize: width < 350 ? 20 : 22, lineHeight: width < 350 ? 26 : 28, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <Text style={[s.eyebrow, { letterSpacing: 1.1 }]}>YOUR DAY</Text>
+          <Text accessibilityRole="header" numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.76} style={{ color: C.text, fontSize: width < 350 ? 23 : 28, lineHeight: width < 350 ? 29 : 34, includeFontPadding: true, fontWeight: '700', letterSpacing: -0.9 }}>{greeting}</Text>
           {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
         </View>
         <IndoreWeather />
       </View>
       <FestivalHomeDecoration />
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
-      <Card style={{ alignItems: 'center', gap: 12, paddingTop: 20 }}>
-        <Text style={[s.eyebrow, { alignSelf: 'flex-start', color: C.blue, lineHeight: 18 }]}>TODAY CALORIES</Text>
+      <Card style={{ alignItems: 'center', gap: 14, paddingTop: 20, borderRadius: 26 }}>
+        <View style={[s.row, { width: '100%', alignItems: 'center' }]}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text accessibilityRole="header" style={[s.eyebrow, { color: C.muted, lineHeight: 18, letterSpacing: 1.1 }]}>TODAY CALORIES</Text>
+            <Text style={{ color: C.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.4 }}>Energy balance</Text>
+          </View>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition for today" onPress={() => go('/log')} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: C.cardInner, borderRadius: 22 }}>
+            <ChevronRight color={C.muted} size={20} />
+          </FeedbackPressable>
+        </View>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
         <View style={{ width: '100%', flexDirection: 'row', gap: 8 }}>
           {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal', C.blue], ['Target', goal.calories.toLocaleString() + ' kcal', C.orange], [left >= 0 ? 'Left' : 'Over', Math.abs(left).toLocaleString() + ' kcal', left >= 0 ? C.green : C.danger]] as const).map(([label, value, color]) => (
             <View key={label} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 13, backgroundColor: C.cardInner }}>
-              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15, color, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>{value}</Text>
+              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15, fontWeight: '600' }]}>{label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: label === 'Left' || label === 'Over' ? color : C.text, fontSize: 14, lineHeight: 19, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{value}</Text>
             </View>
           ))}
         </View>
@@ -455,10 +470,8 @@ export default function TodayScreen() {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {homeMacros.map(([label, value, target, color, display]) => (
               <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, minHeight: 68, justifyContent: 'center', paddingVertical: 8, gap: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: C.cardInner }}>
-                <View style={s.row}>
-                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{label}</Text>
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[s.sub, { fontSize: 12 }]}>{display}</Text>
-                </View>
+                <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{label}</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: C.text, fontSize: 14, lineHeight: 19, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{display}</Text>
                 <Progress value={target ? value / target : 0} color={color} />
               </View>
             ))}
@@ -475,6 +488,9 @@ export default function TodayScreen() {
         </View>
         {n.dynamicExtraCalories > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Dynamic Calories added {n.dynamicExtraCalories.toLocaleString()} kcal from real extra steps.</Text>}
       </Card>
+
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <Deferred cacheKey="today-hydration-targets" minHeight={430}>
       <HydrationCard date={today} />
@@ -493,7 +509,7 @@ export default function TodayScreen() {
       </Deferred>
 
       <Deferred cacheKey="today-below-fold" minHeight={980} delayMs={120}>
-      <RoutinesCard compact={compact} busy={busy} act={act} />
+      <RoutinesCard key={owner ?? 'guest'} compact={compact} />
 
       <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>
         <Card>
@@ -593,8 +609,6 @@ export default function TodayScreen() {
         </Card>
       </>}
 
-      {!!error && <FeedbackBanner kind="error" message={error} />}
-
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
@@ -618,10 +632,11 @@ export default function TodayScreen() {
       </View>
     </View>}
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
-    <Modal visible={sheet !== null} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSheet(null)}>
+    <Modal visible={sheet !== null} transparent statusBarTranslucent animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setSheet(null)}>
       <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.84)' : 'rgba(255, 255, 255, 0.90)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           <GuardedBlurView intensity={65} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
+          <View accessible={false} style={{ alignSelf: 'center', width: 34, height: 4, borderRadius: 2, backgroundColor: C.muted, opacity: 0.38 }} />
           <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} showsVerticalScrollIndicator={false}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
@@ -634,7 +649,7 @@ export default function TodayScreen() {
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{title}</Text>
               <Text style={s.sub}>{note}</Text>
             </View>)}
-          </> : <RewardsSheetContent active={sheet === 'rewards'} />}
+          </> : sheet === 'rewards' ? <RewardsSheetContent active /> : null}
           <Button title="Close" secondary onPress={() => setSheet(null)} />
           </ScrollView>
         </FeedbackPressable>
@@ -648,14 +663,32 @@ export default function TodayScreen() {
 // Declared after TodayScreen so the screen's own pick stays the first
 // useNutritionPick in the file (home-today-audit reads it that way);
 // both are only referenced from inside TodayScreen's render.
-const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
-  compact: boolean; busy: boolean; act: (fn: () => Promise<void>) => Promise<void>;
-}) {
+const RoutinesCard = React.memo(function RoutinesCard({ compact }: { compact: boolean }) {
   useAppTheme();
   const r = useNutritionPick(['addRoutine', 'deleteRoutine', 'routines', 'todayDate', 'toggleRoutine']);
   const today = r.todayDate;
   const routineBusyRef = useRef(new Set<string>());
   const [routineMessage, setRoutineMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pendingRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  // Keep routine-only progress and errors inside the card, instead of
+  // rerendering the calorie ring, weather and every other Home section.
+  const act = useCallback(async (fn: () => Promise<void>) => {
+    pendingRef.current += 1;
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      pendingRef.current -= 1;
+      if (mountedRef.current && pendingRef.current === 0) setBusy(false);
+    }
+  }, []);
   return <Card>
     <View style={s.row}>
       <Text style={s.label}>Routines</Text>
@@ -663,9 +696,10 @@ const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
     </View>
     {r.routines.length ? r.routines.map(routine => {
       const done = routine.doneDates.includes(today);
-      return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
-        onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await r.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (Platform.OS === 'android' ? (C.bg === '#000000' ? '#12291C' : '#E6F4EC') : C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
+      return <View key={routine.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: done ? (Platform.OS === 'android' ? (C.bg === '#000000' ? '#12291C' : '#E6F4EC') : C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, paddingHorizontal: 8 }}>
+        <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
+          onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await r.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
+          style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, padding: 6 }}>
         <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.green : C.card, borderColor: done ? C.green : C.line, borderWidth: 1 }}>
           {done && <Check color={C.onAccent} size={15} strokeWidth={3} />}
         </View>
@@ -673,18 +707,25 @@ const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
           <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>{routine.name}</Text>
           {!!routine.time && <Text style={{ color: C.muted, fontSize: 12 }}>{routine.time}</Text>}
         </View>
-        <Text style={{ color: done ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{done ? 'Done' : 'Tap'}</Text>
+        <Text style={{ color: done ? C.green : C.muted, fontSize: 12, fontWeight: '600' }}>{done ? 'Done' : 'Tap'}</Text>
+        </FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete routine ' + routine.name}
           onPress={() => {
-            const remove = () => { setRoutineMessage(''); void act(async () => { await r.deleteRoutine(routine.id); }); };
+            const remove = () => {
+              if (!mountedRef.current || routineBusyRef.current.has(routine.id)) return;
+              routineBusyRef.current.add(routine.id);
+              setRoutineMessage('');
+              void act(async () => { await r.deleteRoutine(routine.id); }).finally(() => routineBusyRef.current.delete(routine.id));
+            };
             if (Platform.OS === 'web') { remove(); return; }
             Alert.alert('Delete routine?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: remove }]);
           }}
-          style={{ padding: 6 }}>
+          style={{ width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Trash2 color={C.muted} size={17} />
         </FeedbackPressable>
-      </FeedbackPressable>;
+      </View>;
     }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
+    {!!error && <FeedbackBanner kind="error" message={error} />}
     {!!routineMessage && <Text accessibilityRole="alert" style={{ color: C.danger, fontSize: 13, fontWeight: '700' }}>{routineMessage}</Text>}
     <RoutineAddRow compact={compact} busy={busy} onAdd={async name => {
       if (r.routines.some(routine => routine.name.trim().toLowerCase() === name.trim().toLowerCase())) {

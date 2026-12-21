@@ -72,7 +72,7 @@ describe('round 40 heavy anchor bottom exit', () => {
     expect(heavyBottomExitAnchor(rendered, false, false, keyOf, idsOf)).toBeNull();
     expect(heavyBottomExitAnchor(rendered, true, true, keyOf, idsOf)).toBeNull();
     const scroll = screen.slice(
-      screen.indexOf('if (wasAtBottom && !atBottomRef.current)'),
+      screen.indexOf('if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId)'),
       screen.indexOf('} else if (!wasAtBottom && atBottomRef.current)'),
     );
     expect(scroll).toContain('heavyBottomExitAnchor(');

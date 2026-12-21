@@ -7,6 +7,7 @@ import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
 import BellOff from 'lucide-react-native/icons/bell-off';
@@ -92,7 +93,7 @@ import { cachedReadyChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersio
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
-import { headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
+import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
@@ -2207,17 +2208,18 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
 // Skeleton bubbles show only on a first open with no cache at all.
 function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
   const active = useSocialAnimationActive();
+  const reducedMotion = useReducedMotion();
   const dm = dmChatTheme(useColorScheme());
   const pulse = useStableAnimatedValue(0.45);
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active || reducedMotion) { pulse.setValue(0.55); return undefined; }
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 0.9, duration: 620, useNativeDriver: true }),
       Animated.timing(pulse, { toValue: 0.45, duration: 620, useNativeDriver: true }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [active, pulse]);
+  }, [active, pulse, reducedMotion]);
   const rows = [
     { own: false, width: '58%', height: 44 },
     { own: true, width: '46%', height: 40 },
@@ -2281,6 +2283,9 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   floatingGlass: ReturnType<typeof floatingChatGlass>;
   blurTint: 'dark' | 'light';
   safeMode?: boolean;
+  keyboardOpen: boolean;
+  onFocus: () => void;
+  onBlur: () => void;
   onChangeText: (value: string) => void;
   onSelectionChange: (cursor: number) => void;
   onSend: () => void;
@@ -2288,7 +2293,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   onAttach: () => void;
 }>(function RoomComposer({
   initialValue, busy, attachOpen, composerBottom, dm, floatingGlass, blurTint, safeMode = false,
-  onChangeText, onSelectionChange, onSend, onRecord, onAttach,
+  keyboardOpen, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach,
 }, ref) {
   const [text, setText] = useState(initialValue);
   const inputRef = useRef<TextInput | null>(null);
@@ -2307,8 +2312,8 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <Animated.View style={[styles.composer, styles.floatingGlass, { overflow: 'hidden', backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
-      {!safeMode && <GuardedBlurView intensity={52} tint={blurTint} fallbackColor={floatingGlass.composer} />}
+    <Animated.View style={[styles.composer, styles.floatingGlass, { overflow: 'hidden', borderRadius: 25, backgroundColor: keyboardOpen ? dm.surfaceStrong : floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
+      {!safeMode && !keyboardOpen && <GuardedBlurView intensity={52} tint={blurTint} fallbackColor={floatingGlass.composer} />}
       <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F97316', alignItems: 'center', justifyContent: 'center', flexShrink: 0, shadowColor: '#F97316', shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
         <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
           <Plus size={26} color="#FFFFFF" strokeWidth={2.4} />
@@ -2323,7 +2328,9 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={floatingGlass.muted}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: 106, paddingTop: 9, paddingBottom: 9, paddingHorizontal: 8 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 8 }}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onChangeText={value => {
           setText(value);
           onChangeText(value);
@@ -2334,8 +2341,10 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         }}
       />
       {hasText ? (
-        <FeedbackPressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 54, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Send message" accessibilityState={{ disabled: busy }} disabled={busy} onPress={onSend} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>
+            <ArrowUp size={21} color={dm.accentText} strokeWidth={2.7} />
+          </View>
         </FeedbackPressable>
       ) : (
         <FeedbackPressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
@@ -3079,6 +3088,16 @@ export default function RoomChatScreen() {
   // Follow scrolls use this so reading a little above the
   // end never gets yanked down by a new arrival.
   const trulyAtEndRef = useRef(true);
+  // Composer focus opts into following the latest row; explicit scrolling
+  // or jumping to history always cancels that intent.
+  const composerFollowRoomRef = useRef<string | null>(null);
+  const composerFollowFrameRef = useRef<number | null>(null);
+  const cancelComposerFollow = useCallback(() => {
+    composerFollowRoomRef.current = null;
+    if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
+    composerFollowFrameRef.current = null;
+  }, []);
+  useEffect(() => cancelComposerFollow, [cancelComposerFollow]);
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
   const lastMarkedReadSeqRef = useRef<number | undefined>(undefined);
@@ -3420,6 +3439,13 @@ export default function RoomChatScreen() {
   const [chatScrolling, setChatScrolling] = useState(false);
   const chatScrollResumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatDraggingRef = useRef(false);
+  const resetChatViewport = useCallback(() => {
+    cancelComposerFollow();
+    if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
+    chatScrollResumeRef.current = null;
+    chatDraggingRef.current = false;
+    setChatScrolling(false);
+  }, [cancelComposerFollow]);
   useEffect(() => () => {
     if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
   }, []);
@@ -3447,7 +3473,7 @@ export default function RoomChatScreen() {
   secretListShowingRef.current = secretRevealed && !activeRoomId && !showAiChat;
   secretSurfaceRef.current = secretActiveRoomRef.current
     || (secretRevealed && !activeRoomId);
-  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
+  useLayoutEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId || showAiChat); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
   // The open room can become secret in place through the
   // secret command or a socket update from another device.
   // That return to a secret surface cancels a grace timer
@@ -3466,10 +3492,12 @@ export default function RoomChatScreen() {
     flushRoomMessageCache();
     flushPendingRead();
     resetSwipeScrollLock();
+    resetChatViewport();
+    Keyboard.dismiss();
     void hapticTabSelect();
-    setChatImmersive(false);
+    // Restore tab chrome only after the room/Coach has actually exited.
     setLeavingChat(true);
-  }, [flushPendingRead, flushRoomMessageCache, resetSwipeScrollLock]);
+  }, [flushPendingRead, flushRoomMessageCache, resetSwipeScrollLock, resetChatViewport]);
   // Registered every render so hide and grace expiry always clear
   // the latest sheets, actions and search. Closing a secret room
   // mirrors the normal exit cleanup, only without the transition,
@@ -3508,6 +3536,7 @@ export default function RoomChatScreen() {
     setAlbumDraft(null);
     setExpandedStacks(new Set());
     if (!closeSecretRoom) return;
+    resetChatViewport();
     flushRoomMessageCache();
     flushPendingRead();
     resetSwipeScrollLock();
@@ -3893,6 +3922,7 @@ export default function RoomChatScreen() {
     // room or showing the recording presence there.
     if (activeRoomRef.current !== room.id) cancelVoiceSession();
     const token = ++openRoomTokenRef.current;
+    resetChatViewport();
     // Room switch clears the old room rows at once. Keeping them
     // painted the previous room under the new header, and the
     // debounced cache save then wrote room A messages under
@@ -3904,6 +3934,9 @@ export default function RoomChatScreen() {
       setMessages([]);
     }
     activeRoomRef.current = room.id;
+    // The first frame must already know that cache/history is loading.
+    setLoading(true);
+    setUpdating(false);
     setActiveRoomId(room.id);
     if (room.secret) {
       // Secret room return cancels the grace.
@@ -3982,7 +4015,7 @@ export default function RoomChatScreen() {
       .filter(entry => entry.roomId === room.id)
       .map(entry => queuedToMessage(entry));
     let cachedMessages: RoomMessage[] = [];
-    const cached = captured.accountId ? await loadCachedRoomMessages(captured.accountId, room.id) : null;
+    const cached = captured.accountId ? await loadCachedRoomMessages(captured.accountId, room.id).catch(() => null) : null;
     if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
     if (cached?.messages.length) {
       cachedMessages = cached.messages;
@@ -4078,12 +4111,13 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
     const previous = accountRef.current;
     if (previous && previous !== accountId) {
+      resetChatViewport();
       void clearRoomCache(previous);
       clearChatMediaCache(previous);
       clearRoomThumbCache();
@@ -4217,7 +4251,7 @@ export default function RoomChatScreen() {
       setFullImageSaveError('');
     }
     accountRef.current = accountId;
-  }, [accountId, cancelVoiceSession, hideSecretReveal, setDraft, setNewBelowCount]);
+  }, [accountId, cancelVoiceSession, hideSecretReveal, setDraft, setNewBelowCount, resetChatViewport]);
 
   useEffect(() => {
     if (!signedIn) return undefined;
@@ -4371,7 +4405,7 @@ export default function RoomChatScreen() {
     // or an open secret room, cancels it.
     if (secretListShowingRef.current || secretActiveRoomRef.current) clearSecretHideTimer();
     setActiveChatRoom(activeRoomRef.current, secretActiveRoomRef.current);
-    setChatImmersive(!!activeRoomRef.current);
+    setChatImmersive(!!activeRoomRef.current || showAiChatRef.current);
     setChatFullBleed(!!activeRoomRef.current || showAiChatRef.current);
     tryOpenPendingRoom();
     if (accountRef.current && !roomsRef.current.length) {
@@ -4893,7 +4927,7 @@ export default function RoomChatScreen() {
     // Leaving Social for another tab starts the same ten minute
     // grace, open secret chat included. Expiry closes that room
     // behind the tab and hides. Returning inside the grace cancels.
-    return () => { cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -5026,7 +5060,27 @@ export default function RoomChatScreen() {
     });
   }, [messages, activeRoomId, handleDeletedMessage]);
 
+  const followComposerViewport = useCallback(() => {
+    const roomId = composerFollowRoomRef.current;
+    if (!roomId || activeRoomRef.current !== roomId || chatDraggingRef.current || heavyCappedRef.current || showRoomSearchRef.current || chatCoveredRef.current || AppState.currentState !== 'active') return false;
+    if (composerFollowFrameRef.current === null) {
+      composerFollowFrameRef.current = requestAnimationFrame(() => {
+        composerFollowFrameRef.current = null;
+        if (composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active') {
+          listRef.current?.scrollToEnd({ animated: false });
+        }
+      });
+    }
+    return true;
+  }, []);
+
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
+    if (followComposerViewport()) {
+      // Actual viewability, not a scheduled snap, determines read receipts.
+      trulyAtEndRef.current = !heavyCappedRef.current && listLayoutHeightRef.current > 0
+        && chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current) < CHAT_TRULY_AT_END_DISTANCE_PX;
+      return;
+    }
     if (!atBottomRef.current) return;
     const layoutHeight = listLayoutHeightRef.current;
     const contentHeight = listContentHeightRef.current;
@@ -5044,7 +5098,7 @@ export default function RoomChatScreen() {
       dragging: chatDraggingRef.current,
     })) return;
     listRef.current?.scrollToEnd({ animated });
-  }, []);
+  }, [followComposerViewport]);
 
   // Typing lane removal: compensate the offset by the
   // exact shortfall before the lane leaves, so visible
@@ -5108,12 +5162,12 @@ export default function RoomChatScreen() {
     const follow = previous.roomId === activeRoomId
       && shouldFollowAppendedMessage(
         previous.messages, messages, meRef.current,
-        trulyAtEndRef.current, chatDraggingRef.current,
+        trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current,
       );
     prevFollowMessagesRef.current = { roomId: activeRoomId, messages };
     const last = messages[messages.length - 1];
     if (!follow || !activeRoomId || !chatListReady) return;
-    if (trulyAtEndRef.current || last?.userId === meRef.current) {
+    if (trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId || last?.userId === meRef.current) {
       if (last?.userId === meRef.current && heavyCappedRef.current) {
         // My own send past a capped anchored window is not
         // rendered yet. Clear the anchor and new below count
@@ -5131,8 +5185,8 @@ export default function RoomChatScreen() {
       const timers = [80, ...(ownMedia ? [260] : [])].map(delay => setTimeout(() => {
         // Recheck at scroll time. A drag that began after
         // the arrival still wins over the follow scroll.
-        if (chatDraggingRef.current) return;
-        if (!ownLast && !trulyAtEndRef.current) return;
+        if (activeRoomRef.current !== activeRoomId || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
+        if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;
         // A tall photo or video row may not be measured yet.
         // Animated scroll into that unmeasured area showed a
         // blank chat on Android. Land directly, then settle
@@ -7183,6 +7237,7 @@ export default function RoomChatScreen() {
   }, [recordHistoryGaps]);
 
   const jumpToMessage = useCallback((messageId: string) => {
+    cancelComposerFollow();
     scrollToIndexRetryRef.current = 0;
     const scrollTo = (list: RoomMessage[]) => {
       let displayIndex = -1;
@@ -7279,7 +7334,7 @@ export default function RoomChatScreen() {
       }
       setTimeout(() => scrollTo(merged), 120);
     }).catch(() => setError('That message has not loaded yet.'));
-  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages]);
+  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages, cancelComposerFollow]);
 
   jumpToMessageRef.current = jumpToMessage;
 
@@ -9070,6 +9125,7 @@ export default function RoomChatScreen() {
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   // Overlay clearance for jump targets and the skeleton only.
   // List padding stays fixed so overlays never shift rows.
+  const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
@@ -9162,8 +9218,8 @@ export default function RoomChatScreen() {
             });
             return (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
-                  {status.label}
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                  {Platform.OS === 'android' && status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
                 </Text>
               </View>
             );
@@ -9272,9 +9328,12 @@ export default function RoomChatScreen() {
           messageScroll(event);
           if (!positionedKeyRef.current) return;
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          const viewportChanged = Math.abs(listLayoutHeightRef.current - layoutMeasurement.height) > 1
+            || Math.abs(listContentHeightRef.current - contentSize.height) > 1;
           listOffsetYRef.current = contentOffset.y;
           listContentHeightRef.current = contentSize.height;
           listLayoutHeightRef.current = layoutMeasurement.height;
+          if (viewportChanged) followComposerViewport();
           const wasAtBottom = atBottomRef.current;
           atBottomRef.current = !heavyCappedRef.current
             && (Date.now() < openingSettleUntilRef.current
@@ -9296,7 +9355,7 @@ export default function RoomChatScreen() {
           // window takes over again. The capped end is not the
           // real bottom: the anchor and new below count stay
           // until the pill tap clears them.
-          if (wasAtBottom && !atBottomRef.current) {
+          if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId) {
             // Anchor at the first rendered row. The rendered
             // rows are the newest window so this slice keeps
             // every rendered row and the newest rows until
@@ -9329,6 +9388,7 @@ export default function RoomChatScreen() {
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => {
           openingSettleUntilRef.current = 0;
+          cancelComposerFollow();
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           if (!heavyChatRef.current) setChatScrolling(true);
@@ -9388,7 +9448,7 @@ export default function RoomChatScreen() {
         // or bottom padding when one appeared shifted every row
         // under the finger. The bottom reserve is always there
         // for the upload bar, the top only clears the header.
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance, paddingBottom: 76 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76 }}
         onScrollToIndexFailed={info => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           if (scrollToIndexRetryRef.current >= 2) return;
@@ -9604,6 +9664,45 @@ export default function RoomChatScreen() {
           </View>
         );
       })()}
+      {/* Absolute overlay pills. In flow they pushed the composer
+          and list whenever they appeared or cleared. */}
+      {unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0 && (
+        <FeedbackPressable
+          accessibilityRole="button"
+          accessibilityLabel={`${unreadRemaining} unread messages above. Tap to jump to new messages`}
+          onPress={() => { void hapticButtonPress(); jumpToMessage(unreadAnchor.firstUnreadId); }}
+          style={{ position: 'absolute', alignSelf: 'center', bottom: roomUploadBarVisible ? 82 : 8, zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↑ {unreadRemaining} unread</Text>
+        </FeedbackPressable>
+      )}
+      {(newBelowCount > 0 || hiddenBelowItems > 0) && (
+        <FeedbackPressable
+          accessibilityRole="button"
+          accessibilityLabel={newBelowCount > 0
+            ? `${newBelowCount} new messages. Tap to scroll to latest`
+            : `${hiddenBelowItems} messages below. Tap to scroll to latest`}
+          onPress={() => {
+            void hapticButtonPress();
+            atBottomRef.current = true;
+            trulyAtEndRef.current = true;
+            setChatAtBottom(true);
+            newBelowIdsRef.current.clear();
+            setNewBelowCount(0);
+            // Clear the heavy anchor too. A capped anchored
+            // window does not render the newest rows, so
+            // scrolling to its end never reached them.
+            setHeavyAnchorKey(null);
+            setHeavyDisplayLimit(25);
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+            });
+          }}
+          style={{ position: 'absolute', alignSelf: 'center', bottom: roomUploadBarVisible ? 82 : 8, zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{newBelowCount > 0 ? `↓ ${newBelowCount} new ${newBelowCount === 1 ? 'message' : 'messages'}` : `↓ ${hiddenBelowItems} below`}</Text>
+        </FeedbackPressable>
+      )}
       </View>
       {(replyTo || editing) && (
         <ReplyComposerCard
@@ -9676,45 +9775,6 @@ export default function RoomChatScreen() {
       )}
       <VideoUploadCards accountId={accountId} roomId={activeRoom.id} heavyChat={heavyChat} glass={floatingGlass}
         accent={dm.accent} danger={colors.danger} blurTint={headerBlurTint} scheme={colorScheme} />
-      {/* Absolute overlay pills. In flow they pushed the composer
-          and list whenever they appeared or cleared. */}
-      {unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0 && (
-        <FeedbackPressable
-          accessibilityRole="button"
-          accessibilityLabel={`${unreadRemaining} unread messages above. Tap to jump to new messages`}
-          onPress={() => { void hapticButtonPress(); jumpToMessage(unreadAnchor.firstUnreadId); }}
-          style={{ position: 'absolute', alignSelf: 'center', bottom: composerBottomTarget + 72 + (activeRoom.secret ? 37 : 0) + (activeRoom.silentSend ? 37 : 0), zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↑ {unreadRemaining} unread</Text>
-        </FeedbackPressable>
-      )}
-      {(newBelowCount > 0 || hiddenBelowItems > 0) && (
-        <FeedbackPressable
-          accessibilityRole="button"
-          accessibilityLabel={newBelowCount > 0
-            ? `${newBelowCount} new messages. Tap to scroll to latest`
-            : `${hiddenBelowItems} messages below. Tap to scroll to latest`}
-          onPress={() => {
-            void hapticButtonPress();
-            atBottomRef.current = true;
-            trulyAtEndRef.current = true;
-            setChatAtBottom(true);
-            newBelowIdsRef.current.clear();
-            setNewBelowCount(0);
-            // Clear the heavy anchor too. A capped anchored
-            // window does not render the newest rows, so
-            // scrolling to its end never reached them.
-            setHeavyAnchorKey(null);
-            setHeavyDisplayLimit(25);
-            requestAnimationFrame(() => {
-              requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-            });
-          }}
-          style={{ position: 'absolute', alignSelf: 'center', bottom: composerBottomTarget + 72 + (activeRoom.secret ? 37 : 0) + (activeRoom.silentSend ? 37 : 0), zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>{newBelowCount > 0 ? `↓ ${newBelowCount} new messages` : `↓ ${hiddenBelowItems} below`}</Text>
-        </FeedbackPressable>
-      )}
       {attachMounted && !recording && !voicePreview && (
         <Animated.View
           accessibilityLabel="Add to chat"
@@ -9832,7 +9892,7 @@ export default function RoomChatScreen() {
         </Animated.View>
       )}
       {!!activeRoom.secret && (
-        <View accessibilityLabel="Secret chat on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View accessibilityLabel="Secret chat on" style={{ alignSelf: 'center', marginBottom: keyboardOpen ? 3 : 7, minHeight: keyboardOpen ? 22 : 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Lock size={13} color={dm.accent} strokeWidth={2.6} />
           <Text style={{ color: floatingGlass.text, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>Secret chat</Text>
         </View>
@@ -9879,6 +9939,15 @@ export default function RoomChatScreen() {
           floatingGlass={floatingGlass}
           blurTint={headerBlurTint}
           safeMode={heavyChat}
+          keyboardOpen={keyboardOpen}
+          onFocus={() => {
+            if (!heavyCappedRef.current && !showRoomSearchRef.current && !replyTo && !editing
+              && (atBottomRef.current || chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current) < CHAT_AT_BOTTOM_DISTANCE_PX + 76)) {
+              composerFollowRoomRef.current = activeRoom.id;
+              followComposerViewport();
+            }
+          }}
+          onBlur={cancelComposerFollow}
           onChangeText={value => {
             draftRef.current = value;
             updateMentionQuery(value, draftCursorRef.current);
@@ -9917,7 +9986,7 @@ export default function RoomChatScreen() {
             updateMentionQuery(draftRef.current, cursor);
           }}
           attachOpen={showAttach}
-          onSend={() => { void hapticButtonPress(); void sendText(); }}
+          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) { composerFollowRoomRef.current = activeRoom.id; followComposerViewport(); } void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
           onAttach={() => { void hapticStrongSelection(); if (!showAttach) Keyboard.dismiss(); setShowAttach(current => !current); }}
         />

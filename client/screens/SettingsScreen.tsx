@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, PanResponder, Platform, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import Check from 'lucide-react-native/icons/check';
@@ -8,6 +8,7 @@ import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import HeartHandshake from 'lucide-react-native/icons/heart-handshake';
 import Search from 'lucide-react-native/icons/search';
 import Share2 from 'lucide-react-native/icons/share-2';
+import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
@@ -73,7 +74,7 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
       <Text style={s.sub}>{label}</Text>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {options.map((option) => (
-          <FeedbackPressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral, borderColor: C.coral }]}>
+          <FeedbackPressable key={option} accessibilityRole="radio" accessibilityState={{ checked: value === option }} accessibilityLabel={`${label} ${option}`} onPress={() => { if (value === option) return; void hapticTabSelect(); onChange(option); }} style={[s.pill, { minHeight: 44, justifyContent: 'center' }, value === option && { backgroundColor: C.coral, borderColor: C.coral }]}>
             <Text style={[s.pillText, value === option && { color: C.onAccent }]}>{option}</Text>
           </FeedbackPressable>
         ))}
@@ -207,6 +208,7 @@ export default function SettingsScreen() {
   const savingPersonalRef = useRef(false);
   const savingBodyFatRef = useRef(false);
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
+  const [cloudVideoStorageChecked, setCloudVideoStorageChecked] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -321,7 +323,7 @@ export default function SettingsScreen() {
     return sections.filter((section) => settingsSearchMatches(section, keywords[section] ?? '', search));
   }, [search, sections]);
   useEffect(() => {
-    if (search.trim() && visibleSections.length) setOpenSection(visibleSections[0]!);
+    if (search.trim() && visibleSections.length) setOpenSection(current => visibleSections.includes(current) ? current : visibleSections[0]!);
   }, [search, visibleSections]);
 
   useEffect(() => { setWakingTimeInput(String(settings.wakingTime ?? '8:00 AM')); }, [settings.wakingTime]);
@@ -349,23 +351,28 @@ export default function SettingsScreen() {
   }, [n.user?.id]);
   useEffect(() => {
     if (openSection !== 'Chat Media') return;
+    setCloudVideoStorage(null);
+    setCloudVideoStorageChecked(false);
     setChatMediaStats(chatMediaCacheStats(n.user?.id));
+    if (!n.user?.id) return;
     let alive = true;
     void videoStorageStatus()
       .then(status => {
-        if (alive) setCloudVideoStorage(status);
+        if (alive) { setCloudVideoStorage(status); setCloudVideoStorageChecked(true); }
       })
       .catch(() => {
-        if (alive) setCloudVideoStorage(null);
+        if (alive) { setCloudVideoStorage(null); setCloudVideoStorageChecked(true); }
       });
     return () => { alive = false; };
   }, [n.user?.id, openSection]);
 
   const sectionHeader = (title: string) => (
     <FeedbackPressable
+      accessibilityRole="button"
       accessibilityLabel={`Toggle ${title}`}
+      accessibilityState={{ expanded: openSection === title }}
       onPress={() => { void hapticTabSelect(); setOpenSection(openSection === title ? '' : title); }}
-      style={s.row}
+      style={[s.row, { minHeight: 44 }]}
     >
       <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{title}</Text>
       {openSection === title ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
@@ -385,7 +392,7 @@ export default function SettingsScreen() {
         </FeedbackPressable>
       ) : undefined}>
       <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: StyleSheet.hairlineWidth, borderColor: C.line, borderRadius: 16, paddingHorizontal: 12, minHeight: 48 }}>
         <Search color={C.muted} size={18} />
         <TextInput
           accessibilityLabel="Search settings"
@@ -393,10 +400,18 @@ export default function SettingsScreen() {
           placeholderTextColor={C.muted}
           value={search}
           onChangeText={setSearch}
-          style={{ flex: 1, flexBasis: 0, minWidth: 0, color: C.text, paddingVertical: 14, fontSize: 15, lineHeight: 21, includeFontPadding: true }}
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          style={{ flex: 1, flexBasis: 0, minWidth: 0, color: C.text, paddingVertical: 12, fontSize: 15, lineHeight: 21, includeFontPadding: true }}
         />
+        {!!search && (
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Clear settings search" onPress={() => setSearch('')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <X color={C.muted} size={18} />
+          </FeedbackPressable>
+        )}
       </View>
-      {visibleSections.length === 0 && <Text style={s.sub}>No settings match that search.</Text>}
+      {visibleSections.length === 0 && <Card style={{ alignItems: 'center', paddingVertical: 24 }}><Search color={C.muted} size={24} /><Text style={s.label}>No settings match that search.</Text><Text style={[s.sub, { textAlign: 'center' }]}>Try a different word or clear your search.</Text></Card>}
 
       {visibleSections.includes('Personal Info') && (
         <Card>
@@ -641,7 +656,7 @@ export default function SettingsScreen() {
                       <Text style={{ color: cloudVideoStorage?.alertLevel ? C.danger : C.coral, fontWeight: '900', fontSize: 14, lineHeight: 19, fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                         {cloudVideoStorage
                           ? `${videoStorageSizeLabel(cloudVideoStorage.usedBytes)} of ${videoStorageSizeLabel(cloudVideoStorage.freeBytes)}`
-                          : 'Checking'}
+                          : cloudVideoStorageChecked ? 'Unavailable' : 'Checking'}
                       </Text>
                     </View>
                     <View style={{ height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: C.card }}>
@@ -652,7 +667,7 @@ export default function SettingsScreen() {
                         backgroundColor: cloudVideoStorage?.alertLevel ? C.danger : C.green,
                       }} />
                     </View>
-                    <Text style={s.sub}>{videoStorageDetail(cloudVideoStorage)}</Text>
+                    <Text style={s.sub}>{cloudVideoStorageChecked && !cloudVideoStorage ? 'Could not check cloud storage. Reopen Chat Media to retry.' : videoStorageDetail(cloudVideoStorage)}</Text>
                     {!!cloudVideoStorage?.configured && (cloudVideoStorage.cloudVideos > 0 || cloudVideoStorage.serverVideos > 0) && (
                       <Text style={s.sub}>
                         {cloudVideoStorage.cloudVideos} cloud videos · {cloudVideoStorage.serverVideos} server videos

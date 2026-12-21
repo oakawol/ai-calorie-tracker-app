@@ -1,15 +1,16 @@
 import { useStableAnimatedValue } from '../useStableAnimatedValue';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import Camera from 'lucide-react-native/icons/camera';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import Heart from 'lucide-react-native/icons/heart';
 import Images from 'lucide-react-native/icons/images';
@@ -59,7 +60,7 @@ import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
 import { formatMacroGrams } from '../../shared/macroFormat';
 import { fastingGapForDate, fastingHoursToday } from '../../shared/fasting';
-import { EmptyState, FeedbackBanner, FeedbackPressable, useReducedMotion, type FeedbackKind } from '../Motion';
+import { EmptyState, FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion';
 import GuardedBlurView from '../GuardedBlurView';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
@@ -97,120 +98,23 @@ const couldMatchSaved = (candidate: SavedFoodCandidate, item: SavedFoodCandidate
     || (candidate.calories === item.calories && candidate.protein === item.protein
       && candidate.carbs === item.carbs && candidate.fat === item.fat));
 
-function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
-  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const pulse = useStableAnimatedValue(0);
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
-    return () => sub.remove();
-  }, []);
-  useEffect(() => {
-    if (reduced || !focused || !appActive) { pulse.setValue(0.4); return; }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [appActive, focused, pulse, reduced]);
-  return (
-    <View style={{ position: 'relative', width: '100%' }}>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFillObject,
-          {
-            borderRadius: 20,
-            borderWidth: 1.5,
-            borderColor: '#38BDF8',
-            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.20, 0.68] }),
-            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.008] }) }],
-          },
-        ]}
-      />
-      {children}
-    </View>
-  );
-}
-
+// Content surfaces stay still; animation is reserved for a meaningful
+// change (progress, a press or a confirmed save), not a permanent glow.
 function MealEmptyVisual() {
   useAppTheme();
-  const reduced = useReducedMotion();
-  const focused = useIsFocused();
-  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  const bob = useStableAnimatedValue(0);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
-    return () => sub.remove();
-  }, []);
-
-  useEffect(() => {
-    if (reduced || !focused || !appActive) {
-      bob.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bob, { toValue: 1, duration: 1500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(bob, { toValue: 0, duration: 1500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [appActive, bob, focused, reduced]);
-
   return (
-    <Animated.View
-      style={{
-        width: 52,
-        height: 52,
-        borderRadius: 26,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)',
-        borderWidth: 1,
-        borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.32)' : 'rgba(232,93,4,0.24)',
-        transform: [
-          { translateY: bob.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
-          { scale: bob.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) },
-        ],
-      }}
-    >
-      <UtensilsCrossed color={C.coral} size={22} strokeWidth={2.2} />
-    </Animated.View>
-  );
-}
-
-function StaggeredGlassBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
-  const reduced = useReducedMotion();
-  const anim = useStableAnimatedValue(reduced || index >= 10 ? 1 : 0);
-  useEffect(() => {
-    if (reduced || index >= 10) { anim.setValue(1); return; }
-    Animated.timing(anim, {
-      toValue: 1,
-      duration: 260,
-      delay: Math.min(index, 9) * 36,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [anim, index, reduced]);
-  return (
-    <Animated.View
-      style={[
-        style,
-        {
-          opacity: anim,
-          transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-        },
-      ]}
-    >
-      {children}
-    </Animated.View>
+    <View style={{
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.cardInner,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: C.line,
+    }}>
+      <UtensilsCrossed color={C.coral} size={21} strokeWidth={2} />
+    </View>
   );
 }
 
@@ -561,13 +465,14 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
   onPreview: (item: Food) => void;
   onToggleLike: (item: Food) => void;
 }) {
+  useAppTheme(); // Memoized rows must also refresh their own text on a palette change.
   return (
     <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => onPreview(item)} onLongPress={() => onToggleLike(item)}>
-      <Card>
-        <View style={[s.row, { alignItems: 'flex-start', gap: 10 }]}>
-          <PrivateMealPhoto food={item} size={48} />
+      <Card style={{ paddingHorizontal: 12, paddingVertical: 12, gap: 6, borderRadius: 18 }}>
+        <View style={[s.row, { alignItems: 'center', gap: 10 }]}>
+          <PrivateMealPhoto food={item} size={44} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text style={s.label}>{item.name}</Text>
+            <Text style={[s.label, { lineHeight: 20, fontWeight: '700' }]}>{item.name}</Text>
             {!!item.brand && <Text style={[s.sub, { fontSize: 12 }]}>{item.brand}{item.quantity ? ' · Pack ' + item.quantity : ''}</Text>}
             <Text style={s.sub}>{item.serving} · {Math.round(item.macros.calories)} kcal{note ? ' · ' + note : ''}</Text>
             {!!item.nutritionPer100g && <Text style={[s.sub, { fontSize: 11 }]}>Per 100 g: {item.nutritionPer100g.calories} kcal · P {item.nutritionPer100g.protein}g · C {item.nutritionPer100g.carbs}g · F {item.nutritionPer100g.fat}g{item.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + item.nutritionPer100g.fiber + 'g' : ''}</Text>}
@@ -578,10 +483,10 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
             </Text>
           </View>
           <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
-            onPress={() => onToggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
+            onPress={() => onToggleLike(item)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
           </FeedbackPressable>
-          <View style={{ backgroundColor: C.cardInner, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, flexShrink: 0 }}><Plus size={19} color={C.coral} /></View>
+          <ChevronRight size={17} color={C.muted} />
         </View>
       </Card>
     </FeedbackPressable>
@@ -616,11 +521,25 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   indianFoods, recentFoods, savedFoods, busy,
   renderFoodRow, onAddSaved, savedAddingIds, onManual, onPackagedSearch, onAiLog, emptyContent, onSearchLayout, onSearchFocus,
 }: FoodSearchPanelProps) {
+  const { colors } = useAppTheme();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [packaged, setPackaged] = useState<Food[]>([]);
   const [showAllResults, setShowAllResults] = useState(false);
   const queryRef = useRef('');
+  const panelMountedRef = useRef(false);
+  useEffect(() => {
+    panelMountedRef.current = true;
+    return () => { panelMountedRef.current = false; };
+  }, []);
+  const [catalogueError, setCatalogueError] = useState(false);
+  const [catalogueRetry, setCatalogueRetry] = useState(0);
+  useEffect(() => {
+    if (indianFoods.length) return;
+    let active = true;
+    void loadIndianFoods().catch(() => { if (active) setCatalogueError(true); });
+    return () => { active = false; };
+  }, [indianFoods, catalogueRetry]);
 
   useEffect(() => { setShowAllResults(false); }, [debouncedQuery]);
   useEffect(() => {
@@ -655,15 +574,16 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       .filter((_, index) => savedNames[index]!.includes(normalized) || words.some(word => savedNames[index]!.includes(word)))
       .slice(0, 6);
     const indianResults = searchIndianFoods(debouncedQuery, indianFoods, recentFoods, 20);
-    const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
-    return { recentMatches, savedMatches, indianResults, packagedResults };
-  }, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames, packaged]);
+    return { recentMatches, savedMatches, indianResults };
+  }, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames]);
+  // A packaged result does not rerun the expensive offline ranking.
+  const packagedResults = useMemo(() => packaged.filter(item => !searchData?.indianResults.some(food => food.id === item.id)), [packaged, searchData]);
 
   const results = useMemo(() => {
     if (!searchData) return null;
-    const { recentMatches, savedMatches, indianResults, packagedResults } = searchData;
+    const { recentMatches, savedMatches, indianResults } = searchData;
     return <>
-      {!!recentMatches.length && <><Text style={s.label}>Recent meals with this name</Text>{recentMatches.map(item => renderFoodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
+      {!!recentMatches.length && <><Text style={[s.label, { color: colors.text }]}>Recent meals with this name</Text>{recentMatches.map(item => renderFoodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
       {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => {
         const routineMacros = sumMacros(routine.foods);
         return <Card key={routine.id} style={{ padding: 16 }}>
@@ -678,47 +598,58 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       </Card>;
       })}</>}
       <Text style={s.label}>Indian foods</Text>
-      {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>{normalizeFoodName(debouncedQuery).length === 1 ? 'Type one more letter to search Indian foods.' : 'No close Indian food match. AI log above can still estimate it.'}</Text>}
+      {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>{!indianFoods.length ? (catalogueError ? 'Offline foods are unavailable. Retry above or use AI log.' : 'Loading offline foods…') : normalizeFoodName(debouncedQuery).length === 1 ? 'Type one more letter to search Indian foods.' : 'No close Indian food match. AI log above can still estimate it.'}</Text>}
       {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
       {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
     </>;
-  }, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults]);
+  }, [searchData, packagedResults, indianFoods.length, catalogueError, debouncedQuery, busy, renderFoodRow, onAddSaved, savedAddingIds, showAllResults, colors]);
 
   return <>
     <View collapsable={false} onLayout={event => onSearchLayout(event.nativeEvent.layout.y)}>
-    <Card>
-      <Text style={s.label}>Search meals</Text>
-      <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
-        value={query} onChangeText={changeQuery} onFocus={onSearchFocus} maxLength={300} returnKeyType="search" autoCorrect={false}
-        style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-      <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
+    <Card style={{ padding: 14, gap: 12, borderRadius: 20 }}>
+      <Text accessibilityRole="header" style={[s.label, { fontSize: 17, fontWeight: '700' }]}>Search meals</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: C.cardInner, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: C.line, paddingLeft: 12 }}>
+        <Search color={C.muted} size={19} />
+        <TextInput accessibilityLabel="Search food" placeholder="Food, meal or ingredient" placeholderTextColor={C.muted}
+          value={query} onChangeText={changeQuery} onFocus={onSearchFocus} maxLength={300} returnKeyType="search" autoCorrect={false}
+          selectionColor={C.coral} cursorColor={C.coral}
+          style={[s.input, { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 10, backgroundColor: 'transparent', color: C.text, borderWidth: 0 }]} />
+        {!!query && <FeedbackPressable accessibilityRole="button" accessibilityLabel="Clear food search" onPress={() => changeQuery('')}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <X size={18} color={C.muted} />
+        </FeedbackPressable>}
+      </View>
+      <Text style={[s.sub, { fontSize: 12, lineHeight: 17 }]}>{indianFoods.length ? `${indianFoods.length.toLocaleString()} foods available offline · Recent and saved first` : catalogueError ? 'Offline foods unavailable · Recent and saved first' : 'Preparing offline foods · Recent and saved first'}</Text>
+      {!indianFoods.length && catalogueError && <Button title="Retry offline catalogue" secondary onPress={() => { setCatalogueError(false); setCatalogueRetry(value => value + 1); }} />}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Button style={{ flex: 1, minWidth: 132 }} title="Packaged foods" accessibilityLabel="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
           onPress={() => {
             const searched = queryRef.current.trim();
-            // A slow packaged search must not land under a newer query.
+            // Background jobs can complete after search has been left.
+            // Accept only a live panel showing the exact queried text.
             onPackagedSearch(searched, found => {
+              if (!panelMountedRef.current) return;
               if (queryRef.current.trim() === searched) setPackaged(found);
             });
           }} />
-        <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={onManual} />
+        <Button style={{ flex: 1, minWidth: 132 }} title="Enter manually" secondary onPress={onManual} />
       </View>
     </Card>
     </View>
     {normalizeFoodName(query) ? <>
       <FeedbackPressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
         onPress={() => onAiLog(queryRef.current.trim())}>
-        <Card style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1 }}>
+        <Card style={{ padding: 14, borderRadius: 18, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth }}>
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>AI log “{query.trim()}”</Text>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '700' }}>AI log “{query.trim()}”</Text>
               <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>AI estimates the full meal. You confirm quantity before saving.</Text>
             </View>
             <Sparkles color={C.text} size={23} />
           </View>
         </Card>
       </FeedbackPressable>
-      {results}
+      {normalizeFoodName(query) === normalizeFoodName(debouncedQuery) ? results : <Text accessibilityLiveRegion="polite" style={s.sub}>Searching foods…</Text>}
     </> : emptyContent}
   </>;
 });
@@ -740,7 +671,6 @@ export default function LogScreen() {
   const [meal, setMeal] = useState<MealType>(autoMeal);
   const [mealSectionOpen, setMealSectionOpen] = useState<Record<string, boolean>>({});
   const [libraryTab, setLibraryTab] = useState('Discover');
-  const [indianFoods, setIndianFoods] = useState(getLoadedBundledFoods);
   const [food, setFood] = useState<Food | null>(null);
   const [editName, setEditName] = useState('');
   const [baseMacros, setBaseMacros] = useState<Macros>({ calories: 0, protein: 0, carbs: 0, fat: 0 });
@@ -861,11 +791,6 @@ export default function LogScreen() {
   const externalAddKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void loadIndianFoods().then(foods => { if (active) setIndianFoods(foods); }).catch(() => undefined);
-    return () => { active = false; };
-  }, []);
-  useEffect(() => {
     aiProcessing.dropAiJobsExceptOwner(accountOwnerKey);
     if (previousOwnerRef.current === accountOwnerKey) return;
     previousOwnerRef.current = accountOwnerKey;
@@ -932,10 +857,10 @@ export default function LogScreen() {
   useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
   // The fasting clock keeps moving while this screen stays open.
   useEffect(() => {
-    if (!focused || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
+    if (!focused || mode !== null || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
     const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
     return () => clearInterval(timer);
-  }, [focused, n.appSettings.fastingTracker, n.selectedDate, today]);
+  }, [focused, mode, n.appSettings.fastingTracker, n.selectedDate, today]);
   // The strip ends at today, so open it scrolled to the selected day
   // instead of showing two weeks ago with today off screen.
   useEffect(() => {
@@ -964,6 +889,9 @@ export default function LogScreen() {
   const entries = useMemo(() => n.logs.filter(l => l.date === n.selectedDate), [n.logs, n.selectedDate]);
   const total = useMemo(() => sumMacros(entries), [entries]);
   const catalogueReady = useFoodCatalogueReady();
+  // Read the same subscribed snapshot used by micronutrients. An idle or
+  // explicit retry now refreshes search too, even if the first load failed.
+  const indianFoods = getLoadedBundledFoods();
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const dayWaterLogs = useMemo(() => n.waterLogs.filter(l => l.date === n.selectedDate), [n.selectedDate, n.waterLogs]);
   const waterTotal = useMemo(() => waterTotalMl(dayWaterLogs, entries, n.selectedDate), [dayWaterLogs, entries, n.selectedDate]);
@@ -979,6 +907,8 @@ export default function LogScreen() {
     for (const entry of entries) grouped.get(entry.meal)?.push(entry);
     return grouped;
   }, [entries]);
+  const caloriesByMeal = useMemo(() => new Map(MEALS.map(({ id }) => [id, sumMacros(entriesByMeal.get(id) ?? []).calories])), [entriesByMeal]);
+  const entriesWaterFloor = useMemo(() => waterIsFloor(entries), [entries]);
 
   const combinedSavedRoutines = useMemo(() => n.savedFoods.flatMap(routine => {
     if (routine.foods.length < 2) return [];
@@ -1938,7 +1868,7 @@ export default function LogScreen() {
     const liked = isLiked(item);
     return (
     <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
-      onPress={() => void toggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
+      onPress={() => void toggleLike(item)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
       <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
     </FeedbackPressable>
     );
@@ -2282,7 +2212,7 @@ export default function LogScreen() {
   const glassCardBg = Platform.OS === 'android' ? (isOled ? '#161822' : '#FFFFFF') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
   const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
 
-  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false, index = 0) => {
+  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false) => {
     const inner = (
       <View
         style={{
@@ -2290,15 +2220,14 @@ export default function LogScreen() {
           minWidth: 0,
           backgroundColor: glassCardBg,
           borderColor: hero ? (isOled ? 'rgba(255,255,255,0.18)' : 'rgba(56,189,248,0.28)') : glassBorder,
-          borderWidth: 1,
-          borderRadius: 18,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderRadius: 20,
           overflow: 'hidden',
-          padding: hero ? 0 : 11,
+          padding: hero ? 0 : 12,
           gap: hero ? 0 : 4,
           minHeight: hero ? undefined : 108,
         }}
       >
-        <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         {hero ? (
           <LinearGradient
             colors={Platform.OS === 'android' ? (isOled ? ['#1B2A3D', '#1D1F29', '#342428'] : ['#E0F2FE', '#FFFFFF', '#FFEDD5']) : isOled ? ['rgba(56,189,248,0.16)', 'rgba(255,255,255,0.03)', 'rgba(255,107,74,0.14)'] : ['rgba(224,242,254,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,237,213,0.82)']}
@@ -2306,19 +2235,17 @@ export default function LogScreen() {
             end={{ x: 1, y: 1 }}
             style={{ padding: 16, gap: 8 }}
           >
-            <View style={s.row}>
-              <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
-              <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
-            </View>
-            <Text style={{ color, fontSize: 28, lineHeight: 33, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-            <Progress value={fraction} color={color} />
+            <Text style={[s.sub, { fontSize: 13, fontWeight: '700' }]}>{label}</Text>
+            <Text style={{ color: C.text, fontSize: 34, lineHeight: 41, letterSpacing: -1.2, includeFontPadding: true, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
+            <Text style={[s.sub, { fontSize: 12, lineHeight: 17 }]}>{target}</Text>
+            <Progress value={fraction} color={color} accessibilityLabel={label} accessibilityValueText={value + ', ' + target} />
           </LinearGradient>
         ) : (
           <>
             <Text numberOfLines={1} style={[s.sub, { fontSize: 12, lineHeight: 15, fontWeight: '700' }]}>{label}</Text>
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color, fontSize: 21, lineHeight: 24, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5, lineHeight: 15 }]}>{target}</Text>
-            <Progress value={fraction} color={color} />
+            <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 15 }]}>{target}</Text>
+            <Progress value={fraction} color={color} accessibilityLabel={label} accessibilityValueText={value + ', ' + target} />
           </>
         )}
       </View>
@@ -2326,14 +2253,14 @@ export default function LogScreen() {
     if (hero) {
       return (
         <View key={label} style={{ flexGrow: 1, flexBasis: '100%', minWidth: 0 }}>
-          <NutritionBreathingAura>{inner}</NutritionBreathingAura>
+          {inner}
         </View>
       );
     }
     return (
-      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
+      <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
         {inner}
-      </StaggeredGlassBlock>
+      </View>
     );
   };
 
@@ -2389,9 +2316,9 @@ export default function LogScreen() {
       const day = parseLocalDate(date);
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
-        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (Platform.OS === 'android' ? (isOled ? '#33201B' : '#FDECE4') : isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
+        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (Platform.OS === 'android' ? (isOled ? '#33201B' : '#FDECE4') : isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1 : StyleSheet.hairlineWidth }}>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : WEEKDAY_SHORT[day.getDay()]}</Text>
-        <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
+        <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{MONTH_SHORT[day.getMonth()]}</Text>
       </FeedbackPressable>;
     })}
@@ -2399,32 +2326,33 @@ export default function LogScreen() {
 
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
-  const entriesWaterFloor = waterIsFloor(entries);
   const nutritionSummaryCards = mode === null ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
-    {nutrientCard('Protein', formatMacroGrams(total.protein), 'of ' + formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
-    {nutrientCard('Fiber', fiberRow?.known ? (fiberRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', fiberRow?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + fiberRow.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
-    {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
-    {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
-    {nutrientCard('Sugar', sugarRow?.known ? (sugarRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', sugarRow?.known ? 'of 50 g guide · ' + sugarRow.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
-    {nutrientCard('Water', (entriesWaterFloor ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (entriesWaterFloor ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
+    {nutrientCard('Protein', formatMacroGrams(total.protein), 'of ' + formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach)}
+    {nutrientCard('Fiber', fiberRow?.known ? (fiberRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', fiberRow?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + fiberRow.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green)}
+    {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)}
+    {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
+    {nutrientCard('Sugar', sugarRow?.known ? (sugarRow.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', sugarRow?.known ? 'of 50 g guide · ' + sugarRow.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink)}
+    {nutrientCard('Water', (entriesWaterFloor ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (entriesWaterFloor ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue)}
   </View> : null;
 
-  const nutritionMealCards = mode === null ? MEALS.map((m, mealIndex) => {
+  const nutritionMealCards = mode === null ? MEALS.map((m) => {
     const foods = entriesByMeal.get(m.id) ?? [];
     const sectionKey = n.selectedDate + ':' + m.id;
     const sectionOpen = mealSectionOpen[sectionKey] ?? foods.length > 0;
-    return <StaggeredGlassBlock key={m.id} index={mealIndex + 5}>
-    <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, ...(tabletLandscape ? { padding: 16, gap: 10 } : {}) }}>
-      <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+    return <View key={m.id}>
+    <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, padding: 14, gap: 10 }}>
       <View style={s.row}>
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel={(sectionOpen ? 'Collapse ' : 'Expand ') + m.label} accessibilityState={{ expanded: sectionOpen }} onPress={() => { void hapticTabSelect(); setMealSectionOpen(current => ({ ...current, [sectionKey]: !sectionOpen })); }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34 }}>
-          <Text style={[s.label, { flexShrink: 1, minWidth: 0 }]}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={(sectionOpen ? 'Collapse ' : 'Expand ') + m.label} accessibilityState={{ expanded: sectionOpen }} onPress={() => { void hapticTabSelect(); setMealSectionOpen(current => ({ ...current, [sectionKey]: !sectionOpen })); }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+            <Text style={[s.label, { fontWeight: '700', lineHeight: 21 }]}>{m.label}</Text>
+            <Text style={[s.sub, { fontSize: 12, lineHeight: 17, fontVariant: ['tabular-nums'] }]}>{Math.round(caloriesByMeal.get(m.id) ?? 0).toLocaleString()} kcal · {foods.length} {foods.length === 1 ? 'food' : 'foods'}</Text>
+          </View>
           {sectionOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
         </FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
           onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
-          style={({ pressed }) => ({ minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.26)', paddingHorizontal: 13, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.26)', paddingHorizontal: 13, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
           <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
@@ -2449,7 +2377,7 @@ export default function LogScreen() {
                 const remove = () => void run(() => n.deleteFood(entry.id));
                 if (Platform.OS === 'web') { if (window.confirm(`Remove ${entry.name}? This food will be removed from your diary.`)) remove(); return; }
                 Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: remove }]);
-              }} style={{ padding: 6 }}>
+              }} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
               <Trash2 size={17} color={C.muted} />
             </FeedbackPressable>
           </View>
@@ -2457,7 +2385,7 @@ export default function LogScreen() {
       </FeedbackPressable>)}
       {sectionOpen && !foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>
-    </StaggeredGlassBlock>;
+    </View>;
   }) : null;
 
   const nutritionView = mode === null && <>

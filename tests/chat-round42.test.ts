@@ -86,9 +86,9 @@ describe('round42 follow and snap while dragging', () => {
   });
 
   it('wires dragging and truly end state into every follow scroll', () => {
-    expect(screen).toContain('trulyAtEndRef.current, chatDraggingRef.current');
+    expect(screen).toContain('trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId, chatDraggingRef.current');
     expect(screen).toContain('dragging: chatDraggingRef.current');
-    expect(screen).toContain('if (!ownLast && !trulyAtEndRef.current) return;');
+    expect(screen).toContain('if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;');
     expect(screen).toContain(') < CHAT_TRULY_AT_END_DISTANCE_PX;');
     expect(screen).toContain('atBottom: trulyAtEndRef.current && !chatDraggingRef.current');
   });

@@ -118,7 +118,7 @@ describe('round 16 list and header', () => {
   });
 
   it('upload pill and error reserve list space with a solid error pill', () => {
-    expect(screen).toContain('paddingTop: floatingHeaderClearance, paddingBottom: 76');
+    expect(screen).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
     expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
     expect(screen).toContain('(error ? 52 : 0)');
     expect(screen).toContain('backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10');
@@ -169,7 +169,7 @@ describe('round 16 sync and layout details', () => {
     expect(screen).toContain('.slice(0, 5)');
     expect(screen).toContain('maxHeight: 248');
     expect(screen).toContain("flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800'");
-    expect(screen).toContain('minHeight: 42, maxHeight: 106');
+    expect(screen).toContain('minHeight: 42, maxHeight: keyboardOpen ? 66 : 106');
   });
 
   it('caption widths tie to media and badges sit top right', () => {

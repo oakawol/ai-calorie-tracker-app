@@ -53,7 +53,7 @@ describe('round 27 finding 1 anchor trap hiddenBelow pill advance', () => {
 describe('round 27 finding 2 anchor first viewable on scroll', () => {
   it('leaving the bottom anchors without dropping rendered rows', () => {
     const scroll = screen.slice(
-      screen.indexOf('if (wasAtBottom && !atBottomRef.current)'),
+      screen.indexOf('if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId)'),
       screen.indexOf('} else if (!wasAtBottom && atBottomRef.current)'),
     );
     expect(scroll).toContain('heavyBottomExitAnchor(');

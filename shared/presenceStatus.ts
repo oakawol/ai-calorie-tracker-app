@@ -61,6 +61,12 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   return `Last seen ${day} ${time}`;
 }
 
+/** Android's narrow header uses a compact label; full status stays accessible. */
+export function compactLastSeenLabel(label: string): string {
+  const compact = label.replace(/^Last seen today /, 'Seen ').replace(/^Last seen /, '');
+  return compact === 'a while ago' ? 'Seen a while ago' : compact.charAt(0).toUpperCase() + compact.slice(1);
+}
+
 export function memberPresenceLabel(member: PresenceMember, now = Date.now()): string {
   return member.online ? 'Active now' : lastSeenLabel(member.lastSeenAt, now);
 }

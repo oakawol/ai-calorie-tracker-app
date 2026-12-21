@@ -45,7 +45,8 @@ describe('round ten main screens track', () => {
     expect(source).toContain('setCameraOpen(false);');
     expect(source).toContain("<BodyMeasurementsCard key={n.user?.id ?? 'guest'}");
     expect(source).toContain('savingBodyRef.current');
-    expect(source).toContain('item.date <= today');
+    expect(source).toContain('item.date > today) return false;');
+    expect(source).toContain('calendarDayNumber(item.date); return true;');
     expect(source).toContain('validMeasure(latestBody.bodyFatPct)');
     expect(source).toContain('isCurrentOwner(userId)');
     expect(source).toContain('if (userRef.current === owner) {');

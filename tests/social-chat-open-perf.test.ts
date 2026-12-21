@@ -86,7 +86,7 @@ describe('Android chat header and pinned bar guards', () => {
   it('reserves full pinned bar clearance above the first bubble', () => {
     expect(roomChat).toContain('const PINNED_BAR_CLEARANCE = 64;');
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);');
-    expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: 76');
+    expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
     expect(roomChat).toContain('viewOffset: chatTopClearance');
     expect(roomChat).not.toContain('(pinnedIds.length ? 52 : 0)');
   });

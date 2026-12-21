@@ -37,7 +37,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { mergeFoodLogUpdate, parseChatAction, sameCoachSavedMeal, sameFoodLogEntry, scaleChatFood, scaleChatFoodEdit, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
-import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
+import { chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { plainValuesEqual } from '../../shared/roomCacheLogic';
@@ -78,6 +78,7 @@ import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
 import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion, FeedbackPressable, useStableAnimatedValue } from '../Motion';
 import OrbitCoachBot from '../OrbitCoachBot';
+import { createCoachViewportFollow } from '../coachViewportFollow';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
 
@@ -136,6 +137,7 @@ interface CoachComposerProps {
   recording: boolean;
   hasPhoto: boolean;
   tinyChat: boolean;
+  keyboardOpen: boolean;
   onSend: (text: string) => void;
   onAttachPress: () => void;
   onPasteEmpty: () => void;
@@ -148,7 +150,7 @@ interface CoachComposerProps {
 // in a ref, so typing triggers no React state update at all. Only the
 // empty to non empty flip updates state to light up the send button.
 const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(function CoachComposer(
-  { themeMode, busy, recording, hasPhoto, tinyChat, onSend, onAttachPress, onPasteEmpty, onToggleDictation, onVoicePress }, ref,
+  { themeMode, busy, recording, hasPhoto, tinyChat, keyboardOpen, onSend, onAttachPress, onPasteEmpty, onToggleDictation, onVoicePress }, ref,
 ) {
   const inputRef = useRef<TextInput | null>(null);
   const draftRef = useRef('');
@@ -169,10 +171,11 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   void themeMode; // rerender with fresh palette colors on theme change
   const sendDisabled = busy || (!hasText && !hasPhoto);
   const showSend = hasText || hasPhoto;
+  const toolWidth = tinyChat ? 34 : 40;
   return (
     <View style={{ gap: 8 }}>
       {toolsOpen && (
-        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 12, elevation: Platform.OS === 'android' ? 2 : 6 }}>
+        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 6 }}>
           <FeedbackPressable accessibilityLabel="Attach food photo" onPress={() => { setToolsOpen(false); onAttachPress(); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
             <ImageIcon size={17} color="#A855F7" />
             <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Photo</Text>
@@ -189,8 +192,8 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
           </FeedbackPressable>
         </View>
       )}
-      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: Platform.OS === 'android' ? 2 : 8 }}>
-        <FeedbackPressable accessibilityLabel={toolsOpen ? 'Close tools' : 'More tools'} onPress={() => setToolsOpen(current => !current)} style={{ width: 40, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', gap: tinyChat ? 3 : 5, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 26, padding: 4 }}>
+        <FeedbackPressable accessibilityLabel={toolsOpen ? 'Close tools' : 'More tools'} onPress={() => setToolsOpen(current => !current)} hitSlop={5} style={{ width: toolWidth, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
           {toolsOpen ? <X size={20} color={C.muted} /> : <Plus size={22} color={C.muted} />}
         </FeedbackPressable>
         <TextInput
@@ -207,10 +210,10 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
           multiline
           maxLength={1000}
           selectionColor="#EC4899"
-          style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
+          style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE, maxHeight: keyboardOpen ? 74 : CHAT_INPUT_STYLE.maxHeight }}
         />
-        <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
-          style={{ width: 40, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
+        <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation} hitSlop={5}
+          style={{ width: toolWidth, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
           {recording ? <Square size={17} color="#fff" /> : <Mic size={21} color={C.muted} />}
         </FeedbackPressable>
         {showSend ? (
@@ -250,9 +253,9 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
   return (
     <>
           <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-            style={{ borderRadius: 24, borderWidth: 1.5, borderColor: '#A855F7', padding: compactChat ? 14 : 16, gap: 14 }}>
+            style={{ borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: C.line, padding: compactChat ? 14 : 16, gap: 12 }}>
             <View style={{ gap: 2 }}>
-              <Text style={{ color: C.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>Today&apos;s coach plan</Text>
+              <Text style={{ color: C.text, fontSize: 19, lineHeight: 24, fontWeight: '700', letterSpacing: -0.35 }}>Today&apos;s coach plan</Text>
               <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16 }}>{coachSummary.planSubtitle}</Text>
             </View>
             <View style={{ flexDirection: 'row', gap: compactChat ? 10 : 14, alignItems: 'center' }}>
@@ -368,7 +371,7 @@ const CoachAssistantText = memo(function CoachAssistantText({ content, messageId
   void themeMode;
   const segments = useMemo(() => parseChatMarkdown(content), [content]);
   return (
-    <Text style={{ color: activeAiTheme ? activeAiTheme.rxText : C.text, fontSize: 14, lineHeight: 21 }}>
+    <Text style={{ color: activeAiTheme ? activeAiTheme.rxText : C.text, fontSize: 15, lineHeight: 23 }}>
       {segments.map((segment, index) => (
         <Text
           key={`${messageId}-${index}`}
@@ -459,6 +462,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const loadingMoreTokenRef = useRef(0);
   const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
   const coachAtBottomRef = useRef(true);
+  const coachInvertedRef = useRef(false);
+  const coachGestureRef = useRef(false);
   const edgeScroll = useScrollEdgeHaptics();
   const drawerScroll = useScrollEdgeHaptics();
   const sendingRef = useRef(false);
@@ -495,10 +500,29 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [screenFocused, setScreenFocused] = useState(true);
   const [coachScrolling, setCoachScrolling] = useState(false);
+  coachGestureRef.current = coachScrolling;
+  const coachViewport = useMemo(() => createCoachViewportFollow({
+    getState: () => ({
+      owner: ownerRef.current,
+      conversation: activeIdRef.current,
+      inverted: coachInvertedRef.current,
+      focused: focusedRef.current,
+      atBottom: coachAtBottomRef.current,
+      scrolling: coachGestureRef.current,
+    }),
+    request: callback => requestAnimationFrame(callback),
+    cancel: handle => cancelAnimationFrame(handle),
+    scroll: inverted => {
+      if (inverted) scrollRef.current?.scrollToOffset({ offset: 0, animated: false });
+      else scrollRef.current?.scrollToEnd({ animated: false });
+    },
+  }), []);
+  const cancelCoachScroll = coachViewport.cancel;
   const coachScrollResumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
-  }, []);
+    cancelCoachScroll();
+  }, [cancelCoachScroll]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -508,7 +532,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setChatFullBleed(true);
     return () => {
       focusedRef.current = false;
+      cancelCoachScroll();
       setScreenFocused(false);
+      setCoachScrolling(false);
+      coachGestureRef.current = false;
+      if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
       aiProcessing.setAiCoachChatOpen(false);
       setChatImmersive(false);
       setChatFullBleed(false);
@@ -528,6 +556,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   useEffect(() => {
     if (previousOwnerRef.current === owner) return;
     previousOwnerRef.current = owner;
+    cancelCoachScroll();
+    coachAtBottomRef.current = true;
     activeIdRef.current = null;
     setActiveId(null);
     setConversations([]);
@@ -576,7 +606,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     sendingRef.current = false;
     setBusy(false);
     composerRef.current?.clear();
-  }, [owner]);
+  }, [owner, cancelCoachScroll]);
 
   // Dictation recording must not survive leaving or unmounting this screen.
   useEffect(() => () => {
@@ -603,18 +633,22 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   useEffect(() => {
     const animation = Animated.timing(composerPadding, {
-      toValue: keyboardOpen ? chatComposerBottomPadding(true) : Math.max(14, insets.bottom + 8),
-      duration: keyboardDurationRef.current,
+      toValue: keyboardOpen ? 8 : Math.max(14, insets.bottom + 8),
+      duration: reducedMotion || Platform.OS === 'android' ? 0 : keyboardDurationRef.current,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     });
     animation.start();
     return () => animation.stop();
-  }, [composerPadding, insets.bottom, keyboardOpen]);
+  }, [composerPadding, insets.bottom, keyboardOpen, reducedMotion]);
 
   useEffect(() => {
-    Animated.spring(drawerAnim, { toValue: drawer ? 1 : 0, damping: 22, stiffness: 210, mass: 0.9, useNativeDriver: true }).start();
-  }, [drawer, drawerAnim]);
+    const animation = reducedMotion
+      ? Animated.timing(drawerAnim, { toValue: drawer ? 1 : 0, duration: 0, useNativeDriver: true })
+      : Animated.spring(drawerAnim, { toValue: drawer ? 1 : 0, damping: 22, stiffness: 210, mass: 0.9, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [drawer, drawerAnim, reducedMotion]);
 
   const refreshConversations = useCallback(async (force = false) => {
     const ownerAtStart = ownerRef.current;
@@ -635,6 +669,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   const openConversation = useCallback(async (id: string) => {
     const ownerAtOpen = ownerRef.current;
+    cancelCoachScroll();
+    coachAtBottomRef.current = true;
     activeIdRef.current = id;
     setActiveId(id);
     setDrawer(false);
@@ -661,7 +697,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     } finally {
       if (activeIdRef.current === id && ownerRef.current === ownerAtOpen) setLoading(false);
     }
-  }, []);
+  }, [cancelCoachScroll]);
 
   const loadEarlierMessages = useCallback(async () => {
     if (!signedIn || !activeId || !hasMoreHistory || loadingMoreRef.current || !messages.length) return;
@@ -762,7 +798,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   });
 
   const coachSummary = useMemo(() => {
-    const todayLogs = n.logs.filter(log => log.date === today);
+    const todayLogs = todayMicro.todayLogs;
     const todayMacros = sumMacros(todayLogs);
     // A custom profile goal wins over a stale saved goal, the
     // same source Home uses.
@@ -798,18 +834,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     });
   }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights, steps, today, todayMicro]);
 
-  const scrollToEnd = useCallback(() => {
-    setTimeout(() => {
-      if (signedIn && messages.length > 0) {
-        scrollRef.current?.scrollToOffset({ offset: 0, animated: true });
-      } else {
-        scrollRef.current?.scrollToEnd({ animated: true });
-      }
-    }, 80);
-  }, [messages.length, signedIn]);
+  // The empty list becomes inverted after the first send. Read the committed
+  // orientation on the frame, rather than closing over the old message count.
+  // Coalesce optimistic/assistant updates and cancel on explicit user scroll.
+  const scrollToEnd = useCallback((force = false) => {
+    if (force) coachAtBottomRef.current = true;
+    coachViewport.schedule();
+  }, [coachViewport]);
 
   useEffect(() => {
-    if (keyboardOpen) scrollToEnd();
+    if (keyboardOpen && coachAtBottomRef.current) scrollToEnd();
   }, [keyboardOpen, scrollToEnd]);
 
   const handleComposerSend = useCallback((text: string) => { void sendRef.current(text); }, []);
@@ -846,6 +880,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     try {
       const conversation = await oracleCreateChatConversation();
       if (ownerRef.current !== ownerAtStart) return;
+      cancelCoachScroll();
+      coachAtBottomRef.current = true;
       localMessagesRef.current.delete(conversation.id);
       setConversations(current => [conversation, ...current.filter(item => item.id !== conversation.id)]);
       activeIdRef.current = conversation.id;
@@ -1174,6 +1210,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     };
     const startKey = activeIdRef.current ?? 'local-new';
     if (!fromSplit) appendLocalMessages([optimistic], startKey, ownerAtStart);
+    scrollToEnd(true);
     try {
       const key = await ensureActionConversationKey(startKey);
       if (ownerRef.current !== ownerAtStart) return;
@@ -1228,7 +1265,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (voiceOpen) setVoiceActionMessageId(messageId);
     } finally {
       actionBusyRef.current.delete(messageId);
-      scrollToEnd();
+      if (ownerRef.current === ownerAtStart && (activeIdRef.current ?? 'local-new') === convAtStart) scrollToEnd();
     }
   }
 
@@ -1308,7 +1345,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (voiceOpen) setVoiceActionMessageId(messageId);
     } finally {
       actionBusyRef.current.delete(messageId);
-      scrollToEnd();
+      if (ownerRef.current === ownerAtStart && (activeIdRef.current ?? 'local-new') === convAtStart) scrollToEnd();
     }
   }
 
@@ -1424,7 +1461,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       appendLocalMessages([errReply], convAtStart);
     } finally {
       actionBusyRef.current.delete(messageId);
-      scrollToEnd();
+      if (ownerRef.current === ownerAtStart && (activeIdRef.current ?? 'local-new') === convAtStart) scrollToEnd();
     }
   }
 
@@ -1470,7 +1507,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const conversationId = activeIdRef.current;
     const ownerAtSend = ownerRef.current;
     if (!retry && !fromSplit) appendLocalMessages([optimistic], conversationId ?? 'local-new', ownerAtSend);
-    scrollToEnd();
+    scrollToEnd(true);
     const chatContext = buildCurrentContext();
     const chatMode = mode;
     const attachedPhoto = photo;
@@ -1897,6 +1934,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     });
   }, [messages]);
   const isInverted = signedIn && messageItems.length > 0;
+  coachInvertedRef.current = isInverted;
+  // Commit the new list orientation before scheduling its first bottom anchor.
+  useEffect(() => {
+    if (isInverted) scrollToEnd();
+  }, [isInverted, scrollToEnd]);
   const displayedMessageItems = useMemo(
     () => (isInverted ? [...messageItems].reverse() : messageItems),
     [isInverted, messageItems],
@@ -1923,7 +1965,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                     resizeMode="cover"
                   />
                 )}
-                <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 22, fontWeight: '500' }}>{message.content}</Text>
               </LinearGradient>
               <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
             </View>
@@ -1935,7 +1977,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={false} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+              <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
                 <CoachAssistantText content={message.content} messageId={message.id} activeAiTheme={activeAiTheme} themeMode={themeMode} />
               </View>
               {renderActionCard(message.id, actionCard)}
@@ -1970,16 +2012,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} paused={!screenFocused || coachScrolling} />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 8 : 14, paddingTop: insets.top + (keyboardOpen ? 4 : 8), paddingBottom: keyboardOpen ? 5 : 8, gap: tinyChat ? 6 : compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden', borderBottomColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         {!activeAiTheme && <GuardedBlurView intensity={55} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />}
-        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
+        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => { Keyboard.dismiss(); if (onBack) onBack(); else router.navigate('/chat' as never); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
           <ArrowLeft size={21} color={headerTextColor} />
         </FeedbackPressable>
         <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={screenFocused} />
+          <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={screenFocused && !coachScrolling && !keyboardOpen} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: headerTextColor, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
+          <Text numberOfLines={1} style={{ color: headerTextColor, fontSize: 20, lineHeight: 24, fontWeight: '700', letterSpacing: -0.4 }}>AI Coach</Text>
           <FeedbackPressable
             accessibilityLabel={mode === 'fast' ? 'Fast mode. Tap to switch to Smart mode' : 'Smart mode. Tap to switch to Fast mode'}
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}
@@ -2018,7 +2060,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScroll={handleCoachScroll}
+        onLayout={() => { if (keyboardOpen) scrollToEnd(); }}
+        onContentSizeChange={() => { if (keyboardOpen) scrollToEnd(); }}
         onScrollBeginDrag={() => {
+          coachGestureRef.current = true;
+          cancelCoachScroll();
           if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
           setCoachScrolling(true);
         }}
@@ -2031,6 +2077,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           coachScrollResumeRef.current = setTimeout(() => setCoachScrolling(false), 120);
         }}
         onMomentumScrollBegin={() => {
+          coachGestureRef.current = true;
+          cancelCoachScroll();
           if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
           setCoachScrolling(true);
         }}
@@ -2119,7 +2167,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         )}
       />
       {signedIn && (
-        <Animated.View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: 8, paddingBottom: composerPadding, backgroundColor: C.bg }}>
+        <Animated.View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: keyboardOpen ? 4 : 8, paddingBottom: composerPadding, backgroundColor: C.bg, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth }}>
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -2136,6 +2184,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             recording={recording}
             hasPhoto={!!photo}
             tinyChat={tinyChat}
+            keyboardOpen={keyboardOpen}
             onSend={handleComposerSend}
             onAttachPress={handleAttachPress}
             onPasteEmpty={handlePasteEmpty}

@@ -98,7 +98,8 @@ describe('photo orientation', () => {
     const food = read('client/FoodCamera.tsx');
     expect(food).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, undefined, asset.exif)');
     expect(food).toContain('preparePhotoBase64(photo.uri, photo.width, photo.height, undefined, photo.exif)');
-    expect(food).toContain("uri: 'data:image/jpeg;base64,' + base64");
+    expect(food).toContain("const uri = 'data:image/jpeg;base64,' + base64;");
+    expect(food).toContain('jpegPreviewDimensions(base64)');
     const profile = read('client/ProfilePhotoEditor.tsx');
     expect(profile).toContain('prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height })');
     expect(profile.indexOf('prepareOrientedPhoto')).toBeLessThan(profile.indexOf('{ crop:'));
