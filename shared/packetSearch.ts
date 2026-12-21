@@ -1,5 +1,5 @@
 import type { ScanSourceBadge, ScannerEstimate } from './types';
-import { parseScannerNumber } from './ingredientEstimate';
+import { parseScannerNumber, type ScannerNumberUnit } from './ingredientEstimate';
 import { perPieceGrams, servingTextGrams } from './quantityUnits';
 
 export interface PacketSearchCandidate {
@@ -42,12 +42,12 @@ function cleanText(value: unknown, max = 200) {
   return cleaned && cleaned.length <= max ? cleaned : undefined;
 }
 
-function cleanNumber(value: unknown, max: number) {
-  // Extraction models sometimes return label numbers as grouped
-  // strings ("1,200" mg sodium). Parse those instead of dropping the
-  // nutrient as unknown; non numeric strings still stay unknown.
-  const number = parseScannerNumber(value);
+function cleanNumber(value: unknown, max: number, unit: ScannerNumberUnit = 'plain') {
+  const number = parseScannerNumber(value, unit);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : undefined;
+}
+function nutrientUnit(key: string): ScannerNumberUnit {
+  return key === 'calories_kcal' ? 'kcal' : key === 'sodium_mg' ? 'mg' : 'gram';
 }
 
 export function normalizePacketText(value: unknown) {
@@ -210,16 +210,16 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   if (input.candidate_weights_g !== undefined
     && (!Array.isArray(input.candidate_weights_g) || input.candidate_weights_g.length !== 1)) return null;
   const candidateWeights = Array.isArray(input.candidate_weights_g)
-    ? input.candidate_weights_g.map(weight => cleanNumber(weight, 5000)).filter((weight): weight is number => weight !== undefined && weight > 0)
+    ? input.candidate_weights_g.map(weight => cleanNumber(weight, 5000, 'gram')).filter((weight): weight is number => weight !== undefined && weight > 0)
     : [];
   if (input.candidate_weights_g !== undefined && candidateWeights.length !== 1) return null;
   const brand = cleanText(input.brand, 120);
   const productName = cleanText(input.product_name, 200) || cleanText(input.food_name, 200);
   const variant = cleanText(input.variant, 160);
-  const packWeight = cleanNumber(input.pack_weight_g, 5000);
-  const servingSize = cleanNumber(input.serving_size_g, 5000);
+  const packWeight = cleanNumber(input.pack_weight_g, 5000, 'gram');
+  const servingSize = cleanNumber(input.serving_size_g, 5000, 'gram');
   // A zero price is a missing price, never a printed price.
-  const rawPrice = cleanNumber(input.price_inr, 100000);
+  const rawPrice = cleanNumber(input.price_inr, 100000, 'rupee');
   const price = rawPrice !== undefined && rawPrice > 0 ? rawPrice : undefined;
   const sourceName = cleanText(input.source_name, 160);
   const sourceUrl = cleanText(input.source_url, 1000);
@@ -229,7 +229,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   const nutrition: Record<string, number> = {};
   const per100 = input.nutrition_per_100g && typeof input.nutrition_per_100g === 'object' ? input.nutrition_per_100g : {};
   for (const [key, , max] of NUTRIENTS) {
-    const number = cleanNumber(per100[key], max);
+    const number = cleanNumber(per100[key], max, nutrientUnit(key));
     if (number !== undefined) nutrition[key] = number;
   }
   const exactPack: Record<string, number> = {};
@@ -255,19 +255,19 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // whole candidate is rejected instead of trusting either basis.
   const coreKeys = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'];
   const perPackCopiesPer100 = coreKeys.every(key => {
-    const rawPack = cleanNumber(perPack[key], Number.POSITIVE_INFINITY);
-    const rawPer100 = cleanNumber(per100[key], Number.POSITIVE_INFINITY);
+    const rawPack = cleanNumber(perPack[key], Number.POSITIVE_INFINITY, nutrientUnit(key));
+    const rawPer100 = cleanNumber(per100[key], Number.POSITIVE_INFINITY, nutrientUnit(key));
     return rawPack !== undefined && rawPer100 !== undefined && Math.abs(rawPack - rawPer100) <= 0.001;
-  }) && coreKeys.some(key => (cleanNumber(perPack[key], Number.POSITIVE_INFINITY) ?? 0) > perPackCap(key));
+  }) && coreKeys.some(key => (cleanNumber(perPack[key], Number.POSITIVE_INFINITY, nutrientUnit(key)) ?? 0) > perPackCap(key));
   if (perPackCopiesPer100) return null;
   for (const [key] of NUTRIENTS) {
-    const number = cleanNumber(perPack[key], perPackCap(key));
+    const number = cleanNumber(perPack[key], perPackCap(key), nutrientUnit(key));
     if (number === undefined) continue;
     // A zero per pack value is an unknown placeholder unless the
     // printed per 100 g value is also zero. It must never erase a
     // known per 100 g value or dress unknown fiber, sugar or
     // sodium up as an exact zero.
-    if (number === 0 && cleanNumber(per100[key], Number.POSITIVE_INFINITY) !== 0) continue;
+    if (number === 0 && cleanNumber(per100[key], Number.POSITIVE_INFINITY, nutrientUnit(key)) !== 0) continue;
     exactPack[key] = number;
   }
   // Per-serve numbers copied into nutrition_per_pack must never become a
@@ -285,7 +285,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
       if (exactPack[key] !== undefined) nutrition[key] = exactPack[key]! * 100 / packWeight;
     }
     for (const key of ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g']) {
-      const printedPer100 = cleanNumber(per100[key], key === 'calories_kcal' ? 2000 : 100);
+      const printedPer100 = cleanNumber(per100[key], key === 'calories_kcal' ? 2000 : 100, nutrientUnit(key));
       if (printedPer100 === undefined) continue;
       const convertedPer100 = exactPack[key]! * 100 / packWeight;
       const tolerance = key === 'calories_kcal' ? Math.max(25, convertedPer100 * 0.15) : Math.max(2, convertedPer100 * 0.2);
@@ -378,10 +378,13 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
 // Subjects are in normalized form, so trans fat is tran
 // fat after the plural fold in normalizePacketText.
 const CLAIM_FREE_SUBJECTS = [
-  'added sugar', 'added salt', 'palm oil', 'tran fat',
+  'added sugar', 'refined sugar', 'added salt', 'sugar alcohol',
+  'palm oil', 'refined oil', 'tran fat',
+  'artificial flavoring', 'artificial coloring',
   'artificial flavor', 'artificial color', 'artificial preservative',
-  'sugar', 'gluten', 'preservative', 'cholesterol', 'lactose',
-  'dairy', 'caffeine', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
+  'flavoring', 'coloring', 'flavor', 'color',
+  'sugar', 'maida', 'onion', 'garlic', 'gluten', 'preservative', 'cholesterol', 'lactose',
+  'dairy', 'caffeine', 'alcohol', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
 ];
 export function canonicalPacketClaim(claim: unknown) {
   let text = normalizePacketText(claim)
@@ -390,9 +393,14 @@ export function canonicalPacketClaim(claim: unknown) {
     .replace(/\bcolours?\b/g, 'color')
     .replace(/\bfibres?\b/g, 'fiber')
     .replace(/\bwholegrain\b/g, 'whole grain')
+    .replace(/\bmultigrain\b/g, 'multi grain')
+    .replace(/\bstoneground\b/g, 'stone ground')
+    .replace(/\beggless\b/g, 'no egg')
+    .replace(/\blow (?:carbs?|carbohydrates?)\b/g, 'low carb')
     .replace(/\bbaked instead of fried\b/g, 'baked not fried')
     .replace(/\b(?:high|rich) in (protein|fiber)\b/g, 'high $1')
     .replace(/\blow in (fat|sugar|salt|sodium)\b/g, 'low $1')
+    .replace(/\blow in (?:carbs?|carbohydrates?)\b/g, 'low carb')
     .replace(/\bgood source of (protein|fiber)\b/g, 'source of $1')
     // Claim plurals fold, no preservatives beside no
     // preservative. This is claim text only, never variant.
@@ -401,6 +409,10 @@ export function canonicalPacketClaim(claim: unknown) {
       ? token.slice(0, -1)
       : token)
     .join(' ');
+  for (const subject of CLAIM_FREE_SUBJECTS) {
+    const joinedFree = `${subject.replace(/ /g, '')}free`;
+    text = text.replace(new RegExp(`\\b${joinedFree}\\b`, 'g'), `${subject} free`);
+  }
   for (const subject of CLAIM_FREE_SUBJECTS) {
     const escaped = subject.replace(/ /g, '\\s+');
     text = text
@@ -452,6 +464,47 @@ function claimsMatch(estimateClaims: unknown, candidateClaims: unknown, candidat
   // the wanted phrase, but a negated phrase never does.
   return wanted.every(claim => offered.some(entry => entry === claim || claimPhraseInText(entry, claim))
     || claimPhraseInText(candidateText, claim));
+}
+
+const FLAVOUR_TOKENS = new Set([
+  'masala', 'chatpata', 'tangy', 'tomato', 'peri', 'piri', 'cheese',
+  'cheesy', 'spicy', 'sweet', 'sour', 'salted', 'classic', 'original',
+  'pudina', 'mint', 'onion', 'cream', 'barbecue', 'bbq', 'jalapeno',
+  'chilli', 'chili', 'lemon', 'lime', 'pepper', 'garlic', 'oregano',
+  'roasted', 'smoked', 'tandoori', 'achari', 'hing', 'jeera', 'methi',
+  'schezwan', 'manchurian', 'ketchup', 'mustard', 'wasabi', 'salsa',
+  'nacho', 'ranch', 'amchur', 'imli', 'tamarind',
+  'chocolate', 'choco', 'cocoa', 'vanilla', 'strawberry', 'mango',
+  'coffee', 'caramel', 'butterscotch', 'pistachio', 'pista', 'kesar',
+  'saffron', 'cardamom', 'elaichi', 'rose', 'banana', 'orange',
+  'pineapple', 'coconut', 'almond', 'hazelnut', 'peanut', 'honey',
+  'matcha', 'blueberry', 'raspberry', 'blackcurrant', 'lychee',
+  'peach', 'apple', 'milk', 'malai', 'kulfi', 'falooda', 'thandai',
+  'badam', 'kaju', 'cashew', 'walnut', 'raisin', 'fig',
+  'jaggery', 'gur', 'paan', 'supari',
+]);
+const FLAVOUR_SYNONYMS = new Map(Object.entries({
+  pudina: 'mint', imli: 'tamarind', chilli: 'chili', bbq: 'barbecue',
+  hing: 'asafoetida', jeera: 'cumin', methi: 'fenugreek',
+  choco: 'chocolate', cocoa: 'chocolate', pista: 'pistachio',
+  kesar: 'saffron', elaichi: 'cardamom', badam: 'almond',
+  kaju: 'cashew', gur: 'jaggery', paan: 'pan', cheesy: 'cheese',
+  piri: 'peri',
+}));
+function flavourTokensIn(text: unknown) {
+  return new Set(normalizePacketText(text).split(' ')
+    .filter(token => FLAVOUR_TOKENS.has(token))
+    .map(token => FLAVOUR_SYNONYMS.get(token) || token));
+}
+// An estimate naming a flavour names it exactly. An extra
+// candidate flavour is another SKU even when the variant
+// field is omitted. A generic estimate can be completed.
+function flavourIdentityExact(estimateText: unknown, candidateText: unknown) {
+  const estimate = flavourTokensIn(estimateText);
+  if (!estimate.size) return true;
+  const candidate = flavourTokensIn(candidateText);
+  return estimate.size === candidate.size
+    && [...estimate].every(token => candidate.has(token));
 }
 
 export function packetIdentityMatches(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
@@ -510,7 +563,12 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
       && (weightExact || Number(estimate.printed_per_serve_calories) > 0)
       && claimMatches;
   }
+  const flavourMatches = flavourIdentityExact(
+    `${estimateBrand} ${estimateName} ${estimate.product_variant || ''}`,
+    candidateName,
+  );
   return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
+    && flavourMatches
     && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
@@ -703,11 +761,33 @@ export function preserveMixedPacketEstimate(estimate: ScannerEstimate, kind = 'p
   return withMixedIngredientTotals(base, nextIngredients);
 }
 
+// A range or bound or approx amount eaten is ambiguous.
+// It stays unknown and never scales exact nutrition by one
+// end of the range. English and Hindi forms read the same.
+function ambiguousPacketAmount(raw: string) {
+  const amountWord = '(?:\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)';
+  return /(?:~|≈|±|\+\/-|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bnearly\b|\bnear\b|\balmost\b|\blagbhag\b|\btakreeban\b|\bkareeb\b|\baas\s*paas\b|\bandazan\b|लगभग|करीब|आस\s*पास)/.test(raw)
+    || new RegExp(`\\b${amountWord}\\s*(?:-|\u2013|\u2014|\\bto\\b|\\bse\\b)\\s*${amountWord}\\b`).test(raw)
+    || /\bbetween\b[^.]{0,24}\band\b/.test(raw)
+    || /\b(?:at least|at most|more than|less than|up to|minimum|maximum|or more|or less|and above|and below|kam se kam|kam az kam|zyada se zyada|adhik se adhik|se zyada|se kam|se adhik|कम से कम|ज़्यादा से ज़्यादा|से ज़्यादा|से कम)\b/.test(raw)
+    || /\b(?:over|under|above|below)\s+(?:\d|ek|one|do|two|aadha|half)\b/.test(raw)
+    || new RegExp(`\\b${amountWord}\\s*(?:grammes?|grams?|gms?|gm|g|ml|packs?|packets?|servings?)\\s+(?:tak|तक)\\b`).test(raw)
+    || /\b(?:not|never|nahi|nahin)\b[^.]{0,16}(?:\d|ek|one|aadha|half)\b/.test(raw)
+    || new RegExp(`\\b${amountWord}\\s*(?:grammes?|grams?|gms?|gm|g|ml|packs?|packets?)\\s+(?:nahi|nahin|नहीं)\\b`).test(raw);
+}
+
 function packetComponentAmount(quantity: string, candidate: PacketSearchCandidate): { grams: number; count?: number } | null {
   const raw = String(quantity || '').toLowerCase().replace(/,/g, '');
+  if (ambiguousPacketAmount(raw)) return null;
   const packWeight = candidate.pack_weight_g;
-  const gramValues = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|g)\b/g)]
-    .map(match => Number(match[1]) * (match[2] === 'kg' ? 1000 : 1))
+  const gramUnitFactor = (unit: string) => unit === 'kg' || unit.startsWith('kilogram')
+    || unit === 'l' || unit.startsWith('lit') ? 1000
+    : unit === 'cl' || unit.startsWith('centilit') ? 10
+      : unit.startsWith('fluid') || unit.startsWith('fl') ? 29.5735295625
+        : unit === 'oz' || unit.startsWith('ounce') ? 28.349523125
+          : unit.startsWith('lb') || unit.startsWith('pound') ? 453.59237 : 1;
+  const gramValues = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|ml|millilitres?|milliliters?|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/g)]
+    .map(match => Number(match[1]) * gramUnitFactor(match[2]!.replace(/\s+/g, ' ')))
     .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
   const distinctGrams = [...new Set(gramValues.map(value => Math.round(value * 10) / 10))];
   const countWords: Record<string, number> = {
@@ -1001,6 +1081,21 @@ const OPEN_FOOD_FACTS_LABEL_CLAIMS = new Map([
   ['low-sugar', 'Low sugar'],
   ['low-salt', 'Low salt'],
   ['baked-not-fried', 'Baked not fried'],
+  ['eggless', 'Eggless'],
+  ['egg-free', 'Egg free'],
+  ['no-egg', 'No egg'],
+  ['no-refined-oil', 'No refined oil'],
+  ['refined-oil-free', 'Refined oil free'],
+  ['low-carb', 'Low carb'],
+  ['multigrain', 'Multigrain'],
+  ['multi-grain', 'Multi grain'],
+  ['stone-ground', 'Stone ground'],
+  ['stoneground', 'Stoneground'],
+  ['preservative-free', 'Preservative free'],
+  ['no-maida', 'No maida'],
+  ['maida-free', 'Maida free'],
+  ['no-refined-sugar', 'No refined sugar'],
+  ['refined-sugar-free', 'Refined sugar free'],
 ]);
 
 function openFoodFactsClaims(product: Record<string, any>): string[] {
@@ -1048,7 +1143,7 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
   const timesForms = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(?:kg|grams?|gms?|gm|g|ml|l)?\s*[x×*]\s*(\d+(?:\.\d+)?)/gi)];
   if (countForms.some(match => Number(match[1]) !== 1)
     || timesForms.some(match => Number(match[1]) !== 1 && Number(match[2]) !== 1)) return null;
-  const weightMatches = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|ml|litres?|liters?|l|ounces?|oz|lbs?|pounds?)\b/gi)];
+  const weightMatches = [...quantityText.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|ml|millilitres?|milliliters?|cl|centilitres?|centiliters?|litres?|liters?|l|fluid ounces?|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/gi)];
   const quantityMatch = weightMatches.find(match => {
     const before = quantityText.slice(Math.max(0, match.index - 32), match.index).toLowerCase().split(/[,;]/).at(-1) || '';
     const after = quantityText.slice(match.index + match[0].length, match.index + match[0].length + 28).toLowerCase();
@@ -1059,9 +1154,14 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
   }) || weightMatches.find(match =>
     /\bnet\s*(?:weight|quantity|wt)?\s*[:\-]?\s*$/i
       .test(quantityText.slice(Math.max(0, match.index - 32), match.index)));
-  const unitFactor = (unit: string) => unit === 'kg' || unit === 'l' || /^lit/.test(unit) ? 1000
-    : unit === 'oz' || unit.startsWith('ounce') ? 28.349523125
-      : unit.startsWith('lb') || unit.startsWith('pound') ? 453.59237 : 1;
+  const unitFactor = (unit: string) => {
+    const key = unit.replace(/\s+/g, ' ');
+    return key === 'kg' || key.startsWith('kilogram') || key === 'l' || /^lit/.test(key) ? 1000
+      : key === 'cl' || key.startsWith('centilit') ? 10
+        : key.startsWith('fluid') || key.startsWith('fl') ? 29.5735295625
+          : key === 'oz' || key.startsWith('ounce') ? 28.349523125
+            : key.startsWith('lb') || key.startsWith('pound') ? 453.59237 : 1;
+  };
   const packWeight = quantityMatch
     ? Number(quantityMatch[1] ?? 0) * unitFactor((quantityMatch[2] ?? '').toLowerCase())
     : undefined;
@@ -1076,10 +1176,12 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
   const perPiece = perPieceGrams(servingText);
   const textGrams = servingTextGrams(servingText) ?? undefined;
   const structuredGrams = !(servingQuantity > 0) ? undefined
-    : ['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(servingUnitKey) ? servingQuantity
-      : ['kg', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingUnitKey) ? servingQuantity * 1000
-        : servingUnitKey === 'oz' ? servingQuantity * 28.349523125
-          : !servingUnitKey && !(perPiece !== null && textGrams !== undefined
+    : ['g', 'gm', 'gms', 'gram', 'grams', 'gramme', 'grammes', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'].includes(servingUnitKey) ? servingQuantity
+      : ['kg', 'kilogram', 'kilograms', 'kilogramme', 'kilogrammes', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingUnitKey) ? servingQuantity * 1000
+        : ['cl', 'centilitre', 'centilitres', 'centiliter', 'centiliters'].includes(servingUnitKey) ? servingQuantity * 10
+          : ['floz', 'fluidounce', 'fluidounces'].includes(servingUnitKey) ? servingQuantity * 29.5735295625
+            : ['oz', 'ounce', 'ounces'].includes(servingUnitKey) ? servingQuantity * 28.349523125
+              : !servingUnitKey && !(perPiece !== null && textGrams !== undefined
             && (servingQuantity === perPiece
               || Math.abs(servingQuantity * perPiece - textGrams) < 0.01))
             ? servingQuantity : undefined;

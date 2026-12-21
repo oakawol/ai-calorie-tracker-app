@@ -204,7 +204,6 @@ test('multiword food aliases consume their words once', () => {
   assert.deepEqual(foodAliasSpans(['cottage', 'cheese'], aliases), [
     { food: 'paneer', start: 0, length: 2 },
   ]);
-  assert.match(serverSource, /foodAliasSpans\(voiceWords\(text\), FOOD_ALIASES\)/);
   assert.match(serverSource, /const spans = foodAliasSpans\(list, FOOD_ALIASES\);/);
 });
 

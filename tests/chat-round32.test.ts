@@ -244,8 +244,8 @@ describe('round 32 finding 6 mention unicode index punctuation names', () => {
     expect(mentionNameMatchesQuery('किरण', 'किर')).toBe(true);
     expect(replaceMentionQuery('hi @Mary-', 'Mary-Jane')).toBe('hi @Mary-Jane ');
     expect(replaceMentionQuery('hi @किर', 'किरण')).toBe('hi @किरण ');
-    expect(screen).toContain('replaceMentionQuery(current, memberDisplayName(member))');
-    expect(screen).toContain('mentionNameMatchesQuery(memberDisplayName(member), mentionQuery)');
+    expect(screen).toContain('replaceMentionQueryAtCursor(');
+    expect(screen).toContain('mentionMemberMatchesQuery(member, mentionQuery)');
   });
 });
 

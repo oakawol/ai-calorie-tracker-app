@@ -398,6 +398,16 @@ export interface PendingMessageUnsend {
   messageId: string;
 }
 
+// A forbidden or missing answer is permanent for this unsend.
+// The message is gone or this account may never delete it and
+// retrying forever only wakes the flush for nothing. Offline
+// failure and auth and timeout and rate limit and server
+// failure answers stay pending for a later retry.
+export function isPermanentPendingUnsendFailure(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 403 || status === 404;
+}
+
 function pendingUnsendKey(userId: string): string {
   return `reshape.pendingUnsends.${userId || 'guest'}`;
 }

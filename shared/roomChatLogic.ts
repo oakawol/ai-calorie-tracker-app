@@ -431,6 +431,23 @@ export function mentionSuggestionNameIsUnique(
   return uniqueMentionNames(members).some(name => foldMentionText(name) === folded);
 }
 
+// The name a suggestion inserts for one member. The shown
+// name wins when it is unique. A shared nickname falls back
+// to a unique display name and a shared display name falls
+// back to a unique nickname so either typed name can still
+// offer a mention that pings exactly this member.
+export function mentionSuggestionName(
+  members: MentionMemberLike[],
+  member: MentionMemberLike,
+): string | null {
+  const shown = member.nickname?.trim() || member.displayName.trim();
+  const candidates = [shown, member.displayName.trim(), member.nickname?.trim() || ''];
+  for (const candidate of candidates) {
+    if (candidate && mentionSuggestionNameIsUnique(members, candidate)) return candidate;
+  }
+  return null;
+}
+
 export function mentionedNames(text: string, memberNames: string[]): string[] {
   const found = new Set<string>();
   for (const segment of parseRichTextSegments(text, memberNames)) {
@@ -439,50 +456,89 @@ export function mentionedNames(text: string, memberNames: string[]): string[] {
   return [...found];
 }
 
-// The mention being typed at the end of a draft or null.
-// The boundary matches the rich text mention boundary.
-// An emoji or a closing bracket before the at sign opens
-// suggestions just like a space does. A word character or
-// a dot before it never does so an email stays quiet. An
-// at sign inside a link path also stays quiet. The query
-// carries every character a display name can carry.
+// The mention being typed at the cursor or null. The cursor
+// may sit inside the draft with more text after it and only
+// the text before the cursor names the query. The boundary
+// matches the rich text mention boundary. An emoji or a
+// closing bracket before the at sign opens suggestions just
+// like a space does. A word character or a dot before it
+// never does so an email stays quiet. An at sign inside a
+// link path also stays quiet. The query carries every
+// character a display name can carry.
 const MENTION_QUERY_CHARS = String.raw`[\p{L}\p{N}\p{M}\p{S}\p{Extended_Pictographic} .,!?;:'’‘"“”()\[\]{}<>+\-–—/\\|#$%^&*=~` + '`' + String.raw`_•·…¡¿«»‹›「」『』【】〈〉《》（）［］｛｝\u200d\ufe0f]`;
 const MENTION_QUERY_PATTERN = new RegExp(
   String.raw`@(${MENTION_QUERY_CHARS}{0,60})$`,
   'u',
 );
 
-function mentionQueryMatch(value: string): { atIndex: number; query: string } | null {
-  const match = value.match(MENTION_QUERY_PATTERN);
-  if (!match) return null;
-  const atIndex = value.length - match[0].length;
-  if (!mentionBoundaryBefore(value, atIndex)) return null;
-  const tokenStart = Math.max(
-    value.lastIndexOf(' ', atIndex - 1),
-    value.lastIndexOf('\n', atIndex - 1),
-    value.lastIndexOf('\t', atIndex - 1),
-  ) + 1;
-  const tokenBefore = value.slice(tokenStart, atIndex);
-  if (/(?:https?:\/\/|www\.)[^\s]*$/i.test(tokenBefore)) return null;
-  if (/^[^\s]*\.[a-z]{2,}\/[^\s]*$/i.test(tokenBefore)) return null;
-  return { atIndex, query: (match[1] ?? '').trimStart().toLowerCase() };
+function mentionCursorAt(value: string, cursor?: number): number {
+  if (cursor === undefined || !Number.isFinite(cursor)) return value.length;
+  return Math.min(value.length, Math.max(0, Math.floor(cursor)));
 }
 
-export function mentionQueryForDraft(value: string): string | null {
-  return mentionQueryMatch(value)?.query ?? null;
+function mentionQueryMatch(
+  value: string,
+  cursor?: number,
+): { atIndex: number; query: string; cursor: number } | null {
+  const at = mentionCursorAt(value, cursor);
+  const head = value.slice(0, at);
+  const match = head.match(MENTION_QUERY_PATTERN);
+  if (!match) return null;
+  const atIndex = head.length - match[0].length;
+  if (!mentionBoundaryBefore(head, atIndex)) return null;
+  const tokenStart = Math.max(
+    head.lastIndexOf(' ', atIndex - 1),
+    head.lastIndexOf('\n', atIndex - 1),
+    head.lastIndexOf('\t', atIndex - 1),
+  ) + 1;
+  const tokenBefore = head.slice(tokenStart, atIndex);
+  if (/(?:https?:\/\/|www\.)[^\s]*$/i.test(tokenBefore)) return null;
+  if (/^[^\s]*\.[a-z]{2,}\/[^\s]*$/i.test(tokenBefore)) return null;
+  return { atIndex, query: (match[1] ?? '').trimStart().toLowerCase(), cursor: at };
+}
+
+export function mentionQueryForDraft(value: string, cursor?: number): string | null {
+  return mentionQueryMatch(value, cursor)?.query ?? null;
 }
 
 export function mentionNameMatchesQuery(name: string, query: string): boolean {
   return foldMentionText(name).includes(foldMentionText(query));
 }
 
+// A member answers to the nickname and to the display name.
+// Typing either one offers the member. The inserted name
+// stays the name shown in the suggestion row.
+export function mentionMemberMatchesQuery(
+  member: { displayName: string; nickname?: string },
+  query: string,
+): boolean {
+  return mentionNameMatchesQuery(member.displayName, query)
+    || (!!member.nickname?.trim() && mentionNameMatchesQuery(member.nickname, query));
+}
+
 // Picking a suggestion replaces exactly the typed query.
-// Slicing by index keeps the prefix untouched and keeps a
-// dollar sign in the name literal.
-export function replaceMentionQuery(draft: string, name: string): string {
-  const match = mentionQueryMatch(draft);
-  if (!match) return draft;
-  return `${draft.slice(0, match.atIndex)}@${name} `;
+// Text after the cursor stays. A typed tail with no space
+// in it belongs to the same typed word and goes with the
+// query so the rest of that word never repeats after the
+// picked name. Slicing by index keeps the prefix untouched
+// and keeps a dollar sign in the name literal.
+export function replaceMentionQueryAtCursor(
+  draft: string,
+  name: string,
+  cursor?: number,
+): { text: string; cursor: number } {
+  const match = mentionQueryMatch(draft, cursor);
+  if (!match) return { text: draft, cursor: mentionCursorAt(draft, cursor) };
+  const tail = draft.slice(match.cursor);
+  const typedWordContinues = match.cursor > 0 && !/\s/.test(draft[match.cursor - 1]!);
+  const suffix = typedWordContinues ? tail.replace(/^\S+/, '') : tail;
+  const inserted = `@${name}${suffix && /^\s/.test(suffix) ? '' : ' '}`;
+  const text = `${draft.slice(0, match.atIndex)}${inserted}${suffix}`;
+  return { text, cursor: match.atIndex + inserted.length };
+}
+
+export function replaceMentionQuery(draft: string, name: string, cursor?: number): string {
+  return replaceMentionQueryAtCursor(draft, name, cursor).text;
 }
 
 export function normalizeWaveform(samples: number[], bars = 32): number[] {
@@ -892,6 +948,32 @@ export function latchedHeavyChat(
   return { roomId, heavy: previous.heavy || computed };
 }
 
+// Two viewability sources feed one union and source order is
+// not display order. A tall row at the top can arrive through
+// the tall source after smaller rows below it arrived through
+// the item source. Sorting the union by display order keeps
+// the first viewable row the topmost row on screen.
+export function sortChatViewableByDisplayOrder<T>(
+  viewableItems: readonly T[],
+  orderedItems: readonly T[],
+  keyOf: (item: T) => string,
+): T[] {
+  if (viewableItems.length < 2 || !orderedItems.length) return [...viewableItems];
+  const order = new Map<string, number>();
+  orderedItems.forEach((item, index) => {
+    const key = keyOf(item);
+    if (!order.has(key)) order.set(key, index);
+  });
+  return [...viewableItems].sort((a, b) => {
+    const aOrder = order.get(keyOf(a));
+    const bOrder = order.get(keyOf(b));
+    if (aOrder === undefined && bOrder === undefined) return 0;
+    if (aOrder === undefined) return 1;
+    if (bOrder === undefined) return -1;
+    return aOrder - bOrder;
+  });
+}
+
 // The heavy window anchor may only be taken while the latched
 // heavy mode is on and search is closed, and it names the
 // first row actually viewable, never the first rendered row.
@@ -907,9 +989,13 @@ export function firstViewableHeavyAnchor<T>(
   searching: boolean,
   keyOf: (item: T) => string,
   identitiesOf: (item: T) => readonly string[],
+  orderedItems?: readonly T[],
 ): { key: string; ids: string[] } | null {
   if (!heavy || searching) return null;
-  for (const item of viewableItems) {
+  const ordered = orderedItems
+    ? sortChatViewableByDisplayOrder(viewableItems, orderedItems, keyOf)
+    : viewableItems;
+  for (const item of ordered) {
     const ids = identitiesOf(item);
     if (ids.length) return { key: keyOf(item), ids: [...ids] };
   }

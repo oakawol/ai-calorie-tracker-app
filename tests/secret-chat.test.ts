@@ -157,7 +157,7 @@ describe('secret chat wiring', () => {
     expect(screen).toContain('SECRET_REVEAL_GRACE_MS');
     expect(screen).toContain("if (state === 'background') hideSecretReveal();");
     expect(screen).not.toContain("if (state !== 'active') hideSecretReveal();");
-    expect(screen).toContain('cancelDeferredFocus(); scheduleSecretHide(); socket.close()');
+    expect(screen).toContain('cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close()');
     expect(screen).toContain('scheduleSecretHide();');
     expect(screen).not.toContain('AsyncStorage.setItem(\'oakawol.secret');
   });

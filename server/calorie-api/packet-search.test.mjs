@@ -492,11 +492,10 @@ test('numeric strings and impossible optional nutrients in candidates', () => {
   // Sugar over carbs and saturated over fat are dropped, not kept.
   assert.equal(candidate.nutrition_per_100g.sugar_g, undefined);
   assert.equal(candidate.nutrition_per_100g.saturated_fat_g, undefined);
-  // A value with units is not a plain number.
   assert.equal(cleanPacketSearchCandidate({
     ...kurkure,
     nutrition_per_100g: { ...kurkure.nutrition_per_100g, protein_g: '6.7 g' },
-  }), null);
+  }).nutrition_per_100g.protein_g, 6.7);
 });
 
 test('per pack caps scale with pack weight', () => {

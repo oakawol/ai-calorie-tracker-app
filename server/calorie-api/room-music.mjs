@@ -153,6 +153,10 @@ function parseSaavnUrlCandidate(candidate) {
     const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
     if (!saavnHost) return null;
     const segments = url.pathname.split('/').filter(Boolean);
+    // Only a song link carries a song id. An album or playlist
+    // or artist link ends in its own id and taking that id as
+    // a song queued the wrong thing or failed later.
+    if ((segments[0] || '').toLowerCase() !== 'song' || segments.length < 2) return null;
     const last = segments[segments.length - 1] || '';
     return SAAVN_SONG_ID_PATTERN.test(last) ? last : null;
   } catch {

@@ -301,7 +301,7 @@ test('round33 server grouped numbers shared parser', () => {
   assert.deepEqual(userStatedGrams('1,000 gram khaya aur 56,2 gram liya'), [1000, 56.2]);
   // Server validation, ingredients and identity rescue all
   // parse through the one shared parser.
-  assert.ok((serverSource.match(/parseGroupedNumber\(/g) || []).length >= 3);
+  assert.ok((serverSource.match(/parsePacketNumericValue\(/g) || []).length >= 3);
   assert.match(serverSource, /normalizeGroupedNumbersInText\(quantity\)/);
 });
 

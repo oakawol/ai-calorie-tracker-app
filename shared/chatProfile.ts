@@ -1,4 +1,4 @@
-import { trimChatLinkTail } from './linkPreview';
+import { eligibleChatLinkUrl, trimChatLinkTail } from './linkPreview';
 
 export type RoomLibraryKind = 'documents' | 'media' | 'links';
 
@@ -30,7 +30,12 @@ export function extractRoomLinks(text: string): string[] {
   // Wikipedia link in the room library and kept sentence
   // brackets and quotes on other links, so the library opened a
   // different address than the message showed.
-  return [...new Set(found.map(value => trimChatLinkTail(value)).filter(Boolean))];
+  // The library uses the same private gate as rich text and
+  // previews. A local or reserved address stays plain text
+  // here too and never becomes a tappable library row.
+  return [...new Set(found
+    .map(value => trimChatLinkTail(value))
+    .filter(value => Boolean(eligibleChatLinkUrl(value))))];
 }
 
 export function roomLibraryKindForMessage(message: {
@@ -65,7 +70,10 @@ export function roomLibraryLinkEntries(message: {
   text?: string;
   linkPreview?: { url?: string; finalUrl?: string } | null;
 }): RoomLibraryLinkEntry[] {
-  const previewUrl = message.linkPreview?.url || '';
+  const previewUrl = message.linkPreview?.url
+    && eligibleChatLinkUrl(message.linkPreview.url)
+    ? message.linkPreview.url
+    : '';
   const urls = extractRoomLinks(message.text ?? '');
   // The preview address is normalized on the server, so it can
   // differ from the typed link by a trailing slash or default
@@ -87,14 +95,14 @@ export function roomLibraryLinkEntries(message: {
     if (isPreview) previewMatched = true;
     return {
       url: isPreview ? previewUrl : url,
-      openUrl: isPreview ? (message.linkPreview?.finalUrl || previewUrl) : url,
+      openUrl: isPreview ? (eligibleChatLinkUrl(message.linkPreview?.finalUrl || '') ? message.linkPreview!.finalUrl! : previewUrl) : url,
       isPreview,
     };
   });
   if (previewUrl && !previewMatched) {
     entries.unshift({
       url: previewUrl,
-      openUrl: message.linkPreview?.finalUrl || previewUrl,
+      openUrl: eligibleChatLinkUrl(message.linkPreview?.finalUrl || '') ? message.linkPreview!.finalUrl! : previewUrl,
       isPreview: true,
     });
   }

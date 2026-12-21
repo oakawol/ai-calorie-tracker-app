@@ -56,6 +56,7 @@ import {
   musicDriftDecision,
   musicJoinedScopeFor,
   musicRequestNotice,
+  musicSeekTouchShouldFire,
   parseSaavnSongId,
   shouldApplyMusicCorrection,
   shouldApplyMusicSync,
@@ -140,6 +141,7 @@ function RoomMusicPartyInner({
   const [notice, setNotice] = useState('');
   const [joinedScope, setJoinedScope] = useState<MusicJoinedScope | null>(null);
   const [seekWidth, setSeekWidth] = useState(0);
+  const seekTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const bannerStateRef = useRef<MusicBannerState | null>(null);
   const lastSyncRef = useRef(0);
@@ -200,6 +202,7 @@ function RoomMusicPartyInner({
     endedArmedRef.current = false;
     lastInviteIdRef.current = '';
     activeSongKeyRef.current = '';
+    seekTouchStartRef.current = null;
     busyOwnerRef.current = { search: 0, control: 0 };
     busyLanesRef.current = { search: false, control: false };
     setBusyActions({ search: null, control: null });
@@ -532,6 +535,10 @@ function RoomMusicPartyInner({
     // A pasted link can shout: HTTPS://WWW.JIOSAAVN.COM/... parses
     // fine, but the plain includes test missed it and the link
     // went to song search as text instead of adding the song.
+    if (!songId && q.toLowerCase().includes('saavn.com')) {
+      setNotice('Paste a JioSaavn song link.');
+      return;
+    }
     if (songId && q.toLowerCase().includes('saavn.com')) {
       void runAction('add', async isCurrent => {
         const updated = await addRoomMusicSong(roomId, q);
@@ -759,7 +766,22 @@ function RoomMusicPartyInner({
                     <View style={{ gap: 6 }}>
                       <View
                         onLayout={e => setSeekWidth(e.nativeEvent.layout.width)}
+                        onTouchStart={e => {
+                          seekTouchStartRef.current = {
+                            x: e.nativeEvent.pageX,
+                            y: e.nativeEvent.pageY,
+                          };
+                        }}
+                        onTouchCancel={() => { seekTouchStartRef.current = null; }}
                         onTouchEnd={e => {
+                          const start = seekTouchStartRef.current;
+                          seekTouchStartRef.current = null;
+                          // A scroll that began on the seek bar
+                          // must never seek when the finger lifts.
+                          if (!musicSeekTouchShouldFire(start, {
+                            x: e.nativeEvent.pageX,
+                            y: e.nativeEvent.pageY,
+                          })) return;
                           if (!canControl || controlBusy || effectiveDurationMs <= 0 || seekWidth <= 0) return;
                           const frac = Math.min(1, Math.max(0, e.nativeEvent.locationX / seekWidth));
                           const targetMs = Math.round(frac * effectiveDurationMs);

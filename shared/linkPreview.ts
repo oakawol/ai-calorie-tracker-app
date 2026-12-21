@@ -11,7 +11,72 @@ export interface ChatLinkPreview {
   fetchedAt?: number;
 }
 
-const PRIVATE_HOST = /^(localhost|.*\.(local|internal|home|lan))$/i;
+const PRIVATE_HOST = /^(localhost|.*\.(localhost|local|internal|home|lan))$/i;
+
+// This gate mirrors the server private address gate. Benchmark
+// and documentation and multicast space stays out with local
+// and reserved space. Only IP shaped hosts use these ranges so
+// a public hostname that starts with the same letters still
+// opens. IPv6 must sit in global unicast space outside every
+// special range the server blocks.
+function privateIpv4Host(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4 || parts.some(part => !/^\d+$/.test(part))) return false;
+  const octets = parts.map(Number);
+  if (octets.some(octet => octet > 255)) return false;
+  const [a, b, c] = octets as [number, number, number, number];
+  return a === 0 || a === 10 || a === 127
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 0 && c === 0)
+    || (a === 192 && b === 0 && c === 2)
+    || (a === 192 && b === 88 && c === 99)
+    || (a === 192 && b === 168)
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
+    || a >= 224;
+}
+
+function expandIpv6Host(host: string): number[] | null {
+  let work = host.split('%')[0] ?? '';
+  const tailV4 = work.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+  if (tailV4) {
+    const octets = tailV4[1]!.split('.').map(Number);
+    if (octets.some(octet => octet > 255)) return null;
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    work = `${work.slice(0, tailV4.index)}:${hi}:${lo}`;
+  }
+  const halves = work.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 2 ? missing < 0 : missing !== 0) return null;
+  const groups = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+  if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+  return groups.map(group => parseInt(group, 16));
+}
+
+function privateIpHost(host: string): boolean {
+  if (privateIpv4Host(host)) return true;
+  if (!host.includes(':')) return false;
+  const groups = expandIpv6Host(host);
+  if (!groups) return true;
+  const first = groups[0]!;
+  const second = groups[1]!;
+  if (groups.every(group => group === 0)) return true;
+  if (groups.slice(0, 7).every(group => group === 0) && groups[7] === 1) return true;
+  if (groups.slice(0, 5).every(group => group === 0) && groups[5] === 0xffff) return true;
+  if ((first & 0xe000) !== 0x2000) return true;
+  if (first === 0x2001 && (second === 0x0db8 || second === 0x0000
+    || (second & 0xfff0) === 0x0010 || (second & 0xfff0) === 0x0020
+    || second === 0x0002)) return true;
+  if (first === 0x3fff && (second & 0xf000) === 0) return true;
+  return first === 0x5f00;
+}
 
 // Balanced bracket trimmer, same rule as the client rich text
 // parser, the room library link list and the server: sentence
@@ -75,16 +140,7 @@ export function eligibleChatLinkUrl(candidate: string): string | null {
     if (parsed.port && parsed.port !== defaultPort) return null;
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
     if (!host || PRIVATE_HOST.test(host)) return null;
-    // Private ranges only match IP shaped hosts. A plain
-    // prefix test blocked real hostnames like fda.gov and
-    // fcbarcelona.com and 10.example.com. CGNAT shared
-    // space and every IPv4 mapped form stay out too. That
-    // matches the server gate for mapped addresses.
-    if (/^(0|10|127)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host) ||
-        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host) ||
-        host === '::1' || host.startsWith('::ffff:') || host.startsWith('fe80:') ||
-        (host.includes(':') && /^f[cd][0-9a-f]{0,2}:/.test(host))) return null;
+    if (privateIpHost(host)) return null;
     parsed.hash = '';
     return parsed.toString();
   } catch {

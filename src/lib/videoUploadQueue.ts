@@ -10,6 +10,7 @@ import {
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import {
   clearPendingMessageUnsends,
+  isPermanentPendingUnsendFailure,
   persistQueuedFile,
   recordPendingMessageUnsends,
   removeQueuedFile,
@@ -304,7 +305,13 @@ async function unsendLandedVideo(record: VideoUploadRecord, messageId: string): 
   try {
     await api(`/rooms/${record.roomId}/messages/${messageId}`, { method: 'DELETE' });
     await clearPendingMessageUnsends(record.accountId, [item]);
-  } catch { /* persisted unsend retries on the next flush */ }
+  } catch (error) {
+    // A permanent answer clears the record. Every other
+    // failure stays persisted for the next flush.
+    if (isPermanentPendingUnsendFailure(error)) {
+      await clearPendingMessageUnsends(record.accountId, [item]);
+    }
+  }
 }
 
 // True only when the record finished as done. A cancel that

@@ -86,7 +86,7 @@ import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
-import { linkPreviewImageVersion, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
+import { eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, mentionSuggestionNameIsUnique, uniqueMentionNames, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -112,7 +112,7 @@ import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -837,8 +837,10 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
     }
     return () => { alive = false; };
   }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, previewVersion, roomId, status]);
-  if (!preview || !status) return null;
-  const open = () => void Linking.openURL(preview.finalUrl || preview.url).catch(() => undefined);
+  const previewUrl = preview ? eligibleChatLinkUrl(preview.url) : null;
+  if (!preview || !status || !previewUrl) return null;
+  const openUrl = eligibleChatLinkUrl(preview.finalUrl || '') || previewUrl;
+  const open = () => void Linking.openURL(openUrl).catch(() => undefined);
   const cardBackground = own ? 'rgba(255,255,255,0.16)' : dm.surface;
   const titleColor = own ? dm.ownText : dm.otherText;
   const metaColor = own ? dm.ownMeta : dm.otherMeta;
@@ -2191,12 +2193,13 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   blurTint: 'dark' | 'light';
   safeMode?: boolean;
   onChangeText: (value: string) => void;
+  onSelectionChange: (cursor: number) => void;
   onSend: () => void;
   onRecord: () => void;
   onAttach: () => void;
 }>(function RoomComposer({
   initialValue, busy, attachOpen, composerBottom, dm, floatingGlass, blurTint, safeMode = false,
-  onChangeText, onSend, onRecord, onAttach,
+  onChangeText, onSelectionChange, onSend, onRecord, onAttach,
 }, ref) {
   const [text, setText] = useState(initialValue);
   const inputRef = useRef<TextInput | null>(null);
@@ -2235,6 +2238,10 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         onChangeText={value => {
           setText(value);
           onChangeText(value);
+        }}
+        onSelectionChange={event => {
+          const { start, end } = event.nativeEvent.selection;
+          onSelectionChange(start === end ? start : -1);
         }}
       />
       {hasText ? (
@@ -2436,18 +2443,28 @@ export default function RoomChatScreen() {
   const composerRef = useRef<RoomComposerHandle | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const mentionQueryRef = useRef<string | null>(null);
+  const draftCursorRef = useRef<number | null>(null);
   const stopTypingRef = useRef<() => void>(() => undefined);
-  const setDraft = useCallback((value: string | ((current: string) => string)) => {
-    const next = typeof value === 'function' ? value(draftRef.current) : value;
-    draftRef.current = next;
-    if (!next) stopTypingRef.current();
-    composerRef.current?.setText(next);
-    const nextMentionQuery = mentionQueryForDraft(next);
+  const updateMentionQuery = useCallback((value: string, cursor?: number | null) => {
+    const nextMentionQuery = cursor === -1
+      ? null
+      : mentionQueryForDraft(value, cursor ?? undefined);
     if (nextMentionQuery !== mentionQueryRef.current) {
       mentionQueryRef.current = nextMentionQuery;
       setMentionQuery(nextMentionQuery);
     }
   }, []);
+  const setDraft = useCallback((
+    value: string | ((current: string) => string),
+    cursor?: number,
+  ) => {
+    const next = typeof value === 'function' ? value(draftRef.current) : value;
+    draftRef.current = next;
+    draftCursorRef.current = cursor ?? null;
+    if (!next) stopTypingRef.current();
+    composerRef.current?.setText(next);
+    updateMentionQuery(next, cursor ?? null);
+  }, [updateMentionQuery]);
   const [search, setSearch] = useState('');
   const [roomSearch, setRoomSearch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -2795,6 +2812,49 @@ export default function RoomChatScreen() {
   const meRef = useRef('');
   const prefetchAtRef = useRef(0);
   const cacheSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRoomMessageCacheRef = useRef<{
+    captured: CapturedAccount;
+    roomId: string;
+    messages: RoomMessage[];
+    hasMore: boolean;
+    pinnedIds: string[];
+    gaps: HistoryGap[];
+  } | null>(null);
+  // The message cache save debounces while messages land.
+  // Leaving the room or the tab or backgrounding the app
+  // flushes the pending save at once so a kill inside the
+  // debounce window cannot revive an older cached list.
+  const flushRoomMessageCache = useCallback(() => {
+    if (cacheSaveTimerRef.current) {
+      clearTimeout(cacheSaveTimerRef.current);
+      cacheSaveTimerRef.current = null;
+    }
+    const pending = pendingRoomMessageCacheRef.current;
+    pendingRoomMessageCacheRef.current = null;
+    if (!pending || !isCapturedAccountCurrent(pending.captured)) return;
+    // Never cache a holed list. Only the contiguous newest
+    // segment saves while a jump gap is open and a tail with
+    // no server rows saves nothing instead of wiping cache.
+    const tail = contiguousTailAfterGaps(pending.messages, pending.gaps);
+    if (tail.gapActive
+      && !tail.messages.some(item => !item.queued && !item.id.startsWith('local-'))) return;
+    void saveCachedRoomMessages(
+      pending.captured.accountId,
+      pending.roomId,
+      tail.messages,
+      tail.gapActive ? true : pending.hasMore,
+      pending.pinnedIds,
+    );
+  }, [isCapturedAccountCurrent]);
+  const cancelRoomMessageCache = useCallback((roomId: string) => {
+    if (pendingRoomMessageCacheRef.current?.roomId !== roomId) return;
+    pendingRoomMessageCacheRef.current = null;
+    if (cacheSaveTimerRef.current) {
+      clearTimeout(cacheSaveTimerRef.current);
+      cacheSaveTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => flushRoomMessageCache(), [flushRoomMessageCache]);
   const musicRef = useRef<RoomMusicState | null>(null);
   const applyMusic = useCallback((next: RoomMusicState) => {
     const current = musicRef.current;
@@ -3197,6 +3257,14 @@ export default function RoomChatScreen() {
   secretSurfaceRef.current = secretActiveRoomRef.current
     || (secretRevealed && !activeRoomId);
   useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
+  // The open room can become secret in place through the
+  // secret command or a socket update from another device.
+  // That return to a secret surface cancels a grace timer
+  // started earlier or expiry would close the room while it
+  // is being read.
+  useEffect(() => {
+    if (activeRoomId && activeRoom?.secret) clearSecretHideTimer();
+  }, [activeRoomId, activeRoom?.secret, clearSecretHideTimer]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
   // Back is instant with no reverse animation. The back button, swipe back
   // and Android back all land on the Social list right away. Leaving
@@ -3204,12 +3272,13 @@ export default function RoomChatScreen() {
   // secret list and starts the ten minute grace. Backgrounding is
   // the path that hides at once.
   const leaveChat = useCallback(() => {
+    flushRoomMessageCache();
     flushPendingRead();
     resetSwipeScrollLock();
     void hapticTabSelect();
     setChatImmersive(false);
     setLeavingChat(true);
-  }, [flushPendingRead, resetSwipeScrollLock]);
+  }, [flushPendingRead, flushRoomMessageCache, resetSwipeScrollLock]);
   // Registered every render so hide and grace expiry always clear
   // the latest sheets, actions and search. Closing a secret room
   // mirrors the normal exit cleanup, only without the transition,
@@ -3248,6 +3317,7 @@ export default function RoomChatScreen() {
     setAlbumDraft(null);
     setExpandedStacks(new Set());
     if (!closeSecretRoom) return;
+    flushRoomMessageCache();
     flushPendingRead();
     resetSwipeScrollLock();
     openRoomTokenRef.current += 1;
@@ -3603,6 +3673,7 @@ export default function RoomChatScreen() {
 
   const openRoom = useCallback(async (room: ChatRoom) => {
     const captured = captureAccount();
+    flushRoomMessageCache();
     // Send the previous room's pending read mark now, before its
     // timer or in-memory mark is replaced by the new room.
     flushPendingRead();
@@ -3809,7 +3880,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -3834,6 +3905,8 @@ export default function RoomChatScreen() {
       lastMarkedReadRef.current = 0;
       lastMarkedReadSeqRef.current = undefined;
       lastViewableRef.current = null;
+      pendingRoomMessageCacheRef.current = null;
+      if (cacheSaveTimerRef.current) { clearTimeout(cacheSaveTimerRef.current); cacheSaveTimerRef.current = null; }
       pendingReadBatchRef.current.clear();
       if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
       typingActiveRef.current = false;
@@ -4070,6 +4143,7 @@ export default function RoomChatScreen() {
       // Only background hides and resets, closing an open secret
       // chat to the normal list. Inactive is a banner, call screen
       // or app switcher peek over the app and never hides.
+      if (state === 'background') flushRoomMessageCache();
       if (state === 'background') hideSecretReveal();
       // No debounced rooms change stays behind on background,
       // where the app may be killed before the timer lands.
@@ -4079,7 +4153,7 @@ export default function RoomChatScreen() {
       if (state === 'active') tryOpenPendingRoom();
     });
     return () => sub.remove();
-  }, [hideSecretReveal, tryOpenPendingRoom]);
+  }, [flushRoomMessageCache, hideSecretReveal, tryOpenPendingRoom]);
 
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
@@ -4582,7 +4656,7 @@ export default function RoomChatScreen() {
     // Leaving Social for another tab starts the same ten minute
     // grace, open secret chat included. Expiry closes that room
     // behind the tab and hides. Returning inside the grace cancels.
-    return () => { cancelDeferredFocus(); scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -4614,37 +4688,34 @@ export default function RoomChatScreen() {
   }, [activeRoomId, applyMusic, musicExpanded, musicStatus, captureAccount, isCapturedAccountCurrent]);
 
   useEffect(() => {
-    if (!activeRoomId || !accountId || !messages.length) return;
-    // A list still tagged with another room never saves here.
-    if (messages.some(message => message.roomId && message.roomId !== activeRoomId)) return;
+    if (!activeRoomId || !accountId) return;
+    if (!messages.length
+      || messages.some(message => message.roomId && message.roomId !== activeRoomId)) {
+      // A list still tagged with another room never saves here.
+      // An emptied list drops its pending save for this room so
+      // the older list cannot land after the room cleared.
+      if (pendingRoomMessageCacheRef.current?.roomId === activeRoomId) {
+        pendingRoomMessageCacheRef.current = null;
+        if (cacheSaveTimerRef.current) {
+          clearTimeout(cacheSaveTimerRef.current);
+          cacheSaveTimerRef.current = null;
+        }
+      }
+      return;
+    }
     if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current);
-    const roomId = activeRoomId;
-    const captured = captureAccount();
-    cacheSaveTimerRef.current = setTimeout(() => {
-      if (!isCapturedAccountCurrent(captured)) return;
-      // Never cache a holed list. While a jump gap is still open,
-      // only the contiguous newest segment is saved, with hasMore
-      // true because older rows exist past the gap. A tail with no
-      // server rows saves nothing instead of wiping the cache.
-      const gaps = historyGapsRef.current?.roomId === roomId
+    pendingRoomMessageCacheRef.current = {
+      captured: captureAccount(),
+      roomId: activeRoomId,
+      messages,
+      hasMore,
+      pinnedIds,
+      gaps: historyGapsRef.current?.roomId === activeRoomId
         ? historyGapsRef.current.gaps
-        : [];
-      const tail = contiguousTailAfterGaps(messages, gaps);
-      // Gaps clear only on a merge that proves the fill. A tail
-      // that starts at the newer segment is safe to cache, but
-      // the record stays for rows that land below it later.
-      if (tail.gapActive
-        && !tail.messages.some(item => !item.queued && !item.id.startsWith('local-'))) return;
-      void saveCachedRoomMessages(
-        captured.accountId,
-        roomId,
-        tail.messages,
-        tail.gapActive ? true : hasMore,
-        pinnedIds,
-      );
-    }, 600);
-    return () => { if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current); };
-  }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, isCapturedAccountCurrent]);
+        : [],
+    };
+    cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, 600);
+  }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, flushRoomMessageCache]);
 
   useEffect(() => {
     if (!activeRoomId || !messages.length) return;
@@ -4896,7 +4967,16 @@ export default function RoomChatScreen() {
     for (const entries of viewableBySourceRef.current.bySource.values()) {
       for (const entry of entries) unionByKey.set(chatDisplayItemKey(entry.item), entry);
     }
-    info = { viewableItems: [...unionByKey.values()] };
+    // Source order is not display order. The union sorts by
+    // the rendered display order so the first viewable row
+    // is the topmost row for the heavy anchor.
+    info = {
+      viewableItems: sortChatViewableByDisplayOrder(
+        [...unionByKey.values()].map(entry => entry.item),
+        displayItemsRef.current,
+        chatDisplayItemKey,
+      ).map(item => unionByKey.get(chatDisplayItemKey(item))!),
+    };
     lastViewableRef.current = { roomId, info };
     // Rows can report viewable while the app is in background
     // or while a sheet, viewer, panel, search or another tab
@@ -5149,7 +5229,11 @@ export default function RoomChatScreen() {
       try {
         await deleteRoomMessage(item.roomId, item.messageId);
         done.push(item);
-      } catch { /* stays persisted for the next retry */ }
+      } catch (error) {
+        // A permanent answer clears the record. Every other
+        // failure stays persisted for the next retry.
+        if (isPermanentPendingUnsendFailure(error)) done.push(item);
+      }
     }));
     if (done.length) await clearPendingMessageUnsends(owner, done);
   }, []);
@@ -6218,6 +6302,7 @@ export default function RoomChatScreen() {
   const leaveRoomAndClean = async (roomId: string) => {
     const captured = captureAccount();
     await leaveRoom(roomId);
+    cancelRoomMessageCache(roomId);
     if (isCapturedAccountCurrent(captured)) applyRooms(roomsRef.current.filter(room => room.id !== roomId), undefined, { captured });
     void removeRoomDownloadsForRoom(roomId, captured.accountId);
     // Queued sends and video uploads for a room the user left must
@@ -7475,8 +7560,9 @@ export default function RoomChatScreen() {
     ? []
     : activeRoom.members
       .filter(member => member.userId !== me
-        && mentionSuggestionNameIsUnique(activeRoom.members, memberDisplayName(member))
-        && mentionNameMatchesQuery(memberDisplayName(member), mentionQuery))
+        && mentionMemberMatchesQuery(member, mentionQuery))
+      .map(member => ({ member, name: mentionSuggestionName(activeRoom.members, member) }))
+      .filter((entry): entry is { member: typeof entry.member; name: string } => Boolean(entry.name))
       .slice(0, 5), [activeRoom, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;
@@ -7589,6 +7675,7 @@ export default function RoomChatScreen() {
         !!roomSearch.trim(),
         chatDisplayItemKey,
         displayItemMessageIds,
+        displayItems,
       )
       : null;
     heavyLatchAnchorRef.current = anchor
@@ -7878,7 +7965,7 @@ export default function RoomChatScreen() {
             <ChatGameCard
               game={message.game}
               me={me}
-              busy={gameBusyIds.has(message.id) || busy}
+              busy={gameBusyIds.has(message.id)}
               namesByUserId={Object.fromEntries(room.members.map(member => [member.userId, memberDisplayName(member)]))}
               onReopen={() => void startChatGame(message.game!.gameType)}
               onAction={action => void handleGameAction(message, action)}
@@ -7939,7 +8026,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, busy, replyTo]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
   const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
@@ -7970,11 +8057,11 @@ export default function RoomChatScreen() {
             ? item.messages.some(entry => pinnedIdSet.has(entry.id))
               || (!!item.message.albumCanonicalId && pinnedIdSet.has(item.message.albumCanonicalId))
             : false}
-        gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && (busy || gameBusyIds.has(item.message.id))}
+        gameBusy={(item.kind === 'message' || item.kind === 'album') && item.message.kind === 'game' && gameBusyIds.has(item.message.id)}
         renderRowRef={renderChatRowRef}
       />
     ),
-    [busy, chatRowContextKey, expandedStacks, freshIds, gameBusyIds, highlightId, pinnedIdSet, unreadHighlight],
+    [chatRowContextKey, expandedStacks, freshIds, gameBusyIds, highlightId, pinnedIdSet, unreadHighlight],
   );
   const socialRowRenderRef = useRef<SocialRowRender>(() => null);
   const renderSocialItem = useCallback(
@@ -8786,6 +8873,7 @@ export default function RoomChatScreen() {
                 !!roomSearch.trim(),
                 chatDisplayItemKey,
                 displayItemMessageIds,
+                displayItems,
               )
               : null;
             if (anchor) {
@@ -9112,15 +9200,22 @@ export default function RoomChatScreen() {
       )}
       {mentionSuggestions.length > 0 && (
         <View style={{ marginHorizontal: 10, marginBottom: 6, maxHeight: 248, borderWidth: 0, borderColor: 'transparent', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
-          {mentionSuggestions.map(member => (
+          {mentionSuggestions.map(({ member, name }) => (
             <FeedbackPressable
               key={member.userId}
-              accessibilityLabel={`Mention ${memberDisplayName(member)}`}
-              onPress={() => setDraft(current => replaceMentionQuery(current, memberDisplayName(member)))}
+              accessibilityLabel={`Mention ${name}`}
+              onPress={() => {
+                const replaced = replaceMentionQueryAtCursor(
+                  draftRef.current,
+                  name,
+                  draftCursorRef.current ?? undefined,
+                );
+                setDraft(replaced.text, replaced.cursor);
+              }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 9 }}
             >
-              <ProfileAvatar name={memberDisplayName(member)} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
-              <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800' }}>@{memberDisplayName(member)}</Text>
+              <ProfileAvatar name={name} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800' }}>@{name}</Text>
               <Text numberOfLines={1} style={{ flexShrink: 0, color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{memberPresenceLabel(member)}</Text>
             </FeedbackPressable>
           ))}
@@ -9372,11 +9467,8 @@ export default function RoomChatScreen() {
           safeMode={heavyChat}
           onChangeText={value => {
             draftRef.current = value;
-            const nextMentionQuery = mentionQueryForDraft(value);
-            if (nextMentionQuery !== mentionQueryRef.current) {
-              mentionQueryRef.current = nextMentionQuery;
-              setMentionQuery(nextMentionQuery);
-            }
+            updateMentionQuery(value, draftCursorRef.current);
+
             const roomId = activeRoom.id;
             if (typingTimer.current) clearTimeout(typingTimer.current);
             if (typingActiveRef.current && typingRoomRef.current && typingRoomRef.current !== roomId) {
@@ -9405,6 +9497,10 @@ export default function RoomChatScreen() {
                 typingRoomRef.current = null;
               }
             }, 2500);
+          }}
+          onSelectionChange={cursor => {
+            draftCursorRef.current = cursor;
+            updateMentionQuery(draftRef.current, cursor);
           }}
           attachOpen={showAttach}
           onSend={() => { void hapticButtonPress(); void sendText(); }}

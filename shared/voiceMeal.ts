@@ -15,6 +15,7 @@ Never add a food that is not in the transcript. Never change a stated quantity. 
 Thoda sa or some means a small portion. Keep that wording in serving_description and in that ingredient quantity.
 For example char roti aur thoda sa chawal means exactly 4 rotis and a small portion of rice. It does not contain dal.
 Do roti ek katori dal means exactly 2 rotis and 1 katori dal.
+A food said with nahi or no or without or bina or free is not eaten so never include a negated food in ingredients or totals. Egg nahi sirf roti means roti only.
 Return one ingredient object for every distinct food. Never drop an ingredient and never combine two foods into one ingredient object.
 Each ingredient quantity must repeat the exact stated quantity and unit. Keep stated size words such as small, medium and large. A small banana is about 101 g peeled, a medium banana is 118 g and a large banana is about 136 g. Never turn a stated size into medium. For paneer, a size word without grams does not prove 100 g, so keep the size wording and estimate the piece honestly. If no quantity is stated, use one standard serving and state its amount in quantity and serving_description, including grams when the standard serving is known by weight.
 Also return serving_grams as the approximate total edible gram weight for the exact stated quantity. For a plate of countable food, serving_description must state plate and piece count when known, for example 1 plate (8 pieces), never only 1 serving.
@@ -99,11 +100,15 @@ export interface ParsedQuantity {
 }
 
 const MASS_UNITS: Record<string, number> = {
-  g: 1, gm: 1, gms: 1, gram: 1, grams: 1,
-  kg: 1000, kilo: 1000, kilogram: 1000, kilograms: 1000,
+  g: 1, gm: 1, gms: 1, gram: 1, grams: 1, gramme: 1, grammes: 1,
+  kg: 1000, kilo: 1000, kilogram: 1000, kilograms: 1000, kilogramme: 1000, kilogrammes: 1000,
+  oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125,
+  lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237,
 };
 const VOLUME_UNITS: Record<string, number> = {
   ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1,
+  cl: 10, centilitre: 10, centilitres: 10, centiliter: 10, centiliters: 10,
+  floz: 29.5735295625,
   l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000,
 };
 const COUNT_UNITS = new Set([
@@ -121,7 +126,9 @@ function words(text: string): string[] {
       const value = Number(top) / Number(bottom);
       return Number.isFinite(value) && value > 0 ? ` ${value} ` : ' ';
     })
-    .replace(/(\d+(?:\.\d+)?)(kg|gms|gm|grams|gram|g|ml|litres|litre|liters|liter|l)\b/g, '$1 $2')
+    .replace(/\bfluid\s+ounces?\b/g, ' floz ')
+    .replace(/\bfl\s*oz\b/g, ' floz ')
+    .replace(/(\d+(?:\.\d+)?)(kg|kilogrammes|kilograms|gms|gm|grammes|grams|gram|g|ml|cl|centilitres|centiliters|floz|oz|litres|litre|liters|liter|l)\b/g, '$1 $2')
     .replace(/,/g, ' , ').replace(/[^a-z0-9., ]+/g, ' ')
     .split(/\s+/)
     .filter(Boolean)
@@ -129,13 +136,139 @@ function words(text: string): string[] {
     .filter(Boolean);
 }
 
-function foodsIn(text: string): Set<string> {
-  const found = new Set<string>();
-  const list = words(text);
+interface FoodSpan { food: string; start: number; length: number }
+
+function foodSpans(list: string[]): FoodSpan[] {
+  const aliasToFood = new Map<string, string>();
   for (const [food, aliases] of Object.entries(FOOD_ALIASES)) {
-    if (aliases.some(alias => list.includes(alias))) found.add(food);
+    for (const alias of aliases) aliasToFood.set(alias, food);
   }
-  return found;
+  const spans: FoodSpan[] = [];
+  list.forEach((word, start) => {
+    const food = aliasToFood.get(word);
+    if (food) spans.push({ food, start, length: 1 });
+  });
+  return spans;
+}
+
+const LIST_JOINERS = new Set(['and', 'aur', 'or', 'ya']);
+const PRE_NEGATION_FILLER = new Set([
+  'any', 'some', 'more', 'the', 'a', 'an', 'ke', 'ka', 'ki',
+  'eat', 'ate', 'eaten', 'have', 'had', 'khaya', 'khayi', 'khaye',
+  'piya', 'piyi', 'drank', 'drink',
+]);
+const POST_NEGATION_FILLER = new Set([
+  'ke', 'ka', 'ki', 'bilkul', 'khaya', 'khayi', 'khaye', 'ate', 'eaten',
+  'piya', 'piyi', 'drank', 'was', 'were', 'hai', 'tha', 'thi',
+]);
+
+// A negated mention is not eaten and is never required in the
+// answer. Nahi usually follows the food in Hinglish while no and
+// without and bina usually come before it in English order. Bina
+// can also follow with ke. A joined list under one negation
+// stays negated as one list.
+function negatedFoodSpanStarts(list: string[], spans: FoodSpan[]): Set<number> {
+  const spanByStart = new Map(spans.map(span => [span.start, span]));
+  const spanByEnd = new Map(spans.map(span => [span.start + span.length - 1, span]));
+  const negated = new Set<number>();
+  const quantityOrUnit = (word: string | undefined) => Boolean(word
+    && (quantityValue(word) !== null || isUnit(word)));
+
+  const markForwardList = (span: FoodSpan) => {
+    let end = span.start + span.length;
+    for (;;) {
+      if (!LIST_JOINERS.has(list[end] ?? '')) return;
+      let next = end + 1;
+      while (quantityOrUnit(list[next]) || PRE_NEGATION_FILLER.has(list[next] ?? '')) next += 1;
+      const joined = spanByStart.get(next);
+      if (!joined) return;
+      negated.add(joined.start);
+      end = joined.start + joined.length;
+    }
+  };
+  const markBackwardList = (span: FoodSpan) => {
+    let start = span.start;
+    for (;;) {
+      if (!LIST_JOINERS.has(list[start - 1] ?? '')) return;
+      let previous = start - 2;
+      while (quantityOrUnit(list[previous])) previous -= 1;
+      const joined = spanByEnd.get(previous);
+      if (!joined) return;
+      negated.add(joined.start);
+      start = joined.start;
+    }
+  };
+  const scanForward = (index: number): boolean => {
+    for (let next = index + 1; next <= Math.min(list.length - 1, index + 5); next += 1) {
+      const span = spanByStart.get(next);
+      if (span) {
+        negated.add(span.start);
+        markForwardList(span);
+        return true;
+      }
+      const word = list[next]!;
+      if (!quantityOrUnit(word) && !PRE_NEGATION_FILLER.has(word)) return false;
+    }
+    return false;
+  };
+  const scanBackward = (index: number): boolean => {
+    for (let previous = index - 1; previous >= Math.max(0, index - 5); previous -= 1) {
+      const span = spanByEnd.get(previous);
+      if (span) {
+        negated.add(span.start);
+        markBackwardList(span);
+        return true;
+      }
+      const word = list[previous]!;
+      if (!quantityOrUnit(word) && !POST_NEGATION_FILLER.has(word)) return false;
+    }
+    return false;
+  };
+
+  list.forEach((word, index) => {
+    if (word === 'nahi' || word === 'nahin' || word === 'mat') {
+      if (!scanBackward(index)) scanForward(index);
+      return;
+    }
+    if (word === 'free') {
+      scanBackward(index);
+      return;
+    }
+    if (word === 'bina') {
+      if (!scanBackward(index)) scanForward(index);
+      return;
+    }
+    if (word === 'no') {
+      const previous = list[index - 1];
+      if (spanByEnd.has(index - 1) || quantityOrUnit(previous)) {
+        if (scanBackward(index)) return;
+      }
+      scanForward(index);
+      return;
+    }
+    if (word === 'without') {
+      scanForward(index);
+      return;
+    }
+    if (word === 'not' || word === 'never') {
+      const after = list[index + 1] ?? '';
+      if (['eaten', 'ate', 'khaya', 'khayi', 'khaye', 'taken', 'added', 'logged'].includes(after)) {
+        if (scanBackward(index)) return;
+      }
+      scanForward(index);
+    }
+  });
+  return negated;
+}
+
+function positiveFoodSpans(list: string[]): FoodSpan[] {
+  const spans = foodSpans(list);
+  const negated = negatedFoodSpanStarts(list, spans);
+  return spans.filter(span => !negated.has(span.start));
+}
+
+function foodsIn(text: string): Set<string> {
+  return new Set(positiveFoodSpans(words(text)).map(span => span.food));
 }
 
 function quantityValue(word: string | undefined): number | null {
@@ -159,27 +292,51 @@ function isUnit(word: string | undefined): boolean {
   return Boolean(word && (MASS_UNITS[word] !== undefined || VOLUME_UNITS[word] !== undefined || COUNT_UNITS.has(word)));
 }
 
+// A range or bound or approx amount is ambiguous. It stays
+// unknown and never forces one exact quantity on the food
+// in its segment. English and Hindi forms read the same.
+export function ambiguousAmountFoods(text: string): Set<string> {
+  const raw = String(text || '').toLowerCase();
+  const amountWord = '(?:\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)';
+  const ambiguousSegment = (segment: string) =>
+    /(?:~|≈|±|\+\/-|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bnearly\b|\balmost\b|\blagbhag\b|\bkareeb\b|\baas\s*paas\b)/.test(segment)
+    || new RegExp(`\\b${amountWord}\\s*(?:-|\u2013|\u2014|\\bto\\b|\\bse\\b)\\s*${amountWord}\\b`).test(segment)
+    || /\bbetween\b[^.]{0,24}\band\b/.test(segment)
+    || /\b(?:at least|at most|more than|less than|up to|minimum|maximum|or more|or less|kam se kam|zyada se zyada|se zyada|se kam)\b/.test(segment)
+    || new RegExp(`\\b${amountWord}\\s*(?:grammes?|grams?|gms?|gm|g|ml|packs?|servings?)\\s+tak\\b`).test(segment);
+  const parts = raw.split(/,|\b(?:aur|with|plus)\b/)
+    .flatMap(part => /\bbetween\b/.test(part) ? [part] : part.split(/\band\b/));
+  const ambiguous = new Set<string>();
+  for (const part of parts) {
+    if (!ambiguousSegment(part)) continue;
+    for (const food of foodsIn(part)) ambiguous.add(food);
+  }
+  return ambiguous;
+}
+
 /**
  * Shared quantity parser for voice and text. It understands attached units
  * such as 100gm, Hindi quantity words, fractions, size words and a quantity
  * written after the food. Mass and volume are normalized to grams and ml.
  */
 export function quantitiesForFood(text: string, food: string): ParsedQuantity[] {
+  if (ambiguousAmountFoods(text).has(food)) return [];
   const list = words(text);
-  const aliases = FOOD_ALIASES[food] ?? [food];
   const found: ParsedQuantity[] = [];
+  const spans = foodSpans(list);
+  const negated = negatedFoodSpanStarts(list, spans);
+  const foodWordIndexes = new Set(spans.map(span => span.start));
+  const isFoodWordAt = (index: number) => foodWordIndexes.has(index);
 
-  const isFoodWord = (word: string | undefined) => Boolean(word
-    && Object.values(FOOD_ALIASES).some(foodAliases => foodAliases.includes(word)));
-
-  list.forEach((word, index) => {
-    if (!aliases.includes(word)) return;
+  for (const span of spans) {
+    if (span.food !== food || negated.has(span.start)) continue;
+    const index = span.start;
 
     let unitWord: string | undefined;
     let matchedBefore = false;
     for (let i = index - 1; i >= Math.max(0, index - 4); i -= 1) {
       const before = list[i]!;
-      if (isFoodWord(before)) break;
+      if (isFoodWordAt(i)) break;
       if (isUnit(before)) {
         // A mass or volume unit wins over a size word, so
         // 100 gram small paneer stays 100 grams and never
@@ -199,25 +356,25 @@ export function quantitiesForFood(text: string, food: string): ParsedQuantity[] 
         // paneer and 2 bananas, never 100 grams of banana.
         const ownAfter = quantityValue(list[index + 1]) !== null
           || (isUnit(list[index + 1]) && quantityValue(list[index + 2]) !== null);
-        if (!(isFoodWord(list[i - 1]) && ownAfter)) {
+        if (!(isFoodWordAt(i - 1) && ownAfter)) {
           found.push(quantityWithUnit(value, unitWord));
           matchedBefore = true;
         }
       }
       break;
     }
-    if (matchedBefore) return;
+    if (matchedBefore) continue;
 
     const afterValue = quantityValue(list[index + 1]);
     if (afterValue !== null) {
       found.push(quantityWithUnit(afterValue, list[index + 2]));
-      return;
+      continue;
     }
     if (isUnit(list[index + 1])) {
       const valueAfterUnit = quantityValue(list[index + 2]);
       if (valueAfterUnit !== null) found.push(quantityWithUnit(valueAfterUnit, list[index + 1]));
     }
-  });
+  }
 
   return found;
 }
@@ -225,11 +382,9 @@ export function quantitiesForFood(text: string, food: string): ParsedQuantity[] 
 const CONNECTORS = new Set(['and', 'aur', 'with', 'plus']);
 
 function foodAtIndexes(list: string[]): (string | undefined)[] {
-  const aliasToFood = new Map<string, string>();
-  for (const [food, aliases] of Object.entries(FOOD_ALIASES)) {
-    for (const alias of aliases) aliasToFood.set(alias, food);
-  }
-  return list.map(word => aliasToFood.get(word));
+  const foodAt: (string | undefined)[] = list.map(() => undefined);
+  for (const span of positiveFoodSpans(list)) foodAt[span.start] = span.food;
+  return foodAt;
 }
 
 /**
@@ -305,7 +460,7 @@ export function voiceEstimateMismatch(transcript: string, estimate: ScannerEstim
   for (const food of returned) {
     if (!heard.has(food)) return `invented ${food}`;
   }
-  const ambiguous = ambiguousQuantityFoods(transcript);
+  const ambiguous = new Set([...ambiguousQuantityFoods(transcript), ...ambiguousAmountFoods(transcript)]);
   for (const food of heard) {
     if (!returned.has(food)) return `dropped ${food}`;
     const inIngredient = estimate.ingredients.some(item => foodsIn(`${item.quantity} ${item.name}`).has(food));
@@ -402,7 +557,7 @@ function sizesNearFood(transcript: string, food: string): Set<string> {
     }
   };
   list.forEach((word, index) => {
-    if (!aliases.includes(word)) return;
+    if (!aliases.includes(word) || foodAt[index] !== food) return;
     for (let i = index - 1; i >= Math.max(0, index - 4); i -= 1) {
       const near = list[i]!;
       if (CONNECTORS.has(near) || near === ',' || foodAt[i]) break;
@@ -435,8 +590,11 @@ function bananaGramIngredient(grams: number): IngredientEstimate {
 const REFERENCE_FILLER = new Set([
   ',', 'and', 'aur', 'with', 'plus', 'the', 'a', 'an', 'i', 'had', 'ate', 'eat', 'eaten',
   'meal', 'food', 'medium', 'small', 'large', 'big', 'piece', 'pieces', 'pc', 'pcs',
-  'g', 'gm', 'gms', 'gram', 'grams', 'kg', 'kilo', 'kilogram', 'kilograms',
-  'ml', 'l', 'litre', 'litres', 'liter', 'liters',
+  'g', 'gm', 'gms', 'gram', 'grams', 'gramme', 'grammes', 'kg', 'kilo', 'kilogram', 'kilograms', 'kilogramme', 'kilogrammes',
+  'ml', 'cl', 'centilitre', 'centilitres', 'centiliter', 'centiliters', 'floz', 'oz', 'ounce', 'ounces',
+  'l', 'litre', 'litres', 'liter', 'liters',
+  'no', 'nahi', 'nahin', 'without', 'bina', 'free', 'sirf', 'only', 'bas', 'or', 'ya',
+  'khaya', 'khayi', 'khaye', 'ke', 'ka', 'ki',
   ...Object.keys(QUANTITIES),
 ]);
 
@@ -459,7 +617,7 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
   // quantity of its own for either food is ambiguous. The model
   // reads it in context instead of this exact path guessing
   // which food it belongs to.
-  if (ambiguousQuantityFoods(transcript).size) return null;
+  if (ambiguousQuantityFoods(transcript).size || ambiguousAmountFoods(transcript).size) return null;
 
   const ingredients: IngredientEstimate[] = [];
   const servingParts: string[] = [];

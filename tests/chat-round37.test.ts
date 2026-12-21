@@ -81,7 +81,8 @@ describe('round 37 headless queue file leak sweep', () => {
 describe('round 37 game card per message busy', () => {
   it('one busy game never greys or blocks another game card', () => {
     expect(screen).toContain('const [gameBusyIds, setGameBusyIds] = useState<ReadonlySet<string>>(new Set());');
-    expect(screen).toContain('busy={gameBusyIds.has(message.id) || busy}');
+    expect(screen).toContain('busy={gameBusyIds.has(message.id)}');
+    expect(screen).not.toContain('busy={gameBusyIds.has(message.id) || busy}');
     expect(screen).toContain('gameBusyIds.has(item.message.id)');
     expect(screen).not.toContain('gameBusyId !== null');
     expect(screen).not.toContain('if (!message.game || gameBusyId');

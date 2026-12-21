@@ -28,7 +28,7 @@ import {
 } from '../../shared/photoBubbleCache';
 import {
   claimQueueEntryWithToken, clearPendingMessageUnsends, clearQueueEntryRetry,
-  isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
+  isPermanentPendingUnsendFailure, isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
   recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
   nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   HEADLESS_QUEUE_RETRY_MS, headlessQueueRetryDelayMs,
@@ -2859,11 +2859,15 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       try {
         await deleteRoomMessage(pending.roomId, pending.messageId);
         await clearPendingMessageUnsends(ownerId, [pending]);
-      } catch {
-        // Stays persisted, and the retry timer below wakes
-        // the flush again instead of waiting for a
-        // foreground or socket event that may not come.
-        noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+      } catch (error) {
+        if (isPermanentPendingUnsendFailure(error)) {
+          await clearPendingMessageUnsends(ownerId, [pending]);
+        } else {
+          // Stays persisted and the retry timer below wakes
+          // the flush again instead of waiting for a
+          // foreground or socket event that may not come.
+          noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+        }
       }
     }
     let sent = 0;
@@ -2983,10 +2987,14 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
           try {
             await deleteRoomMessage(entry.roomId, landedId);
             await clearPendingMessageUnsends(ownerId, [unsend]);
-          } catch {
-            // Persisted unsend retries on the timer below,
-            // not only on the next foreground flush.
-            noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+          } catch (error) {
+            if (isPermanentPendingUnsendFailure(error)) {
+              await clearPendingMessageUnsends(ownerId, [unsend]);
+            } else {
+              // Persisted unsend retries on the timer below
+              // and not only on the next foreground flush.
+              noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+            }
           }
         }
         await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');

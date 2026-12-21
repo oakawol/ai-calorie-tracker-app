@@ -228,12 +228,13 @@ describe('round 19 finding 4 pending room listener', () => {
     store.set('room1', 'account1', 1000);
     expect(seen).toEqual(['room1']);
     expect(store.peek(1000)).toEqual({ roomId: 'room1', setAt: 1000, accountId: 'account1' });
-    // Bridge account stamp for the same room does not notify again.
+    // A repeat tap for the same room refreshes expiry and
+    // notifies again so Social retries at once.
     store.set('room1', 'account1', 2000);
-    expect(seen).toEqual(['room1']);
-    expect(store.peek(2000)?.setAt).toBe(1000);
+    expect(seen).toEqual(['room1', 'room1']);
+    expect(store.peek(2000)?.setAt).toBe(2000);
     store.set(null);
-    expect(seen).toEqual(['room1', null]);
+    expect(seen).toEqual(['room1', 'room1', null]);
     expect(store.peek()).toBeNull();
     unsubscribe();
   });

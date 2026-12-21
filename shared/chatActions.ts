@@ -1,6 +1,7 @@
+import { diaryValuesEqual } from './diaryMerge';
 import { foodHistoryKey } from './foodHistory';
 import { estimateCapsForGrams, mealForHour, scaleMacros } from './nutrition';
-import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, WaterLog } from './types';
+import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, SavedFood, WaterLog } from './types';
 
 export type ChatAction =
   | { kind: 'add_water'; amountMl: number }
@@ -43,20 +44,42 @@ function isQuestionText(normalized: string): boolean {
 }
 
 function hasNegation(normalized: string): boolean {
-  if (/\b(do not|don t|dont|never|not add|not log|not delete|not remove|not change|not set)\b/.test(normalized)) return true;
+  if (/\b(do not|don t|dont|never)\b/.test(normalized)) return true;
+  if (/\b(not|no)\s+(add|log|record|delete|remove|change|set|edit|update)\b/.test(normalized)) return true;
+  if (/\b(add|log|record|delete|remove|change|set|edit|update)\s+(no|nahi|nahin)\b/.test(normalized)) return true;
   if (/\bmat\b/.test(normalized) && COMMAND_WORDS.test(normalized)) return true;
-  if (/\b(nahi|nahin)\s+(add|log|record|delete|remove|change|set|karna|karo|kardo|khaya|khayi|piya|piyi)\b/.test(normalized)) return true;
-  if (/\b(add|log|record|delete|remove|change|set|edit)\s+(nahi|nahin)\b/.test(normalized)) return true;
+  if (/\b(nahi|nahin)\s+(add|log|record|delete|remove|change|set|edit|update|karna|karo|kardo|khaya|khayi|piya|piyi)\b/.test(normalized)) return true;
   if (/\bna\s+(karo|karna|add|log|delete)\b/.test(normalized)) return true;
   if (/\b(karna|karo|kardo)\s+(nahi|nahin)\b/.test(normalized)) return true;
+  if (/\b(steps?|kadam)\b/.test(normalized) && /\b(goal|target)\b/.test(normalized)
+    && /\b(nahi|nahin|mat|not|never|no)\b/.test(normalized)) return true;
+  if (/\b(weight|wazan|vajan)\b/.test(normalized)
+    && /\b(nahi|nahin|mat)\b/.test(normalized) && COMMAND_WORDS.test(normalized)) return true;
   return false;
 }
 
+function hasCommandIntent(normalized: string): boolean {
+  if (COMMAND_WORDS.test(normalized)) return true;
+  if (/\b(steps?|kadam)\b/.test(normalized) && /\b(goal|target)\b/.test(normalized)) return true;
+  if (/\b(weight|wazan|vajan)\b/.test(normalized) && /\d/.test(normalized)) return true;
+  return false;
+}
+
+// A real advice question goes to the coach model. It never runs a
+// diary action. A Hinglish imperative still counts as a command
+// even when a question word sits beside it.
+function isAdviceQuestion(normalized: string): boolean {
+  if (/\b(karo|kardo|kar do|daalo|dalo|jodo|hatao|hatado|mitao|badlo)\b/.test(normalized)) return false;
+  if (/^(add|log|record|delete|remove|set|change|edit)\b/.test(normalized)) return false;
+  return /\b(should|chahiye|karun|karu|khaun|piun|piyun|how much|how many|kitna|kitni|kaise|kab|kyun|kyu|how do i|how to|can i|could i|what if|kya main|kya mujhe)\b/.test(normalized);
+}
+
 function hasNonTodayDate(normalized: string): boolean {
-  if (/\b(yesterday|tomorrow|kal|parso|parson|beeta kal|aane wala kal|next day|next week|last week|pichhle hafte|pichle hafte|agle hafte|agla hafta|agle din|pichhle din|pichle din)\b/.test(normalized)) return true;
+  if (/\b(yesterday|tomorrow|kal|parso|parson|beeta kal|aane wala kal|next day|next week|last week|next month|last month|not today|aaj nahi|pichhle hafte|pichle hafte|agle hafte|agla hafta|agle din|pichhle din|pichle din|agle mahine|pichhle mahine|pichle mahine)\b/.test(normalized)) return true;
   if (/\b\d{4} \d{1,2} \d{1,2}\b/.test(normalized)) return true;
-  if (/\b\d{1,2} (jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b/.test(normalized)) return true;
-  if (/\b(jan|january|feb|february|mar|march|apr|april|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december) \d{1,2}\b/.test(normalized)) return true;
+  if (/\b\d{1,2} \d{1,2} \d{2,4}\b/.test(normalized)) return true;
+  if (/\b\d{1,2}(st|nd|rd|th)? (jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b/.test(normalized)) return true;
+  if (/\b(jan|january|feb|february|mar|march|apr|april|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december) \d{1,2}(st|nd|rd|th)?\b/.test(normalized)) return true;
   return false;
 }
 
@@ -529,15 +552,32 @@ function splitMemoryAction(text: string, glassSizeMl: number, hour: number): Cha
 }
 
 function compoundAction(text: string, normalized: string, glassSizeMl: number, hour: number): ChatAction | null {
+  const kgGram = normalized.match(/\b\d+(?:\.\d+)?\s*(kg|kilo|kilograms?)\s+(and\s+|aur\s+)?\d+(?:\.\d+)?\s*(grams?|gm|g)\b/);
+  const kgGramWeight = Boolean(kgGram) && /\b(weight|wazan|vajan)\b/.test(normalized);
+  if (kgGramWeight && kgGram) {
+    // The kg gram amount is one weight command. Any other command
+    // or question outside that amount must wait its turn. Words
+    // that only frame the weight itself stay allowed.
+    const outside = `${normalized.slice(0, kgGram.index ?? 0)} ${normalized.slice((kgGram.index ?? 0) + kgGram[0].length)}`;
+    const secondCommand = /\b(add|delete|remove|edit|daalo|dalo|jodo|hatao|hatado|mitao|badlo|badal|khaya|khayi|piya|piyi|drank|ate|steps?|kadam|goal|target|water|paani|pani|double|triple|half|aadha|aadhi|saved|routine|remember|forget)\b/.test(outside)
+      || isQuestionText(outside);
+    if (secondCommand) {
+      return { kind: 'invalid_action', message: 'Please send one command at a time so nothing is changed by mistake. I did not change anything yet.' };
+    }
+  }
   const segments = splitSegments(text);
   if (segments.length < 2) return null;
-  if (/\b\d+(?:\.\d+)?\s*(kg|kilo|kilograms?)\s+(and\s+|aur\s+)?\d+(?:\.\d+)?\s*(grams?|gm|g)\b/.test(normalized)
-    && /\b(weight|wazan|vajan)\b/.test(normalized)) return null;
-  let actions = 0;
+  let actions = kgGramWeight ? 1 : 0;
   let questions = 0;
   let memories = 0;
   for (const segment of segments) {
     const segmentNorm = normalize(segment);
+    if (kgGramWeight
+      && (/\b(weight|wazan|vajan)\b/.test(segmentNorm)
+        || /\b\d+(?:\.\d+)?\s*(kg|kilo|kilograms?|grams?|gm|g)\b/.test(segmentNorm))
+      && !/\b(add|delete|remove|edit|daalo|dalo|jodo|hatao|hatado|mitao|badlo|badal|steps?|kadam|water|paani|pani)\b/.test(segmentNorm)) {
+      continue;
+    }
     const action = parseSingleAction(segment, segmentNorm, glassSizeMl, hour);
     if (action?.kind === 'remember_memory' || action?.kind === 'forget_memory') {
       memories += 1;
@@ -578,13 +618,13 @@ export function parseChatAction(text: string, options: ChatActionOptions = {}): 
   if (memory) return memory;
   const compound = compoundAction(text, normalized, glassSizeMl, hour);
   if (compound) return compound;
-  if (isQuestionText(normalized) && !/^(add|log|record|delete|remove|set|change|edit)\b/.test(normalized)) {
-    return parseSingleAction(text, normalized, glassSizeMl, hour);
-  }
-  if (hasNegation(normalized) && COMMAND_WORDS.test(normalized)) {
+  if (isAdviceQuestion(normalized)) return null;
+  // A question word beside a command never skips the negation
+  // check or the today only check below.
+  if (hasNegation(normalized) && hasCommandIntent(normalized)) {
     return { kind: 'invalid_action', message: 'Okay. I did not add, change or delete anything.' };
   }
-  if (hasNonTodayDate(normalized) && COMMAND_WORDS.test(normalized)) {
+  if (hasNonTodayDate(normalized) && hasCommandIntent(normalized)) {
     return { kind: 'invalid_action', message: 'Chat actions work for today only, so I did not change anything. Send the command again on that day.' };
   }
   return parseSingleAction(text, normalized, glassSizeMl, hour);
@@ -717,6 +757,32 @@ export function mergeFoodLogUpdate(existing: FoodLog, patch: FoodLogPatch | Food
     throw new RangeError('Enter a food name and valid nutrition values.');
   }
   return merged;
+}
+
+// Confirm and undo compare the whole entry. Name and serving and
+// quantity and every macro and extra nutrient must still match.
+// Any later revision makes the card stale. A generated sprite is
+// only a picture change from the app itself so it stays allowed.
+export function sameFoodLogEntry(
+  current: FoodLog | null | undefined,
+  expected: FoodLog | null | undefined,
+): boolean {
+  if (!current || !expected) return false;
+  const withoutSprite = (log: FoodLog) => {
+    const rest = { ...log };
+    delete rest.generatedSpriteKey;
+    delete rest.generatedImagePending;
+    return rest;
+  };
+  return diaryValuesEqual(withoutSprite(current), withoutSprite(expected));
+}
+
+export function sameCoachSavedMeal(
+  current: SavedFood | null | undefined,
+  expected: SavedFood | null | undefined,
+): boolean {
+  if (!current || !expected) return false;
+  return diaryValuesEqual(current, expected);
 }
 
 function historyKeyOf(food: Food): string | null {

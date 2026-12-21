@@ -26,6 +26,10 @@ function parseSaavnUrlCandidate(candidate: string): string | null {
     const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
     if (!saavnHost) return null;
     const segments = url.pathname.split('/').filter(Boolean);
+    // Only a song link carries a song id. An album or playlist
+    // or artist link ends in its own id and taking that id as
+    // a song queued the wrong thing or failed later.
+    if (segments[0]?.toLowerCase() !== 'song' || segments.length < 2) return null;
     const last = segments[segments.length - 1] ?? '';
     return cleanSongId(last);
   } catch {
@@ -49,6 +53,21 @@ export function parseSaavnSongId(input: string): string | null {
     if (songId) return songId;
   }
   return parseSaavnUrlCandidate(text);
+}
+
+// The seek bar sits inside a scrolling sheet. A touch that
+// starts on the bar and then scrolls the sheet still ends on
+// the bar and used to seek when the finger lifted. Only a
+// touch that stayed near its start may seek.
+export const MUSIC_SEEK_TOUCH_SLOP_PX = 12;
+
+export function musicSeekTouchShouldFire(
+  start: { x: number; y: number } | null,
+  end: { x: number; y: number },
+): boolean {
+  if (!start) return false;
+  return Math.abs(end.x - start.x) <= MUSIC_SEEK_TOUCH_SLOP_PX
+    && Math.abs(end.y - start.y) <= MUSIC_SEEK_TOUCH_SLOP_PX;
 }
 
 export interface MusicSyncState {

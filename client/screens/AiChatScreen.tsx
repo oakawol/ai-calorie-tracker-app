@@ -34,7 +34,7 @@ import X from 'lucide-react-native/icons/x';
 import Zap from 'lucide-react-native/icons/zap';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
-import { parseChatAction, scaleChatFood, scaleChatFoodEdit, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
+import { mergeFoodLogUpdate, parseChatAction, sameCoachSavedMeal, sameFoodLogEntry, scaleChatFood, scaleChatFoodEdit, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
@@ -46,7 +46,7 @@ import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../sh
 import { resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { waterIsFloor } from '../../shared/water';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
-import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
+import type { Food, FoodLog, MealType, SavedFood, WaterLog } from '../../shared/types';
 import { combineFoods } from '../../shared/foodHistory';
 import { firstNameFrom } from '../../shared/name';
 import type { IndoreWeather } from '../../shared/weather';
@@ -97,12 +97,12 @@ function listTimeLabel(at: number): string {
 interface PendingSend { clientMessageId: string; content: string }
 interface AttachedPhoto { uri: string; base64: string; mimeType: string }
 type ActionCardState =
-  | { kind: 'water'; status: 'done' | 'busy' | 'undone'; amountMl: number; totalMl: number; waterLogId: string; date: string }
-  | { kind: 'food'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; food: Food; meal: MealType; date: string; foodLogId?: string }
-  | { kind: 'savedMeal'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; savedMeal: SavedFood; food: Food; meal: MealType; date: string; foodLogId?: string }
+  | { kind: 'water'; status: 'done' | 'busy' | 'undone'; amountMl: number; totalMl: number; waterLogId: string; waterLog?: WaterLog; date: string }
+  | { kind: 'food'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; food: Food; meal: MealType; date: string; foodLogId?: string; addedLog?: FoodLog }
+  | { kind: 'savedMeal'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; savedMeal: SavedFood; food: Food; meal: MealType; date: string; foodLogId?: string; addedLog?: FoodLog }
   | { kind: 'deleteFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; date: string }
-  | { kind: 'editFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; nextFood: Food; date: string }
-  | { kind: 'deleteWater'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; waterLogId: string; amountMl: number; date: string }
+  | { kind: 'editFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; nextFood: Food; editedLog?: FoodLog; date: string }
+  | { kind: 'deleteWater'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; waterLogId: string; waterLog?: WaterLog; amountMl: number; date: string }
   | { kind: 'deleteWeight'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; weightKg: number; date: string }
   | { kind: 'memory'; status: 'done' | 'busy' | 'undone' | 'error'; memory: CoachMemory }
   | { kind: 'forgetMemory'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; memory: CoachMemory; date: string }
@@ -999,7 +999,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         const counted = fresh.waterLogs.some(log => log.id === entry.id);
         const totalMl = waterTotalMlForDay(fresh.waterLogs, fresh.logs, today) + (counted ? 0 : action.amountMl);
         const reply = assistantMessage(`Done. Added ${waterText(action.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`);
-        appendActionReply(reply, { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, date: today }, key, ownerAtStart);
+        appendActionReply(reply, { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, waterLog: entry, date: today }, key, ownerAtStart);
       } catch {
         appendLocalMessages([assistantMessage('Water could not be added, so nothing was saved. Please try again in a little while, for example: add 250 ml water.')], key, ownerAtStart);
       }
@@ -1101,7 +1101,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         return;
       }
       const reply = assistantMessage(`Delete your latest water entry of ${waterText(entry.amountMl)}? Tap Confirm delete only if this is right.`);
-      appendActionReply(reply, { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, amountMl: entry.amountMl, date: entry.date }, key, ownerAtStart);
+      appendActionReply(reply, { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, waterLog: entry, amountMl: entry.amountMl, date: entry.date }, key, ownerAtStart);
       return;
     }
     if (action.kind === 'delete_weight') {
@@ -1211,7 +1211,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [doneReply]));
         return;
       }
-      setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'done', foodLogId: log.id } }));
+      setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'done', foodLogId: log.id, addedLog: log } }));
       appendLocalMessages([doneReply], convAtStart);
       if (voiceOpen) setVoiceActionMessageId(messageId);
     } catch {
@@ -1244,33 +1244,36 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       let nextCard = card;
       const fresh = diaryRef.current;
       if (card.kind === 'savedMeal') {
-        if (card.date !== fresh.todayDate || !fresh.savedFoods.some(item => item.id === card.savedMeal.id)) throw new Error('stale card');
+        const currentSaved = fresh.savedFoods.find(item => item.id === card.savedMeal.id);
+        if (card.date !== fresh.todayDate || !sameCoachSavedMeal(currentSaved, card.savedMeal)) throw new Error('stale card');
         const log = await n.addSavedFood(card.savedMeal.id, card.date, { meal: card.meal, waitForSave: true });
         const after = diaryRef.current;
         const counted = after.logs.some(item => item.id === log.id);
         const total = sumMacros(after.logs.filter(item => item.date === card.date));
         const calories = Math.round(total.calories + (counted ? 0 : log.macros.calories));
-        nextCard = { ...card, status: 'done', foodLogId: log.id };
+        nextCard = { ...card, status: 'done', foodLogId: log.id, addedLog: log };
         replyText = `Done. Added your saved meal ${card.savedMeal.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein. Your total for today is now ${calories.toLocaleString()} kcal.`;
       } else if (card.kind === 'deleteFood') {
         const current = fresh.logs.find(log => log.id === card.log.id);
-        if (!current || current.date !== card.date || current.macros.calories !== card.log.macros.calories) throw new Error('stale card');
+        if (card.date !== card.log.date || !sameFoodLogEntry(current, card.log)) throw new Error('stale card');
         await n.deleteFood(card.log.id);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted ${card.log.name} from ${MEAL_LABELS[card.log.meal]}.`;
       } else if (card.kind === 'editFood') {
         const current = fresh.logs.find(log => log.id === card.log.id);
-        if (!current || current.date !== card.date || current.macros.calories !== card.log.macros.calories || current.serving !== card.log.serving) throw new Error('stale card');
-        await n.updateFoodLog(card.log.id, card.nextFood);
-        nextCard = { ...card, status: 'done' };
+        if (card.date !== card.log.date || !sameFoodLogEntry(current, card.log)) throw new Error('stale card');
+        const editedLog = await n.updateFoodLog(card.log.id, card.nextFood);
+        nextCard = { ...card, status: 'done', editedLog };
         replyText = `Done. Changed ${card.log.name} to ${Math.round(card.nextFood.macros.calories)} kcal and ${trimNumber(card.nextFood.macros.protein)} g of protein.`;
       } else if (card.kind === 'deleteWater') {
-        if (!fresh.waterLogs.some(log => log.id === card.waterLogId)) throw new Error('already gone');
+        const currentWater = fresh.waterLogs.find(log => log.id === card.waterLogId);
+        if (!currentWater || currentWater.amountMl !== card.amountMl || currentWater.date !== card.date
+          || (card.waterLog && currentWater.createdAt !== card.waterLog.createdAt)) throw new Error('stale card');
         await n.deleteWater(card.waterLogId);
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'forgetMemory') {
-        if (!memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already gone');
+        if (!memoriesRef.current.some(memory => memory.id === card.memory.id && memory.text === card.memory.text)) throw new Error('stale card');
         await oracleDeleteCoachMemory(card.memory.id);
         if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         nextCard = { ...card, status: 'done' };
@@ -1332,7 +1335,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       let replyText = '';
       const fresh = diaryRef.current;
       if (card.kind === 'water') {
-        if (!fresh.waterLogs.some(log => log.id === card.waterLogId)) throw new Error('already gone');
+        const currentWater = fresh.waterLogs.find(log => log.id === card.waterLogId);
+        if (!fresh.waterLogs.some(log => log.id === card.waterLogId) || !currentWater
+          || currentWater.amountMl !== card.amountMl || currentWater.date !== card.date
+          || (card.waterLog && currentWater.createdAt !== card.waterLog.createdAt)) throw new Error('stale card');
         await n.deleteWater(card.waterLogId);
         const after = diaryRef.current;
         const stillCounted = after.waterLogs.some(log => log.id === card.waterLogId);
@@ -1340,10 +1346,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         replyText = `Undone. Removed ${waterText(card.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`;
       } else if (card.kind === 'food') {
         if (!card.foodLogId || !fresh.logs.some(log => log.id === card.foodLogId)) throw new Error('missing food log');
+        const current = fresh.logs.find(log => log.id === card.foodLogId);
+        const expected = card.addedLog ?? (current
+          ? { ...card.food, id: current.id, date: card.date, meal: card.meal, createdAt: current.createdAt }
+          : undefined);
+        if (!sameFoodLogEntry(current, card.addedLog ?? expected)) throw new Error('stale card');
         await n.deleteFood(card.foodLogId);
         replyText = `Undone. Removed ${card.food.name} from your diary.`;
       } else if (card.kind === 'savedMeal') {
         if (!card.foodLogId || !fresh.logs.some(log => log.id === card.foodLogId)) throw new Error('missing saved meal log');
+        const current = fresh.logs.find(log => log.id === card.foodLogId);
+        const expected = card.addedLog ?? (current
+          ? { ...card.food, id: current.id, date: card.date, meal: card.meal, createdAt: current.createdAt }
+          : undefined);
+        if (!sameFoodLogEntry(current, card.addedLog ?? expected)) throw new Error('stale card');
         await n.deleteFood(card.foodLogId);
         replyText = `Undone. Removed your saved meal ${card.savedMeal.name} from your diary.`;
       } else if (card.kind === 'deleteFood') {
@@ -1352,7 +1368,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         replyText = `Undone. Restored ${card.log.name} to ${MEAL_LABELS[card.log.meal]}.`;
       } else if (card.kind === 'editFood') {
         const current = fresh.logs.find(log => log.id === card.log.id);
-        if (!current || current.macros.calories !== card.nextFood.macros.calories) throw new Error('stale card');
+        if (!sameFoodLogEntry(current, card.editedLog ?? mergeFoodLogUpdate(card.log, card.nextFood))) throw new Error('stale card');
         await n.updateFoodLog(card.log.id, card.log);
         replyText = `Undone. Restored ${card.log.name} to ${Math.round(card.log.macros.calories)} kcal.`;
       } else if (card.kind === 'deleteWater') {
@@ -1368,7 +1384,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         if (ownerRef.current === ownerAtStart) setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
         replyText = 'Undone. That memory was restored.';
       } else if (card.kind === 'memory') {
-        if (!memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already gone');
+        if (!memoriesRef.current.some(memory => memory.id === card.memory.id && memory.text === card.memory.text)) throw new Error('stale card');
         await oracleDeleteCoachMemory(card.memory.id);
         if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         replyText = 'Undone. That memory was deleted.';

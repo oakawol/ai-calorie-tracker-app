@@ -56,16 +56,21 @@ export function createPendingChatRoomStore(ttlMs = PENDING_CHAT_ROOM_TTL_MS): Pe
       // the tap opened nothing. Expired first means the tap below
       // is a new entry with a fresh expiry and a notify.
       live(now);
-      // Same room again only stamps the account, with no expiry
-      // restart. A stamp that changes the account notifies, so a
-      // cold start hold becomes openable the moment the bridge
-      // stamps the loaded account. Repeating the same stamp does
-      // not notify again.
+      // A repeat tap for the same room is a fresh request to
+      // open it. It refreshes the expiry and notifies again so
+      // Social retries at once instead of keeping the old set
+      // time until the entry quietly expires. The account stamp
+      // rides the same path and keeps the stamp already held
+      // when this call carries none.
       if (roomId && pending?.roomId === roomId) {
-        if (accountId && pending.accountId !== accountId) {
-          pending = { ...pending, accountId };
-          notify();
-        }
+        pending = {
+          roomId,
+          setAt: now,
+          ...((accountId || pending.accountId)
+            ? { accountId: accountId || pending.accountId }
+            : {}),
+        };
+        notify();
         return;
       }
       pending = roomId

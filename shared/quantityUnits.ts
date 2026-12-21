@@ -48,14 +48,16 @@ function quantityValue(token: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-const WEIGHT_UNIT = '(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|cl|litres?|liters?|l|oz|lbs?)';
+const WEIGHT_UNIT = '(kg|kilogrammes?|kilograms?|g|gm|gms|grammes?|grams?|ml|millilitres?|milliliters?|cl|centilitres?|centiliters?|litres?|liters?|l|fluid\\s+ounces?|fl\\s*oz|ounces?|oz|lbs?|pounds?)';
 
 function weightGrams(value: number, unit: string): number {
-  return unit === 'kg' || unit.startsWith('kilogram') || unit === 'l' || unit.startsWith('lit')
+  const key = unit.replace(/\s+/g, ' ');
+  return key === 'kg' || key.startsWith('kilogram') || key === 'l' || key.startsWith('lit')
     ? value * 1000
-    : unit === 'cl' ? value * 10
-      : unit === 'oz' ? value * 28.349523125
-        : unit.startsWith('lb') ? value * 453.59237 : value;
+    : key === 'cl' || key.startsWith('centilit') ? value * 10
+      : key.startsWith('fluid') || key.startsWith('fl') ? value * 29.5735295625
+        : key === 'oz' || key.startsWith('ounce') ? value * 28.349523125
+          : key.startsWith('lb') || key.startsWith('pound') ? value * 453.59237 : value;
 }
 
 function gramValue(text: string): number | null {
@@ -139,8 +141,9 @@ export function multipackGrams(text: string): MultipackGrams | null {
 export function servingTextGrams(text: string): number | null {
   const lower = String(text || '').toLowerCase();
   if (!lower.trim()) return null;
-  if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b)/.test(lower)) return null;
-  if (new RegExp(`\\d\\s*(?:-|\\u2013|\\u2014|to)\\s*\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\b`).test(lower)) return null;
+  if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b|\bat least\b|\bat most\b|\bmore than\b|\bless than\b|\bup to\b|\bkam se kam\b|\bzyada se zyada\b|\bse zyada\b|\bse kam\b|\blagbhag\b|\baas\s*paas\b)/.test(lower)) return null;
+  if (new RegExp(`\\d\\s*(?:-|\\u2013|\\u2014|to|se)\\s*\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\b`).test(lower)) return null;
+  if (new RegExp(`\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\s+(?:tak|or more|or less)\\b`).test(lower)) return null;
   const multipack = multipackGrams(lower);
   if (multipack) return valid(multipack.totalGrams);
   const perPiece = perPieceGrams(lower);

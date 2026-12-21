@@ -240,7 +240,7 @@ describe('mixed packet component merge', () => {
 
     const twoBranded = mixedEstimate();
     twoBranded.ingredients!.push({
-      name: 'Kurkure Cheese Puffs', quantity: '1 pack', source: 'label unknown',
+      name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'label unknown',
       estimated_calories: 150, protein_g: 2, carbs_g: 18, fat_g: 8,
     });
     expect(mergeMixedPacketComponentEstimate(twoBranded, candidate(), 'photo')).toBeNull();

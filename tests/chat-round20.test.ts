@@ -99,14 +99,15 @@ describe('round 20 finding 2 pending room account guard', () => {
     expect(pendingChatRoomForAccount(hold, 'account1')).toBe(false);
     expect(pendingChatRoomForAccount(hold, 'account2')).toBe(false);
     expect(pendingChatRoomForAccount(hold, '')).toBe(false);
-    // Stamp keeps the original set time and notifies so Social
+    // Stamp refreshes the set time and notifies so Social
     // retries now that the entry can open.
     store.set('room1', 'account1', 2000);
-    expect(store.peek(2000)).toEqual({ roomId: 'room1', setAt: 1000, accountId: 'account1' });
+    expect(store.peek(2000)).toEqual({ roomId: 'room1', setAt: 2000, accountId: 'account1' });
     expect(pendingChatRoomForAccount(store.peek(2000), 'account1')).toBe(true);
     expect(pendingChatRoomForAccount(store.peek(2000), 'account2')).toBe(false);
     store.set('room1', 'account1', 3000);
-    expect(seen).toEqual(['room1:unstamped', 'room1:account1']);
+    expect(seen).toEqual(['room1:unstamped', 'room1:account1', 'room1:account1']);
+    expect(store.peek(3000)?.setAt).toBe(3000);
   });
 
   it('tap handler sets nothing and the bridge stamps before opening', () => {

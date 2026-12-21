@@ -148,9 +148,9 @@ export function validateEstimate(value: unknown, options: {
   }
   const badWord = (value: unknown) => typeof value === 'string' && ['null', 'undefined', 'unknown', 'none', 'nan'].includes(value.trim().toLowerCase());
   const numberValue = (field: string, max: number): number | null => {
-    // Shared parser: "1,200" is a thousands grouped label value, not
-    // the decimal comma 1.2 it used to read as.
-    const number = parseScannerNumber(data[field]);
+    const unit = field === 'estimated_calories' || field === 'printed_per_serve_calories'
+      ? 'kcal' : field === 'price_inr' ? 'rupee' : field === 'sodium_mg' ? 'mg' : 'gram';
+    const number = parseScannerNumber(data[field], unit);
     return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
   };
   let ingredients: ReturnType<typeof cleanIngredientEstimates>;

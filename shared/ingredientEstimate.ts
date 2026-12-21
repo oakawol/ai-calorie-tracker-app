@@ -24,21 +24,66 @@ function cleanText(value: unknown, max: number): string | null {
  * callers treat as unknown, never zero.
  */
 const GROUPED_NUMBER = /^-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
-export function parseScannerNumber(value: unknown): number {
+export type ScannerNumberUnit = 'plain' | 'gram' | 'mg' | 'kcal' | 'rupee';
+const PLAIN_UNIT_FACTORS: Record<string, Record<string, number>> = {
+  gram: {
+    g: 1, gm: 1, gms: 1, gram: 1, grams: 1, gramme: 1, grammes: 1,
+    ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1,
+    kg: 1000, kilogram: 1000, kilograms: 1000, kilogramme: 1000, kilogrammes: 1000,
+    l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000,
+    cl: 10, centilitre: 10, centilitres: 10, centiliter: 10, centiliters: 10,
+    oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125,
+    'fl oz': 29.5735295625, floz: 29.5735295625,
+    'fluid ounce': 29.5735295625, 'fluid ounces': 29.5735295625,
+    lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237,
+    mg: 0.001, milligram: 0.001, milligrams: 0.001,
+  },
+  mg: {
+    mg: 1, milligram: 1, milligrams: 1,
+    g: 1000, gm: 1000, gms: 1000, gram: 1000, grams: 1000, gramme: 1000, grammes: 1000,
+    kg: 1000000, kilogram: 1000000, kilograms: 1000000,
+  },
+  kcal: { kcal: 1, cal: 1, calorie: 1, calories: 1, kj: 1 / 4.184, kilojoule: 1 / 4.184, kilojoules: 1 / 4.184 },
+  rupee: { rs: 1, inr: 1, rupee: 1, rupees: 1 },
+};
+// One plain unit beside one number is one exact value. A
+// range or approx or bound or negated string stays unknown.
+export function parseScannerNumber(value: unknown, unit: ScannerNumberUnit = 'plain'): number {
   if (typeof value === 'number') return value;
   if (typeof value !== 'string') return NaN;
-  // Parse only the first number token: "10 g (20%)" is 10, never 1020.
-  const token = value.trim().match(/^-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?(?!\d)|\d+(?:[.,]\d+)?)/);
-  if (!token) return NaN;
-  const text = token[0];
-  return GROUPED_NUMBER.test(text)
-    ? Number(text.replace(/,/g, ''))
-    : Number(text.replace(',', '.'));
+  let text = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!text) return NaN;
+  if (/^(?:~|≈|±|<|>|≤|≥)/.test(text)) return NaN;
+  if (/\b(?:approx\.?|approximately|about|around|roughly|nearly|almost|at least|at most|more than|less than|up to|not|never|lagbhag|or more|or less|onwards)\b/.test(text)) return NaN;
+  if (/^\d[\d.,]*\s*(?:-|\u2013|\u2014|\bto\b|\/)\s*\d/.test(text)) return NaN;
+  text = text.replace(/\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)\s*$/, '');
+  let prefixUnit = '';
+  const prefix = /^(rs\.?|inr|₹)\s*/.exec(text);
+  if (prefix) {
+    prefixUnit = 'rs';
+    text = text.slice(prefix[0].length);
+  }
+  const match = /^(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z][a-z ]*|\/-|₹)?$/.exec(text);
+  if (!match) return NaN;
+  const token = match[1]!;
+  const number = GROUPED_NUMBER.test(token)
+    ? Number(token.replace(/,/g, ''))
+    : Number(token.replace(',', '.'));
+  const suffix = (match[2] || '').trim().replace(/\.$/, '');
+  if (!suffix && !prefixUnit) return number;
+  if (unit === 'plain') {
+    const known = Object.values(PLAIN_UNIT_FACTORS).some(table => suffix in table)
+      || suffix === '/-' || suffix === '₹' || prefixUnit === 'rs';
+    return known ? number : NaN;
+  }
+  if (prefixUnit) return unit === 'rupee' && !suffix ? number : NaN;
+  if (suffix === '/-' || suffix === '₹') return unit === 'rupee' ? number : NaN;
+  const factor = PLAIN_UNIT_FACTORS[unit]?.[suffix];
+  return factor === undefined ? NaN : number * factor;
 }
 
-function cleanNumber(value: unknown, max: number): number | null {
-  // A leading minus is invalid, not a positive value with the sign stripped.
-  const number = parseScannerNumber(value);
+function cleanNumber(value: unknown, max: number, unit: ScannerNumberUnit = 'gram'): number | null {
+  const number = parseScannerNumber(value, unit);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
 }
 
@@ -181,11 +226,11 @@ export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] |
     // weights proves neither, so the old caps stay and an impossible
     // value still fails instead of becoming a guessed weight.
     const quantityGrams = [...quantity.toLowerCase().replace(/,/g, '')
-      .matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|g)\b/g)]
-      .map(match => Number(match[1]) * (match[2] === 'kg' ? 1000 : 1))
+      .matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilogrammes?|kilograms?|grammes?|grams?|gms?|gm|g|ml|cl|centilitres?|centiliters?|fluid ounces?|fl\s*oz|ounces?|oz)\b/g)]
+      .map(match => Number(match[1]) * (PLAIN_UNIT_FACTORS.gram![match[2]!.replace(/\s+/g, ' ')] || 1))
       .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
     const caps = estimateCapsForGrams(quantityGrams.length === 1 ? quantityGrams[0] : 0);
-    let calories = cleanNumber(data.estimated_calories, caps.calories);
+    let calories = cleanNumber(data.estimated_calories, caps.calories, 'kcal');
     const protein = cleanNumber(data.protein_g, caps.macro);
     const carbs = cleanNumber(data.carbs_g, caps.macro);
     const fat = cleanNumber(data.fat_g, caps.macro);

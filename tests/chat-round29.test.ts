@@ -45,15 +45,15 @@ describe('round 29 finding 1 pending same room after expiry', () => {
     expect(store.peek(expiredAt + PENDING_CHAT_ROOM_TTL_MS)).not.toBeNull();
   });
 
-  it('live same room stamp still does not renotify or restart expiry', () => {
+  it('live same room repeat refreshes expiry and notifies again', () => {
     const store = createPendingChatRoomStore();
     const seen: (string | null)[] = [];
     store.subscribe(pending => seen.push(pending?.roomId ?? null));
     store.set('room1', null, 1000);
     store.set('room1', 'account1', 2000);
     store.set('room1', 'account1', 3000);
-    expect(seen).toEqual(['room1', 'room1']);
-    expect(store.peek(3000)?.setAt).toBe(1000);
+    expect(seen).toEqual(['room1', 'room1', 'room1']);
+    expect(store.peek(3000)?.setAt).toBe(3000);
   });
 });
 

@@ -183,7 +183,7 @@ export function linkUrlMayBePublic(value) {
   const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
   if (parsed.port && parsed.port !== defaultPort) return false;
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.local') ||
+  if (!host || (host === 'localhost' || host.endsWith('.localhost')) || host.endsWith('.local') ||
       host.endsWith('.internal') || host.endsWith('.home') || host.endsWith('.lan')) return false;
   if (net.isIP(host) && isPrivateIpAddress(host)) return false;
   return true;
@@ -198,7 +198,7 @@ export async function resolvePublicLinkTarget(value, lookup = dns.lookup, deadli
   const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
   if (parsed.port && parsed.port !== defaultPort) return null;
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.local') ||
+  if (!host || (host === 'localhost' || host.endsWith('.localhost')) || host.endsWith('.local') ||
       host.endsWith('.internal') || host.endsWith('.home') || host.endsWith('.lan')) return null;
   if (net.isIP(host)) {
     return isPrivateIpAddress(host) ? null : { parsed, address: host, family: net.isIP(host) };
