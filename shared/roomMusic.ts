@@ -56,6 +56,12 @@ export type MusicDriftAction =
 export const MUSIC_SYNC_MIN_GAP_MS = 3500;
 export const MUSIC_CORRECTION_MIN_GAP_MS = 8000;
 export const MUSIC_SEEK_DRIFT_MS = 4000;
+// A paused room has one exact position. A host seek while
+// paused, back to the start included, must move a joined
+// paused player too. The playing drift band is too wide
+// here: nothing is advancing, so a smaller difference is
+// already the wrong place in the song.
+export const MUSIC_PAUSED_SEEK_DIFF_MS = 1000;
 
 export type AudioPlayerTransportState = 'playing' | 'paused' | 'buffering' | 'idle';
 
@@ -73,7 +79,16 @@ export function musicDriftDecision(input: {
   const isPlaying = input.playerState === 'playing';
   const isPaused = input.playerState === 'paused' || input.playerState === 'idle';
   if (input.state.status !== 'playing') {
-    return isPlaying ? { kind: 'pause' } : { kind: 'none' };
+    if (isPlaying) return { kind: 'pause' };
+    // Paused seek: the player stayed at the old position
+    // while the room moved, so resuming later started from
+    // the wrong place. Seek while still paused, never play.
+    if (input.state.status === 'paused' && isPaused
+      && input.playerPositionMs !== null
+      && Math.abs(input.playerPositionMs - expected) > MUSIC_PAUSED_SEEK_DIFF_MS) {
+      return { kind: 'seek', positionMs: expected };
+    }
+    return { kind: 'none' };
   }
   if (isPaused) return { kind: 'play', positionMs: expected };
   if (isPlaying && input.playerPositionMs !== null) {

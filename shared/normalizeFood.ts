@@ -1,4 +1,5 @@
 import { physicalNutritionIssues } from './nutrition';
+import { multipackGrams, perPieceGrams, servingTextGrams } from './quantityUnits';
 import type { Food, Macros } from './types';
 
 type ProductRecord = Record<string, unknown>;
@@ -112,36 +113,67 @@ export function normalizeProduct(value: unknown): Food | null {
   const per100 = macrosFor(nutrients, '100g');
   const servingMacros = macrosFor(nutrients, 'serving');
   const servingQuantity = nutrient(product.serving_quantity);
-  const servingUnit = text(product.serving_quantity_unit) || 'g';
+  const servingUnit = text(product.serving_quantity_unit);
   const servingText = text(product.serving_size);
   const productQuantity = nutrient(product.product_quantity);
   const productUnit = text(product.product_quantity_unit);
-  const quantity = text(product.quantity) || (productQuantity ? `${productQuantity} ${productUnit || 'g'}` : '');
+  const rawQuantity = text(product.quantity) || (productQuantity ? `${productQuantity} ${productUnit || 'g'}` : '');
+  // An explicit multipack quantity names the whole pack:
+  // 6 x 50 g is a 300 g pack of six 50 g units, whichever
+  // single or total number product_quantity carries. A per
+  // unit weight with no count stays as printed, unknown total.
+  const multipack = multipackGrams(rawQuantity);
+  const quantity = multipack
+    ? `${multipack.totalGrams} g (${multipack.count} x ${multipack.perGrams} g)`
+    : rawQuantity;
   const warnings: string[] = [];
-  if (servingQuantity && productQuantity && servingUnit === productUnit && servingQuantity > productQuantity) {
-    warnings.push('Serving size is bigger than the pack. Check the label.');
-  }
   if (per100) {
     const atwater = per100.protein * 4 + per100.carbs * 4 + per100.fat * 9;
     if (atwater > 20 && Math.abs(atwater - per100.calories) / Math.max(atwater, per100.calories) > 0.35) {
       warnings.push('Calories and macros do not fully agree. Check the label.');
     }
   }
-  const servingUnitKeyEarly = servingUnit.toLowerCase().replace(/[^a-z]/g, '');
-  const servingTextGrams = (() => {
-    const match = servingText.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l|oz|lbs?)\b/);
-    if (!match) return undefined;
-    const value = Number(match[1]);
-    const unit = match[2]!;
-    return unit === 'kg' || unit === 'l' ? value * 1000 : unit === 'oz' ? value * 28.349523125
-      : unit.startsWith('lb') ? value * 453.59237 : value;
-  })();
-  const servingQuantityGrams = !servingQuantity ? undefined
-    : servingUnitKeyEarly === 'g' || servingUnitKeyEarly === 'gram' || servingUnitKeyEarly === 'grams' || servingUnitKeyEarly === 'ml' ? servingQuantity
-    : servingUnitKeyEarly === 'kg' || servingUnitKeyEarly === 'l' || servingUnitKeyEarly === 'litre' || servingUnitKeyEarly === 'liter' ? servingQuantity * 1000
-    : servingUnitKeyEarly === 'oz' ? servingQuantity * 28.349523125
-    : servingUnitKeyEarly === 'lb' || servingUnitKeyEarly === 'lbs' ? servingQuantity * 453.59237 : undefined;
-  const knownServingGrams = servingQuantityGrams ?? servingTextGrams;
+  const unitKey = (unit: string) => unit.toLowerCase().replace(/[^a-z]/g, '');
+  const gramsForUnit = (value: number | null, unit: string): number | undefined => {
+    if (!value) return undefined;
+    const key = unitKey(unit);
+    if (['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'].includes(key)) return value;
+    if (['kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(key)) return value * 1000;
+    if (key === 'cl') return value * 10;
+    if (key === 'oz') return value * 28.349523125;
+    if (key === 'lb' || key === 'lbs') return value * 453.59237;
+    return undefined;
+  };
+  // serving_quantity precedence: a structured weight wins
+  // over the serving text, exact label grams over a rounded
+  // per piece note. A count unit is not grams: 2 cookies at
+  // 15 g each is a 30 g serving, and pairing dense cookie
+  // macros with 2 g would reject a sound serving. With no
+  // unit at all, a value that only repeats the piece count
+  // or the per piece weight is that count or per piece
+  // weight, never the serving total; any other bare value
+  // keeps the Open Food Facts gram meaning.
+  const countUnits = new Set([
+    'piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'item', 'items', 'each',
+    'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs',
+    'sachet', 'sachets', 'pouch', 'pouches', 'can', 'cans', 'bottle', 'bottles',
+    'serving', 'servings', 'slice', 'slices',
+  ]);
+  const perPiece = perPieceGrams(servingText);
+  const textGrams = servingTextGrams(servingText) ?? undefined;
+  const servingQuantityGrams = gramsForUnit(servingQuantity, servingUnit)
+    ?? (!servingUnit && servingQuantity
+      && !(perPiece !== null && textGrams !== undefined
+        && (servingQuantity === perPiece
+          || Math.abs(servingQuantity * perPiece - textGrams) < 0.01))
+      ? servingQuantity : undefined);
+  const countServingGrams = servingQuantity && countUnits.has(unitKey(servingUnit)) && perPiece !== null
+    ? Math.round(servingQuantity * perPiece * 100) / 100 : undefined;
+  const knownServingGrams = servingQuantityGrams ?? countServingGrams ?? textGrams;
+  const packGrams = multipack?.totalGrams ?? gramsForUnit(productQuantity, productUnit);
+  if (knownServingGrams && packGrams && knownServingGrams > packGrams) {
+    warnings.push('Serving size is bigger than the pack. Check the label.');
+  }
   // Per-serve macros with unknown serving grams must not be paired with the
   // pack quantity as their gram base. The per-100g basis keeps grams exact.
   // Physical check on both bases. A basis whose core macros cannot fit
@@ -199,7 +231,10 @@ export function normalizeProduct(value: unknown): Food | null {
     ...(code ? { barcode: code } : {}),
     ...(quantity ? { quantity } : {}),
     ...(servingGrams ? { servingGrams } : {}),
-    serving: useServing ? servingText || `${servingQuantity} ${servingUnit}` : '100 g',
+    serving: useServing
+      ? servingText || (servingQuantity && servingUnit ? `${servingQuantity} ${servingUnit}`
+        : knownServingGrams ? `${knownServingGrams} g` : '1 serving')
+      : '100 g',
     macros,
     ...extra,
     ...(per100Sound ? { nutritionPer100g: { ...per100Sound, ...per100Extra } } : {}),

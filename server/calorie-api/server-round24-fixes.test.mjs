@@ -185,7 +185,7 @@ test('voice pack count comes from the transcript only', () => {
   assert.equal(voicePackCountFromTranscript('2 bottles pi'), 2);
   assert.equal(voicePackCountFromTranscript('aadha pack khaya'), 0.5);
   assert.equal(voicePackCountFromTranscript('chips khaya'), 1);
-  assert.match(serverSource, /const amount = voicePackAmountFromTranscript\(transcript, enriched\.pack_weight_grams\);/);
+  assert.match(serverSource, /const amount = voicePackAmountFromTranscript\(transcript, enriched\.pack_weight_grams, enriched\.label_serving_grams\);/);
   assert.doesNotMatch(serverSource, /function voicePackCount\(transcript, estimate\)/);
 });
 

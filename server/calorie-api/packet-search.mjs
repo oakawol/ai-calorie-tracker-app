@@ -134,21 +134,34 @@ export function normalizePacketText(value) {
     .trim();
   // The same possessive read without its apostrophe, Haldirams
   // or Lays, lands on the same canonical token as Haldiram or
-  // Lay. A trailing s on a longer token folds the same way on
-  // both sides of every comparison.
+  // Lay. Only the known short logo forms fold below four
+  // letters, MMS for M&M's and 7ups for 7 Up. A general
+  // three letter fold would collide a different short logo
+  // with its neighbour, ABS with AB, so ABS stays ABS.
   return joined.split(' ')
     .filter(token => token && token !== 's')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
+    .map((token, index, tokens) => (token === 'ups' && tokens[index - 1] === '7'
+      ? 'up'
+      : foldTrailingS(token)))
     .join(' ');
+}
+
+// A trailing possessive s folds on a token of four or more
+// letters, Lays to lay and Haldirams to haldiram, plus the
+// two known short logo spellings MMS and 7ups. It never
+// folds a general three letter token, so ABS never becomes
+// AB and a short logo never collides by that s alone.
+function foldTrailingS(token) {
+  if (token === 'mms') return 'mm';
+  if (token === '7ups') return '7up';
+  return token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+    ? token.slice(0, -1)
+    : token;
 }
 
 function canonicalBrandText(value) {
   return normalizePacketText(value).split(' ')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
+    .map(token => foldTrailingS(token))
     .join(' ');
 }
 
@@ -162,8 +175,7 @@ function brandJoinedText(value) {
     // joined brand: M&M's and M&Ms both fold to mm.
     .replace(/['’]s(?![a-z0-9])/g, '')
     .replace(/[^a-z0-9]+/g, '');
-  return joined.length >= 3 && joined.endsWith('s') && !joined.endsWith('ss')
-    ? joined.slice(0, -1) : joined;
+  return foldTrailingS(joined);
 }
 
 // Brand identity is joined or spaced, never subset: CocaCola
@@ -181,8 +193,7 @@ function brandTextIncludes(text, brand) {
     let joined = '';
     for (let end = start; end < words.length && joined.length <= needle.length + 1; end += 1) {
       joined += words[end];
-      const folded = joined.length >= 3 && joined.endsWith('s') && !joined.endsWith('ss')
-        ? joined.slice(0, -1) : joined;
+      const folded = foldTrailingS(joined);
       if (folded === needle) return true;
       if (joined.length > needle.length + 1) break;
     }
@@ -240,6 +251,9 @@ function sourceHost(value) {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:') return null;
+    // A credential in the URL, openfoodfacts.org@evil.com,
+    // dresses a fake host as a real one. It is never a source.
+    if (url.username || url.password) return null;
     return url.hostname.toLowerCase().replace(/^www\./, '');
   } catch {
     return null;
@@ -718,14 +732,21 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     product_name: productName,
     ...(variant ? { variant } : {}),
     ...(price !== undefined ? { price_inr: price } : {}),
-    claims: Array.isArray(value.claims) ? value.claims.map(claim => cleanText(claim, 120)).filter(Boolean).slice(0, 8) : [],
+    claims: Array.isArray(value.claims) ? value.claims.slice(0, 32).map(claim => cleanText(claim, 120)).filter(Boolean).slice(0, 8) : [],
     pack_weight_g: round1(packWeight),
     ...(servingSize ? { serving_size_g: round1(servingSize) } : {}),
     nutrition_per_100g: nutrition,
     ...(Object.keys(exactPack).length ? { nutrition_per_pack: exactPack } : {}),
     source_name: sourceName,
     source_url: sourceUrl,
-    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : sourceKind,
+    source_kind: (() => {
+      const host = sourceHost(sourceUrl);
+      // Only the real Open Food Facts host earns that badge.
+      // A fake host that merely contains the name,
+      // openfoodfacts.org.evil.com, never does.
+      return host === 'openfoodfacts.org' || host?.endsWith('.openfoodfacts.org')
+        ? 'open_food_facts' : sourceKind;
+    })(),
     confidence: value.confidence,
   };
   if (!reliableSource(candidate, groundingSources)) return null;
@@ -917,13 +938,13 @@ function nutritionBasisContexts(item, value, allowedFlavourText = null) {
   // serving nutrition:, pack nutrition:, each pack contains
   // and per container. Every form names its basis, so values
   // under a serving or pack heading never prove per 100 g.
-  const markerPattern = /\bper[-\s]+100\s*(?:grams?|gms?|gm|g|ml)\b|\/\s*100\s*(?:grams?|gms?|gm|g|ml)\b|\b100\s*(?:grams?|gms?|gm|g|ml)\s+basis\b|\bper[-\s]+(\d+(?:\.\d+)?)\s*(?:grams?|gms?|gm|g|ml)\s+(?:serving|serve|portion)\b|(?<![\d.])(\d+(?:\.\d+)?)\s*(?:grams?|gms?|gm|g|ml)\s+(?:serving|serve|portion)\s*(?::|\(|nutrition|facts|values|amounts)|\bper[-\s]+(?:serving|serve|portion)\b|\/\s*(?:serving|serve|portion)\b|\b(?:each|whole|entire|full|one|1)\s+(?:serving|serve|portion)\b|\b(?:serving|serve|portion)(?:\s+(?:nutrition|facts|values|amounts))?\s*:|\bper[-\s]+(?:pack|packet|bottle|can|bar|pouch|sachet|tub|box|container)\b|\/\s*(?:pack|packet|container)\b|\b(?:each|whole|entire|full)\s+(?:pack|packet|bottle|can|bar|pouch|container)\b|\bone\s+(?:pack|packet|bottle|can|bar|pouch|container)\s+contains\b|\b(?:pack|packet|container)(?:\s+(?:nutrition|facts|values|amounts))\s*:|\bper[-\s]+(?:piece|pc|unit|cookie|biscuit)\b|\/\s*(?:piece|pc|unit)\b|\beach\s+(?:piece|pc|unit)\b|\bper[-\s]+(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|litres?|liters?|l|ml)\b/g;
+  const markerPattern = /\bper[-\s]*100\s*(?:grams?|gms?|gm|g|ml)\b|\/\s*100\s*(?:grams?|gms?|gm|g|ml)\b|\b100\s*(?:grams?|gms?|gm|g|ml)\s+basis\b|\b(?:for|in)\s+(?:each\s+|the\s+|a\s+)?100\s*(?:grams?|gms?|gm|g|ml)\b|\bper[-\s]+(\d+(?:\.\d+)?)\s*(?:grams?|gms?|gm|g|ml)\s+(?:serving|serve|portion)\b|(?<![\d.])(\d+(?:\.\d+)?)\s*(?:grams?|gms?|gm|g|ml)\s+(?:serving|serve|portion)\s*(?::|\(|nutrition|facts|values|amounts)|\bper[-\s]+(?:serving|serve|portion)\b|\/\s*(?:serving|serve|portion)\b|\b(?:each|whole|entire|full|one|1)\s+(?:serving|serve|portion)\b|\b(?:in|for)\s+(?:each|a|one|the)\s+(?:serving|serve|portion)\b|\b(?:serving|serve|portion)(?:\s+(?:nutrition|facts|values|amounts))?\s*:|\bper[-\s]+(?:pack|packet|bottle|can|bar|pouch|sachet|tub|box|container)\b|\/\s*(?:pack|packet|container)\b|\b(?:each|whole|entire|full)\s+(?:pack|packet|bottle|can|bar|pouch|container)\b|\b(?:in|for)\s+(?:each|the\s+whole|a\s+whole|the|a|one)\s+(?:pack|packet|bottle|can|bar|pouch|container)\b|\bone\s+(?:pack|packet|bottle|can|bar|pouch|container)\s+contains\b|\b(?:pack|packet|container)(?:\s+(?:nutrition|facts|values|amounts))\s*:|\bper[-\s]+(?:piece|pc|unit|cookie|biscuit)\b|\/\s*(?:piece|pc|unit)\b|\beach\s+(?:piece|pc|unit)\b|\bper[-\s]+(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|litres?|liters?|l|ml)\b/g;
   const markers = [];
   for (const match of text.matchAll(markerPattern)) {
     const marker = match[0];
     let type = 'other';
     const servingGrams = Number(match[1] || match[2]);
-    if (/^(?:per[-\s]+100\s*(?:grams?|gms?|gm|g|ml)|\/\s*100\s*(?:grams?|gms?|gm|g|ml)|100\s*(?:grams?|gms?|gm|g|ml)\s+basis)\b/.test(marker)
+    if (/^(?:per[-\s]*100\s*(?:grams?|gms?|gm|g|ml)|\/\s*100\s*(?:grams?|gms?|gm|g|ml)|100\s*(?:grams?|gms?|gm|g|ml)\s+basis|(?:for|in)\s+(?:each\s+|the\s+|a\s+)?100\s*(?:grams?|gms?|gm|g|ml))\b/.test(marker)
       || (servingGrams > 0 && Math.abs(servingGrams - 100) <= 0.11
         && /serving|serve|portion/.test(marker))) type = 'per100';
     else if (/serving|serve|portion/.test(marker)) type = 'serving';
@@ -934,6 +955,26 @@ function nutritionBasisContexts(item, value, allowedFlavourText = null) {
       if (Math.abs(grams - 100) <= 0.11) type = 'per100';
       else if (value?.pack_weight_g && Math.abs(grams - value.pack_weight_g) <= Math.max(0.11, value.pack_weight_g * 0.01)) type = 'pack';
       else if (value?.serving_size_g && Math.abs(grams - value.serving_size_g) <= Math.max(0.11, value.serving_size_g * 0.01)) type = 'serving';
+    }
+    // A negated basis, not per 100 g but per serving, names
+    // no basis for its values. It still blocks the unlabelled
+    // reading, so its section is other, never per 100 g.
+    const beforeMarker = text.slice(Math.max(0, match.index - 20), match.index);
+    if (/\b(?:not|no|never|isn'?t|aren'?t)\s*$/.test(beforeMarker)) type = 'other';
+    // An availability mention is not a nutrition basis: also
+    // available in a pack of 6 names another SKU option, and
+    // a single pack stated beside it still proves itself on
+    // its own weight, price and unlabelled values. The same
+    // words heading values, in a pack: energy 292, or after
+    // them, energy 292 in a pack, stay a pack basis.
+    if (/^(?:in|for)\s+(?:each|the\s+whole|a\s+whole|the|a|one)\s+(?:pack|packet|bottle|can|bar|pouch|container|serving|serve|portion)\b/.test(marker)) {
+      let clauseStart = 0;
+      for (const boundary of text.slice(0, match.index).matchAll(/[.;|\n](?=\s|$)/g)) {
+        clauseStart = boundary.index + 1;
+      }
+      const clauseBefore = text.slice(clauseStart, match.index);
+      if (/\b(?:also\s+available|available|comes?|sold|also)\b/.test(clauseBefore)
+        && !/\b(?:energy|calories|protein|carbohydrate|carbs|fat|nutrition|values?)\b/.test(clauseBefore)) continue;
     }
     markers.push({ type, index: match.index, end: match.index + marker.length });
   }
@@ -946,7 +987,39 @@ function nutritionBasisContexts(item, value, allowedFlavourText = null) {
   for (const match of text.slice(0, first.index).matchAll(/[.;|\n](?=\s|$)/g)) sentenceStart = match.index;
   const beforeFirst = text.slice(sentenceStart + 1, first.index);
   if (/\d/.test(beforeFirst)) contexts.push({ type: first.type, text: `${beforeFirst} ${text.slice(first.index, first.end)}` });
+  // A basis declaration in its own sentence after the
+  // values, energy 519 kcal protein 6.7 g. All values are
+  // per 100 g, names the basis of the sentence before it.
+  // It never reassigns values an earlier marker already
+  // claimed, and a declaration with its own values after it
+  // keeps the normal heading reading.
   markers.forEach((marker, index) => {
+    let start = -1;
+    for (const boundary of text.slice(0, marker.index).matchAll(/[.;|\n](?=\s|$)/g)) {
+      if (!/[.;|]/.test(text[boundary.index + 1] || '')) start = boundary.index;
+    }
+    const declaration = text.slice(start + 1, marker.index);
+    const afterMarker = text.slice(marker.end, markers[index + 1]?.index ?? text.length);
+    if (start > 0 && !/\d/.test(declaration)
+      && (/\b(?:values?|basis|nutrition|amounts?|figures?)\b/.test(declaration)
+        || /^\s*(?:basis|values?)\b/.test(afterMarker))
+      && !/\b(?:energy|calories|protein|carbohydrate|carbs|fat)\b[^.]{0,24}\d/.test(afterMarker)) {
+      let previousStart = -1;
+      for (const boundary of text.slice(0, start).matchAll(/[.;|\n](?=\s|$)/g)) {
+        // Joined segments can double the sentence mark,
+        // values g.. all values. The first mark ends the
+        // values sentence, never an empty sentence after it.
+        if (boundary.index < start - 1 && !/[.;|]/.test(text[boundary.index + 1] || '')) {
+          previousStart = boundary.index;
+        }
+      }
+      const previous = text.slice(previousStart + 1, start);
+      const earlierMarker = markers.slice(0, index)
+        .some(other => other.index > previousStart && other.index < start);
+      if (!earlierMarker && /\d/.test(previous)) {
+        contexts.push({ type: marker.type, text: `${previous} ${text.slice(marker.index, marker.end)}` });
+      }
+    }
     contexts.push({
       type: marker.type,
       // An approx heading before the basis marker taints the
@@ -970,6 +1043,24 @@ function labeledNutrientEvidence(item, key, value, contexts = null, allowedFlavo
   // when a source gives salt and no sodium, so the evidence
   // check must accept the salt grams it told the model to use.
   // A salt claim with no number, no added salt, proves nothing.
+  // Energy in kilojoules is the same printed energy:
+  // 2172 kJ is 519 kcal. The conversion proves the kcal
+  // value beside its energy label, never a bare kJ number
+  // elsewhere, and an approx kJ value is never exact.
+  if (key === 'calories_kcal') {
+    const kjPatterns = [
+      /\b(?:energy|calories|calorie)\s*[:\-]?\s*(?:\([^)]{0,14}\)\s*)?(\d+(?:\.\d+)?)\s*(?:kj|kilojoules?)\b/g,
+      /(?<![\d.])(\d+(?:\.\d+)?)\s*(?:kj|kilojoules?)\b/g,
+    ];
+    for (const pattern of kjPatterns) {
+      for (const match of text.matchAll(pattern)) {
+        if (!close(Number(match[1]) / 4.184)) continue;
+        const start = match.index + match[0].lastIndexOf(match[1]);
+        if (approxOrBoundClauseBefore(text, match.index)) continue;
+        if (exactNumberContext(text, start, start + match[1].length)) return true;
+      }
+    }
+  }
   if (key === 'sodium_mg') {
     const conversions = [
       [/\bsalt\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(grams?|gms?|gm|g|milligrams?|mg)\b/g,
@@ -1044,8 +1135,12 @@ function labeledWeightEvidence(item, packWeight, allowedFlavourText = null) {
     gm: 1, gms: 1, ml: 1, millilitre: 1, millilitres: 1, milliliter: 1,
     milliliters: 1, cl: 10, l: 1000, litre: 1000, litres: 1000,
     liter: 1000, liters: 1000,
+    // Ounce and pound weights are exact weights too:
+    // 2 oz is 56.7 g and 1 lb is 453.6 g.
+    oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125,
+    lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237,
   })[unit];
-  const unitPattern = /(?<![\d.])(\d+(?:\.\d+)?)\s*(kg|kilograms?|grams?|gms?|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)(?![a-z])/g;
+  const unitPattern = /(?<![\d.])(\d+(?:\.\d+)?)\s*(kg|kilograms?|grams?|gms?|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|ounces?|oz|lbs?|pounds?)(?![a-z])/g;
   for (const match of text.matchAll(unitPattern)) {
     const grams = Number(match[1]) * unitGrams(match[2]);
     if (!close(grams)) continue;
@@ -1472,15 +1567,57 @@ function specificTokensIn(text, exemptText = '') {
       && !exempt.has(token) && !/^\d+$/.test(token)));
 }
 function specificTokensPresent(wantedText, offeredText, exemptText = '') {
-  const wanted = specificTokensIn(wantedText, exemptText);
-  if (!wanted.size) return true;
-  const offered = new Set(normalizePacketText(offeredText).split(' ')
+  const wanted = [...specificTokensIn(wantedText, exemptText)];
+  if (!wanted.length) return true;
+  const offeredWords = normalizePacketText(offeredText).split(' ')
     .filter(Boolean)
-    .map(token => FLAVOUR_SYNONYMS.get(token) || token));
+    .map(token => FLAVOUR_SYNONYMS.get(token) || token);
+  const offered = new Set(offeredWords);
   // A joined spelling in the offered text, MoongDal beside
-  // Moong Dal, still carries both specific tokens.
-  const offeredJoined = [...offered].join('');
-  return [...wanted].every(token => offered.has(token) || offeredJoined.includes(token));
+  // Moong Dal, still carries both specific tokens, but only
+  // on a whole word boundary: one offered word must be the
+  // exact joining of wanted tokens, or wanted tokens must be
+  // the exact joining of offered words. A substring inside a
+  // longer word, dal inside dalia or sev inside seven, is a
+  // different product and proves nothing.
+  const joinedWanted = new Set();
+  for (let start = 0; start < wanted.length; start += 1) {
+    let joined = '';
+    for (let end = start; end < wanted.length; end += 1) {
+      joined += wanted[end];
+      if (end > start) joinedWanted.add(joined);
+    }
+  }
+  const present = new Set(wanted.filter(token => offered.has(token)));
+  for (const word of offeredWords) {
+    if (!joinedWanted.has(word)) continue;
+    // The joined word covers a consecutive run of wanted
+    // tokens. Mark exactly that run, never a substring.
+    for (let start = 0; start < wanted.length; start += 1) {
+      let joined = '';
+      for (let end = start; end < wanted.length; end += 1) {
+        joined += wanted[end];
+        if (joined === word && end > start) {
+          for (let at = start; at <= end; at += 1) present.add(wanted[at]);
+        }
+        if (joined.length >= word.length) break;
+      }
+    }
+  }
+  // The reverse joining, Moong Dal offered for a wanted
+  // MoongDal token, is the same whole boundary joining.
+  for (const token of wanted) {
+    if (present.has(token)) continue;
+    for (let start = 0; start < offeredWords.length; start += 1) {
+      let joined = '';
+      for (let end = start; end < offeredWords.length; end += 1) {
+        joined += offeredWords[end];
+        if (joined === token && end > start) present.add(token);
+        if (joined.length >= token.length) break;
+      }
+    }
+  }
+  return wanted.every(token => present.has(token));
 }
 
 // Brand identity is exact when both sides name a brand. A
@@ -1515,11 +1652,15 @@ function itemIdentityMatches(value, item, estimate = null, options = {}) {
     && subsetOfKnownBrandIn(value.brand, rawText);
   const brandMatches = !brandSubset && !subsetLine
     && (!brand || brandTextIncludes(evidenceText, brand) || brandTextIncludes(text, brand));
-  const productMatches = !product
-    || (tokenOverlap(product, evidenceText) >= 0.6
-      && specificTokensPresent(product, evidenceText, `${brand || ''} ${(value.claims || []).join(' ')}`))
-    || (tokenOverlap(product, text) >= 0.6
-      && specificTokensPresent(product, text, `${brand || ''} ${(value.claims || []).join(' ')}`));
+  const productExempt = `${brand || ''} ${(value.claims || []).join(' ')}`;
+  const productIn = offered => specificTokensPresent(product, offered, productExempt)
+    && (tokenOverlap(product, offered) >= 0.6
+      // A joined spelling, MoongDal in the source for Moong
+      // Dal, has no shared spaced token to overlap. Every
+      // specific token present on a whole word boundary is
+      // the same identity proof.
+      || specificTokensIn(product, productExempt).size > 0);
+  const productMatches = !product || productIn(evidenceText) || productIn(text);
   const variantMatches = !variant || packetTextIncludes(evidenceText, variant)
     || tokenOverlap(variant, evidenceText) >= 0.99;
   const claimMatches = options.deferClaimProof === true
@@ -1548,10 +1689,16 @@ function itemIdentityMatches(value, item, estimate = null, options = {}) {
 // values only when a source prints that serving weight.
 function explicitServingGrams(item, allowedFlavourText = null) {
   const text = evidenceItemText(item, allowedFlavourText);
-  const unit = '(kg|kilograms?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|litres?|liters?|l)';
+  const unit = '(kg|kilograms?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|litres?|liters?|l|ounces?|oz|lbs?|pounds?)';
+  // Serving size prints in many forms: serving size: 1 pack
+  // (56.2 g), serving size: 2 pieces (56.2 g), each serving
+  // is 56.2 g, a serving of 56.2 g and serving weight 56.2 g
+  // all name the same serving grams. An approx or negated
+  // serving size names none.
   const patterns = [
-    new RegExp(`\\b(?:serving|serve|portion)\\s+size\\s*[:\\-=]?\\s*\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
+    new RegExp(`\\b(?:serving|serve|portion)\\s+(?:size|weight)\\s*[:\\-=]?\\s*(?:\\d+\\s+(?:packs?|packets?|pieces?|pcs?|bars?|bottles?|cans?|pouches?|sachets?)\\s*)?\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
     new RegExp(`\\b(?:serving|serve|portion)\\s*(?:[:\\-=]\\s*\\(?\\s*|\\(\\s*)(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
+    new RegExp(`\\b(?:each|a|an|one|1)\\s+(?:serving|serve|portion)\\s+(?:is\\s+|of\\s+|=\\s*|:\\s*)?\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
     new RegExp(`\\bper[-\\s]+(\\d+(?:\\.\\d+)?)\\s*${unit}\\s+(?:serving|serve|portion)\\b`, 'g'),
     new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${unit}\\s+(?:serving|serve|portion)\\b`, 'g'),
     new RegExp(`(?:\\b(?:per|each|one|1)[-\\s]+|\\/\\s*)(?:serving|serve|portion)\\s*(?:of\\s+|\\(\\s*)(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
@@ -1561,8 +1708,13 @@ function explicitServingGrams(item, allowedFlavourText = null) {
     for (const match of text.matchAll(pattern)) {
       const start = match.index + match[0].lastIndexOf(match[1]);
       if (!exactNumberContext(text, start, start + match[1].length)) continue;
+      const beforeMatch = text.slice(Math.max(0, match.index - 24), match.index);
+      if (/\b(?:not|no|never)\s*$/.test(beforeMatch)
+        || /\b(?:not|never)\b[^.]{0,16}$/.test(text.slice(Math.max(0, start - 28), start))) continue;
       const factor = match[2] === 'kg' || match[2].startsWith('kilogram')
-        || match[2] === 'l' || match[2].startsWith('lit') ? 1000 : 1;
+        || match[2] === 'l' || match[2].startsWith('lit') ? 1000
+        : match[2] === 'oz' || match[2].startsWith('ounce') ? 28.349523125
+          : match[2].startsWith('lb') || match[2].startsWith('pound') ? 453.59237 : 1;
       const value = Number(match[1]) * factor;
       if (Number.isFinite(value) && value > 0 && value <= 5000) grams.add(Math.round(value * 10) / 10);
     }
@@ -1699,11 +1851,29 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
         || (context.type === 'per100' && Math.abs(packWeight - 100) <= 0.11)
         || ((context.type === 'pack' || context.type === 'unknown') && itemWeightProven);
     });
+    // Per serve values with printed serving grams prove the
+    // per 100 g and per pack values by exact scaling: a
+    // 28.1 g serving printing 146 kcal proves 519 kcal per
+    // 100 g and 292 kcal per 56.2 g pack. The candidate
+    // serving field alone never scales anything, and a
+    // serving larger than the pack never scales per pack.
+    const servingContexts = contexts.filter(context => context.type === 'serving');
+    const evidenceFor = (name, key, candidateValue) => {
+      if (candidateValue === undefined) return false;
+      if (labeledNutrientEvidence(item, key, candidateValue, contextsFor(name))) return true;
+      if (!servingContexts.length) return false;
+      const basisGrams = name === 'per100' ? 100 : packWeight;
+      if (!(basisGrams > 0)) return false;
+      return [...printedServingGrams].some(grams => grams > 0
+        && (name === 'per100' || grams <= packWeight + 0.5)
+        && labeledNutrientEvidence(
+          item, key, candidateValue * grams / basisGrams, servingContexts,
+        ));
+    };
     const basis = ['per100', 'perPack'].find(name => {
       const source = name === 'per100' ? per100 : perPack;
-      const allowed = contextsFor(name);
-      return allowed.length && ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
-        labeledNutrientEvidence(item, key, source[key], allowed));
+      return ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
+        evidenceFor(name, key, source[key]));
     });
     if (!basis) continue;
     const supported = structuredClone(value);
@@ -1713,10 +1883,8 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     // there stays known beside per pack core. Only the
     // unproven basis value is dropped, never both.
     for (const key of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
-      const per100Supported = per100[key] !== undefined
-        && labeledNutrientEvidence(item, key, per100[key], contextsFor('per100'));
-      const perPackSupported = perPack[key] !== undefined
-        && labeledNutrientEvidence(item, key, perPack[key], contextsFor('perPack'));
+      const per100Supported = evidenceFor('per100', key, per100[key]);
+      const perPackSupported = evidenceFor('perPack', key, perPack[key]);
       if (!per100Supported && supported.nutrition_per_100g) delete supported.nutrition_per_100g[key];
       if (!perPackSupported && supported.nutrition_per_pack) delete supported.nutrition_per_pack[key];
     }
@@ -1734,7 +1902,7 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     } else if (supported.nutrition_per_pack) {
       for (const key of ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g']) {
         if (perPack[key] !== undefined
-          && !labeledNutrientEvidence(item, key, perPack[key], contextsFor('perPack'))) {
+          && !evidenceFor('perPack', key, perPack[key])) {
           delete supported.nutrition_per_pack[key];
         }
       }
@@ -1747,6 +1915,14 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
       && ![...printedServingGrams].some(grams =>
         Math.abs(grams - supported.serving_size_g) <= Math.max(0.11, supported.serving_size_g * 0.01))) {
       delete supported.serving_size_g;
+    }
+    // One printed serving size in the source fills a missing
+    // serving field. Two different printed servings, or a
+    // printed serving contradicting the candidate field,
+    // stay unknown instead of choosing one.
+    if (!value.serving_size_g && !supported.serving_size_g && printedServingGrams.size === 1) {
+      const [grams] = [...printedServingGrams];
+      if (grams > 0 && grams <= packWeight + 0.5) supported.serving_size_g = grams;
     }
     supported.source_url = item.link;
     supported.source_name = sourceNameForHost(sourceHost(item.link)) || supported.source_name;
@@ -2047,10 +2223,29 @@ function dedupeAdjacentNameWords(name) {
 // printed label, and any searched source claim, strip to a
 // plain AI estimate. Validation uses this same rule, so the
 // printed mark survives the real photo flow.
+export function hasPrintedLabelSource(rawSource) {
+  const source = String(rawSource || '').toLowerCase();
+  if (!/\b(?:printed|back|nutrition)\s+label\b/.test(source)
+    && !/\blabel\s+(?:was\s+)?printed\b/.test(source)) return false;
+  // A negated printed source is the opposite claim: not a
+  // printed label, no printed label, without a back label,
+  // printed label not visible and label not printed never
+  // prove printed values, however the words are ordered.
+  if (/\b(?:not|no|never|without|non|isn'?t|wasn'?t|aren'?t)\b[^.]{0,24}\b(?:printed|back|nutrition)\s+label\b/.test(source)) return false;
+  if (/\b(?:printed|back|nutrition)\s+label\b[^.]{0,24}\b(?:not|never|no longer)\b[^.]{0,16}\b(?:visible|readable|available|provided|shown|seen|used)\b/.test(source)) return false;
+  if (/\blabel\b[^.]{0,16}\b(?:not|never)\b[^.]{0,16}\b(?:visible|readable|printed|available|provided|shown|seen)\b/.test(source)) return false;
+  if (/\bno\s+label\b/.test(source)) return false;
+  return true;
+}
+
 export function ingredientSourceForFlow(rawSource, kind = 'photo') {
   const source = String(rawSource || '').trim() || 'AI estimate';
-  const printedSource = /\b(?:printed|back|nutrition)\s+label\b/i.test(source);
-  if (printedSource) return kind === 'photo' ? 'printed label' : 'AI estimate';
+  if (hasPrintedLabelSource(source)) return kind === 'photo' ? 'printed label' : 'AI estimate';
+  // A negated printed claim strips to the plain estimate
+  // source. It never rides along as a printed source name.
+  if (/\b(?:printed|back|nutrition)\s+label\b/i.test(source)
+    || /\blabel\b[^.]{0,16}\b(?:not|never)\b/i.test(source)
+    || /\b(?:not|no|never|without)\b[^.]{0,16}\blabel\b/i.test(source)) return 'AI estimate';
   if (/web search|google search|open food facts/i.test(source)) return 'AI estimate';
   return source;
 }
@@ -2064,7 +2259,7 @@ function printedPacketComponent(estimate, ingredient, kind = 'photo') {
   // ingredient mark is the printed proof, in a photo only.
   if (kind === 'voice') return false;
   if (estimate.source_badges?.includes('back_label')) return true;
-  return /\b(?:printed|back|nutrition)\s+label\b/i.test(String(ingredient?.source || ''));
+  return hasPrintedLabelSource(ingredient?.source);
 }
 
 // One printed mixed component proof for the server flow: the
@@ -2136,21 +2331,23 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
 }
 
 function packetComponentAmount(quantity, candidate) {
-  const raw = normalizeGroupedNumbersInText(String(quantity || '')).toLowerCase();
+  const raw = normalizeGroupedNumbersInText(String(quantity || '').slice(0, 500)).toLowerCase();
   // An approximate amount eaten, roughly 30 g or 30 +/- 5 g,
   // never scales exact nutrition by a guessed amount.
   if (/(?:~|≈|±|\+\/-|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bnearly\b)/.test(raw)) return null;
   const packWeight = candidate.pack_weight_g;
   // Nutrient grams in the quantity text, protein 2 g or
   // 20 g protein, name nutrition, never the amount eaten.
-  const gramValues = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|litres?|liters?|l|ml)\b/g)]
+  const gramValues = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|litres?|liters?|l|ml|ounces?|oz|lbs?|pounds?)\b/g)]
     .filter(match => {
       const before = raw.slice(Math.max(0, match.index - 24), match.index);
       const after = raw.slice(match.index + match[0].length, match.index + match[0].length + 24);
       return !/\b(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\s*[:\-]?\s*$/.test(before)
         && !/^\s*(?:of\s+)?(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt)\b/.test(after);
     })
-    .map(match => Number(match[1]) * (match[2] === 'kg' || match[2] === 'l' || /^lit/.test(match[2]) ? 1000 : 1))
+    .map(match => Number(match[1]) * (match[2] === 'kg' || match[2] === 'l' || /^lit/.test(match[2]) ? 1000
+      : match[2] === 'oz' || match[2].startsWith('ounce') ? 28.349523125
+        : match[2].startsWith('lb') || match[2].startsWith('pound') ? 453.59237 : 1))
     .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
   const distinctGrams = [...new Set(gramValues.map(value => Math.round(value * 10) / 10))];
   const countWords = {
@@ -2218,6 +2415,66 @@ function packetComponentAmount(quantity, candidate) {
     if (counts.some(kept => occurrence.index < kept.end && kept.index < occurrence.end)) continue;
     counts.push(occurrence);
   }
+  // A serving amount is an amount eaten: 2 servings, one
+  // serve, half a serving and ek serving scale by the
+  // candidate serving grams, or by serving grams stated in
+  // the quantity itself, 2 servings of 28.1 g. A serving
+  // count with no known serving grams and no stated total
+  // grams stays unknown, never a whole pack by default. A
+  // parenthetical gram figure is the total eaten, so
+  // 2 servings (28.1 g) beside a 28.1 g serving is
+  // ambiguous and never guessed either way.
+  const servingWord = '(?:servings?|serves?|portions?)';
+  const servingPatterns = [
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => countWords[m[1]] ?? Number(m[1])],
+  ];
+  const servingOccurrences = [];
+  for (const [pattern, countOf] of servingPatterns) {
+    for (const match of raw.matchAll(pattern)) {
+      const count = countOf(match);
+      if (!Number.isFinite(count) || count <= 0 || count > 20) continue;
+      servingOccurrences.push({ index: match.index, end: match.index + match[0].length, count });
+    }
+  }
+  servingOccurrences.sort((a, b) => a.index - b.index || b.end - a.end);
+  const servingCounts = [];
+  for (const occurrence of servingOccurrences) {
+    if (servingCounts.some(kept => occurrence.index < kept.end && kept.index < occurrence.end)) continue;
+    servingCounts.push(occurrence);
+  }
+  if (servingCounts.length > 1) return null;
+  if (servingCounts.length === 1) {
+    const servingCount = servingCounts[0].count;
+    const eachMatch = /(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|ml|ounces?|oz)\s+each\b/.exec(raw)
+      || new RegExp(`${servingWord}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*(kg|grams?|gms?|gm|g|ml|ounces?|oz)\\b`).exec(raw);
+    const eachGrams = eachMatch
+      ? Number(eachMatch[1]) * (eachMatch[2] === 'kg' ? 1000
+        : eachMatch[2] === 'oz' || eachMatch[2].startsWith('ounce') ? 28.349523125 : 1)
+      : null;
+    const servingGrams = eachGrams || candidate.serving_size_g || null;
+    if (counts.length) {
+      // A pack count and a serving count in one quantity
+      // must name the same grams, or the amount is ambiguous.
+      if (counts.length !== 1 || !servingGrams) return null;
+      const packGrams = counts[0].count * packWeight;
+      const serveGrams = servingCount * servingGrams;
+      if (Math.abs(packGrams - serveGrams) > Math.max(0.6, packGrams * 0.02)) return null;
+      return { grams: packGrams, count: counts[0].count, servingCount };
+    }
+    if (servingGrams) {
+      const totalGrams = servingCount * servingGrams;
+      const otherGrams = distinctGrams.filter(grams =>
+        Math.abs(grams - totalGrams) > Math.max(0.6, totalGrams * 0.02)
+        && !(eachGrams && Math.abs(grams - eachGrams) <= Math.max(0.6, eachGrams * 0.02)));
+      if (otherGrams.length) return null;
+      return { grams: totalGrams, servingCount };
+    }
+    if (distinctGrams.length === 1) return { grams: distinctGrams[0], servingCount };
+    return null;
+  }
   // 1 pack, half eaten is half a pack, never the whole pack
   // beside the fraction. A fraction eaten beside any other
   // count is ambiguous.
@@ -2267,7 +2524,6 @@ function packetComponentAmount(quantity, candidate) {
     return { grams: distinctGrams[0] };
   }
   if (distinctGrams.length > 1) return null;
-  if (/\b1\s+serving\b/.test(raw) && candidate.serving_size_g) return { grams: candidate.serving_size_g };
   return null;
 }
 
@@ -2302,13 +2558,15 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
   // missing fiber and sugar on the printed component.
   const printedWins = printedPacketComponent(estimate, ingredient, kind);
   const exactName = dedupePacketName(candidate);
-  const quantity = amount.count === 1 && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
-    ? `1 pack (${candidate.pack_weight_g} g)`
-    : amount.count !== undefined && amount.count > 1
-      ? `${amount.count} packs (${round1(amount.grams)} g)`
-      : amount.count === 0.5
-        ? `half pack (${round1(amount.grams)} g)`
-        : ingredient.quantity;
+  const quantity = amount.servingCount !== undefined && amount.count === undefined
+    ? `${amount.servingCount} ${amount.servingCount === 1 ? 'serving' : 'servings'} (${round1(amount.grams)} g)`
+    : amount.count === 1 && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
+      ? `1 pack (${candidate.pack_weight_g} g)`
+      : amount.count !== undefined && amount.count > 1
+        ? `${amount.count} packs (${round1(amount.grams)} g)`
+        : amount.count === 0.5
+          ? `half pack (${round1(amount.grams)} g)`
+          : ingredient.quantity;
   const nextIngredient = printedWins
     ? {
         ...ingredient,
@@ -2414,7 +2672,7 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   // is 20 g, so missing values fill at the 100 g scale and
   // never at the 20 g serving scale beside per 100 g macros.
   let printedBasisGrams = null;
-  if (printedCore && wholeCalories) {
+  if (printedCore && wholeCalories !== undefined) {
     const basisOptions = [
       candidate.pack_weight_g,
       estimate.label_serving_grams,
@@ -2433,6 +2691,38 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
         bestDiff = diff;
         printedBasisGrams = grams;
       }
+    }
+    if (printedBasisGrams === null && wholeCalories === 0
+      && estimate.estimated_calories === 0) {
+      // A true zero drink prints zero on every basis. Its
+      // basis is the serving it was read on, so missing
+      // optional values fill at that scale, never unknown
+      // only because zero cannot name a ratio.
+      printedBasisGrams = estimate.serving_grams || estimate.label_serving_grams
+        || candidate.serving_size_g || candidate.pack_weight_g;
+    }
+    if (printedBasisGrams === null && wholeCalories > 0
+      && estimate.estimated_calories > 0) {
+      // Printed per serve core with no serving grams anywhere:
+      // the core ratios themselves name the basis. Calories
+      // give the grams and every printed macro must agree at
+      // that scale, so a per serve core fills its missing
+      // optional values per serve and scales to the whole
+      // pack in the packet flow, never mixing bases. A core
+      // whose macros disagree at that scale stays unproven.
+      const derivedGrams = estimate.estimated_calories / wholeCalories
+        * candidate.pack_weight_g;
+      const macroFields = ['protein_g', 'carbs_g', 'fat_g'];
+      const macrosAgree = derivedGrams >= 1
+        && derivedGrams <= candidate.pack_weight_g * 1.02
+        && macroFields.every(field => {
+          const whole = searched[field];
+          const printed = estimate[field];
+          if (!(whole > 0) || !(printed >= 0)) return false;
+          const expected = whole * derivedGrams / candidate.pack_weight_g;
+          return Math.abs(printed - expected) <= Math.max(0.6, expected * 0.2);
+        });
+      if (macrosAgree) printedBasisGrams = Math.round(derivedGrams * 10) / 10;
     }
     if (printedBasisGrams === null && kind === 'packet') {
       // The packet flow reads the whole pack, so printed
@@ -2459,6 +2749,34 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     : kind === 'packet' && printedBasisGrams !== null ? 1
     : printedBasisGrams !== null ? printedBasisGrams / candidate.pack_weight_g
     : null;
+  // A printed optional value copied from another label
+  // column, per 100 g fiber beside per serve core, is known
+  // on its own basis. When it matches the searched value on
+  // that other basis and not on the core basis, convert it
+  // to the core basis by exact scaling. It never stands
+  // unconverted beside core values on a different basis,
+  // and a value matching the core basis is never touched.
+  if (keepPrinted && printedBasisGrams !== null) {
+    for (const field of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
+      const printed = fields[field];
+      const whole = searched[field];
+      if (!(printed > 0) || !(whole > 0)) continue;
+      const tolerance = expected => field === 'sodium_mg'
+        ? Math.max(20, expected * 0.1) : Math.max(0.3, expected * 0.15);
+      const atBasis = whole * printedBasisGrams / candidate.pack_weight_g;
+      if (Math.abs(printed - atBasis) <= tolerance(atBasis)) continue;
+      for (const otherGrams of [100, candidate.pack_weight_g]) {
+        if (Math.abs(otherGrams - printedBasisGrams) <= Math.max(0.11, printedBasisGrams * 0.01)) continue;
+        const atOther = whole * otherGrams / candidate.pack_weight_g;
+        if (Math.abs(printed - atOther) <= tolerance(atOther)) {
+          const converted = printed * printedBasisGrams / otherGrams;
+          fields[field] = field === 'sodium_mg'
+            ? Math.round(converted) : Math.round(converted * 10) / 10;
+          break;
+        }
+      }
+    }
+  }
   if (kind === 'packet' && printedCore && printedBasisGrams !== null && !printedWhole) {
     const ratio = candidate.pack_weight_g / printedBasisGrams;
     for (const [, field, , round] of NUTRIENTS) {
@@ -2483,6 +2801,11 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     merged.quantity = `${merged.pack_weight_grams} g`;
   } else if (keepPrinted && printedBasisGrams !== null && kind !== 'packet' && !printedWhole) {
     merged.serving_grams = printedBasisGrams;
+    // Per serve printed values never sit under a whole pack
+    // serving description.
+    if (!merged.serving_description || /\bpack\b/i.test(merged.serving_description)) {
+      merged.serving_description = `1 serving (${printedBasisGrams} g)`;
+    }
   } else if (!keepPrinted || printedWhole || (keepPrinted && kind === 'packet' && printedBasisGrams !== null)) {
     merged.serving_grams = merged.pack_weight_grams;
     merged.quantity = `${merged.pack_weight_grams} g`;
@@ -2538,18 +2861,23 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
 // repeated, so the query names the SKU once, in full.
 export function packetSearchQuery(estimate) {
   const parts = [];
-  const add = part => {
-    const text = String(part || '').replace(/\s+/g, ' ').trim();
+  const add = (part, max = 200) => {
+    // Long identity text is capped part by part and the
+    // whole query is capped below, so a long food name or a
+    // long claims list never becomes an unbounded search.
+    const text = String(part || '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
     if (!text) return;
     const joined = normalizePacketText(parts.join(' ')).replace(/ /g, '');
     const needle = normalizePacketText(text).replace(/ /g, '');
     if (needle && joined.includes(needle)) return;
     parts.push(text);
   };
-  add(estimate?.food_name);
-  add(estimate?.brand);
-  add(estimate?.product_variant);
-  for (const claim of estimate?.claims || []) add(claim);
+  add(estimate?.food_name, 160);
+  add(estimate?.brand, 80);
+  add(estimate?.product_variant, 100);
+  for (const claim of (Array.isArray(estimate?.claims) ? estimate.claims.slice(0, 8) : [])) {
+    add(claim, 80);
+  }
   if (estimate?.pack_weight_grams > 0) add(`${estimate.pack_weight_grams} g`);
   if (estimate?.price_inr !== undefined && estimate?.price_inr !== null) add(`Rs ${estimate.price_inr}`);
   if (estimate?.printed_per_serve_calories > 0) {
@@ -2557,16 +2885,34 @@ export function packetSearchQuery(estimate) {
       ? `${estimate.printed_per_serve_calories} kcal per ${estimate.label_serving_grams} g serve`
       : `${estimate.printed_per_serve_calories} kcal per serve`);
   }
-  return parts.join(' ');
+  // Identity, weight, price and per serve calories are the
+  // last parts and must survive the cap, so claims in the
+  // middle give way first when the query runs long.
+  let query = parts.join(' ');
+  while (query.length > 500 && parts.length > 3) {
+    const claimAt = parts.findIndex((part, index) => index >= 1
+      && index < parts.length - 1
+      && !/^\d+(?:\.\d+)? g$/.test(part) && !/^Rs /.test(part)
+      && !/kcal per/.test(part)
+      && normalizePacketText(part) !== normalizePacketText(estimate?.brand)
+      && normalizePacketText(part) !== normalizePacketText(estimate?.product_variant));
+    if (claimAt < 0) break;
+    parts.splice(claimAt, 1);
+    query = parts.join(' ');
+  }
+  return query.slice(0, 500).trim();
 }
 
 export function packetSearchPrompt(estimate, kind = 'photo') {
+  const capText = (value, max) => typeof value === 'string'
+    ? value.replace(/\s+/g, ' ').trim().slice(0, max) || null : null;
   const identity = {
-    brand: estimate.brand || null,
-    food_name: estimate.food_name,
-    variant: estimate.product_variant || null,
+    brand: capText(estimate.brand, 120),
+    food_name: capText(estimate.food_name, 200),
+    variant: capText(estimate.product_variant, 160),
     price_inr: estimate.price_inr ?? null,
-    claims: estimate.claims || [],
+    claims: (Array.isArray(estimate.claims) ? estimate.claims.slice(0, 8) : [])
+      .map(claim => capText(claim, 120)).filter(Boolean),
     printed_pack_weight_g: estimate.pack_weight_grams ?? null,
     printed_per_serve_calories: estimate.printed_per_serve_calories ?? null,
     label_serving_grams: estimate.label_serving_grams ?? null,
@@ -2579,7 +2925,7 @@ Match brand, product, variant, claims and printed price exactly. Price is a stro
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 A range or approximate weight, price or nutrition value is not exact: exact_match must be false when the only source gives a range or an approx value. A multipack piece weight or piece price, pack of 6 or Rs 20 each, is not a single pack. Drained weight is never pack weight and a unit price, Rs 20 per 100 g, is never the printed pack price. Per pack nutrition must come from a source that states the same pack weight. Copy nutrition on its printed basis, per 100 g, per serving or per pack, and never move values from one basis to another.
-Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen nutrition source. One source may prove exact identity weight and price while another source proves exact product nutrition. If no source prints core nutrition for the exact product and variant, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
+Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen nutrition source. One source may prove exact identity weight and price while another source proves exact product nutrition. If no source prints core nutrition for the exact product and variant, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Energy printed in kilojoules converts to kilocalories by dividing by 4.184. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
 source_url must be copied exactly from a provided search result link. Never invent a product path or product id. If only the provided search result domain is visible, return that retailer homepage URL and the app will keep the provided source link. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.
 ${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
 }
@@ -2630,7 +2976,7 @@ function openFoodFactsClaims(product) {
       claims.push(claim);
     }
   };
-  const tags = Array.isArray(product.labels_tags) ? product.labels_tags : [];
+  const tags = Array.isArray(product.labels_tags) ? product.labels_tags.slice(0, 100) : [];
   for (const tag of tags) {
     // Tags carry a language prefix, en:no-palm-oil. Only the
     // controlled tag itself maps. Anything else is unknown.
@@ -2647,7 +2993,7 @@ function openFoodFactsClaims(product) {
     const key = canonicalClaim(claim);
     if (!knownPhrases.has(key)) knownPhrases.set(key, claim);
   }
-  for (const label of String(product.labels || '').split(',')) {
+  for (const label of String(product.labels || '').slice(0, 1000).split(',').slice(0, 50)) {
     add(knownPhrases.get(canonicalClaim(label)));
   }
   return claims;
@@ -2658,9 +3004,9 @@ export function openFoodFactsCandidate(product) {
   // A listing sold only outside India is another market SKU.
   // Countries present with no India reject the row. No country
   // data at all stays unknown and identity decides as before.
-  const countryTags = Array.isArray(product.countries_tags) ? product.countries_tags : [];
+  const countryTags = Array.isArray(product.countries_tags) ? product.countries_tags.slice(0, 100) : [];
   const countryNames = typeof product.countries === 'string'
-    ? product.countries.split(',').map(name => name.trim()).filter(Boolean) : [];
+    ? product.countries.slice(0, 1000).split(',').slice(0, 50).map(name => name.trim()).filter(Boolean) : [];
   const countries = [...countryTags, ...countryNames]
     .map(country => String(country || '').toLowerCase().trim()).filter(Boolean);
   if (countries.length && !countries.some(country =>
@@ -2670,8 +3016,11 @@ export function openFoodFactsCandidate(product) {
   const nutriments = product.nutriments || {};
   // Quantity commas are grouped or decimal, never stripped:
   // 1,000 g is one kilogram and 56,2 g is 56.2 g.
+  // A long quantity field is capped before any pattern
+  // reads it. The exact weight prints at the start of a
+  // real quantity, never thousands of characters in.
   const quantityText = normalizeGroupedNumbersInText(
-    String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : '')),
+    String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : '')).slice(0, 300),
   );
   // Every multipack form is ambiguous, single against total:
   // 6 x 50 g, 50 g x 6, 6*50g, pack of 6, 6 pack, 6 pcs.
@@ -2686,15 +3035,20 @@ export function openFoodFactsCandidate(product) {
   // the listing is refused instead of guessing a basis.
   if (/\+|%|\bextra\b|\bfree\b|\bbonus\b|\bbogo\b|\bbuy\b[^.]*\bget\b/i.test(quantityText)
     || /\bbuy\b[^.]*\bget\b|\bbogo\b|\d+\s*%\s*extra\b|\bextra\s+\d+\s*(?:g|ml)\b[^.]*\bfree\b/i
-      .test(String(product.product_name || ''))) return null;
+      .test(String(product.product_name || '').slice(0, 300))) return null;
   // A range or approximate quantity, 50-60 g or approx 50 g,
   // is not an exact pack weight.
   if (/(?:~|≈|±|\+\/-|\bapprox\.?|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bnearly\b|\bnear\b|\balmost\b|\d\s*(?:-|–|—|to)\s*\d)/i.test(quantityText)) return null;
   // Quantity forms print gm, gms, gram and grams as often as
   // g: 50 gm, 50 grams and a product_quantity_unit of gm are
   // the same exact weight.
-  const unitGrams = unit => ({ kg: 1000, g: 1, gm: 1, gms: 1, gram: 1, grams: 1, l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000, ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1, cl: 10 })[unit.toLowerCase()];
-  const weightPattern = /(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\b/gi;
+  const unitGrams = unit => ({ kg: 1000, g: 1, gm: 1, gms: 1, gram: 1, grams: 1, l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000, ml: 1, millilitre: 1, millilitres: 1, milliliter: 1, milliliters: 1, cl: 10,
+    // Ounce and pound quantities are exact weights: 2 oz
+    // is 56.7 g, 1 lb is 453.6 g and 12 fl oz is 355 ml.
+    oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125,
+    'fl oz': 29.5735295625, floz: 29.5735295625,
+    lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237 })[unit.toLowerCase().replace(/\s+/g, ' ')];
+  const weightPattern = /(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/gi;
   // Drained weight is never the pack weight. A net weight
   // named in the quantity wins, a leading weight before a
   // drained note is the pack, and a quantity naming only a
@@ -2702,8 +3056,8 @@ export function openFoodFactsCandidate(product) {
   // second weight, is refused instead of guessed.
   let quantityMatch = null;
   if (/\bdrained\b/i.test(quantityText)) {
-    const netMatch = quantityText.match(/\bnet\s*(?:weight|quantity|wt)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\b/i)
-      || quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\s+net\b/i);
+    const netMatch = quantityText.match(/\bnet\s*(?:weight|quantity|wt)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/i)
+      || quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\s+net\b/i);
     if (netMatch) quantityMatch = netMatch;
     else {
       const first = [...quantityText.matchAll(weightPattern)][0];
@@ -2717,15 +3071,62 @@ export function openFoodFactsCandidate(product) {
       } else return null;
     }
   } else {
-    quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\b/i);
+    quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/i);
   }
-  const packWeight = quantityMatch
-    ? Number(quantityMatch[1]) * unitGrams(quantityMatch[2])
-    : undefined;
-  const servingText = normalizeGroupedNumbersInText(String(product.serving_size || ''));
-  const servingMatch = /(?:~|≈|±|\+\/-|\bapprox|\babout\b|\broughly\b|\bnear\b|\bdrained\b|\d\s*(?:-|–|—|to)\s*\d)/i.test(servingText)
+  // A combined imperial quantity, 1 lb 2 oz, is the sum of
+  // both parts, never the pound part alone.
+  const combinedImperial = /^(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?)\s+(\d+(?:\.\d+)?)\s*(?:ounces?|oz)\b/i
+    .exec(quantityText.trim());
+  const packWeight = combinedImperial
+    ? Number(combinedImperial[1]) * 453.59237 + Number(combinedImperial[2]) * 28.349523125
+    : quantityMatch
+      ? Number(quantityMatch[1]) * unitGrams(quantityMatch[2])
+      : undefined;
+  const servingText = normalizeGroupedNumbersInText(String(product.serving_size || '').slice(0, 300));
+  const servingAmbiguous = /(?:~|≈|±|\+\/-|\bapprox|\babout\b|\broughly\b|\bnear\b|\bdrained\b|\d\s*(?:-|–|—|to)\s*\d)/i.test(servingText);
+  const servingMatch = servingAmbiguous
     ? null
-    : servingText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\b/i);
+    : servingText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/i);
+  // A per piece weight counts only with its piece count:
+  // 2 cookies at 15 g each is a 30 g serving, and 15 g each
+  // with no count stays unknown. serving_quantity takes
+  // precedence as a structured weight, and a count unit
+  // multiplies the per piece weight instead of reading as
+  // grams, so dense cookie macros keep their real basis.
+  const perPieceMatch = servingAmbiguous ? null : servingText.match(
+    /(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\s*(?:each\b|\/\s*(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b)/i,
+  ) || servingText.match(
+    /\b(?:each|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving))\b[^0-9]{0,16}(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l|fl\s*oz|ounces?|oz|lbs?|pounds?)\b/i,
+  );
+  const perPieceGrams = perPieceMatch
+    ? Number(perPieceMatch[1]) * unitGrams(perPieceMatch[2]) : null;
+  const pieceCountMatch = servingText.match(
+    /(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|biscuits?|cookies?|slices?)\b/i,
+  ) || servingText.match(/\b(?:pack|box|set) of\s*(\d+(?:\.\d+)?)\b/i)
+    || servingText.match(/(\d+(?:\.\d+)?)\s*[- ]pack\b/i);
+  const pieceCount = pieceCountMatch ? Number(pieceCountMatch[1]) : null;
+  const textServingGrams = perPieceGrams !== null
+    ? (pieceCount > 0 ? Math.round(perPieceGrams * pieceCount * 100) / 100 : undefined)
+    : servingMatch ? Number(servingMatch[1]) * unitGrams(servingMatch[2]) : undefined;
+  const servingQuantity = parseGroupedNumber(product.serving_quantity, 100000);
+  const servingUnitKey = String(product.serving_quantity_unit || '')
+    .toLowerCase().replace(/[^a-z]/g, '');
+  const structuredServingGrams = !(servingQuantity > 0) ? undefined
+    : ['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'].includes(servingUnitKey)
+      ? servingQuantity
+      : ['kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingUnitKey)
+        ? servingQuantity * 1000
+        : servingUnitKey === 'cl' ? servingQuantity * 10
+          : ['oz', 'ounce', 'ounces'].includes(servingUnitKey) ? servingQuantity * 28.349523125
+            : ['lb', 'lbs', 'pound', 'pounds'].includes(servingUnitKey) ? servingQuantity * 453.59237
+            : !servingUnitKey && !(perPieceGrams !== null && textServingGrams !== undefined
+              && (servingQuantity === perPieceGrams
+                || Math.abs(servingQuantity * perPieceGrams - textServingGrams) < 0.01))
+              ? servingQuantity : undefined;
+  const countServingGrams = servingQuantity > 0 && perPieceGrams !== null
+    && ['piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'item', 'items', 'each', 'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs', 'sachet', 'sachets', 'pouch', 'pouches', 'can', 'cans', 'bottle', 'bottles', 'serving', 'servings', 'slice', 'slices'].includes(servingUnitKey)
+    ? Math.round(servingQuantity * perPieceGrams * 100) / 100 : undefined;
+  const servingGrams = structuredServingGrams ?? countServingGrams ?? textServingGrams;
   // The source URL is Open Food Facts or it is nothing. A
   // retailer or invented URL on an Open Food Facts row never
   // rides along as a searched source, and a missing code
@@ -2736,8 +3137,17 @@ export function openFoodFactsCandidate(product) {
   const validCode = /^\d{3,14}$/.test(codeText) ? codeText : null;
   let sourceUrl = null;
   try {
-    const url = new URL(String(product.url || ''));
+    const url = new URL(String(product.url || '').slice(0, 1000));
     const host = url.hostname.toLowerCase();
+    // A fake Open Food Facts host, openfoodfacts.org.evil.com
+    // or evilopenfoodfacts.org, or a credential dressing
+    // another host as Open Food Facts, rejects the row. It
+    // never launders into the canonical product URL.
+    if (url.username || url.password
+      || (host.includes('openfoodfacts')
+        && host !== 'openfoodfacts.org' && !host.endsWith('.openfoodfacts.org'))) {
+      return null;
+    }
     const pathCode = url.pathname.match(/^\/product\/(\d{3,14})(?:\/|$)/)?.[1];
     if (url.protocol === 'https:' && (host === 'openfoodfacts.org' || host.endsWith('.openfoodfacts.org'))
       && pathCode && (!validCode || pathCode === validCode)) {
@@ -2753,11 +3163,17 @@ export function openFoodFactsCandidate(product) {
     .replace(/^[a-z]{2,3}:/i, '').trim();
   // An empty brands list or an empty brands string is no
   // brand at all, so the brands tags still name the brand.
-  const namedBrands = (Array.isArray(product.brands) ? product.brands
-    : typeof product.brands === 'string' ? product.brands.split(',') : [])
-    .map(stripBrandPrefix).filter(Boolean);
-  const tagBrands = (Array.isArray(product.brands_tags) ? product.brands_tags : [])
-    .map(stripBrandPrefix).filter(Boolean);
+  // A brand list names several brands, Kurkure, PepsiCo or
+  // Kurkure; PepsiCo, in a string, in one array entry or in
+  // the tags. The first named brand is the product brand,
+  // never the whole list as one invented brand. Long lists
+  // are capped before they are read.
+  const splitBrandList = values => values.slice(0, 20)
+    .flatMap(value => String(value || '').slice(0, 300).split(/[,;|/]/))
+    .map(stripBrandPrefix).filter(Boolean).slice(0, 20);
+  const namedBrands = splitBrandList(Array.isArray(product.brands) ? product.brands
+    : typeof product.brands === 'string' ? [product.brands] : []);
+  const tagBrands = splitBrandList(Array.isArray(product.brands_tags) ? product.brands_tags : []);
   const offBrand = namedBrands[0] || tagBrands[0] || '';
   // Nutriment numbers sometimes arrive as strings. Sodium
   // and salt read through the same grouped number parser as
@@ -2767,6 +3183,32 @@ export function openFoodFactsCandidate(product) {
   const sodium = Number.isFinite(sodiumGrams) && sodiumGrams >= 0
     ? sodiumGrams * 1000
     : Number.isFinite(saltGrams) && saltGrams >= 0 ? saltGrams * 400 : undefined;
+  // Energy in kilojoules is the same printed energy:
+  // energy-kj_100g, and energy_100g which Open Food Facts
+  // stores in kilojoules unless its unit says kcal, convert
+  // by dividing by 4.184. A kcal value and a kJ value that
+  // disagree are a conflict, so calories stay unknown and
+  // the row cannot stand as an exact candidate.
+  const kcalValue = parseGroupedNumber(nutriments['energy-kcal_100g'], 2000);
+  const kjValue = parseGroupedNumber(nutriments['energy-kj_100g'], 10000);
+  const energyValue = parseGroupedNumber(nutriments.energy_100g, 10000);
+  const energyUnit = String(nutriments.energy_unit || '').toLowerCase();
+  const kjCandidates = [
+    ...(Number.isFinite(kjValue) && kjValue >= 0 ? [kjValue / 4.184] : []),
+    ...(Number.isFinite(energyValue) && energyValue >= 0 && energyUnit !== 'kcal'
+      ? [energyValue / 4.184] : []),
+  ];
+  const kcalCandidates = [
+    ...(Number.isFinite(kcalValue) && kcalValue >= 0 ? [kcalValue] : []),
+    ...(Number.isFinite(energyValue) && energyValue >= 0 && energyUnit === 'kcal'
+      ? [energyValue] : []),
+  ];
+  const allKcal = [...kcalCandidates, ...kjCandidates];
+  const energyConflict = allKcal.length > 1
+    && Math.max(...allKcal) - Math.min(...allKcal)
+      > Math.max(10, Math.max(...allKcal) * 0.1);
+  const caloriesKcal = energyConflict ? undefined
+    : kcalCandidates[0] ?? kjCandidates[0];
   return cleanPacketSearchCandidate({
     exact_match: true,
     brand: offBrand,
@@ -2778,9 +3220,9 @@ export function openFoodFactsCandidate(product) {
     claims: openFoodFactsClaims(product),
     pack_weight_g: packWeight,
     candidate_weights_g: packWeight ? [packWeight] : [],
-    serving_size_g: servingMatch ? Number(servingMatch[1]) * unitGrams(servingMatch[2]) : undefined,
+    serving_size_g: servingGrams,
     nutrition_per_100g: {
-      calories_kcal: nutriments['energy-kcal_100g'],
+      calories_kcal: caloriesKcal,
       protein_g: nutriments.proteins_100g,
       carbs_g: nutriments.carbohydrates_100g,
       fat_g: nutriments.fat_100g,

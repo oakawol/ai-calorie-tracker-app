@@ -140,3 +140,27 @@ test('preview image validation accepts real images and rejects script svg', asyn
   });
   assert.equal(rejected, null);
 });
+
+test('round36 first ineligible link second eligible wins', () => {
+  assert.equal(
+    extractFirstLinkUrl('dekho http://127.0.0.1/admin aur https://example.com/page'),
+    'https://example.com/page',
+  );
+  assert.equal(
+    extractFirstLinkUrl('dekho https://user:pass@example.com/a aur https://example.org/b'),
+    'https://example.org/b',
+  );
+  assert.equal(
+    extractFirstLinkUrl('dekho https://example.com:8443/a aur https://example.org/b'),
+    'https://example.org/b',
+  );
+  assert.equal(
+    extractFirstLinkUrl('dekho http://localhost:3000/a aur https://example.org/b'),
+    'https://example.org/b',
+  );
+  assert.equal(
+    extractFirstLinkUrl('https://example.com/a https://example.org/b'),
+    'https://example.com/a',
+  );
+  assert.equal(extractFirstLinkUrl('http://127.0.0.1/admin http://localhost/x'), null);
+});

@@ -266,6 +266,11 @@ export function visibleBadgeRecipientIds(members, { visibleIds, tokensByUser } =
 export function scannerEstimateOutcome(estimate) {
   if (!estimate) return 'none';
   if (estimate.needs_pack_weight === true) return 'unknown_pack';
+  // A packet or back label with no pack weight is an honest
+  // unknown even when the model forgot the needs flag. It
+  // never finishes exact and fallback models still read it.
+  if ((estimate.food_type === 'packet' || estimate.food_type === 'back_label')
+    && !(estimate.pack_weight_grams > 0)) return 'unknown_pack';
   return estimate.confidence === 'low' ? 'exact_low' : 'exact';
 }
 

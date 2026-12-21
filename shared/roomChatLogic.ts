@@ -893,6 +893,50 @@ export function firstViewableHeavyAnchor<T>(
   return null;
 }
 
+// Bottom distance bands. Within 90px the chat counts as
+// at the bottom for following, pills and unread clearing,
+// but that band is not the truly end: a content or layout
+// change there used to snap the list the last 90px to the
+// end and yank rows the person was reading. A snap on a
+// layout change only keeps the end when the list was
+// truly at the end before the change.
+export const CHAT_AT_BOTTOM_DISTANCE_PX = 90;
+export const CHAT_TRULY_AT_END_DISTANCE_PX = 2;
+
+export function chatDistanceFromEnd(
+  contentHeight: number,
+  layoutHeight: number,
+  offsetY: number,
+): number {
+  return contentHeight - layoutHeight - offsetY;
+}
+
+export function shouldSnapChatToEndOnLayoutChange(input: {
+  atBottom: boolean;
+  distanceBefore: number;
+  distanceAfter: number;
+}): boolean {
+  return input.atBottom
+    && input.distanceAfter >= CHAT_TRULY_AT_END_DISTANCE_PX
+    && input.distanceBefore < CHAT_TRULY_AT_END_DISTANCE_PX;
+}
+
+// Typing lane removal shrinks the content by the lane
+// height. Scrolled up past the lane, no visible row moves
+// and no compensating scroll may run. Nearer the end, the
+// shrinking max offset would clamp and drop every visible
+// row by the shortfall, so the offset compensates by
+// exactly that shortfall before the lane leaves and the
+// rows stay where they were, truly at the new end.
+export function typingLaneRemovalCompensationPx(
+  laneHeight: number,
+  distanceBefore: number,
+): number {
+  if (!Number.isFinite(laneHeight) || laneHeight <= 0) return 0;
+  if (!Number.isFinite(distanceBefore)) return 0;
+  return Math.min(laneHeight, Math.max(0, laneHeight - distanceBefore));
+}
+
 // Following the newest message: at the bottom everything
 // follows, and my own new send follows from anywhere. My own
 // queued message confirming is not a new send. Its server copy

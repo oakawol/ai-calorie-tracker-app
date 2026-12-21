@@ -48,20 +48,107 @@ function quantityValue(token: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function gramValue(text: string): number | null {
-  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*(kg|kilograms?|g|gm|gms|grams?|ml|litres?|liters?|l)\\b`));
-  if (!match) return null;
-  const value = quantityValue(match[1]!);
-  if (value === null) return null;
-  const unit = match[2]!;
-  return valid(unit === 'kg' || unit.startsWith('kilogram') || unit === 'l' || unit.startsWith('lit') ? value * 1000 : value);
+const WEIGHT_UNIT = '(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|cl|litres?|liters?|l|oz|lbs?)';
+
+function weightGrams(value: number, unit: string): number {
+  return unit === 'kg' || unit.startsWith('kilogram') || unit === 'l' || unit.startsWith('lit')
+    ? value * 1000
+    : unit === 'cl' ? value * 10
+      : unit === 'oz' ? value * 28.349523125
+        : unit.startsWith('lb') ? value * 453.59237 : value;
 }
 
-const PIECE_WORDS = '(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
+function gramValue(text: string): number | null {
+  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`));
+  if (!match) return null;
+  const value = quantityValue(match[1]!);
+  return value === null ? null : valid(weightGrams(value, match[2]!));
+}
+
+const PIECE_WORDS = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
 
 function pieceValue(text: string): number | null {
-  const match = text.toLowerCase().match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\b`));
+  const lower = text.toLowerCase();
+  const match = lower.match(new RegExp(`(${QUANTITY})\\s*${PIECE_WORDS}\\b`))
+    // A pack of 6 and a 6-pack both name six pieces.
+    ?? lower.match(new RegExp(`\\b(?:pack|box|set) of\\s*(${QUANTITY})\\b`))
+    ?? lower.match(new RegExp(`(${QUANTITY})\\s*[- ]pack\\b`));
   return match ? valid(quantityValue(match[1]!), 200) : null;
+}
+
+/**
+ * The weight of one piece when the text says so: 15 g each,
+ * 15 g per cookie, 15 g/piece, each cookie 15 g. A plain
+ * total weight is not a per piece weight.
+ */
+export function perPieceGrams(text: string): number | null {
+  const lower = ` ${String(text || '').toLowerCase()} `;
+  const pattern = new RegExp(`(${QUANTITY})\\s*${WEIGHT_UNIT}\\b`, 'g');
+  for (const match of lower.matchAll(pattern)) {
+    const value = quantityValue(match[1]!);
+    if (value === null) continue;
+    const after = lower.slice(match.index + match[0].length, match.index + match[0].length + 24);
+    const before = lower.slice(Math.max(0, match.index - 28), match.index);
+    const perAfter = /^\s*(?:each\b|\/\s*(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving)\b)/.test(after);
+    const perBefore = /\b(?:each|per\s+(?:piece|cookie|biscuit|unit|item|bar|sachet|pouch|can|bottle|pack|serving))\b[^0-9]{0,16}$/.test(before);
+    if (perAfter || perBefore) return valid(weightGrams(value, match[2]!));
+  }
+  return null;
+}
+
+export interface MultipackGrams {
+  count: number;
+  perGrams: number;
+  totalGrams: number;
+}
+
+/**
+ * An explicit multipack names its own total: 6 x 50 g,
+ * 50 g x 6, 6 packs of 50 g, pack of 6 at 50 g each.
+ * A count alone or a per unit weight alone stays unknown.
+ */
+export function multipackGrams(text: string): MultipackGrams | null {
+  const lower = String(text || '').toLowerCase();
+  const forms: [RegExp, boolean][] = [
+    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`), true],
+    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*[x\\u00d7*]\\s*(\\d+(?:\\.\\d+)?)\\b`), false],
+    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${PIECE_WORDS}\\s+of\\s+(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b`), true],
+    [new RegExp(`\\b(?:pack|box|set) of\\s*(\\d+(?:\\.\\d+)?)\\b[^0-9]{0,24}(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
+    [new RegExp(`(\\d+(?:\\.\\d+)?)\\s*[- ]pack\\b[^0-9]{0,24}(\\d+(?:\\.\\d+)?)\\s*${WEIGHT_UNIT}\\b\\s*(?:each|per\\b)`), true],
+  ];
+  for (const [pattern, countFirst] of forms) {
+    const match = lower.match(pattern);
+    if (!match) continue;
+    const count = Number(countFirst ? match[1] : match[3]);
+    const per = weightGrams(Number(countFirst ? match[2] : match[1]), countFirst ? match[3]! : match[2]!);
+    if (!Number.isInteger(count) || count < 2 || count > 200 || !(per > 0)) continue;
+    const totalGrams = Math.round(count * per * 10) / 10;
+    if (totalGrams > 50000) continue;
+    return { count, perGrams: Math.round(per * 10) / 10, totalGrams };
+  }
+  return null;
+}
+
+/**
+ * Total serving grams named in serving text. A per piece
+ * weight counts only with its piece count: 2 cookies at
+ * 15 g each is a 30 g serving, and 15 g each with no count
+ * is unknown, never a guessed 15 g serving. Ranges and
+ * approximate weights stay unknown too.
+ */
+export function servingTextGrams(text: string): number | null {
+  const lower = String(text || '').toLowerCase();
+  if (!lower.trim()) return null;
+  if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b)/.test(lower)) return null;
+  if (new RegExp(`\\d\\s*(?:-|\\u2013|\\u2014|to)\\s*\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\b`).test(lower)) return null;
+  const multipack = multipackGrams(lower);
+  if (multipack) return valid(multipack.totalGrams);
+  const perPiece = perPieceGrams(lower);
+  if (perPiece !== null) {
+    const pieces = pieceValue(lower);
+    return pieces ? valid(Math.round(perPiece * pieces * 100) / 100) : null;
+  }
+  return gramValue(lower);
 }
 
 function plateValue(text: string): number | null {
@@ -80,8 +167,21 @@ export function quantityBase(food: Food): QuantityBase {
   const scaledOuter = (value: number | null, max: number): number | null =>
     value !== null && scale !== null ? valid(Math.round(value * scale * 100) / 100, max) : value;
 
-  let grams = valid(food.servingGrams) ?? gramValue(inner);
-  if (!grams) grams = scaledOuter(gramValue(outer), 5000);
+  // A known servingGrams wins. Otherwise the serving text
+  // decides: 2 cookies at 15 g each is 30 g, never 15 g, and
+  // a multipack serving names its total. A scaled serving
+  // keeps a plain inner weight as the already scaled result.
+  let grams = valid(food.servingGrams);
+  if (!grams && scaled && scale !== null) {
+    const innerGrams = gramValue(inner);
+    if (innerGrams && perPieceGrams(inner) === null) grams = innerGrams;
+    else {
+      const base = servingTextGrams(`${outer} ${inner}`);
+      grams = base ? valid(Math.round(base * scale * 100) / 100) : scaledOuter(gramValue(outer), 5000);
+    }
+  } else if (!grams) {
+    grams = servingTextGrams(servingText);
+  }
   if (!grams && food.ingredients?.length) {
     const ingredientGrams = food.ingredients.map(item => gramValue(item.quantity || ''));
     if (ingredientGrams.length >= 2 && ingredientGrams.every(value => value !== null)) {

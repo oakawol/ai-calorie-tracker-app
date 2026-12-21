@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, mentionSuggestionNameIsUnique, uniqueMentionNames, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, mentionSuggestionNameIsUnique, uniqueMentionNames, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -726,11 +726,12 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   );
 }
 
-function ChatPresenceLane({ recorders, typers, members, colors }: {
+function ChatPresenceLane({ recorders, typers, members, colors, onRemoving }: {
   recorders: VoiceRecorderPresence[];
   typers: TyperPresence[];
   members: ChatRoom['members'];
   colors: ReturnType<typeof useAppTheme>['colors'];
+  onRemoving?: (laneHeight: number) => void;
 }) {
   const { height } = useWindowDimensions();
   const compact = height < 520;
@@ -738,12 +739,22 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
   const [shown, setShown] = useState(active);
   const lastPresence = useRef({ recorders, typers });
   if (active) lastPresence.current = { recorders, typers };
+  // Measured lane height including its top margin: the
+  // exact content shrink when the lane leaves, reported
+  // before removal so the list can compensate the offset
+  // and visible rows never drop.
+  const laneHeightRef = useRef(0);
+  const onRemovingRef = useRef(onRemoving);
+  onRemovingRef.current = onRemoving;
   useEffect(() => {
     if (active) {
       setShown(true);
       return;
     }
-    const timer = setTimeout(() => setShown(false), 220);
+    const timer = setTimeout(() => {
+      onRemovingRef.current?.(laneHeightRef.current);
+      setShown(false);
+    }, 220);
     return () => clearTimeout(timer);
   }, [active]);
   if (!shown) return null;
@@ -752,6 +763,9 @@ function ChatPresenceLane({ recorders, typers, members, colors }: {
   return (
     <View
       pointerEvents="none"
+      onLayout={event => {
+        laneHeightRef.current = event.nativeEvent.layout.height + (compact ? 6 : 8);
+      }}
       style={{
         minHeight: compact ? 60 : 68,
         justifyContent: 'flex-end',
@@ -3134,6 +3148,7 @@ export default function RoomChatScreen() {
   const [chatListReadyRoomId, setChatListReadyRoomId] = useState<string | null>(null);
   const [chatScrolling, setChatScrolling] = useState(false);
   const chatScrollResumeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatDraggingRef = useRef(false);
   useEffect(() => () => {
     if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
   }, []);
@@ -4682,13 +4697,43 @@ export default function RoomChatScreen() {
     });
   }, [messages, activeRoomId, handleDeletedMessage]);
 
-  const scrollChatToEndIfNeeded = useCallback((animated: boolean) => {
+  const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
     if (!atBottomRef.current) return;
     const layoutHeight = listLayoutHeightRef.current;
     const contentHeight = listContentHeightRef.current;
     if (!layoutHeight || contentHeight <= layoutHeight + 1) return;
-    if (contentHeight - layoutHeight - listOffsetYRef.current < 2) return;
+    // Within the 90px at bottom band is not truly the end.
+    // Snapping from there on every content or layout change
+    // yanked rows being read and wobbled on Android. Only
+    // a list truly at the end before the change keeps the
+    // end after it, for example keyboard open at the end.
+    const distanceAfter = chatDistanceFromEnd(
+      contentHeight, layoutHeight, listOffsetYRef.current,
+    );
+    if (!shouldSnapChatToEndOnLayoutChange({
+      atBottom: atBottomRef.current, distanceBefore, distanceAfter,
+    })) return;
     listRef.current?.scrollToEnd({ animated });
+  }, []);
+
+  // Typing lane removal: compensate the offset by the
+  // exact shortfall before the lane leaves, so visible
+  // rows stay put. Scrolled up past the lane there is no
+  // visible layout change and no compensating scroll.
+  // A finger or momentum scroll always wins.
+  const handlePresenceLaneRemoving = useCallback((laneHeight: number) => {
+    if (chatDraggingRef.current) return;
+    const distanceBefore = chatDistanceFromEnd(
+      listContentHeightRef.current,
+      listLayoutHeightRef.current,
+      listOffsetYRef.current,
+    );
+    const compensation = typingLaneRemovalCompensationPx(laneHeight, distanceBefore);
+    if (compensation <= 0) return;
+    listRef.current?.scrollToOffset({
+      offset: Math.max(0, listOffsetYRef.current - compensation),
+      animated: false,
+    });
   }, []);
 
   // Chat always opens at the newest message. Android measures rows in
@@ -5444,9 +5489,14 @@ export default function RoomChatScreen() {
         ? current
         : resortQueuedBubbles([...current, queuedToMessage(next)]));
     }
-    void flushQueue();
     } finally {
       reservation.release();
+      // Flush after the release on every path. A failed
+      // copy queued nothing, but a later text tapped while
+      // this copy ran was order blocked behind the
+      // reservation and sat unsent until the next interval
+      // or foreground flush.
+      void flushQueue();
     }
   }, [flushQueue, persistQueue, queuedToMessage, captureAccount, isCapturedAccountCurrent]);
 
@@ -5502,9 +5552,14 @@ export default function RoomChatScreen() {
         return missing.length ? resortQueuedBubbles([...current, ...missing.map(entry => queuedToMessage(entry))]) : current;
       });
     }
-    void flushQueue();
     } finally {
       reservation.release();
+      // Flush after the release on every path. A failed
+      // album copy queued nothing, but a later text tapped
+      // while the album copied was order blocked behind
+      // the album reservation and sat unsent until the
+      // next interval or foreground flush.
+      void flushQueue();
     }
   }, [flushQueue, persistQueue, queuedToMessage, captureAccount, isCapturedAccountCurrent]);
 
@@ -8651,7 +8706,9 @@ export default function RoomChatScreen() {
           const wasAtBottom = atBottomRef.current;
           atBottomRef.current = !heavyCappedRef.current
             && (Date.now() < openingSettleUntilRef.current
-              || contentSize.height - layoutMeasurement.height - contentOffset.y < 90);
+              || chatDistanceFromEnd(
+                contentSize.height, layoutMeasurement.height, contentOffset.y,
+              ) < CHAT_AT_BOTTOM_DISTANCE_PX);
           // Heavy window anchor: leaving the bottom pins the
           // window start to the first viewable row with the
           // shared display key, so arrivals while scrolled up
@@ -8699,6 +8756,7 @@ export default function RoomChatScreen() {
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => {
           openingSettleUntilRef.current = 0;
+          chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           setChatScrolling(true);
         }}
@@ -8708,13 +8766,20 @@ export default function RoomChatScreen() {
           // this delayed resume; a slow drag with no momentum resumes
           // after the beat instead of staying paused.
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
-          chatScrollResumeRef.current = setTimeout(() => setChatScrolling(false), 120);
+          chatScrollResumeRef.current = setTimeout(() => {
+            chatDraggingRef.current = false;
+            setChatScrolling(false);
+          }, 120);
         }}
         onMomentumScrollBegin={() => {
+          chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           setChatScrolling(true);
         }}
-        onMomentumScrollEnd={() => setChatScrolling(false)}
+        onMomentumScrollEnd={() => {
+          chatDraggingRef.current = false;
+          setChatScrolling(false);
+        }}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={64}
         bounces={Platform.OS !== 'android'}
@@ -8723,8 +8788,24 @@ export default function RoomChatScreen() {
         updateCellsBatchingPeriod={Platform.OS === 'android' ? 16 : 16}
         windowSize={Platform.OS === 'android' ? 5 : 7}
         maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-        onContentSizeChange={(_width, height) => { listContentHeightRef.current = height; scrollChatToEndIfNeeded(false); }}
-        onLayout={event => { listLayoutHeightRef.current = event.nativeEvent.layout.height; scrollChatToEndIfNeeded(false); }}
+        onContentSizeChange={(_width, height) => {
+          const distanceBefore = chatDistanceFromEnd(
+            listContentHeightRef.current,
+            listLayoutHeightRef.current,
+            listOffsetYRef.current,
+          );
+          listContentHeightRef.current = height;
+          scrollChatToEndIfNeeded(false, distanceBefore);
+        }}
+        onLayout={event => {
+          const distanceBefore = chatDistanceFromEnd(
+            listContentHeightRef.current,
+            listLayoutHeightRef.current,
+            listOffsetYRef.current,
+          );
+          listLayoutHeightRef.current = event.nativeEvent.layout.height;
+          scrollChatToEndIfNeeded(false, distanceBefore);
+        }}
         removeClippedSubviews={false}
         ref={listRef}
         data={visibleDisplayItems}
@@ -8842,6 +8923,7 @@ export default function RoomChatScreen() {
             typers={activeTypers}
             members={activeRoom.members}
             colors={colors}
+            onRemoving={handlePresenceLaneRemoving}
           />
         )}
         renderItem={renderChatItem}

@@ -126,10 +126,12 @@ function amountClauses(text) {
 
 function clauseEatenGrams(clause) {
   const grams = [];
-  const gramPattern = /(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g|ml|litres?|liters?|l)\b/g;
+  const gramPattern = /(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g|ml|litres?|liters?|l|ounces?|oz|lbs?|pounds?)\b/g;
   for (const match of clause.matchAll(gramPattern)) {
     const unit = match[2];
-    const value = Number(match[1]) * (unit.startsWith('k') || unit.startsWith('l') ? 1000 : 1);
+    const value = Number(match[1]) * (unit.startsWith('k') || unit.startsWith('l') && unit !== 'lb' && unit !== 'lbs' ? 1000
+      : unit === 'oz' || unit.startsWith('ounce') ? 28.349523125
+        : unit.startsWith('lb') || unit.startsWith('pound') ? 453.59237 : 1);
     if (!Number.isFinite(value) || value <= 0 || value > 5000) continue;
     const before = clause.slice(Math.max(0, match.index - 28), match.index);
     const after = clause.slice(match.index + match[0].length, match.index + match[0].length + 28);
@@ -144,6 +146,10 @@ function clauseEatenGrams(clause) {
     // weight 56 gram.
     if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
     if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
+    // Serving size grams name the serving, never the amount
+    // eaten beside a serving count: serving size 28 gram,
+    // 2 servings khaye is two servings, not 28 grams eaten.
+    if (/\b(?:serving|serve|portion)\s+(?:size|weight)\s*[:\-=]?\s*$/.test(before)) continue;
     grams.push(Math.round(value * 10) / 10);
   }
   return [...new Set(grams)];
@@ -158,7 +164,7 @@ function amountIsApproximate(clause) {
   if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\b/.test(clause)) return true;
   const approx = /\b(?:lagbhag|approx\.?|approximately|about|around|karib|takreeban)\b|~/.exec(clause);
   if (!approx) return false;
-  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
+  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?|servings?|serves?|portions?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
   return amountAt >= 0 && Math.abs(amountAt - approx.index) <= 28;
 }
 
@@ -188,14 +194,42 @@ export function voicePackCountFromTranscript(transcript) {
 // eaten amounts, a range or an approx amount is ambiguous
 // and never exact, so the caller gates it to unknown instead
 // of scaling exact nutrition by a guessed amount.
-export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
-  const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
+function servingCountsFromText(text) {
+  const servingWord = '(?:servings?|serves?|portions?)';
+  const patterns = [
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)[\\s-]+(?:a\\s+)?${servingWord}\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]] ?? Number(m[1])],
+  ];
+  const occurrences = [];
+  for (const [pattern, countOf] of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const count = countOf(match);
+      occurrences.push({
+        index: match.index, end: match.index + match[0].length,
+        count: Number.isFinite(count) && count > 0 && count <= 20 ? count : null,
+      });
+    }
+  }
+  occurrences.sort((a, b) => a.index - b.index || b.end - a.end);
+  const kept = [];
+  for (const occurrence of occurrences) {
+    if (kept.some(other => occurrence.index < other.end && other.index < occurrence.end)) continue;
+    kept.push(occurrence);
+  }
+  return kept;
+}
+
+export function voicePackAmountFromTranscript(transcript, packWeightGrams, servingGrams = null) {
+  const text = normalizeGroupedNumbersInText(String(transcript || '').slice(0, 2000)).toLowerCase();
   const packWeight = Number(packWeightGrams);
   const clauses = amountClauses(text).map(clause => {
     const occurrences = packCountsFromText(clause.text);
     return {
       ...clause,
       occurrences,
+      servingOccurrences: servingCountsFromText(clause.text),
       count: occurrences.length === 1 ? occurrences[0].count : null,
       grams: clauseEatenGrams(clause.text),
       approximate: amountIsApproximate(clause.text),
@@ -223,6 +257,64 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
     .flatMap(clause => clause.grams));
   const hasEatenClause = clauses.some(clause => clause.kind === 'eaten');
   if (eatenCounts.length > 1 || eatenGrams.length > 1) return ambiguous;
+  // A serving amount typed or spoken, 2 servings khaye or
+  // ek serving khaya, scales by the label serving grams.
+  // With no known serving grams it is ambiguous, never a
+  // default whole pack. Serving grams stated in the text
+  // itself, serving size 28 gram, name that serving. A pack
+  // count or gram amount beside it must agree in grams.
+  const servingCountsOf = kind => distinct(clauses.filter(clause => clause.kind === kind)
+    .flatMap(clause => clause.servingOccurrences.map(item => item.count))
+    .filter(count => count !== null));
+  const eatenServings = servingCountsOf('eaten');
+  const neutralServings = servingCountsOf('neutral');
+  const notEatenServings = servingCountsOf('not_eaten');
+  if (clauses.some(clause => clause.kind !== 'not_eaten'
+    && clause.servingOccurrences.some(item => item.count === null))) return ambiguous;
+  const chosenServings = eatenServings.length ? eatenServings
+    : neutralServings.length ? neutralServings
+      : notEatenServings.length && hasEatenClause ? notEatenServings : [];
+  if (chosenServings.length > 1) return ambiguous;
+  if (eatenServings.length && neutralServings.some(count => !eatenServings.includes(count))) {
+    return ambiguous;
+  }
+  if (chosenServings.length === 1) {
+    const servingCount = chosenServings[0];
+    const statedServingGrams = distinct([...text.matchAll(
+      /\b(?:serving|serve|portion)\s+(?:size|weight)\s*[:\-=]?\s*(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|g|ml|ounces?|oz)\b/g,
+    )].map(match => Math.round(Number(match[1])
+      * (match[2] === 'kg' ? 1000 : match[2] === 'oz' || match[2].startsWith('ounce') ? 28.349523125 : 1) * 10) / 10));
+    if (statedServingGrams.length > 1) return ambiguous;
+    const knownServingGrams = Number(servingGrams) > 0
+      ? Number(servingGrams) : statedServingGrams[0] || null;
+    const statedGrams = [...eatenGrams, ...neutralGrams];
+    if (!knownServingGrams) {
+      // A stated total gram amount still names the amount
+      // eaten beside the serving count.
+      if (statedGrams.length !== 1 || eatenCounts.length || neutralCounts.length) {
+        return ambiguous;
+      }
+    } else {
+      const totalGrams = Math.round(servingCount * knownServingGrams * 10) / 10;
+      const packCounts = [...eatenCounts, ...neutralCounts];
+      if (packCounts.length && Number.isFinite(packWeight) && packWeight > 0
+        && Math.abs(packCounts[0] * packWeight - totalGrams)
+          > Math.max(0.6, totalGrams * 0.02)) return ambiguous;
+      if (statedGrams.some(grams => Math.abs(grams - totalGrams)
+        > Math.max(0.6, totalGrams * 0.02))) return ambiguous;
+      const chosenClauses = clauses.filter(clause =>
+        clause.servingOccurrences.some(item => item.count === servingCount)
+        && clause.kind !== 'not_eaten');
+      if (chosenClauses.some(clause => clause.approximate)) return ambiguous;
+      if (!(Number.isFinite(packWeight) && packWeight > 0)) return ambiguous;
+      const scale = totalGrams / packWeight;
+      if (!(scale > 0 && scale <= 20)) return ambiguous;
+      return {
+        scale, grams: totalGrams, count: null, servingCount,
+        description: `${servingCount} ${servingCount === 1 ? 'serving' : 'servings'}`,
+      };
+    }
+  }
   // A neutral count or gram amount beside a different eaten
   // amount is part of the amount or a second amount: ek
   // pack, aadha pack khaya never scales by the half alone.

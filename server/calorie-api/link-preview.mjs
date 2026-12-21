@@ -68,16 +68,23 @@ export function trimLinkUrlTail(candidate) {
 }
 
 export function extractFirstLinkUrl(text) {
-  const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
-  if (!match) return null;
-  const candidate = trimLinkUrlTail(match[0]);
-  try {
-    const parsed = new URL(candidate);
-    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
-    return parsed.toString();
-  } catch {
-    return null;
+  // First eligible link wins, same rule as the client. An
+  // ineligible first link, a local address, credentials or
+  // a nonstandard port, used to block the preview for a
+  // public second link in the same message.
+  for (const match of String(text || '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+    const candidate = trimLinkUrlTail(match[0]);
+    try {
+      const parsed = new URL(candidate);
+      if (!['http:', 'https:'].includes(parsed.protocol)) continue;
+      const url = parsed.toString();
+      if (!linkUrlMayBePublic(url)) continue;
+      return url;
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
 export function normalizeLinkUrl(value) {

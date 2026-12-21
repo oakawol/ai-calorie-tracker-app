@@ -2,6 +2,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import {
   chatMediaCacheAccountFolder,
+  chatMediaCacheFileIsPair,
+  chatMediaCacheFileIsRole,
   chatMediaCacheFileName,
   chatMediaCacheFilesToPrune,
   chatMediaCacheIdentity,
@@ -193,10 +195,13 @@ function deleteIdentityFiles(
   thumb: boolean,
   keepUri?: string,
 ): void {
-  const identity = chatMediaCacheIdentity(messageId);
+  // One role only: replacing the preview must never delete
+  // the original half of the pair beside it, and the
+  // other way round.
   for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
     if (file.uri === keepUri) continue;
-    if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+    const parsed = parseChatMediaCacheFileName(file.name);
+    if (parsed && chatMediaCacheFileIsRole(parsed, messageId)) deleteFile(file);
   }
 }
 
@@ -247,10 +252,11 @@ function pruneDirectory(
   }
   const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
   // A photo keeps two files in this folder: the original and its 2048px
-  // preview. Pruning photos to ten files kept only five photos and the
-  // viewer evicted originals it had just saved. Ten photos means twenty
-  // photo files. Videos and thumbnails keep ten each.
-  const limit = thumb ? 10 : kind === 'photo' ? 20 : 10;
+  // preview, one pair identity with a role each. Prune counts
+  // pairs, so ten photos stay whole instead of twenty files
+  // splitting pairs at the boundary. Videos and thumbnails
+  // keep ten each.
+  const limit = 10;
   const prunedIdentities = new Set<string>();
   for (const file of chatMediaCacheFilesToPrune(files, limit)) {
     const parsed = parseChatMediaCacheFileName(file.name);
@@ -544,10 +550,12 @@ export function removeCachedChatMedia(
   forgetMemory(memoryKey(accountId, roomId, kind, messageId, true));
   addMiss(memoryKey(accountId, roomId, kind, messageId, false));
   addMiss(memoryKey(accountId, roomId, kind, messageId, true));
-  const identity = chatMediaCacheIdentity(messageId);
+  // Whole pair goes, original and preview, legacy preview
+  // naming included, whichever id form named the message.
   for (const thumb of [false, true]) {
     for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
-      if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+      const parsed = parseChatMediaCacheFileName(file.name);
+      if (parsed && chatMediaCacheFileIsPair(parsed, messageId)) deleteFile(file);
     }
   }
 }
@@ -616,8 +624,12 @@ export function chatMediaCacheStats(
       let roomHasMedia = false;
       for (const kind of ['photo', 'video'] as const) {
         const originals = listFiles(new Directory(room, kind));
-        if (kind === 'photo') photos += originals.length;
-        else videos += originals.length;
+        // A photo pair is one photo, not two files.
+        if (kind === 'photo') {
+          photos += new Set(originals
+            .map(file => parseChatMediaCacheFileName(file.name)?.identity)
+            .filter(Boolean)).size;
+        } else videos += originals.length;
         if (originals.length) roomHasMedia = true;
         bytes += originals.reduce((sum, file) => sum + (file.size ?? 0), 0);
         bytes += listFiles(new Directory(room, `${kind}-thumb-v4`))

@@ -154,7 +154,7 @@ test('round29 server voice typed grams fraction pack scaling', () => {
   );
   assert.equal(voicePackAmountFromTranscript('do pack khaye', 56.2).scale, 2);
   assert.equal(voicePackAmountFromTranscript('Kurkure khaya', 56.2).scale, 1);
-  assert.match(serverSource, /const amount = voicePackAmountFromTranscript\(transcript, enriched\.pack_weight_grams\);/);
+  assert.match(serverSource, /const amount = voicePackAmountFromTranscript\(transcript, enriched\.pack_weight_grams, enriched\.label_serving_grams\);/);
   assert.match(serverSource, /scaled\[field\] \* amount\.scale/);
   const mixed = mergeMixedPacketComponentEstimate({
     food_type: 'mixed',

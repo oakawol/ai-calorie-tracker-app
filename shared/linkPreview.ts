@@ -66,29 +66,34 @@ export function trimChatLinkTail(candidate: string): string {
 }
 
 export function firstChatLinkUrl(text: string): string | null {
-  const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
-  if (!match) return null;
-  const candidate = trimChatLinkTail(match[0]);
-  try {
-    const parsed = new URL(candidate);
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
-    const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
-    if (parsed.port && parsed.port !== defaultPort) return null;
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-    if (!host || PRIVATE_HOST.test(host)) return null;
-    // Private ranges only match IP shaped hosts. A plain prefix
-    // test blocked real hostnames: fda.gov and fcbarcelona.com
-    // start with the IPv6 unique local fc and fd prefixes, and
-    // 10.example.com is a name, not a 10.x address.
-    if (/^(0|10|127)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host) ||
-        host === '::1' || host.startsWith('fe80:') ||
-        (host.includes(':') && /^f[cd][0-9a-f]{0,2}:/.test(host))) return null;
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return null;
+  // First eligible link wins. An ineligible first link, a
+  // local address, credentials or a nonstandard port, used
+  // to block the preview for a public second link in the
+  // same message.
+  for (const match of String(text || '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+    const candidate = trimChatLinkTail(match[0]);
+    try {
+      const parsed = new URL(candidate);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) continue;
+      const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+      if (parsed.port && parsed.port !== defaultPort) continue;
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      if (!host || PRIVATE_HOST.test(host)) continue;
+      // Private ranges only match IP shaped hosts. A plain prefix
+      // test blocked real hostnames: fda.gov and fcbarcelona.com
+      // start with the IPv6 unique local fc and fd prefixes, and
+      // 10.example.com is a name, not a 10.x address.
+      if (/^(0|10|127)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host) ||
+          host === '::1' || host.startsWith('fe80:') ||
+          (host.includes(':') && /^f[cd][0-9a-f]{0,2}:/.test(host))) continue;
+      parsed.hash = '';
+      return parsed.toString();
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
 export function loadingChatLinkPreview(text: string): ChatLinkPreview | undefined {

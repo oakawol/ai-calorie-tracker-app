@@ -21,11 +21,17 @@ export interface ChatMediaCacheFileLike {
   size?: number | null;
 }
 
+export type ChatMediaCacheRole = 'original' | 'preview';
+
 export interface ParsedChatMediaCacheFile {
   lastAccessAt: number;
   createdAt: number;
   identity: string;
   extension: string;
+  // Null on a file saved before pair naming. A legacy
+  // original shares the pair identity, a legacy preview
+  // carries its own identity and migrates on next touch.
+  role: ChatMediaCacheRole | null;
 }
 
 function hashText(value: string): string {
@@ -45,7 +51,28 @@ export function chatMediaCacheRoomFolder(roomId: string): string {
   return `room-${hashText(roomId)}`;
 }
 
+// A photo pair is the original plus its 2048px preview,
+// saved under the plain id and the preview id. Both halves
+// share one pair identity in the file name and carry their
+// role, so prune keeps or drops the pair together instead
+// of splitting it at the limit boundary.
+const CHAT_MEDIA_PREVIEW_SUFFIX = '-preview-v4';
+
+export function chatMediaCacheBaseMessageId(messageId: string): string {
+  return messageId.endsWith(CHAT_MEDIA_PREVIEW_SUFFIX)
+    ? messageId.slice(0, -CHAT_MEDIA_PREVIEW_SUFFIX.length)
+    : messageId;
+}
+
+export function chatMediaCacheRole(messageId: string): ChatMediaCacheRole {
+  return messageId.endsWith(CHAT_MEDIA_PREVIEW_SUFFIX) ? 'preview' : 'original';
+}
+
 export function chatMediaCacheIdentity(messageId: string): string {
+  return hashText(chatMediaCacheBaseMessageId(messageId));
+}
+
+function legacyChatMediaCacheIdentity(messageId: string): string {
   return hashText(messageId);
 }
 
@@ -67,30 +94,57 @@ export function chatMediaCacheFileName(
 ): string {
   const created = Math.max(0, Math.floor(createdAt || 0));
   const accessed = Math.max(created, Math.floor(lastAccessAt || created));
-  return `${accessed}-${created}-${chatMediaCacheIdentity(messageId)}.${cleanExtension(extension, 'bin')}`;
+  return `${accessed}-${created}-${chatMediaCacheIdentity(messageId)}-${chatMediaCacheRole(messageId)}.${cleanExtension(extension, 'bin')}`;
 }
 
 export function parseChatMediaCacheFileName(name: string): ParsedChatMediaCacheFile | null {
-  const match = name.match(/^(\d+)-(\d+)-([a-z0-9]+)\.([a-z0-9]+)$/i);
+  const match = name.match(/^(\d+)-(\d+)-([a-z0-9]+)(?:-(original|preview))?\.([a-z0-9]+)$/i);
   if (!match) return null;
   return {
     lastAccessAt: Number(match[1]),
     createdAt: Number(match[2]),
     identity: match[3]!.toLowerCase(),
-    extension: match[4]!.toLowerCase(),
+    role: match[4] ? match[4].toLowerCase() as ChatMediaCacheRole : null,
+    extension: match[5]!.toLowerCase(),
   };
+}
+
+// One half of the pair: the pair identity with this role,
+// or the legacy preview file under its own identity.
+export function chatMediaCacheFileIsRole(
+  parsed: ParsedChatMediaCacheFile,
+  messageId: string,
+): boolean {
+  const role = chatMediaCacheRole(messageId);
+  const pairMatch = parsed.identity === chatMediaCacheIdentity(messageId)
+    && (parsed.role === role || (parsed.role === null && role === 'original'));
+  const legacyPreviewMatch = role === 'preview'
+    && parsed.role === null
+    && parsed.identity === legacyChatMediaCacheIdentity(messageId);
+  return pairMatch || legacyPreviewMatch;
+}
+
+// Either half of the pair, legacy preview included. Message
+// removal deletes the whole pair through this, whichever
+// id form the caller named.
+export function chatMediaCacheFileIsPair(
+  parsed: ParsedChatMediaCacheFile,
+  messageId: string,
+): boolean {
+  const base = chatMediaCacheBaseMessageId(messageId);
+  return parsed.identity === chatMediaCacheIdentity(messageId)
+    || parsed.identity === legacyChatMediaCacheIdentity(`${base}${CHAT_MEDIA_PREVIEW_SUFFIX}`);
 }
 
 export function findChatMediaCacheFile<T extends ChatMediaCacheFileLike>(
   files: T[],
   messageId: string,
 ): T | null {
-  const identity = chatMediaCacheIdentity(messageId);
   let best: T | null = null;
   let bestAccess = -1;
   for (const file of files) {
     const parsed = parseChatMediaCacheFileName(file.name);
-    if (!parsed || parsed.identity !== identity) continue;
+    if (!parsed || !chatMediaCacheFileIsRole(parsed, messageId)) continue;
     if (parsed.lastAccessAt > bestAccess) {
       best = file;
       bestAccess = parsed.lastAccessAt;
@@ -99,27 +153,47 @@ export function findChatMediaCacheFile<T extends ChatMediaCacheFileLike>(
   return best;
 }
 
+// Prune by pair identity, never by file. The limit counts
+// photos, and a photo is its original plus preview pair:
+// ranking files alone kept one half at the boundary and
+// dropped the other, so the next view downloaded the
+// missing half and pruned its sibling in turn. A pair
+// ranks by its newest half, both halves stay or go
+// together, and duplicate files of one role keep newest.
 export function chatMediaCacheFilesToPrune<T extends ChatMediaCacheFileLike>(
   files: T[],
   limit = CHAT_MEDIA_CACHE_LIMIT,
 ): T[] {
   const parsed = files
     .map(file => ({ file, meta: parseChatMediaCacheFileName(file.name) }))
-    .filter((entry): entry is { file: T; meta: ParsedChatMediaCacheFile } => Boolean(entry.meta))
-    .sort((a, b) => b.meta.lastAccessAt - a.meta.lastAccessAt || b.meta.createdAt - a.meta.createdAt);
-  const keepIdentities = new Set<string>();
-  const prune: T[] = [];
+    .filter((entry): entry is { file: T; meta: ParsedChatMediaCacheFile } => Boolean(entry.meta));
+  const groups = new Map<string, typeof parsed>();
   for (const entry of parsed) {
-    if (keepIdentities.has(entry.meta.identity)) {
-      prune.push(entry.file);
-      continue;
-    }
-    if (keepIdentities.size >= Math.max(0, limit)) {
-      prune.push(entry.file);
-      continue;
-    }
-    keepIdentities.add(entry.meta.identity);
+    const group = groups.get(entry.meta.identity) ?? [];
+    group.push(entry);
+    groups.set(entry.meta.identity, group);
   }
+  const ranked = [...groups.values()].sort((a, b) => {
+    const newest = (group: typeof parsed) => Math.max(...group.map(entry => entry.meta.lastAccessAt));
+    const created = (group: typeof parsed) => Math.max(...group.map(entry => entry.meta.createdAt));
+    return newest(b) - newest(a) || created(b) - created(a);
+  });
+  const prune: T[] = [];
+  ranked.forEach((group, index) => {
+    if (index >= Math.max(0, limit)) {
+      group.forEach(entry => prune.push(entry.file));
+      return;
+    }
+    const seenRoles = new Set<string>();
+    [...group]
+      .sort((a, b) => b.meta.lastAccessAt - a.meta.lastAccessAt
+        || b.meta.createdAt - a.meta.createdAt)
+      .forEach(entry => {
+        const role = entry.meta.role ?? 'original';
+        if (seenRoles.has(role)) prune.push(entry.file);
+        else seenRoles.add(role);
+      });
+  });
   return prune;
 }
 

@@ -1956,7 +1956,7 @@ async function openFoodFactsPacketSearch(estimate) {
   // Labels ride along so controlled label tags can prove a
   // printed claim. No variant field exists, so variant stays
   // unknown unless the product name itself carries it.
-  const fields = 'code,product_name,brands,brands_tags,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries,countries_tags,labels_tags,labels';
+  const fields = 'code,product_name,brands,brands_tags,quantity,product_quantity,product_quantity_unit,serving_size,serving_quantity,serving_quantity_unit,nutriments,url,countries,countries_tags,labels_tags,labels';
   const urls = [
     `${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${new URLSearchParams({ q: query, page_size: '20', fields })}`,
     `${process.env.OPEN_FOOD_FACTS_SEARCH_BASE ? OPEN_FOOD_FACTS_SEARCH_BASE : 'https://world.openfoodfacts.org'}/cgi/search.pl?${new URLSearchParams({ search_terms: query, search_simple: '1', action: 'process', json: '1', page_size: '20', fields })}`,
@@ -1995,6 +1995,47 @@ async function openFoodFactsPacketSearch(estimate) {
 }
 
 function gateUnsearchedPacket(estimate, kind) {
+  // A packet or label estimate with no pack weight gates to
+  // unknown in every flow, even when the model forgot the
+  // needs flag and invented complete optional values. A
+  // printed serving keeps its printed values, only the pack
+  // weight is still needed. No serving at all means the
+  // optional values are invented and stay unknown.
+  if ((kind === 'packet' || kind === 'label'
+      || estimate.food_type === 'packet' || estimate.food_type === 'back_label')
+    && !(estimate.pack_weight_grams > 0)
+    && !estimate.source_badges?.some(badge =>
+      ['google_search', 'web_search', 'open_food_facts'].includes(badge))) {
+    const printedServing = kind !== 'voice' && estimate.serving_grams > 0
+      && (kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
+        || estimate.source_badges?.includes('back_label'));
+    const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+    if (kind === 'packet') badges.add('front');
+    if (printedServing || kind === 'label' || estimate.food_type === 'back_label') {
+      badges.add('back_label');
+    } else if (kind !== 'voice') badges.add('front');
+    badges.add('unknown');
+    const gated = {
+      ...estimate,
+      needs_pack_weight: true,
+      confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+      source_badges: [...badges],
+    };
+    delete gated.source_name;
+    delete gated.source_url;
+    delete gated.source_confidence;
+    if (!printedServing) {
+      delete gated.fiber_g;
+      delete gated.sugar_g;
+      delete gated.sodium_mg;
+      delete gated.saturated_fat_g;
+      delete gated.trans_fat_g;
+      delete gated.added_sugar_g;
+      delete gated.serving_grams;
+      gated.serving_description = '1 pack';
+    }
+    return gated;
+  }
   if (kind === 'photo' || kind === 'voice') {
     if (estimate.food_type === 'home_meal') return preserveHomeMealEstimate(estimate);
     if (isMixedPacketEstimate(estimate, kind)) return preserveMixedPacketEstimate(estimate, kind);
@@ -2377,7 +2418,7 @@ async function enrichVoiceEstimate(transcript, estimate) {
   // how much the user ate. Stated eaten grams, a fraction
   // pack and a pack count all scale the searched whole pack
   // the same way, for voice and typed text alike.
-  const amount = voicePackAmountFromTranscript(transcript, enriched.pack_weight_grams);
+  const amount = voicePackAmountFromTranscript(transcript, enriched.pack_weight_grams, enriched.label_serving_grams);
   if (amount.ambiguous) {
     // Two different eaten amounts, a range or an approx
     // amount is not exact. The searched pack stays unknown
@@ -2518,6 +2559,18 @@ async function cloudflareVisionEstimate(prompt, images, options = {}) {
   return validated;
 }
 function cleanPhotoEstimate(estimate, kind) {
+  // No pack weight, no exact packet: a packet or back label
+  // estimate without a readable pack weight needs the pack
+  // weight even when the model forgot the flag. A searched
+  // exact pack carries its searched pack weight, so it
+  // never lands here.
+  if ((kind === 'packet' || kind === 'label'
+      || estimate.food_type === 'packet' || estimate.food_type === 'back_label')
+    && !(estimate.pack_weight_grams > 0)
+    && !estimate.source_badges?.some(badge =>
+      ['google_search', 'web_search', 'open_food_facts'].includes(badge))) {
+    estimate = { ...estimate, needs_pack_weight: true };
+  }
   if (kind === 'packet') {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined ||
@@ -2550,8 +2603,23 @@ function cleanPhotoEstimate(estimate, kind) {
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined ||
       estimate.trans_fat_g === undefined || estimate.added_sugar_g === undefined;
     const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown' && badge !== 'front')]);
-    if (missingOptional) badges.add('unknown');
-    const { ingredients, unknown_nutrients, ...clean } = estimate; return { ...clean, source_badges: [...badges] };
+    if (missingOptional || estimate.needs_pack_weight) badges.add('unknown');
+    const { ingredients, unknown_nutrients, ...clean } = estimate;
+    if (clean.needs_pack_weight) {
+      delete clean.source_name;
+      delete clean.source_url;
+      delete clean.source_confidence;
+      if (!(clean.serving_grams > 0)) {
+        delete clean.fiber_g;
+        delete clean.sugar_g;
+        delete clean.sodium_mg;
+        delete clean.saturated_fat_g;
+        delete clean.trans_fat_g;
+        delete clean.added_sugar_g;
+      }
+      if (clean.confidence === 'high') clean.confidence = 'medium';
+    }
+    return { ...clean, source_badges: [...badges] };
   }
   // food_type is authoritative in the photo flow: a home meal never becomes
   // a pack, and a mixed meal keeps its ingredients, serving and totals.

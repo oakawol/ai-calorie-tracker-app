@@ -50,6 +50,7 @@ import {
   isMusicJoined,
   isMusicSessionPastEnd,
   MUSIC_CORRECTION_MIN_GAP_MS,
+  MUSIC_PAUSED_SEEK_DIFF_MS,
   MUSIC_SYNC_MIN_GAP_MS,
   musicClockOffsetMs,
   musicDriftDecision,
@@ -387,7 +388,14 @@ function RoomMusicPartyInner({
         const seekMs = action.positionMs;
         const syncAt = lastSyncRef.current;
         void (async () => {
-          if (seekMs > 1500) {
+          // Seek by difference, not by target alone. A room
+          // restarted near the start while this player sat
+          // paused deep in the song used to skip the seek
+          // because the target was small, then play from the
+          // old paused place.
+          if (positionMs === null
+            ? seekMs > 1500
+            : Math.abs(positionMs - seekMs) > MUSIC_PAUSED_SEEK_DIFF_MS) {
             await Promise.resolve(player.seekTo(seekMs / 1000)).catch(() => undefined);
           }
           // A pause, song change or unmount during the seek must win

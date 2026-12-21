@@ -31,6 +31,7 @@ import {
   isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
   recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
   nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
+  HEADLESS_QUEUE_RETRY_MS, headlessQueueRetryDelayMs,
   QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueEntryFailure, releaseQueueEntryClaim,
   removeRoomQueueEntries, saveRoomQueue, type QueuedRoomEntry,
 } from './roomOfflineQueue';
@@ -2700,6 +2701,32 @@ export async function roomMessagesAround(roomId: string, messageId: string): Pro
 // that lands mid upload unsends the landed message instead of
 // letting it appear.
 const offlineFlushInFlight = new Map<string, { job: Promise<number>; startedAt: number }>();
+const offlineFlushRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+// Parked entries and failed pending unsends need a wake up
+// of their own. The screen interval only runs while Social
+// is mounted with a non empty queue, so a headless flush
+// that parked an entry or failed an unsend on Home left
+// both sitting until the next foreground or socket live.
+function scheduleOfflineFlushRetry(ownerId: string, token: string, retryAt: number): void {
+  const existing = offlineFlushRetryTimers.get(ownerId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    if (offlineFlushRetryTimers.get(ownerId) === timer) {
+      offlineFlushRetryTimers.delete(ownerId);
+    }
+    void (async () => {
+      // The timer belongs to the session that parked the
+      // work. After an account switch it must never flush
+      // the old owner queue under the new account session:
+      // the owner return flush from the bridge covers it.
+      if (await oracleSessionToken().catch(() => null) !== token) return;
+      await flushRoomOfflineQueue(ownerId).catch(() => undefined);
+    })();
+  }, headlessQueueRetryDelayMs(retryAt, Date.now()));
+  (timer as unknown as { unref?: () => void }).unref?.();
+  offlineFlushRetryTimers.set(ownerId, timer);
+}
 
 async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> {
   const noopProgress = () => undefined;
@@ -2793,9 +2820,15 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   if (existing && Date.now() - existing.startedAt < QUEUE_CLAIM_ORPHAN_MS) return existing.job;
   if (existing) offlineFlushInFlight.delete(ownerId);
   pruneOrphanQueueClaims();
+  let retryAt = 0;
+  let flushToken = '';
+  const noteRetry = (at: number) => {
+    if (at > 0) retryAt = retryAt ? Math.min(retryAt, at) : at;
+  };
   const job = (async (): Promise<number> => {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return 0;
+    flushToken = token;
     // The owner token this flush started under. An account
     // switch mid send stops the flush before it drops or
     // removes anything: entries stay saved under the old
@@ -2814,7 +2847,12 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       try {
         await deleteRoomMessage(pending.roomId, pending.messageId);
         await clearPendingMessageUnsends(ownerId, [pending]);
-      } catch { /* stays persisted for the next flush */ }
+      } catch {
+        // Stays persisted, and the retry timer below wakes
+        // the flush again instead of waiting for a
+        // foreground or socket event that may not come.
+        noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+      }
     }
     let sent = 0;
     for (;;) {
@@ -2831,7 +2869,21 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         ]),
       );
       const entry = nextQueuedEntry(entries, retryAtByClientId, Date.now());
-      if (!entry) break;
+      if (!entry) {
+        // Every room head is parked, claimed or order
+        // blocked. Wake at the earliest park expiry, or on
+        // the plain retry beat when a claim or a copying
+        // tap is what holds the head.
+        const now = Date.now();
+        const parkedUntil = Math.min(
+          ...[...retryAtByClientId.values()].filter(at => at > now),
+          Number.POSITIVE_INFINITY,
+        );
+        noteRetry(Number.isFinite(parkedUntil)
+          ? parkedUntil
+          : now + HEADLESS_QUEUE_RETRY_MS);
+        break;
+      }
       // Recheck the shared cancelled registry right before the
       // send. Load already filters it, but a cancel can land
       // between the load and this pick.
@@ -2895,7 +2947,10 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
         const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
         recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);
-        if (status === 429) break;
+        if (status === 429) {
+          noteRetry(Date.now() + delay);
+          break;
+        }
         continue;
       }
       clearQueueEntryRetry(entry.clientId);
@@ -2915,7 +2970,11 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
           try {
             await deleteRoomMessage(entry.roomId, landedId);
             await clearPendingMessageUnsends(ownerId, [unsend]);
-          } catch { /* persisted unsend retries on the next flush */ }
+          } catch {
+            // Persisted unsend retries on the timer below,
+            // not only on the next foreground flush.
+            noteRetry(Date.now() + HEADLESS_QUEUE_RETRY_MS);
+          }
         }
         takeDeferredQueueFileCleanup(entry.clientId)
           .forEach(uri => void removeQueuedFile(uri));
@@ -2936,6 +2995,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     return sent;
   })().finally(() => {
     if (offlineFlushInFlight.get(ownerId)?.job === job) offlineFlushInFlight.delete(ownerId);
+    if (retryAt && flushToken) scheduleOfflineFlushRetry(ownerId, flushToken, retryAt);
   });
   offlineFlushInFlight.set(ownerId, { job, startedAt: Date.now() });
   return job;

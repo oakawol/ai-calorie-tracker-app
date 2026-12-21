@@ -454,6 +454,16 @@ export function queueRetryDelayMs(failures: number): number {
   return steps[Math.min(Math.max(failures, 1) - 1, steps.length - 1)] as number;
 }
 
+// Headless retry wake up beat, matching the screen queue
+// interval. A parked entry wakes at its park expiry, a
+// failed pending unsend or a claimed head on this beat.
+export const HEADLESS_QUEUE_RETRY_MS = 20000;
+
+export function headlessQueueRetryDelayMs(retryAt: number, now: number): number {
+  if (!Number.isFinite(retryAt) || retryAt <= now) return HEADLESS_QUEUE_RETRY_MS;
+  return Math.max(1000, retryAt - now);
+}
+
 export function nextQueuedEntry(
   entries: QueuedRoomEntry[],
   retryAtByClientId: ReadonlyMap<string, number>,

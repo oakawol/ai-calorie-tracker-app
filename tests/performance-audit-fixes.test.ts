@@ -40,8 +40,8 @@ describe('AI Coach row memo', () => {
 describe('wallpaper momentum pause', () => {
   it('pauses room wallpaper through momentum, not just the drag', () => {
     expect(roomChat).toContain('onMomentumScrollBegin={() => {');
-    expect(roomChat).toContain('chatScrollResumeRef.current = setTimeout(() => setChatScrolling(false), 120);');
-    expect(roomChat).toContain('onMomentumScrollEnd={() => setChatScrolling(false)}');
+    expect(roomChat).toContain('chatScrollResumeRef.current = setTimeout(() => {');
+    expect(roomChat).toContain('onMomentumScrollEnd={() => {');
     expect(roomChat).not.toContain('onScrollEndDrag={() => setChatScrolling(false)}');
   });
 

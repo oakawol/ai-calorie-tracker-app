@@ -52,7 +52,10 @@ describe('heavy chat media audit', () => {
   });
 
   it('keeps ten photos with original plus preview files', () => {
-    expect(cache).toContain("kind === 'photo' ? 20 : 10");
+    // Round 36: prune counts original plus preview pairs,
+    // so the limit is ten pairs, not twenty files.
+    expect(cache).toContain('const limit = 10;');
+    expect(cache).not.toContain("kind === 'photo' ? 20 : 10");
     expect(cache).toContain('options.touch || thumb ? Date.now() : options.createdAt');
   });
 

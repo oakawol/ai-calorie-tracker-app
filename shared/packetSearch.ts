@@ -1,5 +1,6 @@
 import type { ScanSourceBadge, ScannerEstimate } from './types';
 import { parseScannerNumber } from './ingredientEstimate';
+import { perPieceGrams, servingTextGrams } from './quantityUnits';
 
 export interface PacketSearchCandidate {
   exact_match: true;
@@ -64,25 +65,49 @@ export function normalizePacketText(value: unknown) {
     // read with a spaced s, Haldiram s, lands the same way.
     .replace(/['’]s(?![a-z0-9])/g, '')
     .replace(/['’](?=[a-z0-9])/g, '')
+    // A single letter ampersand brand is one joined token:
+    // M&M's, M&Ms, M & M and MM are one identity in every
+    // name match, same as the server.
+    .replace(/(?<![a-z0-9])([a-z])\s*&\s*([a-z])s(?![a-z0-9])/g, '$1$2')
+    .replace(/(?<![a-z0-9])([a-z])\s*&\s*([a-z])(?![a-z0-9])/g, '$1$2')
     .replace(/[^a-z0-9]+/g, ' ')
+    // A numeric variant token is identity, joined or spaced:
+    // 7up and 7 up are one variant, Masala 7 and Masala 8 are
+    // not. Split letter and digit runs so both spellings land
+    // on the same tokens instead of dropping the number.
+    .replace(/([a-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-z])/g, '$1 $2')
     .trim();
   // The same possessive read without its apostrophe, Haldirams
   // or Lays, lands on the same canonical token as Haldiram or
-  // Lay. A trailing s on a longer token folds the same way on
-  // both sides of every comparison.
+  // Lay. Only the known short logo forms fold below four
+  // letters, MMS for M&M's and 7ups for 7 Up. A general
+  // three letter fold would collide a different short logo
+  // with its neighbour, ABS with AB, so ABS stays ABS.
   return joined.split(' ')
     .filter(token => token && token !== 's')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
+    .map((token, index, tokens) => (token === 'ups' && tokens[index - 1] === '7'
+      ? 'up'
+      : foldTrailingS(token)))
     .join(' ');
+}
+
+// A trailing possessive s folds on a token of four or more
+// letters, Lays to lay and Haldirams to haldiram, plus the
+// two known short logo spellings MMS and 7ups. It never
+// folds a general three letter token, so ABS never becomes
+// AB and a short logo never collides by that s alone.
+function foldTrailingS(token: string) {
+  if (token === 'mms') return 'mm';
+  if (token === '7ups') return '7up';
+  return token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
+    ? token.slice(0, -1)
+    : token;
 }
 
 function canonicalBrandText(value: unknown) {
   return normalizePacketText(value).split(' ')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
+    .map(token => foldTrailingS(token))
     .join(' ');
 }
 
@@ -105,7 +130,12 @@ export function packetTextIncludes(text: unknown, phrase: unknown) {
 }
 
 function tokens(value: unknown, canonicalize: (value: unknown) => string = normalizePacketText) {
-  return new Set(canonicalize(value).split(' ').filter(token => token.length > 1));
+  // Single numeric and letter tokens are identity too: 7 Up
+  // against 8 Up, or Vitamin D against Vitamin C, must not
+  // collapse to the shared word alone. Only the articles a and
+  // i stay filler, same as the server.
+  return new Set(canonicalize(value).split(' ')
+    .filter(token => token.length > 1 || (token && token !== 'a' && token !== 'i')));
 }
 
 function tokenOverlap(left: unknown, right: unknown, canonicalize: (value: unknown) => string = normalizePacketText) {
@@ -938,7 +968,28 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
   const packWeight = quantityMatch
     ? Number(quantityMatch[1] ?? 0) * ((quantityMatch[2] ?? "").toLowerCase() === 'kg' ? 1000 : 1)
     : undefined;
-  const servingMatch = String(input.serving_size || '').match(/(\d+(?:\.\d+)?)\s*g\b/i);
+  // serving_quantity precedence, same as barcode normalize:
+  // a structured weight wins over the serving text, a count
+  // unit multiplies the per piece weight, and 2 cookies at
+  // 15 g each is a 30 g serving. No count means the per
+  // piece weight alone stays unknown.
+  const servingText = String(input.serving_size || '');
+  const servingQuantity = Number(input.serving_quantity);
+  const servingUnitKey = String(input.serving_quantity_unit || '').toLowerCase().replace(/[^a-z]/g, '');
+  const perPiece = perPieceGrams(servingText);
+  const textGrams = servingTextGrams(servingText) ?? undefined;
+  const structuredGrams = !(servingQuantity > 0) ? undefined
+    : ['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(servingUnitKey) ? servingQuantity
+      : ['kg', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingUnitKey) ? servingQuantity * 1000
+        : servingUnitKey === 'oz' ? servingQuantity * 28.349523125
+          : !servingUnitKey && !(perPiece !== null && textGrams !== undefined
+            && (servingQuantity === perPiece
+              || Math.abs(servingQuantity * perPiece - textGrams) < 0.01))
+            ? servingQuantity : undefined;
+  const countGrams = servingQuantity > 0 && perPiece !== null
+    && ['piece', 'pieces', 'pc', 'pcs', 'unit', 'units', 'cookie', 'cookies', 'biscuit', 'biscuits', 'bar', 'bars', 'pack', 'packs', 'sachet', 'sachets', 'serving', 'servings'].includes(servingUnitKey)
+    ? Math.round(servingQuantity * perPiece * 100) / 100 : undefined;
+  const servingGrams = structuredGrams ?? countGrams ?? textGrams;
   const sodium = typeof nutriments.sodium_100g === 'number'
     ? nutriments.sodium_100g * 1000
     : typeof nutriments.salt_100g === 'number' ? nutriments.salt_100g * 400 : undefined;
@@ -953,7 +1004,7 @@ export function openFoodFactsCandidate(product: unknown): PacketSearchCandidate 
     claims: openFoodFactsClaims(input),
     pack_weight_g: packWeight,
     candidate_weights_g: packWeight ? [packWeight] : [],
-    serving_size_g: servingMatch ? Number(servingMatch[1]) : undefined,
+    serving_size_g: servingGrams,
     nutrition_per_100g: {
       calories_kcal: nutriments['energy-kcal_100g'],
       protein_g: nutriments.proteins_100g,

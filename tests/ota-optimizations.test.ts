@@ -29,7 +29,7 @@ describe('OTA optimizations', () => {
     const wallpaper = read('client/AnimatedChatWallpaper.tsx');
     expect(roomChat).toContain('paused={chatScrolling}');
     expect(roomChat).toContain('onMomentumScrollBegin={() => {');
-    expect(roomChat).toContain('onMomentumScrollEnd={() => setChatScrolling(false)}');
+    expect(roomChat).toContain('onMomentumScrollEnd={() => {');
     expect(wallpaper).toContain('paused || !focused || !appActive');
   });
 
