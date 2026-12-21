@@ -324,7 +324,10 @@ type RecordTypeName = import('react-native-health-connect').RecordType;
 type RecordsOf<T extends RecordTypeName> = import('react-native-health-connect').ReadRecordsResult<T>['records'];
 
 /** Page through readRecords up to a hard cap so a month of minute-level
- *  records cannot hang the sheet. Truncation is reported, never hidden. */
+ *  records cannot hang the sheet. Newest records win the cap, exactly
+ *  like the iOS sample limit, so a capped range loses its oldest walks
+ *  and never the walk the user just finished. Truncation is reported,
+ *  never hidden. Records come back in time order for session building. */
 async function readAllRecords<T extends RecordTypeName>(
   module: HealthConnect, recordType: T, start: Date, end: Date, cap: number,
 ): Promise<{ records: RecordsOf<T>; truncated: boolean }> {
@@ -332,12 +335,13 @@ async function readAllRecords<T extends RecordTypeName>(
   let pageToken: string | undefined;
   do {
     const page = await module.readRecords(recordType, {
-      timeRangeFilter: between(start, end), ascendingOrder: true, pageSize: 1000, pageToken,
+      timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1000, pageToken,
     });
     records.push(...page.records);
     pageToken = page.pageToken;
   } while (pageToken && records.length < cap);
-  return { records: records.slice(0, cap), truncated: Boolean(pageToken) || records.length > cap };
+  const truncated = Boolean(pageToken) || records.length > cap;
+  return { records: records.slice(0, cap).reverse(), truncated };
 }
 
 const ORIGIN_LABELS: Record<string, string> = {
@@ -417,6 +421,9 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   ]);
   if (stepGroups === null) throw new Error('Health Connect could not load step history. Try Sync Health Connect in Profile.');
   if (stepRecords?.truncated) notes.push('Step records were capped for this range, so derived sessions may miss the oldest walks. Totals still come from Health Connect aggregates.');
+  if (distanceRecords?.truncated || energyRecords?.truncated || exerciseRecords?.truncated) {
+    notes.push('Some session records were capped for this range, so the oldest sessions may be missing here. Totals still come from Health Connect aggregates.');
+  }
 
   const sources = new Set<string>();
   for (const group of [...stepGroups, ...(distanceGroups ?? []), ...(energyGroups ?? [])]) {

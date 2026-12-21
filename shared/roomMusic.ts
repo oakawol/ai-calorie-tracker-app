@@ -246,10 +246,18 @@ export function isMusicJoined(input: {
   inviteId: string | null;
   inviteHostUserId: string | null;
   inviteAccepted: boolean;
+  inviteDeclined?: boolean;
   joinedScope: MusicJoinedScope | null;
 }): boolean {
   if (!input.me) return false;
   if (input.hostUserId === input.me || input.inviteHostUserId === input.me) return true;
+  // A declined invite is not joined, even when an older local
+  // joined scope for the same host and invite is still around:
+  // declining on another device must stop the music here too,
+  // and the host list must never show declined while this
+  // phone keeps listening. Joining again flips the response
+  // back to accepted on the server first.
+  if (input.inviteId && input.inviteDeclined) return false;
   if (input.inviteId && input.inviteAccepted) return true;
   const scope = input.joinedScope;
   if (!scope || scope.roomId !== input.roomId) return false;

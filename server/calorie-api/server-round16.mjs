@@ -27,6 +27,31 @@ export function nicknameCollisionProblem(nickname, members, targetUserId) {
   return duplicate ? 'duplicate' : null;
 }
 
+// Join name fallback. Joining must not fail because the profile
+// name is already shown in the room, as a display name or a
+// nickname, or because it is the reserved mention name. The
+// display name stays as the profile name and a unique nickname
+// carries the shown name instead, so mentions and sender labels
+// stay unambiguous from the first message. No collision means
+// no nickname, exactly as before.
+export function joinNicknameFallback(displayName, members) {
+  const clean = String(displayName || '').replace(/\s+/g, ' ').trim() || 'Friend';
+  const taken = new Set(['everyone']);
+  for (const member of members || []) {
+    const nickname = normalizeChatName(member?.nickname);
+    const shown = normalizeChatName(member?.display_name);
+    if (nickname) taken.add(nickname);
+    if (shown) taken.add(shown);
+  }
+  if (!taken.has(normalizeChatName(clean))) return null;
+  for (let suffix = 2; suffix < 10000; suffix += 1) {
+    const tail = ` ${suffix}`;
+    const candidate = `${clean.slice(0, 40 - tail.length).trimEnd()}${tail}`;
+    if (!taken.has(normalizeChatName(candidate))) return candidate;
+  }
+  return null;
+}
+
 // Profile display name guard. The profile route writes the name into
 // every room at once. It must not take a name another member is
 // shown as in a room where this person has no nickname covering the

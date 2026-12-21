@@ -10,6 +10,19 @@ import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask
 import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, secretNotificationData, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 import { createPendingChatRoomStore, type PendingChatRoom } from '../../shared/pendingChatRoom';
 import { createTaskChain } from '../../shared/taskChain';
+import {
+  PUSH_TOKEN_PERSIST_PREFIX,
+  parsePersistedPushToken,
+  pushTokenPersistKey,
+  type PersistedPushToken,
+} from '../../shared/pushTokenPersist';
+
+export {
+  parsePersistedPushToken,
+  pushTokenPersistKey,
+  pushTokenPersistScope,
+  type PersistedPushToken,
+} from '../../shared/pushTokenPersist';
 
 export type { PendingChatRoom };
 
@@ -50,6 +63,29 @@ export function pushRegistrationSuppressesBanner(
 }
 function localBannerSuppressedByPush(): boolean {
   return pushRegistrationSuppressesBanner(lastRegisteredToken, lastRegisteredAt, Date.now());
+}
+async function persistRegisteredPushToken(
+  session: string,
+  token: string,
+  tokenType: 'native' | 'expo',
+  registeredAt: number,
+): Promise<void> {
+  const key = pushTokenPersistKey(session);
+  try {
+    await AsyncStorage.setItem(key, JSON.stringify({ token, tokenType, registeredAt }));
+    // One live record per device. Older session scopes are
+    // orphans once this session registers the same device.
+    const keys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+    const stale = keys.filter(item => item.startsWith(PUSH_TOKEN_PERSIST_PREFIX) && item !== key);
+    if (stale.length) await AsyncStorage.multiRemove(stale).catch(() => undefined);
+  } catch { /* in memory registration still stands */ }
+}
+async function loadPersistedPushToken(session: string): Promise<PersistedPushToken | null> {
+  try {
+    return parsePersistedPushToken(await AsyncStorage.getItem(pushTokenPersistKey(session)));
+  } catch {
+    return null;
+  }
 }
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
@@ -388,6 +424,7 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
       lastRegisteredTokenType = tokenType;
       lastRegisteredKey = registrationKey;
       lastRegisteredAt = Date.now();
+      await persistRegisteredPushToken(session, token, tokenType, lastRegisteredAt);
       if (!tokenListenerStarted) {
         tokenListenerStarted = true;
         module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
@@ -466,6 +503,17 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
     lastRegisteredTokenType = null;
     lastRegisteredKey = null;
     lastRegisteredAt = 0;
+    // Cold process: no in memory token. The persisted record
+    // for this exact session carries it, with no permission
+    // read, so a revoked permission cannot strand the server
+    // row on logout.
+    if (!token && session) {
+      const persisted = await loadPersistedPushToken(session);
+      if (persisted) {
+        token = persisted.token;
+        tokenType = persisted.tokenType;
+      }
+    }
     if (!token && Platform.OS !== 'web') {
       try {
         const module = await notifications();
@@ -485,11 +533,17 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
       } catch { /* server logout still closes the session */ }
     }
     if (!token || !session) return;
-    await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
+    const removed = await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
       body: JSON.stringify({ token, tokenType }),
     }).catch(() => null);
+    // The persisted record goes only once the server confirms
+    // the delete. A failed delete keeps it scoped to this
+    // session for the next unregister try.
+    if (removed?.ok) {
+      await AsyncStorage.removeItem(pushTokenPersistKey(session)).catch(() => undefined);
+    }
   });
 }
 

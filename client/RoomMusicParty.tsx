@@ -227,6 +227,7 @@ function RoomMusicPartyInner({
     inviteId: invite?.id ?? null,
     inviteHostUserId: invite?.hostUserId ?? null,
     inviteAccepted,
+    inviteDeclined,
     joinedScope,
   }) : false;
   const canControl = !!music && !!me && (music.ownerId === me || music.hostUserId === me || !music.hostUserId);
@@ -500,6 +501,22 @@ function RoomMusicPartyInner({
     }
   }, [roomId]);
 
+  // Listen together with no pending invite. After a decline the
+  // server response flips back to accepted first, so the host
+  // list never shows declined while this phone is listening.
+  const joinListenTogether = useCallback(() => {
+    void hapticStrongSelection();
+    if (invite && inviteDeclined) {
+      void runAction('accept', async isCurrent => {
+        const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
+        if (isCurrent()) setJoinedScope(musicJoinedScopeFor(updated));
+        onMusic(updated);
+      });
+      return;
+    }
+    if (music) setJoinedScope(musicJoinedScopeFor(music));
+  }, [invite, inviteDeclined, music, onMusic, roomId, runAction]);
+
   const handleSearch = useCallback(() => {
     const q = searchQuery.trim();
     if (!q) return;
@@ -617,7 +634,7 @@ function RoomMusicPartyInner({
             <FeedbackPressable
               accessibilityLabel="Listen together"
               disabled={controlBusy}
-              onPress={() => { void hapticStrongSelection(); setJoinedScope(musicJoinedScopeFor(music)); }}
+              onPress={joinListenTogether}
               style={[styles.pillBtn, { backgroundColor: colors.coral }]}
             >
               <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>Join</Text>
@@ -877,7 +894,7 @@ function RoomMusicPartyInner({
                     <FeedbackPressable
                       accessibilityLabel="Listen together"
               disabled={controlBusy}
-                      onPress={() => { void hapticStrongSelection(); setJoinedScope(musicJoinedScopeFor(music)); }}
+                      onPress={joinListenTogether}
                       style={[styles.pillBtn, { backgroundColor: colors.coral }]}
                     >
                       <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '900' }}>Listen together</Text>

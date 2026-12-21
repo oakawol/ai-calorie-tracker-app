@@ -22,6 +22,7 @@ import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } fro
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
+import { clearRoomCache } from './lib/roomCache';
 import { ageToSyncFromDob, diaryDateFor, dynamicCalorieGoals, isValidWeightKg, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
 import { shouldResetJourneyStart } from '../shared/journeyMode';
@@ -1477,6 +1478,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       clearHealthSyncCaches(owner);
       clearChatMediaCache(owner);
       clearPrivatePhotoCache(owner);
+      // The room cache holds secret rooms and their messages.
+      // Account deletion clears it for this account only, so no
+      // secret chat stays on the phone after the account is gone.
+      await clearRoomCache(owner).catch(() => undefined);
       // Remove this account's device-only records too: phone and date of
       // birth, reminder and health opt-ins, coach voice and chat wallpaper.
       const scope = sha256(owner).slice(0, 24);
@@ -1856,7 +1861,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async verifyOtp(email, code) {
       const previousOwner = userRef.current?.id ?? null;
       const oracleUser = await verifyEmailOtp(email, code);
-      if (previousOwner !== oracleUser.id) await clearAllScannerSettings().catch(() => undefined);
+      if (previousOwner !== oracleUser.id) {
+        await clearAllScannerSettings().catch(() => undefined);
+        // Account switch clears the previous account room cache,
+        // secret rooms included, even when Social never mounted
+        // under the old account in this process.
+        if (previousOwner) await clearRoomCache(previousOwner).catch(() => undefined);
+      }
       await loadOracleAccount(oracleUser);
     },
     async signOut() {
@@ -1869,6 +1880,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         clearAvatarCache(owner);
         clearChatMediaCache(owner);
         clearPrivatePhotoCache(owner);
+        // Logout clears this account room cache, secret rooms
+        // and messages included. Other accounts keep theirs.
+        await clearRoomCache(owner).catch(() => undefined);
       }
       await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
       await loadGuestAccount();

@@ -71,17 +71,37 @@ export interface BackgroundStepsStatus {
   lastSteps: number | null;
 }
 
-async function readConfig(): Promise<BackgroundStepsConfig> {
+/**
+ * Config writes are serialized and stamped with an epoch. Turning
+ * Background Steps off and deleting account data each start a new
+ * epoch, so work that began before them (an enable still registering,
+ * a check still reading health, a launch sync) can never write the
+ * old enabled config back over the off or deleted state. The later
+ * explicit tap always wins, on Android and iOS alike.
+ */
+let configEpoch = 0;
+let configQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueConfig<T>(work: () => Promise<T>): Promise<T> {
+  const run = configQueue.catch(() => undefined).then(work);
+  configQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy: boolean }> {
   try {
     const raw = await AsyncStorage.getItem(CONFIG_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<BackgroundStepsConfig>;
       return {
-        enabled: saved.enabled === true,
-        goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
-        accountId: saved.accountId,
-        lastCheckAt: saved.lastCheckAt,
-        lastSteps: saved.lastSteps ?? null,
+        legacy: false,
+        config: {
+          enabled: saved.enabled === true,
+          goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
+          accountId: saved.accountId,
+          lastCheckAt: saved.lastCheckAt,
+          lastSteps: saved.lastSteps ?? null,
+        },
       };
     }
     // Migrate the Android-only config written by earlier builds. It was
@@ -89,22 +109,51 @@ async function readConfig(): Promise<BackgroundStepsConfig> {
     const legacy = await AsyncStorage.getItem(LEGACY_ANDROID_CONFIG_KEY);
     if (legacy) {
       const saved = JSON.parse(legacy) as { goal?: number; accountId?: string };
-      const config: BackgroundStepsConfig = {
-        enabled: true,
-        goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
-        accountId: saved.accountId,
+      return {
+        legacy: true,
+        config: {
+          enabled: true,
+          goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
+          accountId: saved.accountId,
+        },
       };
-      await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(config)).catch(() => undefined);
-      return config;
     }
   } catch { /* damaged config falls back to disabled defaults */ }
-  return { enabled: false, goal: 8000 };
+  return { legacy: false, config: { enabled: false, goal: 8000 } };
 }
 
-async function writeConfig(patch: Partial<BackgroundStepsConfig>): Promise<BackgroundStepsConfig> {
-  const next = { ...await readConfig(), ...patch };
-  await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(next));
-  return next;
+async function readConfig(): Promise<BackgroundStepsConfig> {
+  const epoch = configEpoch;
+  const { config, legacy } = await readConfigRaw();
+  if (legacy) {
+    // Persist the migration through the same queue and epoch guard,
+    // so a delete that lands first is never undone by this read.
+    void enqueueConfig(async () => {
+      if (epoch !== configEpoch) return;
+      const current = await readConfigRaw();
+      if (current.legacy) {
+        await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(current.config)).catch(() => undefined);
+      }
+    }).catch(() => undefined);
+  }
+  return config;
+}
+
+async function writeConfig(
+  patch: Partial<BackgroundStepsConfig>,
+  epoch: number = configEpoch,
+): Promise<BackgroundStepsConfig> {
+  return enqueueConfig(async () => {
+    const { config } = await readConfigRaw();
+    if (epoch !== configEpoch) return config;
+    const next = { ...config, ...patch };
+    await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(next));
+    return next;
+  });
+}
+
+function configStillCurrent(epoch: number): boolean {
+  return epoch === configEpoch;
 }
 
 /**
@@ -114,9 +163,11 @@ async function writeConfig(patch: Partial<BackgroundStepsConfig>): Promise<Backg
 let wakeInFlight: Promise<string | null> | null = null;
 export function runBackgroundStepCheck(): Promise<string | null> {
   wakeInFlight ??= (async () => {
+    const epoch = configEpoch;
     const config = await readConfig();
-    if (!config.enabled) return null;
+    if (!config.enabled || !configStillCurrent(epoch)) return null;
     const health = await getHealthStatus(config.accountId).catch(() => null);
+    if (!configStillCurrent(epoch)) return null;
     if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
       await pauseBackgroundStepsMechanism();
       return null;
@@ -124,8 +175,14 @@ export function runBackgroundStepCheck(): Promise<string | null> {
     const summary = Platform.OS === 'android'
       ? await readHealthConnectSummary(localDate(), config.accountId)
       : await readHealthSummary(localDate(), config.accountId);
+    // Off or delete during the health read wins: no milestone and no
+    // last check write for a config the user just turned off.
+    if (!configStillCurrent(epoch)) return null;
     const milestone = await checkStepMilestones(summary.steps, config.goal, config.accountId);
-    await writeConfig({ lastCheckAt: new Date().toISOString(), lastSteps: summary.steps }).catch(() => undefined);
+    await writeConfig(
+      { lastCheckAt: new Date().toISOString(), lastSteps: summary.steps },
+      epoch,
+    ).catch(() => undefined);
     return milestone;
   })().finally(() => { wakeInFlight = null; });
   return wakeInFlight;
@@ -230,10 +287,11 @@ function subscribeIos(module: HealthKitModule): void {
 
 /** Module-load path: subscribe only, so queued wake events flush immediately. */
 function ensureIosSubscription(): Promise<void> {
+  const epoch = configEpoch;
   return enqueueIos(async module => {
     if (iosSubscription) return;
     const config = await readConfig();
-    if (!config.enabled) return;
+    if (!config.enabled || !configStillCurrent(epoch)) return;
     subscribeIos(module);
   }).then(() => undefined).catch(() => undefined);
 }
@@ -253,6 +311,7 @@ if (Platform.OS === 'ios') void ensureIosSubscription();
  * step cannot complete.
  */
 export async function enableBackgroundSteps(goal: number, accountId?: string): Promise<string> {
+  const epoch = configEpoch;
   if (Platform.OS === 'web') throw new Error('Background Steps works in the iOS and Android app.');
   if (!await requestNotificationPermission()) {
     throw new Error('Notification permission was not granted. Allow Oakawol notifications in phone Settings, then try again.');
@@ -277,8 +336,24 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     }
     const previous = await readConfig();
     await registerAndroidTask();
+    if (!configStillCurrent(epoch)) {
+      // Off or delete landed while registering and already tried to
+      // unregister, so this late registration must undo itself.
+      try {
+        const BackgroundTask = await import('expo-background-task');
+        await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+      } catch { /* registration rollback is best effort */ }
+      return 'Background Steps is off.';
+    }
     try {
-      await writeConfig({ enabled: true, goal, accountId });
+      const written = await writeConfig({ enabled: true, goal, accountId }, epoch);
+      if (!written.enabled) {
+        try {
+          const BackgroundTask = await import('expo-background-task');
+          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+        } catch { /* registration rollback is best effort */ }
+        return 'Background Steps is off.';
+      }
     } catch (error) {
       if (!previous.enabled) {
         try {
@@ -294,6 +369,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
 
   // iOS
   const result = await enqueueIos(async module => {
+    if (!configStillCurrent(epoch)) return 'stale' as const;
     // OTA JS can land on an older IPA whose native module predates
     // background delivery; fail with a clear message, not a TypeError.
     if (typeof module.configureBackgroundTypes !== 'function'
@@ -314,10 +390,22 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
       await module.clearBackgroundTypes().catch(() => false);
       throw new Error('Apple Health background delivery could not turn on. A new IPA is needed.');
     }
+    if (!configStillCurrent(epoch)) {
+      await module.clearBackgroundTypes().catch(() => false);
+      await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
+      return 'stale' as const;
+    }
     subscribeIos(module);
     const subscription = iosSubscription as { remove: () => void } | null;
     try {
-      await writeConfig({ enabled: true, goal, accountId });
+      const written = await writeConfig({ enabled: true, goal, accountId }, epoch);
+      if (!written.enabled) {
+        subscription?.remove();
+        if (iosSubscription === subscription) iosSubscription = null;
+        await module.clearBackgroundTypes().catch(() => false);
+        await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
+        return 'stale' as const;
+      }
     } catch (error) {
       subscription?.remove();
       iosSubscription = null;
@@ -327,6 +415,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     }
     return true;
   });
+  if (result === 'stale') return 'Background Steps is off.';
   if (!result) {
     throw new Error('Apple Health is unavailable in this build.');
   }
@@ -335,7 +424,13 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
 }
 
 export async function disableBackgroundSteps(): Promise<string> {
-  await writeConfig({ enabled: false, accountId: undefined, lastCheckAt: undefined, lastSteps: null });
+  // New epoch first, before any await, so in flight work loses even
+  // when its write reaches the queue after this one.
+  const epoch = ++configEpoch;
+  await writeConfig(
+    { enabled: false, accountId: undefined, lastCheckAt: undefined, lastSteps: null },
+    epoch,
+  );
   if (Platform.OS === 'android') {
     try {
       const BackgroundTask = await import('expo-background-task');
@@ -376,10 +471,11 @@ async function pauseBackgroundStepsMechanism(): Promise<void> {
 }
 
 export async function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
+  const epoch = configEpoch;
   if (Platform.OS === 'web') return;
   try {
     const config = await readConfig();
-    if (!config.enabled) return;
+    if (!config.enabled || !configStillCurrent(epoch)) return;
     // Background steps belong to the account that turned them on. A logout
     // or account switch must not inherit the opt-in, goal or step history.
     if (config.accountId !== accountId) {
@@ -387,22 +483,34 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
       return;
     }
     const health = await getHealthStatus(accountId).catch(() => null);
+    if (!configStillCurrent(epoch)) return;
     if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
       await pauseBackgroundStepsMechanism();
       return;
     }
     if (config.goal !== goal) {
-      await writeConfig({ goal, accountId });
+      await writeConfig({ goal, accountId }, epoch);
     }
+    if (!configStillCurrent(epoch)) return;
     if (Platform.OS === 'android') {
       await registerAndroidTask().catch(() => undefined);
+      if (!configStillCurrent(epoch)) {
+        try {
+          const BackgroundTask = await import('expo-background-task');
+          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+        } catch { /* already unregistered */ }
+      }
     } else if (Platform.OS === 'ios' && !iosSubscription) {
       // No live subscription (first enable happened in an older build,
       // or the module-load subscribe raced): re-configure natively,
       // then subscribe so any queued wake event still flushes.
       await enqueueIos(async module => {
-        if (iosSubscription) return;
+        if (iosSubscription || !configStillCurrent(epoch)) return;
         await module.configureBackgroundTypes([STEP_TYPE], module.UpdateFrequency.hourly);
+        if (!configStillCurrent(epoch)) {
+          await module.clearBackgroundTypes().catch(() => false);
+          return;
+        }
         subscribeIos(module);
       }).catch(() => undefined);
     }
@@ -460,6 +568,9 @@ export async function pauseBackgroundSteps(): Promise<void> {
  * mechanism so nothing fires for a deleted account.
  */
 export async function deleteBackgroundStepsData(accountId?: string): Promise<void> {
+  // New epoch first, before any await, so an in flight enable, check
+  // or sync can never recreate the config after the delete below.
+  const epoch = ++configEpoch;
   const config = await readConfig().catch(() => null);
   const ownConfig = !accountId || !config?.accountId || config.accountId === accountId;
   if (ownConfig) await pauseBackgroundStepsMechanism().catch(() => undefined);
@@ -469,7 +580,21 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
     const all = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
     for (const key of all) if (key.startsWith(prefix)) keys.push(key);
   }
-  await AsyncStorage.multiRemove(keys).catch(() => undefined);
+  // Removal rides the same queue as writes. A write queued before the
+  // delete lands first and is then removed, and a stale write queued
+  // after it is dropped by the epoch guard.
+  await enqueueConfig(async () => {
+    if (epoch !== configEpoch && ownConfig) {
+      // A newer explicit enable after the delete owns the config now.
+      const current = await readConfigRaw();
+      if (current.config.enabled && current.config.accountId !== accountId) {
+        await AsyncStorage.multiRemove(keys.filter(key => key !== CONFIG_KEY && key !== LEGACY_ANDROID_CONFIG_KEY))
+          .catch(() => undefined);
+        return;
+      }
+    }
+    await AsyncStorage.multiRemove(keys).catch(() => undefined);
+  }).catch(() => undefined);
 }
 
 /**

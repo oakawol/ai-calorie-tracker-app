@@ -2796,22 +2796,26 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   const job = (async (): Promise<number> => {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return 0;
+    // The owner token this flush started under. An account
+    // switch mid send stops the flush before it drops or
+    // removes anything: entries stay saved under the old
+    // account and server dedupe covers a send that landed.
+    // The one record a switch must not stop is a cancelled
+    // landed message pending unsend, scoped to the old owner.
+    const ownerTokenCurrent = async () => (
+      await oracleSessionToken().catch(() => null) === token
+    );
     // Persisted unsends from a cancelled landed album retry
     // here too, so a cold start finishes what an offline
-    // cancel could not.
+    // cancel could not. A switch stops the deletes: they must
+    // never run under the next account session.
     for (const pending of await loadPendingMessageUnsends(ownerId)) {
+      if (!await ownerTokenCurrent()) break;
       try {
         await deleteRoomMessage(pending.roomId, pending.messageId);
         await clearPendingMessageUnsends(ownerId, [pending]);
       } catch { /* stays persisted for the next flush */ }
     }
-    // The owner token this flush started under. An account
-    // switch mid send stops the flush before it records,
-    // drops or removes anything: entries stay saved under the
-    // old account and server dedupe covers a send that landed.
-    const ownerTokenCurrent = async () => (
-      await oracleSessionToken().catch(() => null) === token
-    );
     let sent = 0;
     for (;;) {
       if (!await ownerTokenCurrent()) break;
@@ -2894,25 +2898,32 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         if (status === 429) break;
         continue;
       }
-      if (!await ownerTokenCurrent()) break;
       clearQueueEntryRetry(entry.clientId);
       if (isQueueEntryCancelled(entry)) {
         // Cancelled while this upload was in flight. The upload
         // cannot be recalled, so unsend the landed message
         // instead of letting a cancelled album photo appear.
         // The unsend persists until confirmed, and deferred
-        // file cleanup runs at this settle.
+        // file cleanup runs at this settle. An account switch
+        // during the upload must not skip the record: it lands
+        // under the old owner and retries when that account
+        // returns, and the delete itself only runs while the
+        // owner session is still current.
         const unsend = { roomId: entry.roomId, messageId: landedId };
         await recordPendingMessageUnsends(ownerId, [unsend]);
-        try {
-          await deleteRoomMessage(entry.roomId, landedId);
-          await clearPendingMessageUnsends(ownerId, [unsend]);
-        } catch { /* persisted unsend retries on the next flush */ }
+        if (await ownerTokenCurrent()) {
+          try {
+            await deleteRoomMessage(entry.roomId, landedId);
+            await clearPendingMessageUnsends(ownerId, [unsend]);
+          } catch { /* persisted unsend retries on the next flush */ }
+        }
         takeDeferredQueueFileCleanup(entry.clientId)
           .forEach(uri => void removeQueuedFile(uri));
         await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+        if (!await ownerTokenCurrent()) break;
         continue;
       }
+      if (!await ownerTokenCurrent()) break;
       sent += 1;
       // Serialized removal merges around entries the screen
       // added while this send ran, and the done stamp stops a

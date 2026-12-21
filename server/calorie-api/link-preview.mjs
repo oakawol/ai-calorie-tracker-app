@@ -237,25 +237,35 @@ export function cleanPreviewText(value, maxChars) {
   return clean.slice(0, maxChars).trim();
 }
 
+// One attribute value, quote aware: a double quoted value may
+// carry apostrophes (an og:title like It's here) and a single
+// quoted value may carry double quotes. The old [^"'] capture
+// stopped at the first apostrophe and cut the title there.
+function attributeValue(tag, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tag.match(new RegExp(
+    `(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i',
+  ));
+  return match ? (match[1] ?? match[2] ?? '') : null;
+}
+
 function metaContent(html, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const patterns = [
-    new RegExp(`<meta[^>]+(?:property|name)\\s*=\\s*["']${escaped}["'][^>]*?content\\s*=\\s*["']([^"']*)["']`, 'i'),
-    new RegExp(`<meta[^>]+content\\s*=\\s*["']([^"']*)["'][^>]*?(?:property|name)\\s*=\\s*["']${escaped}["']`, 'i'),
-  ];
-  for (const pattern of patterns) {
-    const match = html.match(pattern);
-    if (match) return decodeHtmlText(match[1]);
+  const tags = html.match(/<meta\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>/gi) || [];
+  for (const tag of tags) {
+    const property = attributeValue(tag, 'property') ?? attributeValue(tag, 'name');
+    if (!property || property.toLowerCase() !== key.toLowerCase()) continue;
+    const content = attributeValue(tag, 'content');
+    if (content !== null) return decodeHtmlText(content);
   }
   return '';
 }
 
 function linkHref(html, relPattern) {
-  const tags = html.match(/<link[^>]+>/gi) || [];
+  const tags = html.match(/<link\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>/gi) || [];
   for (const tag of tags) {
-    const rel = tag.match(/rel\s*=\s*["']([^"']*)["']/i)?.[1] || '';
+    const rel = attributeValue(tag, 'rel') || '';
     if (!relPattern.test(rel)) continue;
-    const href = tag.match(/href\s*=\s*["']([^"']*)["']/i)?.[1];
+    const href = attributeValue(tag, 'href');
     if (href) return decodeHtmlText(href);
   }
   return '';

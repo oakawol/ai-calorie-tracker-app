@@ -173,8 +173,10 @@ test('open food facts near weights are one pack, far weights conflict', () => {
   ]);
   assert.equal(far.conflict, true);
   assert.equal(far.candidate, null);
-  // The conflict is terminal: the second endpoint never overrides it.
-  assert.match(serverSource, /if \(picked\.conflict\) return \{ candidate: null, providerError: false \};/);
+  // The conflict is terminal for this search: the second
+  // endpoint never overrides it, and ambiguous listings
+  // never write a negative cache entry.
+  assert.match(serverSource, /if \(picked\.conflict\) return \{ candidate: null, providerError: true \};/);
 });
 
 test('voice pack count comes from the transcript only', () => {

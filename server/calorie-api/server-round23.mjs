@@ -1,6 +1,6 @@
 // Round 23 server helpers. Pure functions so the rules can be
 // tested without booting the server. server.mjs wires them in.
-import { canonicalPacketClaim } from './packet-search.mjs';
+import { canonicalPacketClaim, normalizePacketText } from './packet-search.mjs';
 
 // ------------------------------------------------------------------
 // Typed and voice packet search health, from the same source list
@@ -38,19 +38,10 @@ export function identityRescueKey(identity = {}) {
   // ways is one rescue identity. Printed claims are part of
   // the key, so a claim variant is never skipped as a
   // duplicate of the regular pack.
-  const text = value => String(value || '').toLowerCase().normalize('NFKD')
-    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i')
-    .replace(/['’]s(?![a-z0-9])/g, '')
-    .replace(/['’](?=[a-z0-9])/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/([a-z])(\d)/g, '$1 $2')
-    .replace(/(\d)([a-z])/g, '$1 $2')
-    .trim().split(' ')
-    .filter(token => token && token !== 's')
-    .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
-      ? token.slice(0, -1)
-      : token)
-    .join(' ');
+  // One shared normaliser, so M&M's, M&Ms and MM land on
+  // the same joined token here, in the cache key and in
+  // the search query.
+  const text = value => normalizePacketText(value);
   const number = value => {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0

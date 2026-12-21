@@ -53,7 +53,7 @@ import {
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
   canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
-  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, packetTextIncludes, parseGroupedNumber,
+  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetComponentName, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetSearchQuery, parseGroupedNumber,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate, rankPacketSearchItems,
 } from './packet-search.mjs';
 import {
@@ -106,7 +106,7 @@ import {
   SESSION_MAX_PER_USER, SESSION_PRUNE_SQL, roomJoinDenied,
 } from './server-round14.mjs';
 import {
-  earliestRemainingMember, nicknameCollisionProblem, normalizeChatName,
+  earliestRemainingMember, joinNicknameFallback, nicknameCollisionProblem, normalizeChatName,
   profileNameProblem, shouldDeletePushTokensOnExpiry, typingEventAllowed,
 } from './server-round16.mjs';
 import {
@@ -1865,6 +1865,17 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
           console.log(`packet search provider=${provider} model=${attempt.model} confidence=${clean.confidence} source=${clean.source_name}`);
           return { candidate: clean, providerError: false };
         }
+        // A malformed extraction, not an object or no boolean
+        // exact_match, is a provider failure, never proof
+        // there is no exact pack. It never writes a negative
+        // cache entry, exactly like a failed Luna attempt.
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+          || typeof parsed.exact_match !== 'boolean'
+          || typeof parsed.confidence !== 'string') {
+          failed = true;
+          logScannerAttempt(`packet extraction search_provider=${provider}`, attempt.provider, attempt.model, 'rejected', 'scanner_no_estimate', 'malformed_extraction');
+          continue;
+        }
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           const reason = parsed.confidence === 'low' ? 'low_confidence'
             : parsed.exact_match !== true ? 'exact_match_false'
@@ -1964,7 +1975,11 @@ async function openFoodFactsPacketSearch(estimate) {
       const candidates = rows.map(openFoodFactsCandidate)
         .filter(candidate => candidate && packetIdentityMatches(estimate, candidate));
       const picked = pickOpenFoodFactsCandidate(candidates);
-      if (picked.conflict) return { candidate: null, providerError: false };
+      // A conflict is ambiguous listings, never proof there
+      // is no exact pack. The second endpoint must not
+      // override it in this search, and no negative cache
+      // entry is written for it.
+      if (picked.conflict) return { candidate: null, providerError: true };
       if (!picked.candidate) continue;
       console.log('packet search provider=open_food_facts confidence=medium');
       return { candidate: picked.candidate, providerError: false };
@@ -2072,7 +2087,11 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // values win, so searching could only risk replacing them. When
   // something optional is missing, search still runs but the merge
   // only fills the missing values.
-  const printedLabel = kind !== 'voice' && estimate.needs_pack_weight !== true && (
+  // A needs_pack_weight flag beside a complete printed
+  // label only asks for missing values. With nothing
+  // missing the printed label finishes with no search, and
+  // with something missing search only fills that part.
+  const printedLabel = kind !== 'voice' && (
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
   );
   if (!mixed && printedLabel && estimate.pack_weight_grams && !missingOptional) {
@@ -2080,7 +2099,8 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     const badges = new Set(estimate.source_badges || []);
     if (kind === 'packet') badges.add('front');
     badges.add('back_label');
-    return { ...estimate, source_badges: [...badges] };
+    const { needs_pack_weight: _printedNeeds, ...printedComplete } = estimate;
+    return { ...printedComplete, source_badges: [...badges] };
   }
   // The real mixed photo flow marks the packet ingredient
   // itself as printed label, with no back_label badge on the
@@ -2116,7 +2136,8 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // Search and cache by the packet component identity. The combined mixed
   // meal name would pollute the query and fragment the exact SKU cache.
   const componentName = mixed
-    ? estimate.ingredients?.find(item => packetTextIncludes(item.name, estimate.brand))?.name
+    ? packetComponentName(estimate)
+      || [estimate.brand, estimate.product_variant].filter(Boolean).join(' ')
     : undefined;
   const searchEstimate = componentName ? { ...estimate, food_name: componentName } : estimate;
   const cacheKey = packetSearchCacheKey(searchEstimate);
@@ -6487,7 +6508,7 @@ function cleanupRoomUserExit(room, userId) {
     WHERE room_id = ? AND kind = 'game' AND deleted = 0 AND game_json IS NOT NULL
       AND (game_json LIKE '%"status":"invited"%'
         OR (game_json LIKE ? AND (game_json LIKE '%"status":"active"%'
-          OR game_json LIKE '%"rematchRequestedBy":"host"%' OR game_json LIKE '%"rematchRequestedBy":"guest"%')))`)
+          OR game_json LIKE '%"status":"finished"%')))`)
     .all(room.id, `%"${userId}"%`);
   for (const row of rows) {
     const before = parseJsonColumn(row.game_json);
@@ -10822,8 +10843,9 @@ const server = http.createServer(async (req, res) => {
         if (!inviteCode) return json(res, 503, { error: 'A room invite code could not be made. Try again.' });
         const room = { id: crypto.randomUUID(), name, invite_code: inviteCode, owner_id: user.id, created_at: now() };
         db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
-        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
-          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
+        const creatorName = cleanDisplayName(body.displayName, user.email);
+        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
+          .run(room.id, user.id, creatorName, joinNicknameFallback(creatorName, []), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
         return json(res, 201, { room: roomSummary(room, user.id, online) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
@@ -10844,8 +10866,14 @@ const server = http.createServer(async (req, res) => {
         });
         if (joinDenied) return json(res, joinDenied.status, { error: joinDenied.error });
         if (!alreadyMember) {
-          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
-            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
+          // A profile name already shown in this room, as a
+          // display name or a nickname, or the reserved mention
+          // name, joins with a unique nickname fallback instead
+          // of failing or creating an ambiguous sender.
+          const joinName = cleanDisplayName(body.displayName, user.email);
+          const joinNickname = joinNicknameFallback(joinName, roomMembers(room.id));
+          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
+            .run(room.id, user.id, joinName, joinNickname, cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
           const memberIds = roomMembers(room.id).map(entry => entry.user_id);
           const declinedGames = db.prepare(`SELECT * FROM room_messages
             WHERE room_id = ? AND kind = 'game' AND deleted = 0 AND game_json LIKE '%"status":"declined"%'

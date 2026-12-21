@@ -142,13 +142,45 @@ function stripJpeg(buffer) {
   return { buffer: output, changed: !output.equals(buffer), removed, orientation };
 }
 
-const PNG_DROP_CHUNKS = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME']);
+// PNG chunks that only describe how pixels render. Everything else is
+// dropped, including private and unknown ancillary chunks, because a
+// private chunk can hide text, location or a full metadata block under
+// a name no drop list knows. An unknown critical chunk is different:
+// dropping it could break the image, so the file is left unparsed and
+// the caller treats it as possibly sensitive instead.
+const PNG_KEEP_CHUNKS = new Set([
+  'IHDR', 'PLTE', 'IDAT', 'IEND',
+  'tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB', 'bKGD', 'hIST', 'pHYs',
+  'acTL', 'fcTL', 'fdAT',
+]);
+
+const PNG_CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) {
+    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  }
+  return value >>> 0;
+});
+
+function pngChunk(type, payload) {
+  const chunk = Buffer.alloc(12 + payload.length);
+  chunk.writeUInt32BE(payload.length, 0);
+  chunk.write(type, 4, 'ascii');
+  payload.copy(chunk, 8);
+  let crc = 0xffffffff;
+  for (let index = 4; index < 8 + payload.length; index += 1) {
+    crc = PNG_CRC_TABLE[(crc ^ chunk[index]) & 0xff] ^ (crc >>> 8);
+  }
+  chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + payload.length);
+  return chunk;
+}
 
 function stripPng(buffer) {
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(signature)) return null;
   const parts = [buffer.subarray(0, 8)];
   const removed = [];
+  let orientation = null;
   let offset = 8;
   let sawIhdr = false;
   let sawIend = false;
@@ -157,20 +189,33 @@ function stripPng(buffer) {
     const type = buffer.subarray(offset + 4, offset + 8).toString('ascii');
     const chunkEnd = offset + 12 + length;
     if (length > buffer.length || chunkEnd > buffer.length) return null;
+    if (!/^[A-Za-z]{4}$/.test(type)) return null;
     if (!sawIhdr && type !== 'IHDR') return null;
     if (type === 'IHDR') sawIhdr = true;
-    if (PNG_DROP_CHUNKS.has(type)) {
-      removed.push(type);
-    } else {
+    if (PNG_KEEP_CHUNKS.has(type)) {
       parts.push(buffer.subarray(offset, chunkEnd));
+    } else if (type[0] >= 'A' && type[0] <= 'Z') {
+      // Unknown critical chunk. It decides how the image decodes, so
+      // it cannot be dropped or kept blindly.
+      return null;
+    } else {
+      if (type === 'eXIf') {
+        orientation = parseExifOrientation(buffer.subarray(offset + 8, offset + 8 + length)) ?? orientation;
+      }
+      removed.push(type);
     }
     offset = chunkEnd;
     if (type === 'IEND') { sawIend = true; break; }
   }
   if (!sawIhdr || !sawIend) return null;
   if (offset < buffer.length) removed.push('trailing');
+  if (orientation && orientation !== 1) {
+    // Keep only the orientation, exactly like JPEG and WebP, so a
+    // portrait PNG does not turn sideways once its EXIF is gone.
+    parts.splice(2, 0, pngChunk('eXIf', minimalExifTiff(orientation)));
+  }
   const output = Buffer.concat(parts);
-  return { buffer: output, changed: !output.equals(buffer), removed, orientation: null };
+  return { buffer: output, changed: !output.equals(buffer), removed, orientation };
 }
 
 function webpChunk(fourCc, payload) {
@@ -303,25 +348,35 @@ export function stripImageMetadataBuffer(buffer, mimeType) {
   }
 }
 
-// TIFF tags that can carry personal or location data. Image structure
-// tags and the orientation tag (274) are not in this set.
-const TIFF_SENSITIVE_TAGS = new Set([
-  270, // ImageDescription
-  271, 272, // Make, Model
-  306, // DateTime
-  315, 316, // Artist, HostComputer
-  700, // XMP
-  18246, 18249, // Rating, RatingPercent
-  33432, // Copyright
-  33723, // IPTC
-  34377, // Photoshop IRB
-  34665, // EXIF IFD pointer
-  34853, // GPS IFD pointer
-  40091, 40092, 40093, 40094, 40095, // Windows XP text tags
+// TIFF tags that only describe image structure and rendering. Any
+// other tag counts as sensitive, including private tags, text tags,
+// EXIF and GPS pointers, camera model and serial tags, and maker
+// notes, because a private tag can hide personal data under a number
+// no drop list knows. Software (305) stays allowed: the ffmpeg strip
+// writes its own name there, and the stripped output must still prove
+// clean or the original would be kept with its metadata.
+const TIFF_SAFE_TAGS = new Set([
+  254, 255, // NewSubfileType, SubfileType
+  256, 257, 258, 259, // ImageWidth, ImageLength, BitsPerSample, Compression
+  262, 263, 264, 265, 266, // Photometric, Thresholding, CellWidth, CellLength, FillOrder
+  273, 274, 277, 278, 279, // StripOffsets, Orientation, SamplesPerPixel, RowsPerStrip, StripByteCounts
+  280, 281, 282, 283, 284, // MinSampleValue, MaxSampleValue, XResolution, YResolution, PlanarConfiguration
+  288, 289, 290, 291, // FreeOffsets, FreeByteCounts, GrayResponseUnit, GrayResponseCurve
+  292, 293, 296, 297, // T4Options, T6Options, ResolutionUnit, PageNumber
+  301, 305, 317, 318, 319, 320, 321, // TransferFunction, Software, Predictor, WhitePoint, PrimaryChromaticities, ColorMap, HalftoneHints
+  322, 323, 324, 325, // TileWidth, TileLength, TileOffsets, TileByteCounts
+  330, // SubIFDs, walked below like the main chain
+  332, 334, 336, 338, 339, 340, 341, 342, // InkSet, NumberOfInks, DotRange, ExtraSamples, SampleFormat, SMinSampleValue, SMaxSampleValue, TransferRange
+  512, 513, 514, 515, 517, 518, 519, 520, 521, // JPEG structure tags
+  529, 530, 531, 532, // YCbCrCoefficients, YCbCrSubSampling, YCbCrPositioning, ReferenceBlackWhite
 ]);
+
+const TIFF_SUB_IFD_TAG = 330;
 
 // True when a TIFF carries sensitive tags, false when it provably does
 // not, null when the structure cannot be parsed (BigTIFF included).
+// The main IFD chain and every SubIFD are walked, because a clean
+// first page can point at a SubIFD holding GPS or camera tags.
 export function tiffHasSensitiveMetadata(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 8) return null;
   let littleEndian;
@@ -332,18 +387,33 @@ export function tiffHasSensitiveMetadata(buffer) {
   const u32 = offset => (littleEndian ? buffer.readUInt32LE(offset) : buffer.readUInt32BE(offset));
   try {
     if (u16(2) !== 42) return null;
-    let ifdOffset = u32(4);
+    const queue = [u32(4)];
     const seen = new Set();
-    while (ifdOffset && !seen.has(ifdOffset) && seen.size < 32) {
+    while (queue.length) {
+      const ifdOffset = queue.shift();
+      if (!ifdOffset || seen.has(ifdOffset)) continue;
+      if (seen.size >= 64) return null;
       seen.add(ifdOffset);
       if (ifdOffset + 2 > buffer.length) return null;
       const count = u16(ifdOffset);
       if (count > 1024 || ifdOffset + 2 + count * 12 + 4 > buffer.length) return null;
       for (let index = 0; index < count; index += 1) {
-        const tag = u16(ifdOffset + 2 + index * 12);
-        if (TIFF_SENSITIVE_TAGS.has(tag)) return true;
+        const entry = ifdOffset + 2 + index * 12;
+        const tag = u16(entry);
+        if (!TIFF_SAFE_TAGS.has(tag)) return true;
+        if (tag !== TIFF_SUB_IFD_TAG) continue;
+        // SubIFD offsets are LONG or IFD values, inline when they fit
+        // in the four byte value field and behind an offset otherwise.
+        const type = u16(entry + 2);
+        const valueCount = u32(entry + 4);
+        if ((type !== 4 && type !== 13) || valueCount < 1 || valueCount > 64) return null;
+        const valuesAt = valueCount === 1 ? entry + 8 : u32(entry + 8);
+        if (valuesAt + valueCount * 4 > buffer.length) return null;
+        for (let sub = 0; sub < valueCount; sub += 1) {
+          queue.push(u32(valuesAt + sub * 4));
+        }
       }
-      ifdOffset = u32(ifdOffset + 2 + count * 12);
+      queue.push(u32(ifdOffset + 2 + count * 12));
     }
     return false;
   } catch {

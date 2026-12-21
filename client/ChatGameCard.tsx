@@ -106,6 +106,17 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
   const hostName = namesByUserId?.[game.hostId]?.trim() || game.hostName;
   const guestName = game.guestId ? namesByUserId?.[game.guestId]?.trim() || game.guestName : game.guestName;
   const side = chatGameSide(game, me);
+  const opponentId = side === 'host' ? game.guestId : side === 'guest' ? game.hostId : null;
+  const opponentSide: ChatGameSide | null = side === 'host' ? 'guest' : side === 'guest' ? 'host' : null;
+  // A finished round whose opponent left the room cannot
+  // rematch. The member names map is the current roster: an
+  // opponent missing from it left, and rejoining restores the
+  // button. Without a roster, the recorded leftBy decides.
+  const opponentLeft = status === 'finished' && !!side && !!opponentId && (
+    namesByUserId
+      ? !namesByUserId[opponentId]
+      : game.leftBy === opponentSide
+  );
   const board = game.board;
   const label = CHAT_GAME_LABELS[game.gameType];
   const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? hostName || 'Player one' : value === 'guest' ? guestName || 'Player two' : 'Player');
@@ -480,7 +491,12 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
         {status === 'invited' && side === 'host' && (
           <View style={{ flexDirection: 'row' }}>{button('Cancel invite', { type: 'cancel' })}</View>
         )}
-        {status === 'finished' && !!side && (
+        {status === 'finished' && !!side && opponentLeft && (
+          <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>
+            {nameOf(opponentSide)} left this room. Start a fresh invite to play again.
+          </Text>
+        )}
+        {status === 'finished' && !!side && !opponentLeft && (
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <RotateCcw size={18} color={colors.muted} strokeWidth={2.2} />
             {game.rematchRequestedBy === side

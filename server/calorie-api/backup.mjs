@@ -24,13 +24,49 @@ function stamp(date = new Date()) {
   return date.toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z');
 }
 
+// A root path may itself be a symlink, for example photos moved to a
+// bigger disk. The root link is followed on purpose so the archive
+// holds the real files, never a link pointing outside the backup.
+// Links inside the tree stay excluded. A broken root link is an
+// error, never a silent empty backup, while a root that simply does
+// not exist yet still reads as empty on a fresh install.
+function rootStat(target) {
+  let linkStat;
+  try {
+    linkStat = fs.lstatSync(target);
+  } catch {
+    return null;
+  }
+  if (!linkStat.isSymbolicLink()) return linkStat;
+  try {
+    return fs.statSync(target);
+  } catch {
+    throw new Error(`Backup source is a broken link: ${target}`);
+  }
+}
+
 function includedBytes(target, isRoot = true) {
-  if (!fs.existsSync(target) || backupPathExcluded(target)) return 0;
-  const linkStat = fs.lstatSync(target);
-  if (!backupEntryCounted({ isSymbolicLink: linkStat.isSymbolicLink() }, isRoot)) return 0;
-  const stat = linkStat.isSymbolicLink() ? fs.statSync(target) : linkStat;
-  if (stat.isFile()) return stat.size;
-  if (!stat.isDirectory()) return 0;
+  if (backupPathExcluded(target)) return 0;
+  if (isRoot) {
+    const stat = rootStat(target);
+    if (!stat) return 0;
+    if (stat.isFile()) return stat.size;
+    if (!stat.isDirectory()) return 0;
+    let total = 0;
+    for (const entry of fs.readdirSync(target)) {
+      total += includedBytes(path.join(target, entry), false);
+    }
+    return total;
+  }
+  let linkStat;
+  try {
+    linkStat = fs.lstatSync(target);
+  } catch {
+    return 0;
+  }
+  if (!backupEntryCounted({ isSymbolicLink: linkStat.isSymbolicLink() }, false)) return 0;
+  if (linkStat.isFile()) return linkStat.size;
+  if (!linkStat.isDirectory()) return 0;
   let total = 0;
   for (const entry of fs.readdirSync(target)) {
     total += includedBytes(path.join(target, entry), false);
@@ -40,13 +76,21 @@ function includedBytes(target, isRoot = true) {
 
 function copyIncluded(source, target) {
   fs.mkdirSync(target, { mode: 0o700 });
-  if (!fs.existsSync(source)) return;
-  fs.cpSync(source, target, {
+  const stat = rootStat(source);
+  if (!stat) return;
+  if (!stat.isDirectory()) {
+    throw new Error(`Backup source is not a folder: ${source}`);
+  }
+  // Copy from the real folder behind a root link. Copying the link
+  // itself would archive a pointer to a path that may not exist on
+  // restore, with none of the photos inside.
+  const realSource = fs.realpathSync(source);
+  fs.cpSync(realSource, target, {
     recursive: true,
     force: true,
     filter: candidate => {
       if (backupPathExcluded(candidate)) return false;
-      if (candidate === source) return true;
+      if (candidate === realSource) return true;
       try { return backupEntryCounted({ isSymbolicLink: fs.lstatSync(candidate).isSymbolicLink() }); }
       catch { return false; }
     },

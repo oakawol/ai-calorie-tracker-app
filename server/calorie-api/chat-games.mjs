@@ -301,6 +301,14 @@ export function applyChatGameAction(stored, { userId, userName, action, at, memb
       if (game.status !== 'finished') fail('Finish this round before a rematch.', 409);
       const side = sideOf(game, userId);
       if (!side) fail('Only the two players can start a rematch.', 403);
+      // The opponent may have left the room after the round
+      // finished. A rematch request then waited forever on a
+      // person who can never accept it.
+      const opponentId = side === 'host' ? game.guestId : game.hostId;
+      if (memberIds.length && opponentId && !memberIds.includes(opponentId)) {
+        fail('The other player left this room. Start a fresh invite instead.', 409);
+      }
+      delete game.leftBy;
       if (!game.rematchRequestedBy) {
         game.rematchRequestedBy = side;
         break;
@@ -345,9 +353,13 @@ export function abandonChatGameForUser(stored, userId, at, memberIds = []) {
     game.leftBy = side;
     if (game.board) game.board.turn = null;
     changed = true;
-  } else if (game.status === 'finished' && side && game.rematchRequestedBy) {
+  } else if (game.status === 'finished' && side) {
+    // The result stands, but who left is recorded and any
+    // pending rematch request clears, so the remaining player
+    // is not left waiting on someone outside the room.
+    if (game.rematchRequestedBy || game.leftBy !== side) changed = true;
     game.rematchRequestedBy = null;
-    changed = true;
+    game.leftBy = side;
   }
   if (!changed) return null;
   game.version += 1;

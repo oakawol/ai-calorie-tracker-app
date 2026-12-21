@@ -238,6 +238,84 @@ function microFor(log) {
     const exact = knownNumber(value) ?? per100(per100Key);
     if (exact !== undefined) { out[key] = exact; coverage[key] = 1; }
   }
+  // Home meals carry their parts in the ingredient list, and the
+  // whole meal name often matches no catalogue food. Stored
+  // ingredient values fill the gaps first. A value only some
+  // ingredients report is a floor with partial coverage, never a
+  // full total, and a missing value stays unknown.
+  const ingredients = Array.isArray(log.ingredients) ? log.ingredients.filter(isObject) : [];
+  if (ingredients.length) {
+    const storedKeys = new Set(['fiber_g', 'sugar_g']);
+    for (const item of ingredients) {
+      if (isObject(item.micronutrients)) {
+        for (const key of Object.keys(item.micronutrients)) storedKeys.add(key);
+      }
+    }
+    for (const key of storedKeys) {
+      if (out[key] !== undefined) continue;
+      let sum = 0;
+      let reporting = 0;
+      for (const item of ingredients) {
+        const amount = knownNumber(item[key])
+          ?? knownNumber(isObject(item.micronutrients) ? item.micronutrients[key] : undefined);
+        if (amount === undefined) continue;
+        sum += amount;
+        reporting += 1;
+      }
+      if (reporting) {
+        out[key] = sum * scale;
+        coverage[key] = reporting === ingredients.length
+          ? 1 : Math.min(0.99, reporting / ingredients.length);
+      }
+    }
+  }
+  // Exact catalogue matches for named ingredients fill the rest.
+  // Only a plain count scales a catalogue serving. A gram quantity
+  // cannot scale a serving whose gram weight the catalogue does not
+  // store, so it stays unknown instead of guessed. A blocked
+  // composite estimate is never bypassed here.
+  if (ingredients.length && !ingredient) {
+    const countWords = { half: 0.5, quarter: 0.25, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 };
+    const matched = [];
+    let totalWeight = 0;
+    for (const item of ingredients) {
+      const calories = knownNumber(item.estimated_calories);
+      const weight = calories && calories > 0 ? calories : 1;
+      totalWeight += weight;
+      const name = String(item.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const values = MICRO_CATALOGUE.foods?.[name]
+        || MICRO_CATALOGUE.foods?.[name.replace(/s$/, '')];
+      if (!values) continue;
+      const quantity = String(item.quantity || '').trim().toLowerCase();
+      const amount = quantity.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*([a-z]+)?/);
+      if (!amount) continue;
+      const count = amount[1] && amount[2]
+        ? Number(amount[1]) / Number(amount[2])
+        : Number(amount[3]) || countWords[amount[3]];
+      const unit = amount[4] || '';
+      if (!Number.isFinite(count) || count <= 0 || count > 20) continue;
+      if (['g', 'gm', 'gms', 'gram', 'grams', 'kg', 'ml', 'l', 'litre', 'litres', 'liter', 'liters'].includes(unit)) continue;
+      matched.push({ values, count, weight });
+    }
+    if (matched.length && totalWeight > 0) {
+      MICRO_CATALOGUE.keys.forEach((key, index) => {
+        if (out[key] !== undefined) return;
+        let sum = 0;
+        let knownWeight = 0;
+        for (const item of matched) {
+          const amount = knownNumber(item.values[index]);
+          if (amount === undefined) continue;
+          sum += amount * item.count * scale;
+          knownWeight += item.weight;
+        }
+        if (knownWeight > 0) {
+          out[key] = sum;
+          const share = knownWeight / totalWeight;
+          coverage[key] = share >= 1 ? 1 : Math.min(0.99, share);
+        }
+      });
+    }
+  }
   return Object.keys(out).length ? { values: out, coverage } : null;
 }
 
@@ -289,7 +367,12 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const days = dates.map(date => ({
     date, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, fiberCoverage: 0, meals: 0,
     waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.amountMl), 0),
+    waterLogCount: waterLogs.filter(w => w.date === date
+      && (typeof w.amountMl === 'number' || typeof w.amountMl === 'string')
+      && String(w.amountMl).trim() !== '' && Number.isFinite(Number(w.amountMl))
+      && Number(w.amountMl) >= 0).length,
     foodWaterMl: 0,
+    foodWaterKnownMeals: 0,
     sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.hours), 0) || null,
   }));
   const byDate = new Map(days.map(d => [d.date, d]));
@@ -299,7 +382,16 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     if (day) {
       day.calories += pos(m.calories); day.protein += pos(m.protein);
       day.carbs += pos(m.carbs); day.fat += pos(m.fat); day.meals += 1;
-      day.foodWaterMl += pos(log.waterMl);
+      // Food water counts toward hydration exactly like the app.
+      // An absent value is unknown, never a known zero, so coverage
+      // is tracked beside the sum.
+      const knownFoodWater = (typeof log.waterMl === 'number' || typeof log.waterMl === 'string')
+        && String(log.waterMl).trim() !== '' && Number.isFinite(Number(log.waterMl))
+        && Number(log.waterMl) >= 0;
+      if (knownFoodWater) {
+        day.foodWaterMl += Number(log.waterMl);
+        day.foodWaterKnownMeals += 1;
+      }
     }
     const foodName = typeof log.name === 'string' && log.name.trim() ? log.name.trim().slice(0, 120) : 'Food';
     foods.set(foodName, (foods.get(foodName) || 0) + 1);
@@ -347,15 +439,36 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     }
     day.fiberPartial = day.meals > 0 && day.fiberCoverage > 0 && day.fiberCoverage < day.meals;
     delete day.fiberCoverage;
+    day.hydrationMl = Math.round(day.waterMl + day.foodWaterMl);
+    day.foodWaterCoveragePct = day.meals
+      ? Math.round((day.foodWaterKnownMeals / day.meals) * 1000) / 10 : 0;
+    if (day.meals && day.foodWaterKnownMeals > 0 && day.foodWaterKnownMeals < day.meals) {
+      day.foodWaterCoveragePct = Math.min(99.9, Math.max(0.1, day.foodWaterCoveragePct));
+    }
+    // Same floor rule as the app. Hydration is only a floor when a
+    // logged food has unknown water, or a day has neither a water
+    // log nor fully known food water. Unknown never reads as zero.
+    day.hydrationIsFloor = day.foodWaterKnownMeals < day.meals
+      || (!day.waterLogCount && !(day.meals > 0 && day.foodWaterKnownMeals === day.meals));
   }
   const fiberCoveragePct = coveragePctFor('fiber_g');
   const fiberPartial = coverageRawFor('fiber_g') > 0 && coverageRawFor('fiber_g') < 1;
+  const foodWaterKnownMeals = sum('foodWaterKnownMeals');
+  const foodWaterCoveragePct = logs.length
+    ? Math.min(99.9, Math.max(foodWaterKnownMeals ? 0.1 : 0,
+      Math.round((foodWaterKnownMeals / logs.length) * 1000) / 10))
+    : 0;
   const totals = {
     calories: Math.round(sum('calories')), protein: Math.round(sum('protein')),
     carbs: Math.round(sum('carbs')), fat: Math.round(sum('fat')),
     fiber: micros.fiber_g === undefined ? null : Math.round(micros.fiber_g * 10) / 10,
     fiberCoveragePct, fiberPartial,
     waterMl: Math.round(sum('waterMl')), foodWaterMl: Math.round(sum('foodWaterMl')),
+    hydrationMl: Math.round(sum('waterMl') + sum('foodWaterMl')),
+    hydrationIsFloor: days.some(day => day.hydrationIsFloor),
+    foodWaterCoveragePct: foodWaterKnownMeals === logs.length && logs.length
+      ? 100 : foodWaterCoveragePct,
+    foodWaterKnownMeals,
   };
   const deficitKcal = maintenance && logged.length ? Math.round(maintenance * logged.length - totals.calories) : null;
   const microRows = MICRO_TARGETS.map(t => {
@@ -391,7 +504,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
       fiber: micros.fiber_g === undefined ? null : Math.round(avgLogged('fiber') * 10) / 10,
     },
     topFoods: [...foods.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => ({ name, count })),
-    waterAverageMl: Math.round(totals.waterMl / 7),
+    waterAverageMl: Math.round(totals.hydrationMl / 7),
     weight, height, bmi: bmi ? Math.round(bmi * 10) / 10 : null,
     bmr: bmr ? Math.round(bmr) : null, maintenance, deficitKcal,
     estimatedKg: deficitKcal !== null ? Math.round(deficitKcal / 7700 * 100) / 100 : null,
@@ -430,6 +543,8 @@ export function reportLines(report) {
     `Carbs: ${report.average.carbs} g`, `Fat: ${report.average.fat} g`,
     `Fiber estimate: ${report.average.fiber === null ? 'unknown' : report.fiberPartial ? `at least ${report.average.fiber} g a day, partial ${report.fiberCoveragePct} percent coverage` : `${report.average.fiber} g`}`,
     `Water logged: ${report.totals.waterMl} ml this week`,
+    `Water in food: ${report.meals && report.totals.foodWaterKnownMeals ? `${report.totals.foodWaterCoveragePct < 100 ? 'at least ' : ''}${report.totals.foodWaterMl} ml, ${report.totals.foodWaterCoveragePct} percent coverage` : 'unknown'}`,
+    `Hydration: ${report.totals.hydrationIsFloor ? 'at least ' : ''}${report.totals.hydrationMl} ml this week${report.totals.hydrationIsFloor ? ', some water is unknown' : ''}`,
   ];
   if (report.weightChangeKg !== null) lines.push(`Weight change this week: ${report.weightChangeKg > 0 ? '+' : ''}${report.weightChangeKg} kg`);
   lines.push('', 'Day by day');
@@ -688,7 +803,7 @@ function summaryPage(report, pageNo, total) {
   card(p, 34, 128, 527, 88);
   p.text('Also this week', 54, 190, 12.5, true);
   const also = [
-    ['Water logged', `${fmt(report.totals.waterMl / 1000, 1)} L`],
+    ['Hydration', `${report.totals.hydrationIsFloor ? 'at least ' : ''}${fmt(report.totals.hydrationMl / 1000, 1)} L`],
     ['Meals', `${report.meals}`],
     ['Logged days', `${report.loggedDays} of 7`],
     ['Days completed', `${report.completedDays}`],
@@ -711,7 +826,7 @@ function nutritionPage(report, pageNo, total) {
     [34, 520, 'Calories', `Total: ${fmt(report.totals.calories)} kcal`, report.days.map(d => Math.round(d.calories)), report.goals.calories, C.coral, ''],
     [304, 520, 'Protein', `Total: ${fmt(report.totals.protein)} g`, report.days.map(d => Math.round(d.protein)), report.goals.protein, C.yellow, 'g'],
     [34, 330, 'Fiber (est.)', report.totals.fiber === null ? 'Total: Unknown' : `Total: ${report.totals.fiberPartial ? 'at least ' : ''}${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
-    [304, 330, 'Water logged', `Total: ${fmt(report.totals.waterMl / 1000, 1)} L`, report.days.map(d => Math.round(d.waterMl / 100) / 10), waterGoalL, C.blue, 'L'],
+    [304, 330, 'Hydration', `Total: ${report.totals.hydrationIsFloor ? 'at least ' : ''}${fmt(report.totals.hydrationMl / 1000, 1)} L`, report.days.map(d => Math.round(d.hydrationMl / 100) / 10), waterGoalL, C.blue, 'L'],
   ];
   for (const [x, y, title, totalText, values, goal, color, unit] of charts) {
     chartCard(p, x, y, 257, 176, title, totalText, values, goal, color, unit);
@@ -725,7 +840,8 @@ function nutritionPage(report, pageNo, total) {
   if (!good.length) good.push('Log your first meals and this section will name your real wins.');
   if (report.loggedDays < 7) better.push(`Only ${report.loggedDays} of 7 days have food logs. Averages cannot see unlogged days, so log even roughly on busy days.`);
   if (report.loggedDays && report.average.protein < (report.goals.protein || 0)) better.push(`Protein averaged ${fmt(report.average.protein)} g against a ${fmt(report.goals.protein)} g goal. Add about ${Math.max(10, report.goals.protein - report.average.protein)} g a day with paneer, soya, dal, curd or eggs.`);
-  if (!report.totals.waterMl) better.push('No water was logged this week. Tap the water card in the app so hydration shows up here.');
+  if (!report.totals.hydrationMl) better.push('No water was logged this week. Tap the water card in the app so hydration shows up here.');
+  else if (report.totals.hydrationIsFloor) better.push(`Hydration is at least ${fmt(report.totals.hydrationMl / 1000, 1)} litres counting water in food, with ${report.totals.foodWaterCoveragePct} percent food water coverage. Some water stays unknown.`);
   const sugar = report.micros.sugar_g || 0;
   if (sugar > 50 * Math.max(1, report.loggedDays)) better.push(`Estimated sugar reached ${fmt(sugar)} g across logged foods. Watch sweet drinks and desserts first.`);
   if (!better.length) better.push('Keep the rhythm. Small trims beat big bans.');
@@ -802,8 +918,8 @@ function activityPage(report, pageNo, total) {
   p.wrap('days with food logged. Honest logs make activity guidance more useful each week.', 54, 378, 217, 11, false, C.muted, 16);
   card(p, 304, 330, 257, 160);
   p.text('Hydration support', 324, 450, 13, true, C.green);
-  p.text(`${fmt(report.totals.waterMl / 1000, 1)} L`, 324, 408, 28, true, C.green);
-  p.wrap('water logged this week. Keep a bottle close on walking days.', 324, 378, 217, 11, false, C.muted, 16);
+  p.text(`${report.totals.hydrationIsFloor ? 'at least ' : ''}${fmt(report.totals.hydrationMl / 1000, 1)} L`, 324, 408, 28, true, C.green);
+  p.wrap('hydration this week counting water in food. Keep a bottle close on walking days.', 324, 378, 217, 11, false, C.muted, 16);
   card(p, 34, 150, 527, 140);
   p.text('Next movement win', 54, 250, 13, true, C.coral);
   p.wrap(`Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps on most days. Break the goal into short walks after meals so it never feels like one long task.`,
@@ -859,7 +975,7 @@ function progressPage(report, pageNo, total) {
   const rows = [
     ['Calories', d => d.meals ? d.calories / (report.goals.calories || 1) : null],
     ['Protein', d => d.meals ? d.protein / (report.goals.protein || 1) : null],
-    ['Water', d => d.waterMl ? d.waterMl / (report.profile.waterGoalMl || report.goals.waterMl || 2500) : null],
+    ['Water', d => d.hydrationMl ? d.hydrationMl / (report.profile.waterGoalMl || report.goals.waterMl || 2500) : null],
   ];
   report.days.forEach((day, i) => p.text(dayLabel(day.date).slice(0, 2), 150 + i * 56, 428, 9, true, C.muted, 'center'));
   rows.forEach(([label, ratio], ri) => {

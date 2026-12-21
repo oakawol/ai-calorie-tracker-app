@@ -3,6 +3,7 @@ import type { ChatRoom, RoomMessage } from './roomChat';
 import {
   cacheableMessages,
   filterTombstonedMessages,
+  mergePrefetchedRoomCache,
   mergeRoomTombstones,
   parseRoomTombstones,
   roomCacheKey,
@@ -313,6 +314,7 @@ export function saveCachedRoomMessages(
   messages: RoomMessage[],
   hasMore: boolean,
   pinnedMessageIds: string[],
+  options?: { prefetchStartedAt?: number },
 ): Promise<void> {
   if (!userId || !roomId) return Promise.resolve();
   const generation = generationFor(userId);
@@ -325,11 +327,33 @@ export function saveCachedRoomMessages(
     // rows must never save under this room id. Rows without a
     // tag are legacy cache shape and stay.
     const own = messages.filter(message => !message.roomId || message.roomId === roomId);
-    const clean = filterTombstonedMessages(cacheableMessages(own), tombstones);
+    let clean = filterTombstonedMessages(cacheableMessages(own), tombstones);
+    let nextHasMore = hasMore;
+    let nextPinnedMessageIds = pinnedMessageIds;
+    if (options?.prefetchStartedAt) {
+      // A slow prefetch page must not overwrite a cache saved
+      // after the fetch started: opening the room, a socket
+      // message or an edit in that window is newer than the
+      // page. Merge into that cache and keep its pinned set
+      // and hasMore, which the stale page cannot know better.
+      const existing = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
+      if (existing && Array.isArray(existing.messages)
+        && existing.savedAt > options.prefetchStartedAt) {
+        const existingOwn = existing.messages.filter(
+          message => !message.roomId || message.roomId === roomId,
+        );
+        clean = filterTombstonedMessages(
+          cacheableMessages(mergePrefetchedRoomCache(existingOwn, own)),
+          tombstones,
+        );
+        nextHasMore = existing.hasMore;
+        nextPinnedMessageIds = existing.pinnedMessageIds ?? [];
+      }
+    }
     await writeJson(roomKey(userId, roomId), {
       messages: clean,
-      hasMore,
-      pinnedMessageIds: pinnedMessageIds.filter(id => !tombstones.includes(id)),
+      hasMore: nextHasMore,
+      pinnedMessageIds: nextPinnedMessageIds.filter(id => !tombstones.includes(id)),
       savedAt: Date.now(),
     } satisfies CachedRoomMessages);
     if (generationFor(userId) !== generation) return;
@@ -369,10 +393,17 @@ export function clearRoomCache(userId: string): Promise<void> {
     for (const key of [...lastHashByKey.keys()]) {
       if (key.startsWith(prefix)) lastHashByKey.delete(key);
     }
+    // Scan this account prefix as well as the index. An index
+    // write that failed, or an older build, could leave a room
+    // message key behind, and a secret room must not survive
+    // logout or account deletion in an orphan key. The prefix
+    // carries the account id, so no other account is touched.
+    const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
     await AsyncStorage.multiRemove([
       roomsKey(userId),
       indexKey(userId),
       ...known.flatMap(roomId => [roomKey(userId, roomId), tombstoneKey(userId, roomId)]),
+      ...storedKeys.filter(key => key.startsWith(prefix)),
     ]).catch(() => undefined);
   });
 }

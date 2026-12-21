@@ -596,6 +596,36 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   return { messages, freshIds };
 }
 
+// Merge a slow prefetch page into a cache that was saved after
+// the prefetch started. The page is an older snapshot: replacing
+// the cache with it dropped messages, edits and reactions that
+// landed while it was in flight. Union by id instead, the
+// provably fresher copy wins per row, and ties keep the cached
+// copy because it was saved after the fetch began.
+export function mergePrefetchedRoomCache<T extends CacheMessageLike>(
+  cached: T[],
+  prefetched: T[],
+): T[] {
+  const byId = new Map<string, T>();
+  for (const message of prefetched) byId.set(message.id, message);
+  for (const message of cached) {
+    const incoming = byId.get(message.id);
+    if (!incoming) {
+      byId.set(message.id, message);
+      continue;
+    }
+    const fresher = fresherMessage(message, incoming);
+    byId.set(message.id, fresher === incoming && !plainValuesEqual(message, incoming)
+      && (message.deleted || incoming.deleted
+        || (message.editedAt ?? 0) !== (incoming.editedAt ?? 0)
+        || (message.game?.version ?? 0) !== (incoming.game?.version ?? 0)
+        || (incoming.mediaStatus !== undefined && message.mediaStatus === 'processing'))
+      ? incoming
+      : message);
+  }
+  return [...byId.values()].sort(compareMessageOrder);
+}
+
 // A socket message updates the room list locally.
 // No full room list fetch is needed for one new message.
 // A duplicate or out of order message at or below the newest known
@@ -720,8 +750,13 @@ export function clearUnreadInRooms<R extends CacheRoomLike>(rooms: R[], roomId: 
 
 // A message update refreshes the room list preview when it is the
 // last message. A delete of an unread message also drops the unread
-// and mention counts at once. The caller refreshes the room list
-// when the preview row was removed so the older preview returns.
+// and mention counts at once. An edit of an unread message moves
+// the mention badge with it: adding my mention raises it, removing
+// my mention drops it, and the unread count itself never moves
+// because the message was already counted. The caller refreshes
+// the room list when the preview row was removed so the older
+// preview returns, and when an edit lands for a message this
+// phone never loaded so the exact badge comes from the server.
 export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends CacheMessageLike>(
   rooms: R[],
   message: M,
@@ -731,10 +766,30 @@ export function applyMessageUpdateToRooms<R extends CacheRoomLike, M extends Cac
   const next = rooms.map(room => {
     if (room.id !== message.roomId) return room;
     const isLast = room.lastMessage?.id === message.id;
-    if (!isLast && !message.deleted) return room;
-    const counts = message.deleted
-      ? removedCounts(room, message.id, { ...info, message: info?.message ?? (isLast ? room.lastMessage : message) })
-      : { unread: room.unread, mentionUnread: room.mentionUnread ?? 0 };
+    const previous = info?.message ?? (isLast ? room.lastMessage : null);
+    let counts: { unread: number; mentionUnread: number };
+    if (message.deleted) {
+      counts = removedCounts(room, message.id, { ...info, message: previous ?? message });
+    } else {
+      counts = { unread: room.unread, mentionUnread: room.mentionUnread ?? 0 };
+      const me = info?.me;
+      if (me && previous && message.userId !== me && info?.wasUnread) {
+        const wasMentioned = info.mentioned
+          ?? Boolean(previous.mentions?.includes(me));
+        const isMentioned = Boolean(message.mentions?.includes(me));
+        if (wasMentioned !== isMentioned) {
+          counts = {
+            unread: room.unread,
+            mentionUnread: Math.min(
+              room.unread,
+              Math.max(0, (room.mentionUnread ?? 0) + (isMentioned ? 1 : -1)),
+            ),
+          };
+        }
+      }
+    }
+    if (!isLast && counts.unread === room.unread
+      && counts.mentionUnread === (room.mentionUnread ?? 0)) return room;
     if ((!isLast || plainValuesEqual(room.lastMessage, message))
       && counts.unread === room.unread
       && counts.mentionUnread === (room.mentionUnread ?? 0)) return room;

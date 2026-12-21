@@ -3539,7 +3539,12 @@ export default function RoomChatScreen() {
           void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
             .then(page => {
               if (isCapturedAccountCurrent(captured)) {
-                return saveCachedRoomMessages(captured.accountId, room.id, page.messages, page.hasMore, page.pinnedMessageIds);
+                // A slow page merges into any cache saved after
+                // this refresh began instead of overwriting it.
+                return saveCachedRoomMessages(
+                  captured.accountId, room.id, page.messages, page.hasMore, page.pinnedMessageIds,
+                  { prefetchStartedAt: now },
+                );
               }
               return undefined;
             })
@@ -3913,7 +3918,10 @@ export default function RoomChatScreen() {
     });
   }, [n.profile.displayName, ownAvatarRef, signedIn]);
 
-  const removedUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined) => {
+  // Pure unread check for one loaded message. An edit uses it
+  // to move the mention badge; a delete or hide uses the
+  // wrapper below, which also settles the in room counters.
+  const messageUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined) => {
     if (!candidate || candidate.deleted || candidate.userId === meRef.current) {
       return { wasUnread: false, mentioned: false };
     }
@@ -3928,7 +3936,16 @@ export default function RoomChatScreen() {
         ? candidate.seq > room.lastReadSeq
         : candidate.createdAt > (room?.lastReadAt ?? 0);
     const wasUnread = Boolean(afterRead && (room?.unread ?? 0) > 0);
-    if (wasUnread && activeRoomRef.current === roomId) {
+    return {
+      wasUnread,
+      mentioned: Boolean(wasUnread && candidate.mentions?.includes(meRef.current)),
+    };
+  }, []);
+
+  const removedUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined) => {
+    const { wasUnread, mentioned } = messageUnreadInfo(roomId, candidate);
+    const anchor = anchorRef.current?.roomId === roomId ? anchorRef.current : null;
+    if (wasUnread && candidate && activeRoomRef.current === roomId) {
       newBelowIdsRef.current.delete(candidate.id);
       setNewBelowCount(newBelowIdsRef.current.size);
       setUnreadRemaining(count => Math.max(0, count - 1));
@@ -3937,11 +3954,8 @@ export default function RoomChatScreen() {
         setUnreadAnchor(anchorRef.current);
       }
     }
-    return {
-      wasUnread,
-      mentioned: Boolean(wasUnread && candidate.mentions?.includes(meRef.current)),
-    };
-  }, []);
+    return { wasUnread, mentioned };
+  }, [messageUnreadInfo]);
 
   const pendingRefreshKeyRef = useRef('');
   const tryOpenPendingRoom = useCallback(() => {
@@ -4263,15 +4277,24 @@ export default function RoomChatScreen() {
         const deletedKey = `${event.roomId}:${event.message.id}`;
         const firstDelete = Boolean(event.message.deleted && !handledDeletedRef.current.has(deletedKey));
         if (event.message.deleted) handledDeletedRef.current.add(deletedKey);
+        // A delete settles the in room counters. An edit only
+        // moves the mention badge, so it reads the pure check
+        // and never touches the new below or anchor counters.
         const removed = firstDelete
           ? removedUnreadInfo(event.roomId, previous ?? null)
-          : { wasUnread: false, mentioned: false };
+          : messageUnreadInfo(event.roomId, previous ?? null);
         applyRooms(
           applyMessageUpdateToRooms(roomsRef.current, event.message, { me: meRef.current, message: previous ?? null, ...removed }),
           undefined,
           { unread: 'local' },
         );
         if (firstDelete && (!previous || roomBefore?.lastMessage?.id === event.message.id)) {
+          refreshForUnknownRoom();
+        }
+        // An edit for a message this phone never loaded can add
+        // or remove my mention unseen. The exact badge comes
+        // from a throttled room refresh instead of a guess.
+        if (!previous && !event.message.deleted && event.message.editedAt) {
           refreshForUnknownRoom();
         }
         if (activeRoomRef.current === event.roomId) {
@@ -5051,6 +5074,10 @@ export default function RoomChatScreen() {
   ) => {
     if (!items.length) return;
     await recordPendingMessageUnsends(owner, items);
+    // The record is scoped to its owner. After an account switch
+    // the delete must not run under the new account session: it
+    // stays persisted and retries when the owner returns.
+    if (owner && queueOwnerRef.current && queueOwnerRef.current !== owner) return;
     const done: typeof items = [];
     await Promise.all(items.map(async item => {
       try {
@@ -5262,21 +5289,26 @@ export default function RoomChatScreen() {
               fileName: entry.fileName,
             });
           }
-          if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
           if (isQueueEntryCancelled(entry)) {
             // Cancelled while this message was already uploading. The
             // upload cannot be recalled, so unsend it instead of
             // letting a cancelled message appear. The unsend
             // persists until the server confirms, so an offline
-            // delete retries instead of leaving it behind.
+            // delete retries instead of leaving it behind. An
+            // account switch during the upload must not skip this:
+            // the pending unsend records under the old account and
+            // retries when that account returns, while the new
+            // account queue and screen stay untouched.
             void unsendMessagesPersisted(owner, [{ roomId: entry.roomId, messageId: message.id }]);
-            persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
             takeDeferredQueueFileCleanup(entry.clientId).forEach(uri => void removeQueuedFile(uri));
+            if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
+            persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             setMessages(current => current.filter(item => item.id !== message.id && !(item.queued && item.clientMessageId === entry.clientId && item.userId === message.userId)));
             continue;
           }
+          if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
           uploadedAny = true;
           markQueueEntryDone(entry.clientId);
           clearQueueEntryRetry(entry.clientId);
