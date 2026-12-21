@@ -2,6 +2,7 @@ import { localDate, weekDates } from './dates';
 import type { Food, FoodLog, Goals, Macros, MealType, Profile, WeeklySummary } from './types';
 import { BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG, effectivePacePlan } from './pace';
 import { bmrConstant, calculationBasis, calorieFloor } from './gender';
+import { customNutritionTargetError, isValidFiberTarget, isValidWaterTarget, sanitizeRestoredNutritionTargets } from './profileTargets';
 export function mealForHour(hour: number): MealType {
   if (hour >= 5 && hour < 11) return 'breakfast';
   if (hour >= 11 && hour < 16) return 'lunch';
@@ -26,6 +27,8 @@ function assertProfile(profile: Profile): void {
   if (profile.trainingExperience !== undefined && profile.trainingExperience !== 'beginner' && profile.trainingExperience !== 'intermediate' && profile.trainingExperience !== 'advanced') throw new RangeError('Choose a valid training experience.');
   if (profile.bodyFatPct !== undefined && (!Number.isFinite(profile.bodyFatPct) || profile.bodyFatPct < 5 || profile.bodyFatPct > 60)) throw new RangeError('Body fat must be between 5 and 60 percent, or left blank.');
   if (profile.weeklyRateKg !== undefined && (!Number.isFinite(profile.weeklyRateKg) || profile.weeklyRateKg < 0 || profile.weeklyRateKg > 1 || (profile.goal !== 'maintain' && profile.weeklyRateKg === 0))) throw new RangeError('Choose a weekly rate greater than 0 and up to 1 kg, or 0 for maintenance.');
+  const targetError = customNutritionTargetError(profile);
+  if (targetError) throw new RangeError(targetError);
   if (profile.dailyStepsGoal !== undefined && (!Number.isFinite(profile.dailyStepsGoal) || profile.dailyStepsGoal < 0 || profile.dailyStepsGoal > 30000)) throw new RangeError('Daily steps must be between 0 and 30,000.');
 }
 /** Older saved profiles used classic factors. Map them to the current factor set. */
@@ -47,7 +50,7 @@ export function leanBodyMass(profile: Profile): number {
 }
 function goalBodyWeight(profile: Profile): number { return bmi(profile) > 27.5 ? leanBodyMass(profile) : profile.weight; }
 function proteinGoalUnchecked(profile: Profile, basis: number): number {
-  if (profile.proteinGoalG) {
+  if (profile.proteinGoalG !== undefined) {
     if (profile.goal !== 'gain') return Math.round(profile.proteinGoalG);
     return Math.round(Math.min(basis * BULK_PROTEIN_MAX_G_PER_KG, Math.max(basis * BULK_PROTEIN_MIN_G_PER_KG, profile.proteinGoalG)));
   }
@@ -68,7 +71,7 @@ export function fatGoalG(profile: Profile): number {
   return fatGoalUnchecked(goalBodyWeight(profile));
 }
 function fiberGoalUnchecked(profile: Profile): number {
-  if (profile.fiberGoalG) return Math.round(profile.fiberGoalG);
+  if (profile.fiberGoalG !== undefined) return Math.round(profile.fiberGoalG);
   const basis = calculationBasis(profile);
   if (basis === 'average') return profile.age < 50 ? 28 : 23;
   return basis === 'male' ? (profile.age < 50 ? 30 : 25) : (profile.age < 50 ? 25 : 21);
@@ -84,11 +87,11 @@ export function fiberGoalG(profile: Profile): number {
  * A stale default in saved goals must never hide the user goal.
  */
 export function resolveFiberGoalG(profile: Profile, goals?: Goals | null): number {
-  if (profile.fiberGoalG && Number.isFinite(profile.fiberGoalG) && profile.fiberGoalG > 0) {
+  if (isValidFiberTarget(profile.fiberGoalG)) {
     return Math.round(profile.fiberGoalG);
   }
-  if (goals?.fiber && Number.isFinite(goals.fiber) && goals.fiber > 0) return Math.round(goals.fiber);
-  try { return fiberGoalG(profile); } catch { return 30; }
+  if (isValidFiberTarget(goals?.fiber)) return Math.round(goals.fiber);
+  try { return fiberGoalG(sanitizeRestoredNutritionTargets(profile)); } catch { return 30; }
 }
 /**
  * Target weight must sit in the goal direction. Plain English with no
@@ -151,24 +154,39 @@ export function maintainStableDays(
   }
   return firstStableDay === null ? 0 : latest.day - firstStableDay + 1;
 }
-function waterGoalUnchecked(profile: Profile): number {
-  if (profile.waterGoalMl) return Math.round(profile.waterGoalMl);
-  return Math.ceil(profile.weight * 50 / 250) * 250;
+/**
+ * Total water from food plus beverages, not an instruction to drink this
+ * volume of plain water. Keep the existing weight estimate only within
+ * the published adult adequate-intake reference band (EFSA 2.0/2.5 L;
+ * National Academies 2.7/3.7 L). The cap is for automatic app goals and
+ * not a physiological upper limit: heat, sport and medical guidance vary.
+ * https://www.efsa.europa.eu/en/press/news/nda100326
+ * https://www.nationalacademies.org/read/10925/chapter/6
+ */
+function automaticWaterRange(profile: Profile): [number, number] {
+  const basis = calculationBasis(profile);
+  return basis === 'female' ? [2000, 2700] : basis === 'male' ? [2500, 3700] : [2250, 3200];
 }
-/** Water goal rounds 50 ml per kg up to the nearest 250 ml glass step. */
+function waterGoalUnchecked(profile: Profile): number {
+  if (profile.waterGoalMl !== undefined) return Math.round(profile.waterGoalMl);
+  const [low, high] = automaticWaterRange(profile);
+  return Math.min(high, Math.max(low, Math.ceil(profile.weight * 50 / 250) * 250));
+}
 export function waterGoalMl(profile: Profile): number {
   assertProfile(profile);
   return waterGoalUnchecked(profile);
 }
-/** One water goal source for every screen. Custom profile goal wins. */
+/** One total-water goal source for every screen. Custom profile goal wins. */
 export function resolveWaterGoalMl(profile: Profile, goals?: Goals | null): number {
-  if (profile.waterGoalMl && Number.isFinite(profile.waterGoalMl) && profile.waterGoalMl > 0) {
-    return Math.round(profile.waterGoalMl);
+  if (isValidWaterTarget(profile.waterGoalMl)) return Math.round(profile.waterGoalMl);
+  if (isValidWaterTarget(goals?.waterMl)) {
+    if (goals?.manualGoals) return Math.round(goals.waterMl);
+    // Older automatic goals may have been calculated before the reference
+    // cap. Don't mistake those saved defaults for a custom target.
+    const [low, high] = automaticWaterRange(profile);
+    return Math.round(Math.min(high, Math.max(low, goals.waterMl)));
   }
-  if (goals?.waterMl && Number.isFinite(goals.waterMl) && goals.waterMl > 0) {
-    return Math.round(goals.waterMl);
-  }
-  try { return waterGoalMl(profile); } catch { return 2500; }
+  try { return waterGoalMl(sanitizeRestoredNutritionTargets(profile)); } catch { return 2500; }
 }
 /** Steps energy matches the reference profile checks at 68 kg. */
 export function stepsKcal(steps: number, weightKg: number): number {
@@ -196,14 +214,6 @@ export function calculateMinBurnToday(profile: Profile, input: { steps?: number;
   const activity = steps;
   const tef = input.eaten ? tefKcal(input.eaten) : 0;
   return { baseBmr, neatBuffer, steps, activity, tef, total: Math.round(rawBmr * 1.05) + activity + tef };
-}
-/** Rough water inside food when the food record has no measured water value. */
-export function foodWaterEstimateMl(name: string, calories: number): number {
-  const n = name.toLowerCase();
-  if (/(juice|milk|lassi|chaas|buttermilk|shake|smoothie|coffee|chai|tea|soup|dal|rasam|sambar|curry|gravy|khichdi|porridge|oats)/.test(n)) return Math.round(Math.min(350, Math.max(120, calories * 0.45)));
-  if (/(fruit|apple|banana|orange|watermelon|melon|grapes|mango|papaya|guava|salad|raita|curd|yogurt|yoghurt)/.test(n)) return Math.round(Math.min(250, Math.max(60, calories * 0.35)));
-  if (/(rice|biryani|pulao|pasta|noodle|roti|bread|paratha|dosa|idli|poha|upma)/.test(n)) return Math.round(Math.min(180, Math.max(30, calories * 0.18)));
-  return Math.round(Math.min(120, Math.max(0, calories * 0.08)));
 }
 function bmrRawUnchecked(profile: Profile): number {
   return 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + bmrConstant(profile);
@@ -271,7 +281,9 @@ function macrosForCaloriesUnchecked(profile: Profile, calories: number): Goals {
   if (!Number.isFinite(calories) || calories <= 0 || calories > 10000) throw new RangeError('Calories must be positive and no greater than 10,000.');
   const basis = goalBodyWeight(profile);
   const protein = Math.min(proteinGoalUnchecked(profile, basis), Math.round(calories * 0.4 / 4));
-  const fat = fatGoalUnchecked(basis);
+  // For a low manual budget, protein and fat cannot together exceed
+  // the calorie target. Carbs receive the nonnegative remainder.
+  const fat = Math.min(fatGoalUnchecked(basis), Math.max(0, Math.floor((calories - protein * 4) / 9)));
   return { calories: Math.round(calories), protein, carbs: Math.max(0, Math.round((calories - protein * 4 - fat * 9) / 4)), fat, fiber: fiberGoalUnchecked(profile), waterMl: waterGoalUnchecked(profile) };
 }
 function targetsForTdeeUnchecked(profile: Profile, tdee: number): Goals {

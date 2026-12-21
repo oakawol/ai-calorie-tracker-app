@@ -1,4 +1,4 @@
-const validWaterMl = (value: number | undefined): value is number =>
+export const validWaterMl = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value) && value >= 0;
 
 export function waterIsFloor(entries: readonly { waterMl?: number }[]): boolean {

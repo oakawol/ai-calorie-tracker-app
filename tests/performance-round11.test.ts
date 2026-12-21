@@ -64,7 +64,7 @@ describe('audit round 11 nutrition', () => {
       expect(calculateGoals(variant)).toEqual(calculateTargetsForTdee(variant, calculateTdee(variant)));
     }
     expect(calculateGoals(profile)).toEqual({
-      calories: 2031, protein: 130, carbs: 252, fat: 56, fiber: 30, waterMl: 4000,
+      calories: 2031, protein: 130, carbs: 252, fat: 56, fiber: 30, waterMl: 3700,
     });
     expect(calculateMinBurnToday(profile, {
       steps: 8000, eaten: { calories: 1000, protein: 80, carbs: 100, fat: 30 },

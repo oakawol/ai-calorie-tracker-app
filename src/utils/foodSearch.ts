@@ -1,7 +1,10 @@
 import type { Food, FoodHistoryEntry, IndianFood } from '../../shared/types';
 
 export function normalizeFoodName(value: string): string {
-  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Fold accents on Latin text only. Hindi and other Indic vowel marks
+  // carry meaning and must survive normalization.
+  return value.normalize('NFKD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+    .toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }
 
 /**
@@ -12,7 +15,7 @@ export function normalizeFoodName(value: string): string {
 let distanceRow = new Int16Array(64);
 let distanceNext = new Int16Array(64);
 function distance(a: string, b: string): number {
-  if (Math.abs(a.length - b.length) > 2) return 3;
+  if (Math.abs(a.length - b.length) > 2 || a.length > 120 || b.length > 122) return 3;
   if (b.length + 1 > distanceRow.length) {
     distanceRow = new Int16Array(b.length + 1);
     distanceNext = new Int16Array(b.length + 1);
@@ -193,7 +196,8 @@ function relevance(name: string, query: string, context: FoodQueryContext): numb
   return score > 72 ? score : 0;
 }
 export function indianFoodToFood(food: IndianFood): Food {
-  const per100 = food.serving_grams > 0 ? 100 / food.serving_grams : 1;
+  const knownWeight = Number.isFinite(food.serving_grams) && food.serving_grams > 0;
+  const per100 = knownWeight ? 100 / food.serving_grams : 0;
   // Unknown stays unknown: a nutrient the catalogue does not report is
   // named as missing instead of silently reading as zero downstream.
   const missingNutrients = [
@@ -202,24 +206,24 @@ export function indianFoodToFood(food: IndianFood): Food {
     ...(food.micronutrients?.saturated_fat_g === undefined ? ['saturated fat'] : []),
   ];
   return { id: food.id, foodId: food.id, name: food.name, source: 'search', category: food.category,
-    serving: /\d\s*g\b/i.test(food.serving_label) ? food.serving_label : `${food.serving_label} (~${food.serving_grams} g)`,
-    servingGrams: food.serving_grams,
+    serving: !knownWeight || /\d\s*g\b/i.test(food.serving_label) ? food.serving_label : `${food.serving_label} (~${food.serving_grams} g)`,
+    ...(knownWeight ? { servingGrams: food.serving_grams } : {}),
     macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g },
     fiber: food.fiber_g,
     ...(food.micronutrients ? { micronutrients: { ...food.micronutrients } } : {}),
     ...(food.micronutrients?.sugar_g !== undefined ? { sugar: food.micronutrients.sugar_g } : {}),
     ...(food.micronutrients?.sodium_mg !== undefined ? { sodiumMg: food.micronutrients.sodium_mg } : {}),
     ...(food.micronutrients?.saturated_fat_g !== undefined ? { saturatedFat: food.micronutrients.saturated_fat_g } : {}),
-    nutritionPer100g: {
-      calories: Math.round(food.calories * per100),
-      protein: Math.round(food.protein_g * per100 * 10) / 10,
-      carbs: Math.round(food.carbs_g * per100 * 10) / 10,
-      fat: Math.round(food.fat_g * per100 * 10) / 10,
-      fiber: Math.round(food.fiber_g * per100 * 10) / 10,
-      ...(food.micronutrients?.sugar_g !== undefined ? { sugar: Math.round(food.micronutrients.sugar_g * per100 * 10) / 10 } : {}),
-      ...(food.micronutrients?.sodium_mg !== undefined ? { sodiumMg: Math.round(food.micronutrients.sodium_mg * per100) } : {}),
-      ...(food.micronutrients?.saturated_fat_g !== undefined ? { saturatedFat: Math.round(food.micronutrients.saturated_fat_g * per100 * 10) / 10 } : {}),
-    },
+    ...(knownWeight ? { nutritionPer100g: {
+      calories: food.calories * per100,
+      protein: food.protein_g * per100,
+      carbs: food.carbs_g * per100,
+      fat: food.fat_g * per100,
+      fiber: food.fiber_g * per100,
+      ...(food.micronutrients?.sugar_g !== undefined ? { sugar: food.micronutrients.sugar_g * per100 } : {}),
+      ...(food.micronutrients?.sodium_mg !== undefined ? { sodiumMg: food.micronutrients.sodium_mg * per100 } : {}),
+      ...(food.micronutrients?.saturated_fat_g !== undefined ? { saturatedFat: food.micronutrients.saturated_fat_g * per100 } : {}),
+    } } : {}),
     ...(missingNutrients.length ? { missingNutrients } : {}),
     sourceName: food.id.startsWith('usda-') ? 'USDA FoodData Central' : 'Oakawol curated database',
   };

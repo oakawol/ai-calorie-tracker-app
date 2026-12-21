@@ -1,6 +1,7 @@
 import { diaryValuesEqual } from './diaryMerge';
 import { foodHistoryKey } from './foodHistory';
 import { estimateCapsForGrams, mealForHour, scaleMacros } from './nutrition';
+import { validWaterMl } from './water';
 import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, SavedFood, WaterLog } from './types';
 
 export type ChatAction =
@@ -665,10 +666,10 @@ export function waterTotalMlForDay(
   foodLogs: readonly FoodLog[],
   date: string,
 ): number {
-  const logged = waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
+  const logged = waterLogs.filter(log => log.date === date && validWaterMl(log.amountMl)).reduce((sum, log) => sum + log.amountMl, 0);
   const fromFood = foodLogs
     .filter(log => log.date === date)
-    .reduce((sum, log) => sum + (log.waterMl ?? 0), 0);
+    .reduce((sum, log) => sum + (validWaterMl(log.waterMl) ? log.waterMl : 0), 0);
   return Math.round(logged + fromFood);
 }
 

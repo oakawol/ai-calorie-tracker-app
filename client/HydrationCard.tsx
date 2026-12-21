@@ -13,11 +13,9 @@ import PhaseOneAnimation from './PhaseOneAnimation';
 import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
-import { waterIsFloor } from '../shared/water';
+import { validWaterMl, waterIsFloor } from '../shared/water';
 export { hasKnownWater, waterIsFloor, weeklyWaterIsFloor } from '../shared/water';
 
-const validWaterMl = (value: number | undefined): value is number =>
-  value !== undefined && Number.isFinite(value) && value >= 0;
 export function waterTotalMl(
   waterLogs: readonly { date: string; amountMl: number }[],
   entries: readonly { name: string; waterMl?: number; macros: { calories: number } }[],
@@ -58,7 +56,7 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Water</Text>
-        <Text style={s.sub}>{floor ? 'Logged water plus known food water. Some food water is unknown so this total is a floor.' : 'Logged water and known food water count in this total.'}</Text>
+        <Text style={s.sub}>{floor ? 'Logged drinks plus known food water. Some food water is unknown so this total is a floor.' : 'Logged drinks and known food water count toward the estimated total-water goal.'}</Text>
       </View>
       <PhaseOneAnimation kind="waterDrop" size={38} active={focused} fallback={<Droplets color={C.blue} size={22} />} />
     </View>

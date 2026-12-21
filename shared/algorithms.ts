@@ -19,6 +19,9 @@ export interface AdaptiveTdeeResult {
 function positive(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new RangeError(`${name} must be finite and positive.`);
 }
+function assertWeightKg(value: number): void {
+  if (!Number.isFinite(value) || value < 30 || value > 400) throw new RangeError('Weight must be between 30 and 400 kg.');
+}
 function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, value)); }
 
 /**
@@ -35,7 +38,7 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
   let lastGap = -1;
   let lastAlpha = 1;
   for (const point of weights) {
-    const day = dayNumber(point.date); positive(point.weight, 'Weight');
+    const day = dayNumber(point.date); assertWeightKg(point.weight);
     if (orderedPrevious && point.date <= orderedPrevious.date) {
       strictlyOrdered = false;
       break;
@@ -57,7 +60,7 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
   if (strictlyOrdered) return ordered;
   const grouped = new Map<string, { day: number; values: number[] }>();
   for (const point of weights) {
-    const day = dayNumber(point.date); positive(point.weight, 'Weight');
+    const day = dayNumber(point.date); assertWeightKg(point.weight);
     const entry = grouped.get(point.date);
     if (entry) entry.values.push(point.weight);
     else grouped.set(point.date, { day, values: [point.weight] });
@@ -126,8 +129,9 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
     let lastGap = -1;
     let lastAlpha = 1;
     for (const point of weights) {
+      const day = dayNumber(point.date);
       if (point.date > asOfDate) continue;
-      const day = dayNumber(point.date); positive(point.weight, 'Weight');
+      assertWeightKg(point.weight);
       if (previousDate !== undefined && point.date <= previousDate) {
         ordered = false;
         break;
@@ -156,7 +160,12 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
     }
   }
   if (!data || !dataDays) {
-    const all = smoothWeightTrend(weights.filter(point => point.date <= asOfDate));
+    const all = smoothWeightTrend(weights.filter(point => {
+      dayNumber(point.date);
+      if (point.date > asOfDate) return false;
+      assertWeightKg(point.weight);
+      return true;
+    }));
     data = all.filter(point => point.date >= windowStart);
     dataDays = data.map(point => dayNumber(point.date));
   }

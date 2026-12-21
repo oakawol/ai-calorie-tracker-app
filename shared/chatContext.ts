@@ -2,7 +2,7 @@ import { localDate, parseLocalDate, shiftDate } from './dates';
 import { balanceScores } from './insights';
 import { resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from './nutrition';
 import { latestBodyPerField } from './progressLatest';
-import { waterIsFloor } from './water';
+import { validWaterMl, waterIsFloor } from './water';
 import type { BodyLog, FoodLog, Goals, Macros, MealType, Profile, Routine, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
 import type { IndoreWeather } from './weather';
 
@@ -261,7 +261,7 @@ export function buildChatContext(input: ChatContextInput): string {
       lastDayTotal.protein += log.macros.protein;
       lastDayTotal.carbs += log.macros.carbs;
       lastDayTotal.fat += log.macros.fat;
-      lastFoodWater += log.waterMl ?? 0;
+      lastFoodWater += validWaterMl(log.waterMl) ? log.waterMl : 0;
     }
   }
   if (lastDayLogs) foodWaterByDate.set(lastLogDate, lastFoodWater);
@@ -278,8 +278,7 @@ export function buildChatContext(input: ChatContextInput): string {
       lastWaterTotal = lastWaterInRange ? loggedWaterByDate.get(log.date) ?? 0 : 0;
     }
     if (lastWaterInRange) {
-      lastWaterTotal += log.amountMl;
-      if (Number.isFinite(log.amountMl) && log.amountMl >= 0) loggedWaterDates.add(log.date);
+      if (validWaterMl(log.amountMl)) { lastWaterTotal += log.amountMl; loggedWaterDates.add(log.date); }
     }
   }
   if (lastWaterInRange) loggedWaterByDate.set(lastWaterDate, lastWaterTotal);

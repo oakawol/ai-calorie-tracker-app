@@ -6,6 +6,7 @@ import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, F
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, foodHistoryKey, frequentFoods, recordFoodHistory, sameGeneratedFoodIdentity } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
+import { customNutritionTargetError, sanitizeRestoredNutritionTargets } from '../shared/profileTargets';
 import { checkedFoodNutrition, estimateCapsForGrams, fiberGoalG, proteinGoalG, resolveWaterGoalMl, sumMacros, waterGoalMl } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
@@ -185,7 +186,7 @@ function normalizeDiaryData(input: unknown): AccountData | null {
       value.appSettings = normalizeAppSettings(value.appSettings, DEFAULT_APP_SETTINGS);
       // Existing installations keep their diary; new installs start with guided setup.
       value.profile.onboardingCompleted ??= true;
-      value.profile = normalizeGenderProfile(migrateProfileAvatar(value.profile));
+      value.profile = sanitizeRestoredNutritionTargets(normalizeGenderProfile(migrateProfileAvatar(value.profile)));
       return value;
     }
   } catch { /* Start from the bundled data if storage is damaged. */ }
@@ -1480,7 +1481,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await rescheduleReminders(userRef.current?.id, settings).catch(() => undefined);
       }
     },
-    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const goals = goalsForProfilePatch(current, profile, patch); const appSettings = patch.dynamicCalories !== undefined && current.appSettings.dynamicCalories !== patch.dynamicCalories ? { ...current.appSettings, dynamicCalories: patch.dynamicCalories } : current.appSettings; return diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) && appSettings === current.appSettings ? current : { ...current, profile, goals, appSettings }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const invalidTarget = customNutritionTargetError(profile); if (invalidTarget) throw new RangeError(invalidTarget); const goals = goalsForProfilePatch(current, profile, patch); const appSettings = patch.dynamicCalories !== undefined && current.appSettings.dynamicCalories !== patch.dynamicCalories ? { ...current.appSettings, dynamicCalories: patch.dynamicCalories } : current.appSettings; return diaryValuesEqual(profile, current.profile) && diaryValuesEqual(goals, current.goals) && appSettings === current.appSettings ? current : { ...current, profile, goals, appSettings }; }); },
     async uploadMealPhoto(imageBase64) {
       if (authKind.current !== 'oracle') return null;
       const owner = userRef.current?.id;
