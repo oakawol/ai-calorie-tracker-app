@@ -22,6 +22,8 @@ let tokenWriteQueue: Promise<unknown> = Promise.resolve();
 let cachedToken: string | null | undefined;
 let tokenGeneration = 0;
 let tokenWriteGeneration = 0;
+let tokenWritesPending = 0;
+let tokenStorageUncertain = false;
 let tokenReadInFlight: Promise<string | null> | null = null;
 
 export interface OracleUser { id: string; email: string }
@@ -30,13 +32,16 @@ async function readTokenFromStore(): Promise<{ token: string | null; ok: boolean
   if (Platform.OS === 'web') {
     try { return { token: window.localStorage.getItem(TOKEN_KEY), ok: true }; } catch { return { token: webToken, ok: true }; }
   }
-  try { return { token: await SecureStore.getItemAsync(TOKEN_KEY, OPTIONS), ok: true }; } catch { return { token: null, ok: false }; }
+  try { return { token: (await SecureStore.getItemAsync(TOKEN_KEY, OPTIONS)) || null, ok: true }; } catch { return { token: null, ok: false }; }
 }
 async function readToken(): Promise<string | null> {
-  return (await readTokenFromStore()).token;
+  const result = await readTokenFromStore();
+  if (!result.ok) throw new Error('Session storage unavailable');
+  return result.token;
 }
 async function getToken(): Promise<string | null> {
   if (cachedToken !== undefined) return cachedToken;
+  if (tokenWritesPending) { await tokenWriteQueue.catch(() => undefined); return getToken(); }
   if (tokenReadInFlight) return tokenReadInFlight;
   const generation = tokenGeneration;
   const holder: { job?: Promise<string | null> } = {};
@@ -61,29 +66,43 @@ async function getToken(): Promise<string | null> {
 async function writeToken(token: string | null): Promise<void> {
   if (Platform.OS === 'web') {
     webToken = token;
-    try { if (token) window.localStorage.setItem(TOKEN_KEY, token); else window.localStorage.removeItem(TOKEN_KEY); } catch { /* memory only */ }
+    try {
+      if (token) window.localStorage.setItem(TOKEN_KEY, token); else window.localStorage.removeItem(TOKEN_KEY);
+      tokenStorageUncertain = false;
+    } catch { tokenStorageUncertain = true; /* memory only */ }
     return;
   }
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token, OPTIONS);
-  else await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS);
+  else {
+    try { await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS); }
+    catch { await SecureStore.setItemAsync(TOKEN_KEY, '', OPTIONS); }
+  }
+  tokenStorageUncertain = false;
+}
+function queueTokenWrite(write: () => Promise<void>): Promise<void> {
+  tokenWritesPending += 1;
+  const pending = tokenWriteQueue.catch(() => undefined).then(write).finally(() => { tokenWritesPending -= 1; });
+  tokenWriteQueue = pending;
+  return pending;
 }
 async function setToken(token: string | null): Promise<void> {
   tokenGeneration += 1;
-  tokenWriteGeneration += 1;
+  const generation = ++tokenWriteGeneration;
   cachedToken = token;
-  const pending = tokenWriteQueue.catch(() => undefined).then(() => writeToken(token));
-  tokenWriteQueue = pending;
-  try {
-    await pending;
-  } catch (error) {
-    // Storage did not take it. Drop the memory copy so the next read
-    // is fresh, unless a newer token already replaced this one.
-    if (cachedToken === token) {
-      tokenGeneration += 1;
-      cachedToken = undefined;
+  await queueTokenWrite(async () => {
+    try { await writeToken(token); }
+    catch (error) {
+      // Do not fall back to an older account's stored credential after
+      // a failed sign-in. Keep the process signed out; attempt erasure.
+      tokenStorageUncertain = true;
+      if (tokenWriteGeneration === generation) {
+        tokenGeneration += 1;
+        cachedToken = null;
+      }
+      try { await writeToken(null); } catch { /* keep the in-memory revocation */ }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 async function clearTokenIfSame(usedToken: string | null): Promise<void> {
   if (!usedToken) return;
@@ -91,12 +110,25 @@ async function clearTokenIfSame(usedToken: string | null): Promise<void> {
   // Keep the new one and skip storage work.
   if (cachedToken !== undefined && cachedToken !== usedToken) return;
   const writeGeneration = tokenWriteGeneration;
-  const pending = tokenWriteQueue.catch(() => undefined).then(async () => {
+  const pending = queueTokenWrite(async () => {
     // A newer write was queued after this clear. Its intent wins.
     if (tokenWriteGeneration !== writeGeneration) return;
-    const shouldClear = cachedToken !== undefined
-      ? cachedToken === usedToken
-      : await readToken() === usedToken;
+    let shouldClear: boolean;
+    try {
+      shouldClear = cachedToken !== undefined
+        ? cachedToken === usedToken
+        : await readToken() === usedToken;
+    } catch {
+      // Cannot prove a disk token belongs to this old request. Do not
+      // erase an unknown credential, but keep the old session revoked
+      // in this process until an explicit successful sign-in.
+      if (tokenWriteGeneration === writeGeneration && cachedToken === undefined) {
+        tokenGeneration += 1;
+        cachedToken = null;
+        tokenStorageUncertain = true;
+      }
+      return;
+    }
     if (!shouldClear || tokenWriteGeneration !== writeGeneration) return;
     // Already inside the write queue, so write directly here.
     // Calling setToken would queue behind this job and deadlock.
@@ -105,13 +137,10 @@ async function clearTokenIfSame(usedToken: string | null): Promise<void> {
     try {
       await writeToken(null);
     } catch {
-      if (cachedToken === null) {
-        tokenGeneration += 1;
-        cachedToken = undefined;
-      }
+      // A locked secure store must never resurrect the locally revoked session.
+      tokenStorageUncertain = true;
     }
   });
-  tokenWriteQueue = pending;
   await pending.catch(() => undefined);
 }
 // Session expiry hook. A 401 used to clear the token first, so the
@@ -129,16 +158,30 @@ async function runSessionExpiredHandler(token: string | null): Promise<void> {
   // A newer token in memory means this expiry is for a dead session
   // and the live session must keep its push registration.
   if (cachedToken !== undefined && cachedToken !== token) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
       sessionExpiredHandler(token),
-      new Promise<void>(resolve => setTimeout(resolve, 2500)),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 2500); }),
     ]);
   } catch { /* expiry clear still proceeds */ }
+  finally { if (timer !== undefined) clearTimeout(timer); }
+}
+const expiryInFlight = new Map<string, Promise<void>>();
+async function expireToken(usedToken: string | null): Promise<void> {
+  if (!usedToken || (cachedToken !== undefined && cachedToken !== usedToken)) return;
+  const existing = expiryInFlight.get(usedToken);
+  if (existing) return existing;
+  const job = Promise.resolve().then(async () => {
+    await runSessionExpiredHandler(usedToken);
+    await clearTokenIfSame(usedToken);
+  });
+  expiryInFlight.set(usedToken, job);
+  try { await job; } finally { if (expiryInFlight.get(usedToken) === job) expiryInFlight.delete(usedToken); }
 }
 try {
   AppState?.addEventListener?.('change', state => {
-    if (state === 'active') return;
+    if (state === 'active' || tokenWritesPending || tokenStorageUncertain) return;
     tokenGeneration += 1;
     cachedToken = undefined;
     tokenReadInFlight = null;
@@ -159,12 +202,22 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   if (init.signal?.aborted) controller.abort();
   else init.signal?.addEventListener('abort', abortFromCaller, { once: true });
   let body: Record<string, unknown> = {};
+  let validBody = false;
   try {
     response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal });
     // The timer stays armed through the body read. Headers alone
     // arriving fast used to disarm it and a stalled body then hung
     // the caller with no deadline at all.
-    try { body = await response.json() as Record<string, unknown>; } catch (error) {
+    try {
+      if (response.status === 204) validBody = true;
+      else {
+        const value: unknown = await response.json();
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+          body = value as Record<string, unknown>;
+          validBody = true;
+        }
+      }
+    } catch (error) {
       if (init.signal?.aborted || controller.signal.aborted) throw error;
       /* empty */
     }
@@ -175,13 +228,13 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
   if (!response.ok) {
     if (auth && response.status === 401) {
-      await runSessionExpiredHandler(usedToken);
-      await clearTokenIfSame(usedToken);
+      await expireToken(usedToken);
     }
     const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number };
     error.status = response.status;
     throw error;
   }
+  if (!validBody) throw new Error('The Oakawol server returned an invalid response. Please try again.');
   return body;
 }
 export async function oracleSessionToken(): Promise<string | null> {
@@ -208,8 +261,7 @@ export async function oracleCurrentUser(): Promise<OracleUser | null> {
     const body = await call('/me', {}, true, 30000, AUTH_MESSAGES, usedToken);
     const user = body.user as OracleUser | undefined;
     if (typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) {
-      await clearTokenIfSame(usedToken);
-      return null;
+      throw new Error('The Oakawol server returned an invalid account response. Please try again.');
     }
     return user;
   } catch (error) {
@@ -290,7 +342,7 @@ export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes
       `${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`,
       { headers: { Authorization: `Bearer ${token}` } },
       async response => {
-        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This meal photo is not available.'); }
+        if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This meal photo is not available.'); }
         const bytes = new Uint8Array(await response.arrayBuffer());
         return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
       },
@@ -335,7 +387,7 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
       `${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`,
       { headers: { Authorization: `Bearer ${token}` } },
       async response => {
-        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This food image is not available.'); }
+        if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This food image is not available.'); }
         const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
         const bytes = new Uint8Array(await response.arrayBuffer());
         return `data:${mime};base64,${bytesToBase64(bytes)}`;
@@ -374,15 +426,23 @@ export async function oracleScannerRequest(
       : 'Could not reach the Oakawol server scanner. Check your internet and try again.');
   }
   let payload: Record<string, unknown> = {};
-  try { payload = await response.json() as Record<string, unknown>; } catch { /* empty */ }
+  let validPayload = false;
+  try {
+    const value: unknown = await response.json();
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      payload = value as Record<string, unknown>;
+      validPayload = true;
+    }
+  } catch { /* handled below */ }
   if (!response.ok) {
-    if (response.status === 401) await clearTokenIfSame(token);
+    if (response.status === 401) await expireToken(token);
     const error = new Error(typeof payload.error === 'string' && payload.error
       ? payload.error
       : 'The server scanner could not finish. Please try again.') as Error & { status?: number };
     error.status = response.status;
     throw error;
   }
+  if (!validPayload) throw new Error('The server scanner returned an invalid response. Please try again.');
   return payload;
 }
 
@@ -717,7 +777,7 @@ export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt:
       `${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`,
       { headers: { Authorization: `Bearer ${token}` } },
       async response => {
-        if (!response.ok) { if (response.status === 401) await clearTokenIfSame(token); throw new Error('This profile photo is not available.'); }
+        if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This profile photo is not available.'); }
         const bytes = new Uint8Array(await response.arrayBuffer());
         return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
       },
