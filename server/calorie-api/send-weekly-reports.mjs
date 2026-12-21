@@ -8,10 +8,20 @@ import { weeklyReportEmailHtml } from './email-template.mjs';
 import { readProviderJson } from './server-round5.mjs';
 import { SQLITE_BUSY_TIMEOUT_PRAGMA } from './server-round17.mjs';
 
-function loadEnvFile() {
+export function loadEnvFile() {
 const envPath = process.env.ENV_PATH || path.join(process.cwd(), '.env');
-if (fs.existsSync(envPath)) {
-  for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+if (!fs.existsSync(envPath)) return;
+let content;
+try {
+  content = fs.readFileSync(envPath, 'utf8');
+} catch (error) {
+  // systemd loads the root owned env file and passes values in the
+  // process environment. The service user cannot read that file and
+  // must not need to. Only fail when no values were supplied.
+  if (error?.code === 'EACCES' && process.env.AUTH_SECRET) return;
+  throw error;
+}
+  for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     const i = line.indexOf('=');
@@ -23,7 +33,6 @@ if (fs.existsSync(envPath)) {
     }
     if (key && !process.env[key]) process.env[key] = val;
   }
-}
 }
 
 // One user failing must never stop the run for everyone else. A bad
