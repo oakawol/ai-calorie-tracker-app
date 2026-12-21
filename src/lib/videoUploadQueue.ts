@@ -142,6 +142,15 @@ async function currentRecord(accountId: string, clientMessageId: string): Promis
   return records.find(record => record.clientMessageId === clientMessageId) ?? null;
 }
 
+// Synchronous live copy when records are already loaded. Pause
+// and resume must stamp their flag in the same tick as the tap,
+// or a complete check in between could read the old flag.
+function cachedRecord(accountId: string, clientMessageId: string): VideoUploadRecord | null | undefined {
+  const records = recordsByAccount.get(accountId);
+  if (!records) return undefined;
+  return records.find(record => record.clientMessageId === clientMessageId) ?? null;
+}
+
 function isCancelledRecord(record: VideoUploadRecord | null): boolean {
   return !record || record.state === 'cancelled';
 }
@@ -305,6 +314,7 @@ async function finishRecord(record: VideoUploadRecord, messageId?: string): Prom
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, {
     state: 'done',
+    pausedByUser: false,
     bytesUploaded: record.sourceBytes,
     messageId,
     error: undefined,
@@ -319,22 +329,31 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
   if (!record.uploadId) throw new Error('Video upload session is missing.');
   // A cancel that landed while parts were uploading must not be
   // overwritten back to processing or completed on the server.
-  if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+  // A pause in the same window must not finish and send either:
+  // every part can already be on the server while the person has
+  // paused, and completing is the step that sends the message.
+  const beforeComplete = await currentRecord(record.accountId, record.clientMessageId);
+  if (isCancelledRecord(beforeComplete)) {
     await deleteUploadSession(record, record.uploadId);
     throw new Error('cancelled');
   }
+  if (beforeComplete!.pausedByUser) throw new Error('paused');
   await updateRecord(record.accountId, record.clientMessageId, {
     state: 'processing',
     bytesUploaded: record.sourceBytes,
     error: undefined,
   });
-  // Recheck after the processing write: a cancel during that
-  // await must not start the server complete at all.
+  // Recheck after the processing write: a cancel or pause during
+  // that await must not start the server complete at all. A pause
+  // after this check cannot recall a complete already in flight,
+  // so that message lands and finish marks it done honestly.
+  const readyToComplete = await currentRecord(record.accountId, record.clientMessageId);
   if (cancelledVideoClientIds.has(record.clientMessageId)
-    || isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+    || isCancelledRecord(readyToComplete)) {
     await deleteUploadSession(record, record.uploadId);
     throw new Error('cancelled');
   }
+  if (readyToComplete!.pausedByUser) throw new Error('paused');
   try {
     const body = await api(`/rooms/${record.roomId}/video-uploads/${record.uploadId}/complete`, {
       method: 'POST',
@@ -347,6 +366,7 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
     if (!await finishRecord(record, message?.id)) throw new Error('cancelled');
   } catch (error) {
     if (error instanceof Error && error.message === 'cancelled') throw error;
+    const receivedParts = (error as { receivedParts?: number[] })?.receivedParts;
     // A cancel during a failed complete must not resurrect the
     // record back to uploading for another attempt.
     if (cancelledVideoClientIds.has(record.clientMessageId)
@@ -354,7 +374,19 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
       await deleteUploadSession(record, record.uploadId);
       throw new Error('cancelled');
     }
-    const receivedParts = (error as { receivedParts?: number[] })?.receivedParts;
+    // A pause during a failed complete keeps the record paused.
+    // The received parts persist with it so resume can finish
+    // from the server copy instead of uploading again.
+    if ((await currentRecord(record.accountId, record.clientMessageId))?.pausedByUser) {
+      if (receivedParts) {
+        await updateRecord(record.accountId, record.clientMessageId, {
+          state: 'paused',
+          receivedParts,
+          bytesUploaded: Math.min(record.sourceBytes, receivedParts.length * 8 * 1024 * 1024),
+        });
+      }
+      throw new Error('paused');
+    }
     if (receivedParts && record.attempts < 5) {
       const nextAttempts = record.attempts + 1;
       await updateRecord(record.accountId, record.clientMessageId, {
@@ -389,11 +421,12 @@ function scheduleRetry(record: VideoUploadRecord): void {
 // failed state and no timer. Account changes leave the record as
 // it was so the owning account can resume it later.
 async function failRecord(record: VideoUploadRecord, error: unknown): Promise<void> {
-  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed' || error.message === 'cancelled')) return;
+  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed' || error.message === 'cancelled' || error.message === 'paused')) return;
   if (!isCurrentAccount(record.accountId)) return;
-  // A cancelled or removed record must not come back as failed
-  // with a retry timer behind it.
-  if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) return;
+  // A cancelled, removed or paused record must not come back as
+  // failed with a retry timer behind it.
+  const live = await currentRecord(record.accountId, record.clientMessageId);
+  if (isCancelledRecord(live) || live!.pausedByUser) return;
   const permanent = isPermanentVideoUploadStatus(errorStatus(error));
   const next = await updateRecord(record.accountId, record.clientMessageId, {
     state: 'failed',
@@ -607,13 +640,19 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
   try {
     await startNativeTask(record);
   } catch (error) {
-    if (error instanceof Error && (error.message === 'already_complete' || error.message === 'cancelled')) return record;
+    if (error instanceof Error && (error.message === 'already_complete' || error.message === 'cancelled' || error.message === 'paused')) return recordsByAccount.get(input.accountId)?.find(item => item.clientMessageId === record.clientMessageId) ?? record;
     await failRecord(record, error);
   }
   return recordsByAccount.get(input.accountId)?.find(item => item.clientMessageId === record.clientMessageId) ?? record;
 }
 
 export async function pauseVideoUpload(record: VideoUploadRecord): Promise<void> {
+  // A finished or cancelled record must not flip back to paused
+  // in the short window before it leaves the list.
+  const cached = cachedRecord(record.accountId, record.clientMessageId);
+  const live = cached === undefined
+    ? await currentRecord(record.accountId, record.clientMessageId) : cached;
+  if (!live || live.state === 'done' || live.state === 'cancelled') return;
   const retry = retryTimers.get(record.clientMessageId);
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, { state: 'paused', pausedByUser: true });
@@ -622,16 +661,37 @@ export async function pauseVideoUpload(record: VideoUploadRecord): Promise<void>
 
 export async function resumeVideoUpload(record: VideoUploadRecord): Promise<void> {
   if (!isCurrentAccount(record.accountId)) return;
+  const cached = cachedRecord(record.accountId, record.clientMessageId);
+  const live = cached === undefined
+    ? await currentRecord(record.accountId, record.clientMessageId) : cached;
+  if (!live || live.state === 'done' || live.state === 'cancelled') return;
   const next = await updateRecord(record.accountId, record.clientMessageId, {
     state: 'uploading',
     pausedByUser: false,
     permanentFailure: undefined,
     error: undefined,
   });
+  if (!next) return;
   const task = tasks.get(record.clientMessageId);
-  if (task && boundTasks.get(record.clientMessageId) === task) {
+  // Pausing held the finish back with every part already on the
+  // server. Resume must run that finish, because resuming a done
+  // native task sends nothing and the video would sit forever.
+  if (next.uploadId && (next.receivedParts.length >= next.partCount
+    || String(task?.state || '').toUpperCase() === 'DONE')) {
+    try {
+      await completeOnServer(next);
+      if (task && tasks.get(record.clientMessageId) === task) {
+        const native = await nativeModule().catch(() => null);
+        native?.completeHandler(record.clientMessageId);
+        tasks.delete(record.clientMessageId);
+        boundTasks.delete(record.clientMessageId);
+      }
+    } catch (error) {
+      await failRecord(next, error);
+    }
+  } else if (task && boundTasks.get(record.clientMessageId) === task) {
     await task.resume().catch(() => reconcileVideoUploads(record.accountId));
-  } else if (next) {
+  } else {
     await startNativeTask(next).catch(error => failRecord(next, error));
   }
 }
@@ -686,8 +746,12 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
         bindTask(record, task);
         const state = String(task.state || '').toUpperCase();
         if (state === 'DONE') {
+          // A paused upload with every part sent stays paused.
+          // Completing here would send the message the person
+          // paused, so the finish waits for resume instead.
+          if (record.pausedByUser) continue;
           try { await completeOnServer(record); } catch (error) {
-            if (!record.pausedByUser) await failRecord(record, error);
+            await failRecord(record, error);
           }
           native.completeHandler(record.clientMessageId);
         } else if (state === 'PAUSED' && !record.pausedByUser) {

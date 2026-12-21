@@ -392,6 +392,9 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
 
 // After a queue row is removed the current pointer may need repair.
 // Removing the playing song advances to the following queued song.
+// Removing a paused or stopped current song only moves the pointer:
+// the next song keeps that same paused or idle status and never
+// starts playing on its own.
 export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBeforeRemoval, serverNowMs) {
   const current = {
     currentQueueId: state?.currentQueueId || null,
@@ -409,7 +412,7 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
     state: {
       ...current,
       currentQueueId: nextId,
-      status: nextId ? current.status === 'paused' ? 'paused' : 'playing' : 'idle',
+      status: nextId ? current.status : 'idle',
       positionMs: 0,
       updatedAt: serverNowMs,
       durationMs: 0,

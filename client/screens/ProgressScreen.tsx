@@ -209,6 +209,8 @@ export default function ProgressScreen() {
     () => sortedWeights.filter((item) => item.date >= rangeStart),
     [rangeStart, sortedWeights],
   );
+  // Chart weights are converted once here into the shown unit.
+  // Read them as shown values later. Never convert them again.
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => CHART_DATE_FORMAT.format(new Date(date + 'T12:00:00')), []);
@@ -433,7 +435,7 @@ export default function ProgressScreen() {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {[
-            ['Latest in range', chart.data.length ? formatWeightKg(chart.data.at(-1)!.weight, unitSystem) : 'Unknown', C.orange],
+            ['Latest in range', chart.data.length ? `${chart.data.at(-1)!.weight.toFixed(1)} ${weightUnit}` : 'Unknown', C.orange],
             ['Change in range', chart.change === null ? (chart.data.length ? 'One entry in range' : 'Unknown') : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
             ['To target', goalReached ? `0 ${weightUnit}` : chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
           ].map(([label, value, color]) => (
@@ -445,7 +447,7 @@ export default function ProgressScreen() {
         </View>
 
         {chart.points.length ? (
-          <View accessible accessibilityLabel={`Weight chart for the last ${range} days. Change is from the first entry in this range to the latest entry in this range. Latest in range ${chart.data.length ? formatWeightKg(chart.data.at(-1)!.weight, unitSystem) : 'unknown'}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
+          <View accessible accessibilityLabel={`Weight chart for the last ${range} days. Change is from the first entry in this range to the latest entry in this range. Latest in range ${chart.data.length ? `${chart.data.at(-1)!.weight.toFixed(1)} ${weightUnit}` : 'unknown'}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
             <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={Math.round(Math.max(240, Math.min(width, 1180) - (width < 350 ? 28 : width < 400 ? 32 : width < 700 ? 36 : 68) - (compact ? 34 : 48)) * WEIGHT_CHART.height / WEIGHT_CHART.width)}>
               {chart.ticks.map((tick) => (
                 <React.Fragment key={tick.value}>

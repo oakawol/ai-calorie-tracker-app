@@ -2203,8 +2203,24 @@ export default function LogScreen() {
       effectiveCookingStyle,
     )
     : undefined;
+  // Preview unknown list must use the typed trans fat and added
+  // sugar values, not the original food values. Typing a value
+  // removes it from unknown. Clearing a value makes it unknown.
+  // Untouched values that no longer fit edited fat or sugar drop
+  // to unknown, same as final save.
+  const previewTransFat = food && scaled && baseExtras.transFat !== undefined
+    && (baseExtras.transFat !== food.transFat
+      || Math.round(baseExtras.transFat * multiplier * 1000) / 1000 <= scaled.fat + 0.2)
+    ? Math.round(baseExtras.transFat * multiplier * 1000) / 1000
+    : undefined;
+  const previewAddedSugar = food && scaled && baseExtras.addedSugar !== undefined
+    && (baseExtras.addedSugar !== food.addedSugar
+      || Math.round(baseExtras.addedSugar * multiplier * 1000) / 1000
+        <= (baseExtras.sugar === undefined ? scaled.carbs : baseExtras.sugar * multiplier) + 0.2)
+    ? Math.round(baseExtras.addedSugar * multiplier * 1000) / 1000
+    : undefined;
   const displayMissingNutrients = food
-    ? missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, previewSaturatedFat, baseExtras.sodiumMg)
+    ? missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, previewSaturatedFat, baseExtras.sodiumMg, previewTransFat, previewAddedSugar)
     : undefined;
   const displayPer100 = food && scaled
     ? baseQuantity.grams
@@ -2213,8 +2229,8 @@ export default function LogScreen() {
         sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
         sodiumMg: baseExtras.sodiumMg === undefined ? undefined : Math.round(baseExtras.sodiumMg * multiplier * 1000) / 1000,
         saturatedFat: previewSaturatedFat,
-        transFat: baseExtras.transFat === undefined ? undefined : Math.round(baseExtras.transFat * multiplier * 1000) / 1000,
-        addedSugar: baseExtras.addedSugar === undefined ? undefined : Math.round(baseExtras.addedSugar * multiplier * 1000) / 1000,
+        transFat: previewTransFat,
+        addedSugar: previewAddedSugar,
       }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier)))
       : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
           && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
@@ -2530,6 +2546,8 @@ export default function LogScreen() {
                     + (macroInputs.sugar ? ', sugar ' + macroInputs.sugar + ' g' : ', sugar unknown')
                     + (macroInputs.sodium ? ', sodium ' + macroInputs.sodium + ' mg' : ', sodium unknown')
                     + (macroInputs.saturated ? ', saturated fat ' + macroInputs.saturated + ' g' : ', saturated fat unknown')
+                    + (macroInputs.trans ? ', trans fat ' + macroInputs.trans + ' g' : ', trans fat unknown')
+                    + (macroInputs.added ? ', added sugar ' + macroInputs.added + ' g' : ', added sugar unknown')
                     + '. Preserve the edited quantity and manual edits unless the correction clearly changes them.';
                   const jobOwner = accountOwnerKey;
                   const target = lockedScanTarget ? { date: lockedScanTarget.date, meal: lockedScanTarget.meal } : null;

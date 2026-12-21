@@ -371,16 +371,15 @@ test('packet health chain comes from actual keys', () => {
   const lunaExa = packetSearchHealth({ ...models, pollinationsKey: 'k', exaKey: 'k' });
   assert.deepEqual(lunaExa.chain, ['openai/gpt-6-luna', 'exa_search', 'open_food_facts']);
   assert.equal(lunaExa.configured, true);
-  // Google without Exa is still packet search.
+  // Settled order is Exa then Open Food Facts only. Old Google
+  // keys never list a Google source.
   const google = packetSearchHealth({
     ...models, geminiKey: 'k', googleSearchKey: 'k', googleSearchCx: 'cx',
   });
   assert.equal(google.configured, true);
-  assert.deepEqual(google.sources, ['google_programmable_search', 'open_food_facts']);
+  assert.deepEqual(google.sources, ['open_food_facts']);
   assert.deepEqual(google.models, ['gemini-3.5-flash-lite']);
   assert.equal(google.model, 'gemini-3.5-flash-lite');
-  // Google key without cx, and Exa with no extraction model, do
-  // not list a source that cannot run.
   assert.deepEqual(
     packetSearchHealth({ ...models, geminiKey: 'k', googleSearchKey: 'k' }).sources,
     ['open_food_facts'],
@@ -399,7 +398,7 @@ test('packet health chain comes from actual keys', () => {
     'openai/gpt-6-luna', 'alibaba/qwen3.7-flash', 'gemini-3.5-flash-lite',
   ]);
   assert.deepEqual(all.chain, [
-    'openai/gpt-6-luna', 'exa_search', 'google_programmable_search', 'open_food_facts',
+    'openai/gpt-6-luna', 'exa_search', 'open_food_facts',
   ]);
   assert.match(serverSource, /scannerFrontPacketSearch: packetHealth\.configured/);
   assert.match(serverSource, /scannerPacketSearchChain: packetHealth\.chain/);

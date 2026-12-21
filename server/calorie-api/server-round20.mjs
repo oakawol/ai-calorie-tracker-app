@@ -59,21 +59,18 @@ export function unreadBadgesFor(db, userIds) {
 // Packet search health, built from the keys that actually exist.
 //
 // The chain used to name the Pollinations model and the Exa source
-// whether or not their keys were configured, and the front packet
-// boolean only looked at Exa even though Google Programmable
-// Search and Open Food Facts also search. Extraction models list
-// only when their key exists. Exa and Google sources list only
-// when their key exists and an extraction model can read their
-// results, which is the same gate the search functions apply.
-// Open Food Facts needs no key and no extraction model, so packet
-// search is configured whenever any of the three sources can run.
+// whether or not their keys were configured. Extraction models
+// list only when their key exists. The settled packet search
+// order is Exa first, then Open Food Facts only: there is no
+// Google Programmable route, so its old keys never list a
+// source here. Exa lists only when its key exists and an
+// extraction model can read its results. Open Food Facts needs
+// no key and no extraction model.
 export function packetSearchHealth({
   pollinationsKey = '',
   aiGatewayKey = '',
   geminiKey = '',
   exaKey = '',
-  googleSearchKey = '',
-  googleSearchCx = '',
   pollinationsModel = '',
   aiGatewayModel = '',
   geminiModel = '',
@@ -94,7 +91,6 @@ export function packetSearchHealth({
   const canExtract = models.length > 0;
   const sources = [
     ...(exaKey && canExtract ? ['exa_search'] : []),
-    ...(googleSearchKey && googleSearchCx && canExtract ? ['google_programmable_search'] : []),
     'open_food_facts',
   ];
   return {

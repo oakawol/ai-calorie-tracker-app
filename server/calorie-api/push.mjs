@@ -520,7 +520,11 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
             body: visiblePushBody(message),
             data: visiblePushData(message),
             ...(isSecretPush(message)
-              ? { richContent: undefined, channelId: 'oakawol-steps', categoryId: 'oakawol-health' }
+              // Subtitle rides the spread above like the title
+              // did. A secret alert strips it with the image,
+              // so no room or sender line shows beside the
+              // steps copy on the Expo route either.
+              ? { subtitle: undefined, richContent: undefined, channelId: 'oakawol-steps', categoryId: 'oakawol-health' }
               : {}),
           };
           const capped = visible.badge === undefined || message.ackOnly

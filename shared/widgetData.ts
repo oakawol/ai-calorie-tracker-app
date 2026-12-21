@@ -58,14 +58,19 @@ export function buildWidgetSnapshot(input: {
   const caloriesGoal = Math.max(1, Math.round(input.goals.calories || 2000));
   const proteinGoal = Math.max(1, round1(input.goals.protein || 100));
   fiberGoal = Math.max(1, round1(fiberGoal));
+  // State and left value use the same rounded eaten value that the
+  // widget shows. A raw total just below or above goal must never
+  // read as 0 LEFT or 0 OVER. It reads as 0 DONE.
+  const caloriesEaten = Math.round(total.calories);
+  const proteinEaten = round1(total.protein);
   return {
     date,
-    caloriesLeft: Math.round(Math.abs(caloriesGoal - total.calories)),
+    caloriesLeft: Math.abs(caloriesGoal - caloriesEaten),
     caloriesGoal,
-    caloriesEaten: Math.round(total.calories),
-    proteinLeft: round1(Math.abs(proteinGoal - total.protein)),
+    caloriesEaten,
+    proteinLeft: round1(Math.abs(proteinGoal - proteinEaten)),
     proteinGoal,
-    proteinEaten: round1(total.protein),
+    proteinEaten,
     fiberValue: round1(Math.abs(fiberGoal - fiberEaten)),
     fiberGoal,
     fiberEaten,
@@ -76,8 +81,8 @@ export function buildWidgetSnapshot(input: {
       : 0,
     // Exact goal is done, not zero left. Protein and fiber above goal
     // are extra, not over. Calories above goal stay over.
-    caloriesState: total.calories > caloriesGoal ? 'OVER' : total.calories === caloriesGoal ? 'DONE' : 'LEFT',
-    proteinState: round1(total.protein) > proteinGoal ? 'EXTRA' : round1(total.protein) === proteinGoal ? 'DONE' : 'LEFT',
+    caloriesState: caloriesEaten > caloriesGoal ? 'OVER' : caloriesEaten === caloriesGoal ? 'DONE' : 'LEFT',
+    proteinState: proteinEaten > proteinGoal ? 'EXTRA' : proteinEaten === proteinGoal ? 'DONE' : 'LEFT',
     fiberState: !fiberKnown ? 'UNKNOWN' : fiberEaten > fiberGoal ? 'EXTRA' : fiberEaten === fiberGoal ? 'DONE' : 'LEFT',
     theme: input.theme === 'light' ? 'light' : 'pure_dark',
     avatarId: /^(male|female)-\d{2}$/.test(input.profile.avatarId ?? '')

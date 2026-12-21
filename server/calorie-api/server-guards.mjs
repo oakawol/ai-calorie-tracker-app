@@ -288,7 +288,11 @@ export function containsInlinePhoto(value) {
   while (stack.length) {
     const item = stack.pop();
     if (typeof item === 'string') {
-      if (/^data:image\//i.test(item) && /;base64,/i.test(item)) return true;
+      // Spaces and line breaks inside the data address do not
+      // make it any less an inline photo: a leading space,
+      // data: image/png, ; base64 and base64 , all count.
+      const compact = item.replace(/[\s\u0000-\u0020]+/g, '');
+      if (/^data:image\//i.test(compact) && /;base64,/i.test(compact)) return true;
     } else if (Array.isArray(item)) {
       for (let index = item.length - 1; index >= 0; index -= 1) stack.push(item[index]);
     } else if (item && typeof item === 'object') {

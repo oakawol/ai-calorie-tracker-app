@@ -20,7 +20,11 @@ export interface HealthConnectMass { value: number; unit: 'grams' }
 export function healthConnectMealExtras(
   log: FoodLog,
 ): Record<string, HealthConnectMass> {
-  const missing = new Set((log.missingNutrients ?? []).map(item => item.toLowerCase()));
+  // Missing names in the app use plain words such as saturated fat
+  // and trans fat. Match every spelling the same way, with spaces
+  // and underscores removed, so unknown never exports as a value.
+  const missingKey = (item: string) => item.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const missing = new Set((log.missingNutrients ?? []).map(missingKey));
   const micro = log.micronutrients ?? {};
   const out: Record<string, HealthConnectMass> = {};
   const grams = (
@@ -30,7 +34,7 @@ export function healthConnectMealExtras(
     maxGrams = 100000,
   ) => {
     if (value === undefined || !Number.isFinite(value) || value < 0 || value > maxGrams) return;
-    if (missingNames.some(name => missing.has(name))) return;
+    if (missingNames.some(name => missing.has(missingKey(name)))) return;
     out[field] = { value, unit: 'grams' };
   };
   const fromMg = (field: string, value: number | undefined, missingNames: string[]) => {
@@ -44,8 +48,8 @@ export function healthConnectMealExtras(
 
   grams('dietaryFiber', log.fiber ?? micro.fiber_g, ['fiber', 'fiber_g']);
   grams('sugar', log.sugar ?? micro.sugar_g, ['sugar', 'sugar_g']);
-  grams('saturatedFat', log.saturatedFat ?? micro.saturated_fat_g, ['saturatedfat', 'saturated_fat', 'saturated_fat_g']);
-  grams('transFat', log.transFat ?? micro.trans_fat_g, ['transfat', 'trans_fat', 'trans_fat_g']);
+  grams('saturatedFat', log.saturatedFat ?? micro.saturated_fat_g, ['saturated fat', 'saturatedFat', 'saturated_fat', 'saturated_fat_g']);
+  grams('transFat', log.transFat ?? micro.trans_fat_g, ['trans fat', 'transFat', 'trans_fat', 'trans_fat_g']);
   fromMg('sodium', log.sodiumMg ?? micro.sodium_mg, ['sodium', 'sodium_mg', 'sodiummg']);
   // Added sugar has no Health Connect field. It stays in the app and
   // is never folded into total sugar.

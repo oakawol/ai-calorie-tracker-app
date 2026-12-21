@@ -2873,13 +2873,18 @@ export default function RoomChatScreen() {
     },
   });
   const [recording, setRecording] = useState(false);
-  const [recordPaused, setRecordPaused] = useState(false);
+  const [recordPaused, setRecordPausedState] = useState(false);
   const recordDataRef = useRef<{ durationMs: number; samples: number[] }>({ durationMs: 0, samples: [] });
   const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
   // Voice session tracking so a room switch cancels recording and
   // preview instead of carrying them into the next room. The session
   // number also drops start and stop work that finishes after a switch.
   const recordingRef = useRef(false);
+  const recordPausedRef = useRef(false);
+  // True while a stop to preview, a send stop or a cancel stop is
+  // in flight. Cancel and pause taps land in that window because
+  // the recording bar stays up until the stop settles.
+  const voiceStoppingRef = useRef(false);
   const voicePreviewRef = useRef<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
   const voiceSessionRef = useRef(0);
   const recorderRef = useRef(recorder);
@@ -2887,6 +2892,10 @@ export default function RoomChatScreen() {
   const setRecordingBoth = useCallback((value: boolean) => {
     recordingRef.current = value;
     setRecording(value);
+  }, []);
+  const setRecordPaused = useCallback((value: boolean) => {
+    recordPausedRef.current = value;
+    setRecordPausedState(value);
   }, []);
   const setVoicePreviewBoth = useCallback((value: { uri: string; durationMs: number; waveform: number[]; roomId: string } | null) => {
     voicePreviewRef.current = value;
@@ -2905,14 +2914,14 @@ export default function RoomChatScreen() {
     const preview = voicePreviewRef.current;
     if (preview) deleteVoiceFile(preview.uri);
     setVoicePreviewBoth(null);
-    if (recordingRef.current) {
+    if (recordingRef.current && !voiceStoppingRef.current) {
       try { void recorderRef.current.stop().catch(() => undefined); } catch { /* already stopped */ }
       void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
     }
     setRecordingBoth(false);
     setRecordPaused(false);
     recordDataRef.current = { durationMs: 0, samples: [] };
-  }, [deleteVoiceFile, setRecordingBoth, setVoicePreviewBoth]);
+  }, [deleteVoiceFile, setRecordPaused, setRecordingBoth, setVoicePreviewBoth]);
   const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   // Upload progress is tagged with the entry, album and room
@@ -6169,8 +6178,12 @@ export default function RoomChatScreen() {
   });
 
   const toggleRecordingPause = () => {
+    // Pause or resume during a stop or cancel must not touch the
+    // recorder. Resuming there could restart the microphone after
+    // the stop settles, with no recording bar left to show it.
+    if (voiceStoppingRef.current || !recordingRef.current) return;
     try {
-      if (recordPaused) {
+      if (recordPausedRef.current) {
         recorder.record();
         setRecordPaused(false);
       } else {
@@ -6184,56 +6197,80 @@ export default function RoomChatScreen() {
   };
 
   const stopRecordingToPreview = (sendAfter = false) => act(async () => {
-    const roomId = activeRoomRef.current;
-    const session = voiceSessionRef.current;
-    const replyToId = replyTo?.id;
-    const durationMs = recordDataRef.current.durationMs;
-    let uri: string | null = null;
+    voiceStoppingRef.current = true;
     try {
-      try { await recorder.stop(); } catch { /* stop errors must not crash */ }
-      uri = recorder.uri;
+      const roomId = activeRoomRef.current;
+      const session = voiceSessionRef.current;
+      const replyToId = replyTo?.id;
+      const durationMs = recordDataRef.current.durationMs;
+      let uri: string | null = null;
+      try {
+        try { await recorder.stop(); } catch { /* stop errors must not crash */ }
+        uri = recorder.uri;
+      } finally {
+        setRecordingBoth(false);
+        setRecordPaused(false);
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      }
+      // Cancel or a room switch cancelled this session while stopping. Discard the
+      // file quietly instead of previewing or sending it in the new room.
+      if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) {
+        if (uri) deleteVoiceFile(uri);
+        return;
+      }
+      if (!uri) throw new Error('Voice note could not be recorded 🐣 Please try again.');
+      if (durationMs < 700) {
+        deleteVoiceFile(uri);
+        throw new Error('Voice note is too short 🐣');
+      }
+      const waveform = normalizeWaveform(recordDataRef.current.samples, 32);
+      if (sendAfter && roomId) {
+        const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
+        const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
+          : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
+        await enqueueMessage({
+          clientId: newClientMessageId(), roomId, kind: 'voice',
+          text: '', replyTo: replyToId, mimeType, fileUri: uri,
+          fileName: `voice.${ext || 'm4a'}`, durationMs,
+          waveform, createdAt: Date.now(), attempts: 0,
+        });
+        setReplyTo(null);
+        return;
+      }
+      if (roomId) setVoicePreviewBoth({ uri, durationMs, waveform, roomId });
     } finally {
-      setRecordingBoth(false);
-      setRecordPaused(false);
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      voiceStoppingRef.current = false;
     }
-    // Room switch cancelled this session while stopping. Discard the
-    // file quietly instead of previewing or sending it in the new room.
-    if (voiceSessionRef.current !== session || activeRoomRef.current !== roomId) {
-      if (uri) deleteVoiceFile(uri);
-      return;
-    }
-    if (!uri) throw new Error('Voice note could not be recorded 🐣 Please try again.');
-    if (durationMs < 700) {
-      deleteVoiceFile(uri);
-      throw new Error('Voice note is too short 🐣');
-    }
-    const waveform = normalizeWaveform(recordDataRef.current.samples, 32);
-    if (sendAfter && roomId) {
-      const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
-      const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
-        : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
-      await enqueueMessage({
-        clientId: newClientMessageId(), roomId, kind: 'voice',
-        text: '', replyTo: replyToId, mimeType, fileUri: uri,
-        fileName: `voice.${ext || 'm4a'}`, durationMs,
-        waveform, createdAt: Date.now(), attempts: 0,
-      });
-      setReplyTo(null);
-      return;
-    }
-    if (roomId) setVoicePreviewBoth({ uri, durationMs, waveform, roomId });
   });
 
-  const cancelRecording = () => act(async () => {
-    voiceSessionRef.current += 1;
-    try { await recorder.stop(); } catch { /* already stopped */ }
-    if (recorder.uri) deleteVoiceFile(recorder.uri);
-    setRecordingBoth(false);
-    setRecordPaused(false);
-    recordDataRef.current = { durationMs: 0, samples: [] };
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-  });
+  const cancelRecording = () => {
+    // Cancel during a stop to preview or send wins at once. The
+    // busy guard would drop a normal cancel there and the note
+    // would still preview or send, so stamp the session here and
+    // let the stop already in flight discard the file. No second
+    // recorder stop runs beside the first one.
+    if (voiceStoppingRef.current && recordingRef.current) {
+      voiceSessionRef.current += 1;
+      setRecordingBoth(false);
+      setRecordPaused(false);
+      recordDataRef.current = { durationMs: 0, samples: [] };
+      return undefined;
+    }
+    return act(async () => {
+      voiceStoppingRef.current = true;
+      try {
+        voiceSessionRef.current += 1;
+        try { await recorder.stop(); } catch { /* already stopped */ }
+        if (recorder.uri) deleteVoiceFile(recorder.uri);
+        setRecordingBoth(false);
+        setRecordPaused(false);
+        recordDataRef.current = { durationMs: 0, samples: [] };
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      } finally {
+        voiceStoppingRef.current = false;
+      }
+    });
+  };
 
   const deleteVoicePreview = () => {
     const uri = voicePreviewRef.current?.uri;

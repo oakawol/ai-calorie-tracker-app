@@ -170,9 +170,6 @@ const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/go
 const SCANNER_ATTEMPT_TIMEOUT_MS = Number(process.env.SCANNER_ATTEMPT_TIMEOUT_MS || 20000);
 const SCANNER_CLOUDFLARE_TIMEOUT_MS = Number(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS || 25000);
 const OPEN_FOOD_FACTS_SEARCH_BASE = (process.env.OPEN_FOOD_FACTS_SEARCH_BASE || 'https://search.openfoodfacts.org').replace(/\/+$/, '');
-const GOOGLE_SEARCH_API_KEY = process.env.GOOGLE_SEARCH_API_KEY || process.env.GOOGLE_PROGRAMMABLE_SEARCH_API_KEY || '';
-const GOOGLE_SEARCH_CX = process.env.GOOGLE_SEARCH_CX || process.env.GOOGLE_PROGRAMMABLE_SEARCH_CX || '';
-const GOOGLE_SEARCH_API_BASE = (process.env.GOOGLE_SEARCH_API_BASE || 'https://www.googleapis.com/customsearch/v1').replace(/\/+$/, '');
 const EXA_API_KEY = process.env.EXA_API_KEY || '';
 const EXA_SEARCH_API_BASE = (process.env.EXA_SEARCH_API_BASE || 'https://api.exa.ai/search').replace(/\/+$/, '');
 const COHERE_API_KEY = process.env.COHERE_API_KEY || '';
@@ -1786,41 +1783,6 @@ async function exaPacketSearch(estimate, kind) {
   }
 }
 
-async function googleProgrammablePacketSearch(estimate, kind) {
-  if (!GOOGLE_SEARCH_API_KEY || !GOOGLE_SEARCH_CX || (!AI_GATEWAY_API_KEY && !GEMINI_API_KEY && !POLLINATIONS_API_KEY)) return { candidate: null, providerError: false };
-  const identity = [estimate.brand, estimate.food_name, estimate.product_variant, estimate.price_inr ? `Rs ${estimate.price_inr}` : ''].filter(Boolean).join(' ');
-  const queries = [
-    `${identity} pack weight nutrition sodium site:blinkit.com OR site:zepto.com OR site:swiggy.com OR site:bigbasket.com OR site:amazon.in OR site:flipkart.com OR site:jiomart.com`,
-    `${identity} nutrition per 100g sodium site:openfoodfacts.org`,
-  ];
-  const items = [];
-  let providerError = false;
-  for (const q of queries) {
-    if (items.length) break;
-    try {
-      const params = new URLSearchParams({ key: GOOGLE_SEARCH_API_KEY, cx: GOOGLE_SEARCH_CX, q, num: '10', gl: 'in', hl: 'en' });
-      const response = await fetch(`${GOOGLE_SEARCH_API_BASE}?${params}`, { signal: scannerSignal(10000), headers: { Accept: 'application/json' } });
-      if (!response.ok) {
-        cancelProviderBody(response);
-        providerError = true;
-        console.log(`packet search provider=google_programmable status=${response.status}`);
-        continue;
-      }
-      const payload = await readProviderJson(response, 1024 * 1024);
-      for (const item of providerList(payload?.items, PROVIDER_ITEMS_MAX)) {
-        if (item?.link && item?.title) items.push({ title: String(item.title).slice(0, 300), link: String(item.link).slice(0, 1000), snippet: String(item.snippet || '').slice(0, 1200) });
-      }
-    } catch (error) {
-      if (scannerDeadline()?.expired()) throw error;
-      providerError = true;
-    }
-  }
-  console.log(`packet search provider=google_programmable results=${items.length}`);
-  if (!items.length) return { candidate: null, providerError };
-  const extracted = await extractPacketCandidate(estimate, kind, items, 'google_programmable', 'google_search');
-  return { candidate: extracted.candidate, providerError: providerError || extracted.providerError };
-}
-
 async function openFoodFactsPacketSearch(estimate) {
   const query = [estimate.brand, estimate.food_name, estimate.product_variant].filter(Boolean).join(' ').trim();
   if (!query) return { candidate: null, providerError: false };
@@ -1982,13 +1944,9 @@ async function enrichPacketEstimate(estimate, parts, kind) {
       providerError = providerError || found.providerError;
       provider = 'exa';
     }
-    if (!candidate && GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX) {
-      throwIfScannerDeadline();
-      const found = await googleProgrammablePacketSearch(searchEstimate, kind);
-      candidate = found.candidate;
-      providerError = providerError || found.providerError;
-      provider = 'google_programmable';
-    }
+    // Settled packet search order: Exa first, then Open Food
+    // Facts only. There is no Google Programmable route, even
+    // when its old keys are still set in the environment.
     if (!candidate) {
       throwIfScannerDeadline();
       const found = await openFoodFactsPacketSearch(searchEstimate);
@@ -2025,7 +1983,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // and the identity rescue, for photo, typed and voice alike.
   // The first identity to reach search claims the scan slot
   // before awaiting, so a fallback identity that differs can
-  // never start a second Exa, Google or Open Food Facts search.
+  // never start a second Exa or Open Food Facts search.
   // It can still finish exact from printed front or back proof,
   // or from the first search candidate when that candidate
   // matches its identity. Otherwise it stays needs_pack_weight
@@ -6363,7 +6321,8 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     || (user && !sessionStillExists(user))) {
     return { error: 'Sign in again.' };
   }
-  if (musicQueueRows(room.id).length >= MUSIC_QUEUE_MAX) {
+  const queueBeforeAdd = musicQueueRows(room.id);
+  if (queueBeforeAdd.length >= MUSIC_QUEUE_MAX) {
     return { error: 'The queue is full. Remove some songs first.' };
   }
   const item = {
@@ -6382,8 +6341,15 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
   db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, stream_url, duration_ms, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.stream_url, item.duration_ms, item.added_by, item.added_by_name, item.created_at);
   const state = musicStateShape(musicStateRow(room.id));
-  if (!state.hostUserId) state.hostUserId = member.user_id;
-  if (!state.currentQueueId) {
+  // Adding to the queue only starts playback for the first song
+  // in an empty queue. After a reset or after the last song
+  // finished, the queue still holds songs and no current song:
+  // a queue add there must stay a queue add, not restart playback
+  // with the new song or claim the host seat. Play now goes
+  // through the request route and sets both itself.
+  const startsPlayback = !state.currentQueueId && queueBeforeAdd.length === 0;
+  if (!state.hostUserId && (startsPlayback || state.currentQueueId)) state.hostUserId = member.user_id;
+  if (startsPlayback) {
     state.currentQueueId = item.id;
     state.status = 'playing';
     state.positionMs = 0;
@@ -10276,16 +10242,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, publicHealthPayload());
       }
       if (healthCache && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
-      // Packet chain from the keys that actually exist. Exa,
-      // Google Programmable Search and Open Food Facts all count
-      // as packet search, not Exa alone.
+      // Packet chain from the keys that actually exist: Exa
+      // first, then Open Food Facts only.
       const packetHealth = packetSearchHealth({
         pollinationsKey: POLLINATIONS_API_KEY,
         aiGatewayKey: AI_GATEWAY_API_KEY,
         geminiKey: GEMINI_API_KEY,
         exaKey: EXA_API_KEY,
-        googleSearchKey: GOOGLE_SEARCH_API_KEY,
-        googleSearchCx: GOOGLE_SEARCH_CX,
         pollinationsModel: POLLINATIONS_MODEL,
         aiGatewayModel: AI_GATEWAY_MODEL,
         geminiModel: GEMINI_MODEL,

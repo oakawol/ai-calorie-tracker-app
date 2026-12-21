@@ -36,7 +36,7 @@ const FORMAT_ROWS: Array<[RoomMediaFormatKind, string, string, string, string[]]
   ['audio', 'audio/flac', 'flac', 'FLAC', ['flac']],
   ['audio', 'audio/amr', 'amr', 'AMR', ['amr']],
   ['audio', 'audio/aiff', 'aiff', 'AIFF', ['aif', 'aiff']],
-  ['audio', 'audio/webm', 'weba', 'WebM audio', ['weba']],
+  ['audio', 'audio/webm', 'webm', 'WebM audio', ['weba']],
   ['document', 'application/pdf', 'pdf', 'PDF', ['pdf']],
   ['document', 'application/msword', 'doc', 'DOC', ['doc']],
   ['document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx', 'DOCX', ['docx']],

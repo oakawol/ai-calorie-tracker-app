@@ -347,7 +347,7 @@ test('round 25 possessive brand equivalence holds every way the logo is read', (
   assert.equal(fake, null);
 });
 
-test('round 25 logo brand luna first search once google only if configured stays', () => {
+test('round 25 logo brand luna first search once exa then off only stays', () => {
   // Brand is the maker logo printed on the pack.
   assert.match(serverSource, /The brand is the maker logo or maker name printed on the pack/);
   // Luna extraction stays first in the packet search chain.
@@ -359,7 +359,8 @@ test('round 25 logo brand luna first search once google only if configured stays
   // One packet search per scan.
   assert.match(serverSource, /Packet search once per scan/);
   assert.match(serverSource, /context\.packetSearchOnce = \{ promise \}/);
-  // Google search runs only when its existing keys are set.
-  assert.match(serverSource, /if \(!candidate && GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX\)/);
-  assert.match(serverSource, /if \(!GOOGLE_SEARCH_API_KEY \|\| !GOOGLE_SEARCH_CX/);
+  // Settled order: Exa first, then Open Food Facts only. No
+  // Google Programmable route runs, even with old keys set.
+  assert.doesNotMatch(serverSource, /googleProgrammablePacketSearch|GOOGLE_SEARCH_API_KEY|google_programmable/);
+  assert.match(serverSource, /Exa first, then Open Food/);
 });

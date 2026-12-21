@@ -101,6 +101,13 @@ export function roomMediaFormatForName(name) {
 export function classifyRoomMediaFile(mimeType, name) {
   const byName = roomMediaFormatForName(name);
   const byMime = roomMediaFormatForMime(mimeType);
+  const extension = roomMediaExtensionFromName(name);
+  // WebM and MP4 are both audio and video containers. The mime
+  // type decides for those names, exactly as on the client, so a
+  // voice.webm or song.mp4 audio file is audio on both sides and
+  // a clip with a video mime type stays video.
+  if (byMime && ((extension === 'webm' && byMime.mimeType === 'audio/webm')
+    || (extension === 'mp4' && byMime.mimeType === 'audio/mp4'))) return byMime;
   if (byName && byMime && byName.kind !== byMime.kind) return byName;
   return byName || byMime;
 }
@@ -187,12 +194,37 @@ function svgDataImageUnsafe(value) {
   return Buffer.byteLength(decoded, 'utf8') > SVG_MAX_BYTES;
 }
 
-function svgReferenceUnsafe(rawValue) {
+function svgReferenceUnsafe(rawValue, strictReference = false) {
   const value = decodeSvgAttributeEntities(rawValue)
     .replace(/[\t\n\r]/g, '')
     .replace(/^[\u0000-\u0020]+/, '');
   if (/^(?:javascript:|data:text\/html|data:application\/xhtml\+xml|file:|https?:|[\\/]{2})/i.test(value)) return true;
-  return svgDataImageUnsafe(value);
+  if (svgDataImageUnsafe(value)) return true;
+  // A reference context, href, src or a CSS url() including a
+  // cursor url, may only name a fragment in this document or
+  // a safe raster data image. A relative address, x.png,
+  // /x.png or ../x.png on an image or feImage, is an external
+  // fetch against the serving host and is refused. SMIL
+  // values are not strict: a plain colour word stays safe.
+  if (strictReference) {
+    if (value.startsWith('#')) return false;
+    if (/^data:image\//i.test(value)) return false;
+    return true;
+  }
+  return false;
+}
+
+// CSS escapes and entities decode before any CSS check, so
+// an escaped url, import or cursor reads the same as the
+// plain spelling: fill:\\75rl(x.png), @\\69mport and
+// cur\\73or:url(x.cur) are all the same fetch.
+function decodeSvgCss(text) {
+  return decodeSvgAttributeEntities(text)
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\\(.)/g, '$1');
 }
 
 // SMIL can rewrite an attribute after load. The attribute it
@@ -240,13 +272,7 @@ function svgSmilUnsafe(text) {
 // image(url(x.png)) are refused, while an internal fragment
 // or a safe raster data image stays.
 function svgCssImageFunctionUnsafe(text) {
-  const decoded = decodeSvgAttributeEntities(text)
-    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/\\(.)/g, '$1')
-    .toLowerCase();
+  const decoded = decodeSvgCss(text).toLowerCase();
   if (/(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|cross-fade)\s*\(/.test(decoded)) return true;
   for (const match of decoded.matchAll(/(?:^|[^a-z0-9_-])image\s*\(/g)) {
     const rest = decoded.slice(match.index + match[0].length).trimStart();
@@ -292,15 +318,19 @@ export function isSafeSvg(buffer) {
   if (/(?:^|[\s/"'`])(?:[A-Za-z_][\w.-]*:)?on[a-z]+\s*=/i.test(text)) return false;
   if (svgCssImageFunctionUnsafe(text)) return false;
   if (svgSmilUnsafe(text)) return false;
-  const attributePattern = /(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
+  const attributePattern = /(?:href|src|action|formaction|poster|background|cite|longdesc|ping|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
   for (const match of text.matchAll(attributePattern)) {
-    if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;
+    if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '', true)) return false;
   }
+  // CSS checks run on the escape decoded text, so an escaped
+  // url() or @import cannot slip past the plain spelling
+  // check. A cursor url is a url() like any other.
+  const cssText = decodeSvgCss(text);
   const urlPattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi;
-  for (const match of text.matchAll(urlPattern)) {
-    if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '')) return false;
+  for (const match of cssText.matchAll(urlPattern)) {
+    if (svgReferenceUnsafe((match[1] ?? match[2] ?? match[3] ?? '').trim(), true)) return false;
   }
-  if (/@import\b/i.test(text)) return false;
+  if (/@import\b/i.test(cssText)) return false;
   return true;
 }
 

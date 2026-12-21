@@ -217,19 +217,20 @@ test('health voice search names Exa Google and Open Food Facts truthfully', () =
   assert.equal(exaNoExtract.exaSearchConfigured, false);
   assert.equal(exaNoExtract.voiceLoggingSearchProvider, 'open_food_facts');
 
-  // Luna plus Exa and Google: order is the search order.
+  // Luna plus Exa: order is the search order, Exa then Open
+  // Food Facts only, old Google keys ignored.
   const all = voicePacketSearchHealth(packetSearchHealth({
     ...models, pollinationsKey: 'k', exaKey: 'k',
     googleSearchKey: 'k', googleSearchCx: 'cx',
   }).sources);
   assert.deepEqual(all.voiceLoggingSearchProviders, [
-    'exa_search', 'google_programmable_search', 'open_food_facts',
+    'exa_search', 'open_food_facts',
   ]);
   assert.equal(all.voiceLoggingSearchProvider, 'exa_search');
   assert.equal(all.exaSearchConfigured, true);
-  assert.equal(all.googleProgrammableSearchConfigured, true);
+  assert.equal(all.googleProgrammableSearchConfigured, false);
 
-  // Google key without cx does not count.
+  // Google keys never count.
   const googleNoCx = voicePacketSearchHealth(packetSearchHealth({
     ...models, pollinationsKey: 'k', googleSearchKey: 'k',
   }).sources);

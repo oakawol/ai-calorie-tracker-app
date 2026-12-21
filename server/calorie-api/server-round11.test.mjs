@@ -144,7 +144,9 @@ test('weekly report list does not preload every diary', () => {
 });
 
 test('provider error bodies are cancelled', () => {
-  assert.ok((serverSource.match(/cancelProviderBody\(response\)/g) || []).length >= 14);
+  // Thirteen since the Google Programmable route was removed:
+  // Exa then Open Food Facts only, one fewer provider body.
+  assert.ok((serverSource.match(/cancelProviderBody\(response\)/g) || []).length >= 13);
   assert.match(musicSource, /cancelProviderBody\(response\)/);
   assert.match(weatherSource, /cancelProviderBody\(response\)/);
 });

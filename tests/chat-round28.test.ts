@@ -77,7 +77,7 @@ describe('round 28 finding 2 video cancel during session creation', () => {
 
   it('cancelled records do not fail, retry or complete', () => {
     expect(videoQueue).toContain("error.message === 'cancelled'");
-    expect(videoQueue).toContain('if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) return;');
+    expect(videoQueue).toContain('if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {');
     const complete = videoQueue.slice(
       videoQueue.indexOf('async function completeOnServer'),
       videoQueue.indexOf('function scheduleRetry'),

@@ -80,13 +80,23 @@ const INGREDIENT_PROFILES = {
   chia: { gramsPerTablespoon: 12, values: { fiber_g: 34.4, sugar_g: 0, sodium_mg: 16, saturated_fat_g: 3.33, vitamin_c_mg: 1.6, vitamin_d_mcg: 0, vitamin_e_mg: 0.5, vitamin_b1_mg: 0.62, vitamin_b2_mg: 0.17, vitamin_b3_mg: 8.83, vitamin_b12_mcg: 0, folate_mcg: 49, iron_mg: 7.72, calcium_mg: 631, potassium_mg: 407, magnesium_mg: 335, zinc_mg: 4.58 } },
 };
 const INGREDIENT_ALIASES = { banana: 'banana', bananas: 'banana', kela: 'banana', kelas: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
-function ingredientMicroFor(log) {
-  const serving = String(log?.serving || '').replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '');
-  const text = /[,;+]/.test(serving) ? serving : /[,;+]/.test(String(log?.transcript || '')) ? String(log.transcript) : serving;
-  const clauses = text.split(/\s*(?:,|;|\+)\s*/).filter(clause => clause.trim());
+function parseIngredientClauses(text, log) {
+  // A composite serving joins its parts with and, with or &
+  // as often as with a comma: 2 bananas and 1 glass milk is
+  // two known parts, and 1 bowl oats with banana is a known
+  // part plus an unmeasured part, never full coverage.
+  const clauses = String(text || '')
+    .split(/\s*(?:,|;|\+)\s*|\s+(?:and|with)\s+|\s*&\s*/i)
+    .filter(clause => clause.trim());
   const parsed = [];
   let unknownWeight = false;
   let unmatchedClause = false;
+  let compositeBlocked = false;
+  const dishWords = new Set([
+    'bread', 'cake', 'milkshake', 'shake', 'smoothie', 'butter',
+    'chocolate', 'cookie', 'cookies', 'bar', 'flour', 'powder',
+    'pudding', 'muffin', 'pancake', 'pancakes', 'pie', 'jam', 'chips',
+  ]);
   for (const clause of clauses) {
     const match = clause.trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
     if (!match) { unmatchedClause = true; continue; }
@@ -98,8 +108,24 @@ function ingredientMicroFor(log) {
       : Number(match[3]) || { half: 0.5, quarter: 0.25, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 }[String(match[3]).toLowerCase()];
     const unit = String(match[4] || '').toLowerCase();
     const phrase = match[5].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-    const alias = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length).find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
+    const aliasKeys = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length);
+    const alias = aliasKeys.find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
     if (!alias || !Number.isFinite(quantity) || quantity <= 0) { unmatchedClause = true; continue; }
+    // One clause naming two alias foods, almond milk or banana
+    // oats in one bowl, or a dish built on one, banana bread
+    // or chia pudding, is a composite with an unknown split.
+    // The whole clause weight never lands on one profile and
+    // coverage never reads full from it.
+    const profilesInPhrase = new Set(aliasKeys
+      .filter(key => (' ' + phrase + ' ').includes(' ' + key + ' '))
+      .map(key => INGREDIENT_ALIASES[key]));
+    const dish = phrase.split(' ').some(word => dishWords.has(word))
+      || phrase.includes('ice cream');
+    if (profilesInPhrase.size > 1 || dish) {
+      compositeBlocked = true;
+      unmatchedClause = true;
+      continue;
+    }
     const profile = INGREDIENT_PROFILES[INGREDIENT_ALIASES[alias]];
     let grams = null;
     if (['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(unit)) grams = quantity;
@@ -116,13 +142,35 @@ function ingredientMicroFor(log) {
     else if (['piece', 'pieces', 'pc', 'pcs'].includes(unit)) unknownWeight = true;
     else unmatchedClause = true;
   }
+  return { parsed, unknownWeight, unmatchedClause, compositeBlocked };
+}
+
+function ingredientMicroFor(log) {
+  const serving = String(log?.serving || '').replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '');
+  // Serving first, then the transcript, then the ingredient
+  // list. A generic serving, 1 bowl, must not hide a composite
+  // transcript or ingredient list that names measured parts.
+  const ingredientText = Array.isArray(log?.ingredients)
+    ? log.ingredients.filter(isObject)
+      .map(item => `${item.quantity ?? ''} ${item.name ?? ''}`.trim())
+      .filter(Boolean).join(', ')
+    : '';
+  const sources = [serving, String(log?.transcript || ''), ingredientText]
+    .filter((text, index, list) => text.trim() && list.indexOf(text) === index);
+  let result = { parsed: [], unknownWeight: false, unmatchedClause: false, compositeBlocked: false };
+  for (const source of sources) {
+    result = parseIngredientClauses(source, log);
+    if (result.parsed.length || result.unknownWeight || result.compositeBlocked) break;
+  }
+  const { parsed, unknownWeight, unmatchedClause } = result;
   if (!parsed.length) {
-    // A matched food with unknown piece weight must not fall back to
-    // a full catalogue serving in the weekly report. The empty
-    // estimate blocks that fallback, so coverage stays at zero and
-    // the nutrient stays unknown. Stored exact values still count
-    // in microFor below.
-    return unknownWeight ? { values: {}, coverage: {} } : null;
+    // A matched food with unknown piece weight, or a composite
+    // clause with an unknown split, must not fall back to a
+    // full catalogue serving in the weekly report. The empty
+    // estimate blocks that fallback, so coverage stays at zero
+    // and the nutrient stays unknown. Stored exact values
+    // still count in microFor below.
+    return unknownWeight || result.compositeBlocked ? { values: {}, coverage: {} } : null;
   }
   const totalGrams = parsed.reduce((sum, item) => sum + item.grams, 0);
   const values = {};

@@ -4,23 +4,22 @@ import { canonicalPacketClaim } from './packet-search.mjs';
 
 // ------------------------------------------------------------------
 // Typed and voice packet search health, from the same source list
-// the photo packet search reports. Exa and Google Programmable
-// Search only count when a key exists and an extraction model can
-// read their results. Open Food Facts needs no key, so branded
-// search is configured even with no Exa key at all, and the first
-// provider named is the first source that can actually run, in
-// the order the search tries them: Exa, then Google, then Open
-// Food Facts.
+// the photo packet search reports. The settled order is Exa
+// first, then Open Food Facts only. There is no Google
+// Programmable route, so a stale source name for it is dropped
+// here and never reported as configured. Open Food Facts needs
+// no key, so branded search is configured even with no Exa key.
 export function voicePacketSearchHealth(sources = []) {
   const list = [...new Set((Array.isArray(sources) ? sources : [])
-    .filter(source => typeof source === 'string' && source))];
+    .filter(source => typeof source === 'string' && source
+      && source !== 'google_programmable_search'))];
   return {
     voiceLoggingBrandedSearch: list.length > 0,
     voiceLoggingSearchProvider: list[0] || null,
     voiceLoggingSearchProviders: list,
     voiceLoggingSearchSources: list,
     exaSearchConfigured: list.includes('exa_search'),
-    googleProgrammableSearchConfigured: list.includes('google_programmable_search'),
+    googleProgrammableSearchConfigured: false,
   };
 }
 

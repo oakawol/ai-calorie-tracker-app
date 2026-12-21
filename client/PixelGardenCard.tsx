@@ -191,7 +191,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
           <Text style={{ color: colors.muted, fontSize: 12 }}>{activeQuest.detail}</Text>
         </View>
         <Text style={{ color: activeQuest.completed ? colors.green : colors.coral, fontSize: 12, fontWeight: '700' }}>
-          {activeQuest.completed ? 'Done ✓' : `${Math.round(activeQuest.progress * 100)}%`}
+          {activeQuest.completed ? 'Done ✓' : `${activeQuest.progressIsFloor ? '≥' : ''}${Math.round(activeQuest.progress * 100)}%`}
         </Text>
       </View>
     </Card>

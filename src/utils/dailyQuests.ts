@@ -6,6 +6,8 @@ export interface DailyQuest {
   cropName: string;
   cropColor: string;
   progress: number; // 0..1
+  /** True when progress is a floor, so percent shows at least. */
+  progressIsFloor?: boolean;
   stage: CropStage;
   completed: boolean;
   detail: string;
@@ -87,6 +89,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       cropName: 'Moonflower',
       cropColor: '#60A5FA',
       progress: waterProg,
+      progressIsFloor: Boolean(input.waterIsFloor) && !waterDone,
       stage: progressToStage(waterProg, waterDone),
       completed: waterDone,
       detail: `${input.waterIsFloor ? '≥' : ''}${Math.round(waterMl)} / ${Math.round(waterGoal)} ml water${input.waterIsFloor ? ' known so far' : ''}`,

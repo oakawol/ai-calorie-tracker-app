@@ -37,6 +37,22 @@ struct OakawolSnapshot: Codable {
   var hasData: Bool { !date.isEmpty }
   var cutoffHour: Int { max(0, min(6, dayCutoffHour ?? 0)) }
 
+  // Shown zero always reads DONE, never 0 LEFT or 0 OVER, even
+  // for an older snapshot saved before rounding was fixed.
+  var caloriesDisplayState: String {
+    if Int(caloriesLeft.rounded()) == 0 { return "DONE" }
+    return caloriesState ?? (caloriesEaten > caloriesGoal ? "OVER" : caloriesEaten == caloriesGoal ? "DONE" : "LEFT")
+  }
+  var proteinDisplayState: String {
+    if (proteinLeft * 10).rounded() == 0 { return "DONE" }
+    return proteinState ?? (proteinEaten > proteinGoal ? "EXTRA" : proteinEaten == proteinGoal ? "DONE" : "LEFT")
+  }
+  var fiberDisplayState: String {
+    if fiberKnown == false { return "UNKNOWN" }
+    if (fiberValue * 10).rounded() == 0 { return "DONE" }
+    return fiberState ?? (fiberOver ? "EXTRA" : fiberEaten == fiberGoal ? "DONE" : "LEFT")
+  }
+
   func resetForNewDay() -> OakawolSnapshot {
     var copy = self
     copy.caloriesEaten = 0
@@ -261,9 +277,9 @@ struct OakawolWidgetView: View {
         VStack(alignment: .leading, spacing: 2) {
           Label("Oakawol", systemImage: "flame.fill")
             .font(.system(size: 13, weight: .bold))
-          Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \((snap.caloriesState ?? "LEFT").lowercased())" : "Open Oakawol")
+          Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \(snap.caloriesDisplayState.lowercased())" : "Open Oakawol")
             .font(.system(size: 15, weight: .semibold, design: .rounded))
-          Text(snap.hasData ? "Protein \(oneDecimal(snap.proteinLeft))g \((snap.proteinState ?? "LEFT").lowercased())" : "Calories unknown")
+          Text(snap.hasData ? "Protein \(oneDecimal(snap.proteinLeft))g \(snap.proteinDisplayState.lowercased())" : "Calories unknown")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
         }
@@ -272,7 +288,7 @@ struct OakawolWidgetView: View {
     }
     if family == .accessoryInline {
       return AnyView(
-        Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \((snap.caloriesState ?? "LEFT").lowercased()) today" : "Open Oakawol")
+        Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \(snap.caloriesDisplayState.lowercased()) today" : "Open Oakawol")
           .widgetURL(URL(string: "reshape://log"))
       )
     }
@@ -280,12 +296,12 @@ struct OakawolWidgetView: View {
     let compact = family == .systemSmall
     return AnyView(VStack(spacing: compact ? 6 : 9) {
       if compact {
-        NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? (snap.caloriesState ?? (snap.caloriesEaten > snap.caloriesGoal ? "OVER" : snap.caloriesEaten == snap.caloriesGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: true)
+        NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? snap.caloriesDisplayState : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: true)
       } else {
         HStack(spacing: 12) {
-          NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? (snap.caloriesState ?? (snap.caloriesEaten > snap.caloriesGoal ? "OVER" : snap.caloriesEaten == snap.caloriesGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: false)
-          NutrientRing(label: "Protein", value: snap.hasData ? oneDecimal(snap.proteinLeft) + "g" : "?", state: snap.hasData ? (snap.proteinState ?? (snap.proteinEaten > snap.proteinGoal ? "EXTRA" : snap.proteinEaten == snap.proteinGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.proteinEaten, snap.proteinGoal), color: Color(red: 0.98, green: 0.72, blue: 0.42), theme: theme, compact: false)
-          NutrientRing(label: "Fiber", value: !snap.hasData || snap.fiberKnown == false ? "?" : oneDecimal(snap.fiberValue) + "g", state: !snap.hasData ? "OPEN" : snap.fiberKnown == false ? "UNKNOWN" : (snap.fiberState ?? (snap.fiberOver ? "EXTRA" : snap.fiberEaten == snap.fiberGoal ? "DONE" : "LEFT")), fraction: snap.fiberKnown == false ? 0 : fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
+          NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? snap.caloriesDisplayState : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: false)
+          NutrientRing(label: "Protein", value: snap.hasData ? oneDecimal(snap.proteinLeft) + "g" : "?", state: snap.hasData ? snap.proteinDisplayState : "OPEN", fraction: fraction(snap.proteinEaten, snap.proteinGoal), color: Color(red: 0.98, green: 0.72, blue: 0.42), theme: theme, compact: false)
+          NutrientRing(label: "Fiber", value: !snap.hasData || snap.fiberKnown == false ? "?" : oneDecimal(snap.fiberValue) + "g", state: !snap.hasData ? "OPEN" : snap.fiberKnown == false ? "UNKNOWN" : snap.fiberDisplayState, fraction: snap.fiberKnown == false ? 0 : fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
         }
       }
       HStack(spacing: 7) {
