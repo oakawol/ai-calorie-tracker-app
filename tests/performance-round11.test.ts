@@ -244,7 +244,7 @@ describe('audit round 11 chat context and steps', () => {
     expect(context).toContain('sleep 7h, weight 69.5 kg');
     expect(context).toContain('Walk at 07:00: done today');
     expect(context).toContain('Read: done today');
-    expect(context).toContain('Latest body log 2026-12-19: body fat 20 percent waist 85 cm.');
+    expect(context).toContain('Latest body values: body fat 20 percent on 2026-12-19, waist 85 cm on 2026-12-19.');
     expect(context).toContain('likes dal at night');
     expect(context).toContain('down 2 kg from 71 kg on 2026-11-20 to 69 kg on 2026-12-20');
   });

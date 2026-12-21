@@ -621,11 +621,15 @@ export function applyMessageToRooms<R extends CacheRoomLike, M extends CacheMess
     const fromOther = message.userId !== me;
     const mentionsMe = fromOther && !message.deleted && (message.mentions?.includes(me) ?? false);
     const counted = fromOther && !isActive;
+    // Only a seen message from someone else clears the badge.
+    // An own message, like starting a game, must never wipe
+    // unread messages that are still unseen above it.
+    const seenClear = isActive && fromOther;
     return {
       ...item,
       lastMessage: message as unknown as R['lastMessage'],
-      unread: isActive ? 0 : item.unread + (counted ? 1 : 0),
-      mentionUnread: isActive ? 0 : (item.mentionUnread ?? 0) + (counted && mentionsMe ? 1 : 0),
+      unread: seenClear ? 0 : item.unread + (counted ? 1 : 0),
+      mentionUnread: seenClear ? 0 : (item.mentionUnread ?? 0) + (counted && mentionsMe ? 1 : 0),
     };
   });
   return next.sort((a, b) => {

@@ -169,24 +169,44 @@ export function quantitiesForFood(text: string, food: string): ParsedQuantity[] 
   const aliases = FOOD_ALIASES[food] ?? [food];
   const found: ParsedQuantity[] = [];
 
+  const isFoodWord = (word: string | undefined) => Boolean(word
+    && Object.values(FOOD_ALIASES).some(foodAliases => foodAliases.includes(word)));
+
   list.forEach((word, index) => {
     if (!aliases.includes(word)) return;
 
     let unitWord: string | undefined;
+    let matchedBefore = false;
     for (let i = index - 1; i >= Math.max(0, index - 4); i -= 1) {
       const before = list[i]!;
-      if (Object.values(FOOD_ALIASES).some(aliases => aliases.includes(before))) break;
+      if (isFoodWord(before)) break;
       if (isUnit(before)) {
-        unitWord = unitWord ?? before;
+        // A mass or volume unit wins over a size word, so
+        // 100 gram small paneer stays 100 grams and never
+        // becomes a count of 100.
+        if (MASS_UNITS[before] !== undefined || VOLUME_UNITS[before] !== undefined) {
+          unitWord = before;
+        } else {
+          unitWord = unitWord ?? before;
+        }
         continue;
       }
       const value = quantityValue(before);
       if (value !== null) {
-        found.push(quantityWithUnit(value, unitWord));
-        return;
+        // A quantity written right after another food belongs
+        // to that food when this food has its own quantity
+        // after it. Paneer 100 gram banana 2 is 100 grams of
+        // paneer and 2 bananas, never 100 grams of banana.
+        const ownAfter = quantityValue(list[index + 1]) !== null
+          || (isUnit(list[index + 1]) && quantityValue(list[index + 2]) !== null);
+        if (!(isFoodWord(list[i - 1]) && ownAfter)) {
+          found.push(quantityWithUnit(value, unitWord));
+          matchedBefore = true;
+        }
       }
       break;
     }
+    if (matchedBefore) return;
 
     const afterValue = quantityValue(list[index + 1]);
     if (afterValue !== null) {
@@ -200,6 +220,65 @@ export function quantitiesForFood(text: string, food: string): ParsedQuantity[] 
   });
 
   return found;
+}
+
+const CONNECTORS = new Set(['and', 'aur', 'with', 'plus']);
+
+function foodAtIndexes(list: string[]): (string | undefined)[] {
+  const aliasToFood = new Map<string, string>();
+  for (const [food, aliases] of Object.entries(FOOD_ALIASES)) {
+    for (const alias of aliases) aliasToFood.set(alias, food);
+  }
+  return list.map(word => aliasToFood.get(word));
+}
+
+/**
+ * Foods around a quantity that sits between two foods with no
+ * connector or comma, when neither food has a quantity of its
+ * own yet. Paneer 100 gram banana can mean 100 grams of paneer
+ * or of banana, so that quantity is ambiguous and must not be
+ * forced onto either food. It is clear when the first food
+ * already has its own quantity (100 gram paneer 3 banana), when
+ * a connector or comma separates the foods (paneer 100 gram,
+ * banana), or when the second food has its own quantity after
+ * it (paneer 100 gram banana 2).
+ */
+export function ambiguousQuantityFoods(text: string): Set<string> {
+  const list = words(text);
+  const foodAt = foodAtIndexes(list);
+  const ambiguous = new Set<string>();
+  for (let index = 0; index < list.length; index += 1) {
+    const leftFood = foodAt[index];
+    if (!leftFood) continue;
+    let next = index + 1;
+    let sawQuantity = false;
+    while (next < list.length && !foodAt[next]) {
+      const word = list[next]!;
+      if (CONNECTORS.has(word) || word === ',') break;
+      if (!isUnit(word) && quantityValue(word) === null) break;
+      if (quantityValue(word) !== null) sawQuantity = true;
+      next += 1;
+    }
+    const rightFood = next < list.length ? foodAt[next] : undefined;
+    if (!rightFood || !sawQuantity) continue;
+    // The left food is clear when its own segment, back to the
+    // last connector, comma or food, already carries a quantity.
+    let ownQuantity = false;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const word = list[i]!;
+      if (CONNECTORS.has(word) || word === ',' || foodAt[i]) break;
+      if (quantityValue(word) !== null) { ownQuantity = true; break; }
+    }
+    if (ownQuantity) continue;
+    // The right food having its own quantity after it means the
+    // middle quantity belongs to the left food.
+    const rightOwnQuantity = quantityValue(list[next + 1]) !== null
+      || (isUnit(list[next + 1]) && quantityValue(list[next + 2]) !== null);
+    if (rightOwnQuantity) continue;
+    ambiguous.add(leftFood);
+    ambiguous.add(rightFood);
+  }
+  return ambiguous;
 }
 
 function quantityMatches(heard: ParsedQuantity, returned: ParsedQuantity[]): boolean {
@@ -226,26 +305,36 @@ export function voiceEstimateMismatch(transcript: string, estimate: ScannerEstim
   for (const food of returned) {
     if (!heard.has(food)) return `invented ${food}`;
   }
+  const ambiguous = ambiguousQuantityFoods(transcript);
   for (const food of heard) {
     if (!returned.has(food)) return `dropped ${food}`;
     const inIngredient = estimate.ingredients.some(item => foodsIn(`${item.quantity} ${item.name}`).has(food));
     if (!inIngredient) return `dropped ${food}`;
 
-    const heardQuantities = quantitiesForFood(transcript, food);
-    if (!heardQuantities.length) continue;
-    const returnedQuantities = [
-      ...quantitiesForFood(ingredientText, food),
-      ...quantitiesForFood(estimate.serving_description, food),
-      ...quantitiesForFood(estimate.food_name, food),
-    ];
-    if (!heardQuantities.every(quantity => quantityMatches(quantity, returnedQuantities))) {
-      return `quantity ${food}`;
+    // An ambiguous quantity between two foods is left for the
+    // model to read in context. Forcing it onto one food here
+    // would reject a correct reading of the other food.
+    const heardQuantities = ambiguous.has(food) ? [] : quantitiesForFood(transcript, food);
+    if (heardQuantities.length) {
+      const returnedQuantities = [
+        ...quantitiesForFood(ingredientText, food),
+        ...quantitiesForFood(estimate.serving_description, food),
+        ...quantitiesForFood(estimate.food_name, food),
+      ];
+      if (!heardQuantities.every(quantity => quantityMatches(quantity, returnedQuantities))) {
+        return `quantity ${food}`;
+      }
     }
     if (food === 'banana') {
-      const heardWords = words(transcript);
+      // Only a size stated for the banana itself counts. The
+      // small in 100 gram small paneer and 2 banana must not
+      // reject a correct medium banana answer.
       const returnedWords = words(returnedText);
-      for (const size of ['small', 'large', 'big']) {
-        if (heardWords.includes(size) && !returnedWords.includes(size)) return 'size banana';
+      for (const size of sizesNearFood(transcript, 'banana')) {
+        if (size === 'medium') continue;
+        const kept = returnedWords.includes(size)
+          || (size === 'large' && returnedWords.includes('big'));
+        if (!kept) return 'size banana';
       }
     }
   }
@@ -296,18 +385,33 @@ function bananaCountIngredient(count: number, size: BananaSize = 'medium'): Ingr
   };
 }
 
-/** Size words stated near one food. Mixed sizes return more than one. */
+/**
+ * Size words stated in the same segment as one food. The scan
+ * stops at a connector, a comma or another food, so the small
+ * in 100 gram small paneer and 2 banana never makes the banana
+ * small. Mixed sizes return more than one.
+ */
 function sizesNearFood(transcript: string, food: string): Set<string> {
   const list = words(transcript);
   const aliases = FOOD_ALIASES[food] ?? [food];
+  const foodAt = foodAtIndexes(list);
   const sizes = new Set<string>();
+  const collect = (word: string) => {
+    if (word === 'small' || word === 'medium' || word === 'large' || word === 'big') {
+      sizes.add(word === 'big' ? 'large' : word);
+    }
+  };
   list.forEach((word, index) => {
     if (!aliases.includes(word)) return;
-    for (let i = Math.max(0, index - 4); i <= Math.min(list.length - 1, index + 2); i += 1) {
+    for (let i = index - 1; i >= Math.max(0, index - 4); i -= 1) {
       const near = list[i]!;
-      if (near === 'small' || near === 'medium' || near === 'large' || near === 'big') {
-        sizes.add(near === 'big' ? 'large' : near);
-      }
+      if (CONNECTORS.has(near) || near === ',' || foodAt[i]) break;
+      collect(near);
+    }
+    for (let i = index + 1; i <= Math.min(list.length - 1, index + 2); i += 1) {
+      const near = list[i]!;
+      if (CONNECTORS.has(near) || near === ',' || foodAt[i]) break;
+      collect(near);
     }
   });
   return sizes;
@@ -329,7 +433,7 @@ function bananaGramIngredient(grams: number): IngredientEstimate {
 }
 
 const REFERENCE_FILLER = new Set([
-  'and', 'aur', 'with', 'plus', 'the', 'a', 'an', 'i', 'had', 'ate', 'eat', 'eaten',
+  ',', 'and', 'aur', 'with', 'plus', 'the', 'a', 'an', 'i', 'had', 'ate', 'eat', 'eaten',
   'meal', 'food', 'medium', 'small', 'large', 'big', 'piece', 'pieces', 'pc', 'pcs',
   'g', 'gm', 'gms', 'gram', 'grams', 'kg', 'kilo', 'kilogram', 'kilograms',
   'ml', 'l', 'litre', 'litres', 'liter', 'liters',
@@ -351,9 +455,15 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
     ...FOOD_ALIASES.banana!,
   ]);
   if (list.some(word => !allowed.has(word) && quantityValue(word) === null)) return null;
+  // A quantity between the two foods with no connector and no
+  // quantity of its own for either food is ambiguous. The model
+  // reads it in context instead of this exact path guessing
+  // which food it belongs to.
+  if (ambiguousQuantityFoods(transcript).size) return null;
 
   const ingredients: IngredientEstimate[] = [];
   const servingParts: string[] = [];
+  let servingGrams = 0;
 
   if (heard.has('paneer')) {
     const quantities = quantitiesForFood(transcript, 'paneer');
@@ -367,6 +477,7 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
       : 100;
     if (!(grams > 0) || grams > 5000) return null;
     ingredients.push(paneerIngredient(grams));
+    servingGrams += grams;
     servingParts.push(`${formatQuantity(grams)} g paneer`);
   }
 
@@ -380,6 +491,7 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
       const grams = gramQuantities.reduce((sum, item) => sum + item.value, 0);
       if (!(grams > 0) || grams > 5000) return null;
       ingredients.push(bananaGramIngredient(grams));
+      servingGrams += grams;
       servingParts.push(`${formatQuantity(grams)} g banana`);
     } else {
       const count = countQuantities.length
@@ -391,6 +503,7 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
       if (sizes.size > 1) return null;
       const size = ([...sizes][0] as BananaSize | undefined) ?? 'medium';
       ingredients.push(bananaCountIngredient(count, size));
+      servingGrams += count * BANANA_SIZE_GRAMS[size];
       servingParts.push(`${formatQuantity(count)} ${size} banana`);
     }
   }
@@ -398,8 +511,13 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
   const totals = ingredientTotals(ingredients);
   const names = ingredients.map(item => item.name);
   return {
+    food_type: 'home_meal',
     food_name: names.join(' and '),
     serving_description: servingParts.join(' and '),
+    // Total edible grams for the whole meal, so a gram quantity
+    // in the preview scales the whole meal and never only the
+    // first ingredient named in the serving text.
+    serving_grams: round1(servingGrams),
     estimated_calories: totals.estimated_calories,
     protein_g: totals.protein_g,
     carbs_g: totals.carbs_g,

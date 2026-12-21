@@ -43,6 +43,8 @@ function extraFor(nutrients: ProductRecord, basis: '100g' | 'serving') {
   const fiber = nutrient(nutrients[`fiber_${basis}`]);
   const sugar = nutrient(nutrients[`sugars_${basis}`]);
   const saturatedFat = nutrient(nutrients[`saturated-fat_${basis}`]);
+  const transFat = nutrient(nutrients[`trans-fat_${basis}`]);
+  const addedSugar = nutrient(nutrients[`added-sugars_${basis}`]);
   const sodiumG = nutrient(nutrients[`sodium_${basis}`]);
   const saltG = nutrient(nutrients[`salt_${basis}`]);
   const sodiumMg = sodiumG !== null ? sodiumG * 1000 : saltG !== null ? saltG * 400 : null;
@@ -51,11 +53,13 @@ function extraFor(nutrients: ProductRecord, basis: '100g' | 'serving') {
     ...(fiber !== null && fiber <= cap ? { fiber: round1(fiber) } : {}),
     ...(sugar !== null && sugar <= cap ? { sugar: round1(sugar) } : {}),
     ...(saturatedFat !== null && saturatedFat <= cap ? { saturatedFat: round1(saturatedFat) } : {}),
+    ...(transFat !== null && transFat <= cap ? { transFat: round1(transFat) } : {}),
+    ...(addedSugar !== null && addedSugar <= cap ? { addedSugar: round1(addedSugar) } : {}),
     ...(sodiumMg !== null && sodiumMg <= (basis === '100g' ? 100000 : 1000000) ? { sodiumMg: Math.round(sodiumMg) } : {}),
   };
 }
 type ExtraNutrients = ReturnType<typeof extraFor>;
-const OPTIONAL_FIELDS = new Set(['fiber', 'sugar', 'saturatedFat', 'sodiumMg']);
+const OPTIONAL_FIELDS = new Set(['fiber', 'sugar', 'saturatedFat', 'sodiumMg', 'transFat', 'addedSugar']);
 
 /** Core macros must fit the serving weight and the energy limit. */
 function coreIsPhysical(macros: Macros, servingGrams: number | undefined): boolean {
@@ -75,12 +79,22 @@ function cleanExtra(
 ): ExtraNutrients {
   const issues = physicalNutritionIssues({ ...macros, ...extra, servingGrams });
   const bad = new Set(issues.map(issue => issue.field));
-  if (!bad.size) return extra;
   const next = { ...extra };
   if (bad.has('fiber')) { delete next.fiber; dropped.add('fiber'); }
   if (bad.has('sugar')) { delete next.sugar; dropped.add('sugar'); }
   if (bad.has('saturatedFat')) { delete next.saturatedFat; dropped.add('saturated fat'); }
   if (bad.has('sodiumMg')) { delete next.sodiumMg; dropped.add('sodium'); }
+  // Trans fat is part of total fat and added sugar is part of
+  // total sugar. A value that cannot fit its total becomes
+  // unknown, never zero and never a clamped guess.
+  if (next.transFat !== undefined && next.transFat > macros.fat + 0.2) {
+    delete next.transFat;
+    dropped.add('trans fat');
+  }
+  if (next.addedSugar !== undefined && next.addedSugar > (next.sugar ?? macros.carbs) + 0.5) {
+    delete next.addedSugar;
+    dropped.add('added sugar');
+  }
   return next;
 }
 
@@ -152,6 +166,8 @@ export function normalizeProduct(value: unknown): Food | null {
       ...(per100Extra.fiber !== undefined ? { fiber: round1(per100Extra.fiber * scale) } : {}),
       ...(per100Extra.sugar !== undefined ? { sugar: round1(per100Extra.sugar * scale) } : {}),
       ...(per100Extra.saturatedFat !== undefined ? { saturatedFat: round1(per100Extra.saturatedFat * scale) } : {}),
+      ...(per100Extra.transFat !== undefined ? { transFat: round1(per100Extra.transFat * scale) } : {}),
+      ...(per100Extra.addedSugar !== undefined ? { addedSugar: round1(per100Extra.addedSugar * scale) } : {}),
       ...(per100Extra.sodiumMg !== undefined ? { sodiumMg: Math.round(per100Extra.sodiumMg * scale) } : {}),
       ...direct,
     };
@@ -159,9 +175,12 @@ export function normalizeProduct(value: unknown): Food | null {
   if (droppedOptional.size) {
     warnings.push(`Label data for ${[...droppedOptional].join(', ')} did not fit the label totals, so it is unknown. Check the label.`);
   }
-  const missingNutrients = (['fiber', 'sugar', 'sodiumMg', 'saturatedFat'] as const)
+  const missingNutrients = (['fiber', 'sugar', 'sodiumMg', 'saturatedFat', 'transFat', 'addedSugar'] as const)
     .filter(key => extra[key] === undefined)
-    .map(key => key === 'sodiumMg' ? 'sodium' : key === 'saturatedFat' ? 'saturated fat' : key);
+    .map(key => key === 'sodiumMg' ? 'sodium'
+      : key === 'saturatedFat' ? 'saturated fat'
+        : key === 'transFat' ? 'trans fat'
+          : key === 'addedSugar' ? 'added sugar' : key);
   if (missingNutrients.length) warnings.push(`Missing on label data: ${missingNutrients.join(', ')}.`);
   const rawCode = text(product.code) || text(product._id);
   const code = canonicalBarcode(rawCode);

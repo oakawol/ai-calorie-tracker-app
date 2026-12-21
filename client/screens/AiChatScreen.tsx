@@ -43,7 +43,8 @@ import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { plainValuesEqual } from '../../shared/roomCacheLogic';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
-import { fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
+import { resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
+import { waterIsFloor } from '../../shared/water';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
 import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
 import { combineFoods } from '../../shared/foodHistory';
@@ -273,7 +274,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
                 {[
                   { label: 'Protein', value: `${coachSummary.protein} / ${coachSummary.proteinGoal} g`, color: '#EC4899', progress: coachSummary.protein / coachSummary.proteinGoal },
                   { label: 'Fiber', value: coachSummary.fiberLabel, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
-                  { label: 'Water', value: formatWaterPairMl(coachSummary.waterMl, coachSummary.waterGoalMl, n.appSettings.waterUnit), color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
+                  { label: 'Water', value: `${coachSummary.waterIsFloor ? '≥' : ''}${formatWaterPairMl(coachSummary.waterMl, coachSummary.waterGoalMl, n.appSettings.waterUnit)}`, color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
                   { label: 'Steps', value: coachSummary.steps === null ? `Not connected / ${coachSummary.stepsGoal.toLocaleString()}` : `${coachSummary.steps.toLocaleString()} / ${coachSummary.stepsGoal.toLocaleString()}`, color: '#2DD4BF', progress: coachSummary.steps === null ? 0 : coachSummary.steps / coachSummary.stepsGoal },
                   { label: 'Weight', value: formatWeightKg(coachSummary.weightKg, n.appSettings.unitSystem), color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
                   { label: 'Goal', value: formatWeightKg(coachSummary.goalWeightKg, n.appSettings.unitSystem), color: '#F59E0B', progress: coachSummary.weightToGoalKg === 0 ? 1 : 0.72 },
@@ -763,8 +764,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const coachSummary = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
     const todayMacros = sumMacros(todayLogs);
-    let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;
-    if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
+    // A custom profile goal wins over a stale saved goal, the
+    // same source Home uses.
+    const fiberGoal = resolveFiberGoalG(n.profile, n.goals);
     const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
     // Linear max by date. Greater or equal keeps the last entry on a
     // date tie, matching the stable ascending sort and its last item.
@@ -787,6 +789,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         : 100,
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today),
       waterGoalMl: waterGoal,
+      waterIsFloor: waterIsFloor(todayLogs),
       steps,
       stepsGoal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       weightKg: latestWeight,

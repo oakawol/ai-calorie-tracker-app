@@ -32,7 +32,8 @@ import Search from 'lucide-react-native/icons/search';
 import UserRound from 'lucide-react-native/icons/user-round';
 import X from 'lucide-react-native/icons/x';
 import { dmChatTheme } from '../shared/chatContrast';
-import { CHAT_PROFILE_TABS, extractRoomLinks, memberDisplayName, type RoomLibraryKind } from '../shared/chatProfile';
+import { CHAT_PROFILE_TABS, memberDisplayName, roomLibraryLinkEntries, type RoomLibraryKind } from '../shared/chatProfile';
+import { linkPreviewImageVersion } from '../shared/linkPreview';
 import { EmptyState, MotionPressable, FeedbackPressable } from './Motion';
 import {
   downloadRoomDocument,
@@ -105,15 +106,17 @@ function durationLabel(ms: number): string {
 function LinkPreviewThumb({ roomId, message }: { roomId: string; message: RoomMessage }) {
   const [uri, setUri] = useState<string | null>(null);
   const hasImage = !!message.linkPreview?.hasImage;
+  const previewVersion = linkPreviewImageVersion(message.linkPreview);
   useEffect(() => {
     let alive = true;
+    setUri(null);
     if (hasImage) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'image')
+      void roomLinkPreviewImageUri(roomId, message.id, 'image', previewVersion)
         .then(value => { if (alive) setUri(value); })
         .catch(() => undefined);
     }
     return () => { alive = false; };
-  }, [hasImage, message.id, roomId]);
+  }, [hasImage, message.id, previewVersion, roomId]);
   if (uri) return <FastImage uri={uri} resizeMode="cover" style={{ width: 52, height: 52 }} />;
   return <Link2 size={24} color="#FFFFFF" />;
 }
@@ -431,10 +434,14 @@ export default function RoomProfile({
   }, []);
 
   const current = library[tab];
-  const linkEntries = useMemo(() => current.items.flatMap(message => {
-    const urls = message.linkPreview?.url ? [message.linkPreview.url] : extractRoomLinks(message.text);
-    return urls.map(url => ({ key: `${message.id}:${url}`, message, url }));
-  }), [current.items]);
+  const linkEntries = useMemo(() => current.items.flatMap(message =>
+    roomLibraryLinkEntries(message).map(entry => ({
+      key: `${message.id}:${entry.url}`,
+      message,
+      url: entry.url,
+      openUrl: entry.openUrl,
+      isPreview: entry.isPreview,
+    }))), [current.items]);
   const mediaSize = Math.floor((width - 4) / 3);
 
   const header = (
@@ -612,8 +619,8 @@ export default function RoomProfile({
     );
   };
 
-  const renderLink = ({ item }: { item: { key: string; message: RoomMessage; url: string } }) => {
-    const preview = item.message.linkPreview;
+  const renderLink = ({ item }: { item: { key: string; message: RoomMessage; url: string; openUrl: string; isPreview: boolean } }) => {
+    const preview = item.isPreview ? item.message.linkPreview : undefined;
     let host = preview?.host || '';
     if (!host) {
       try { host = new URL(item.url).hostname.replace(/^www\./, ''); } catch { host = item.url; }
@@ -621,11 +628,11 @@ export default function RoomProfile({
     return (
       <FeedbackPressable
         accessibilityLabel={`Open link ${host}`}
-        onPress={() => void Linking.openURL(item.url).catch(() => onToast('Link could not be opened.'))}
+        onPress={() => void Linking.openURL(item.openUrl).catch(() => onToast('Link could not be opened.'))}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line }}
       >
         <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: '#0EA5E9', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          <LinkPreviewThumb roomId={room.id} message={item.message} />
+          {item.isPreview ? <LinkPreviewThumb roomId={room.id} message={item.message} /> : <Link2 size={24} color="#FFFFFF" />}
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: dm.accent, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{host}</Text>

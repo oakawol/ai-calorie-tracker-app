@@ -59,6 +59,13 @@ function coreBarcodeFood(food: Food): string {
     food.sugar ?? null,
     food.sodiumMg ?? null,
     food.saturatedFat ?? null,
+    // Trans fat and added sugar are part of the correction. A
+    // correction that changes only these two must not read as
+    // unchanged and get thrown away. The missing list counts
+    // too, so clearing a value to unknown is a real correction.
+    food.transFat ?? food.micronutrients?.trans_fat_g ?? null,
+    food.addedSugar ?? food.micronutrients?.added_sugar_g ?? null,
+    [...(food.missingNutrients ?? [])].map(name => name.toLowerCase()).sort(),
   ]);
 }
 

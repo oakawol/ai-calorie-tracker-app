@@ -48,69 +48,73 @@ const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
 // pack, quarter pack and one and a half packs read the same.
 // Two and a half packs is two and a half, never the half
 // alone, and 2 1/2 packs and 2½ packs read the same way.
-function packCountFromText(text) {
+function packCountsFromText(text) {
   // A pack weight may sit between the count and the container:
   // aadha 56 gram pack, half of a 56 g pack, do 56 gram pack.
   // That weight names the pack, the count names the amount.
+  // Every count form is an occurrence, percent and pack ka
+  // aadha included: 50% pack, pack ka 50 percent, pachas
+  // percent pack and pack ka aadha are half a pack. Two
+  // occurrences in one clause are two amounts, never the
+  // first count alone.
   const descriptor = '(?:\\s+(?:of\\s+)?(?:a\\s+|the\\s+)?(?:\\d+(?:\\.\\d+)?\\s*(?:kg|grams?|gms?|gm|g|ml)\\s+)?(?:whole\\s+)?)?';
   const wholeWord = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten)';
-  const mixedHalf = text.match(new RegExp(
-    `\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (mixedHalf) {
-    const count = (PACK_COUNT_WORDS[mixedHalf[1]] ?? Number(mixedHalf[1])) + 0.5;
-    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  const percentWords = { pachchis: 25, pachas: 50, pachaas: 50, pachattar: 75, sau: 100 };
+  const percentValue = token => percentWords[token] ?? Number(token);
+  const patterns = [
+    [new RegExp(`\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => (PACK_COUNT_WORDS[m[1]] ?? Number(m[1])) + 0.5],
+    [new RegExp(`\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => Number(m[1]) + Number(m[2]) / Number(m[3])],
+    [new RegExp(`\\b(\\d+)\\s*([½¼¾])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => Number(m[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[m[2]]],
+    [new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`([½¼¾])${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => ({ '½': 0.5, '¼': 0.25, '¾': 0.75 })[m[1]]],
+    [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai)\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]]],
+    [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`, 'g'),
+      m => Number(m[1]) / Number(m[2])],
+    [new RegExp(`\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)(?![a-z])`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`\\b(\\d+(?:\\.\\d+)?|pachchis|pachas|pachaas|pachattar|sau)\\s*(?:%|percent|per cent)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => percentValue(m[1]) / 100],
+    [new RegExp(`\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)${descriptor}${PACK_CONTAINER}\\b`, 'g'),
+      m => PACK_COUNT_WORDS[m[1]] ?? Number(m[1])],
+  ];
+  const occurrences = [];
+  for (const [pattern, countOf] of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const count = countOf(match);
+      occurrences.push({
+        index: match.index, end: match.index + match[0].length,
+        count: Number.isFinite(count) && count > 0 && count <= 20 ? count : null,
+      });
+    }
   }
-  const mixedFraction = text.match(new RegExp(
-    `\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (mixedFraction) {
-    const count = Number(mixedFraction[1])
-      + Number(mixedFraction[2]) / Number(mixedFraction[3]);
-    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  occurrences.sort((a, b) => a.index - b.index || b.end - a.end);
+  const kept = [];
+  for (const occurrence of occurrences) {
+    if (kept.some(other => occurrence.index < other.end && other.index < occurrence.end)) continue;
+    kept.push(occurrence);
   }
-  const mixedUnicode = text.match(new RegExp(
-    `\\b(\\d+)\\s*([½¼¾])${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (mixedUnicode) {
-    return Number(mixedUnicode[1])
-      + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[mixedUnicode[2]];
-  }
-  const fraction = text.match(new RegExp(
-    `\\b(\\d+)\\s*\\/\\s*(\\d+)${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (fraction) {
-    const count = Number(fraction[1]) / Number(fraction[2]);
-    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
-  }
-  const unicode = text.match(new RegExp(
-    `([½¼¾])${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (unicode) return { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicode[1]];
-  // Pack ka aadha is half of the pack, fraction after the pack.
-  const packFraction = text.match(new RegExp(
-    `\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai)\\b`,
-  ));
-  if (packFraction) return PACK_COUNT_WORDS[packFraction[1]];
-  const packNumericFraction = text.match(new RegExp(
-    `\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`,
-  ));
-  if (packNumericFraction) {
-    const count = Number(packNumericFraction[1]) / Number(packNumericFraction[2]);
-    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
-  }
-  const match = text.match(new RegExp(
-    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)${descriptor}${PACK_CONTAINER}\\b`,
-  ));
-  if (!match) return null;
-  const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
-  return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  return kept;
 }
+
+function packCountFromText(text) {
+  const counts = packCountsFromText(text);
+  return counts.length === 1 ? counts[0].count : null;
+}
+
 const EATEN_MARKER = /\b(?:khaya|khaye|khayi|khana|ate|eaten|eat|had|finished|khatam|piya|piye|drank|drink)\b/;
 const NOT_EATEN_MARKER = /\b(?:liya|liye|bought|buy|bacha|bache|bachi|remaining|left|diya|diye|gave|rakha|stored|ordered|order kiya)\b/;
 
 function amountClauses(text) {
-  return text.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+(?!(?:a\s+)?half\b)/)
+  // Do pack liye ek pack khaya is two clauses with no comma:
+  // a new count after an eaten or bought marker starts its
+  // own clause, so the eaten count still wins.
+  return text.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+(?!(?:a\s+)?half\b)|(?<=\b(?:khaya|khaye|khayi|ate|eaten|had|finished|khatam|piya|piye|drank|liya|liye|bought|bacha|bache|bachi|remaining|left|diya|diye|gave)\b)\s+(?=(?:\d|ek|one|do|two|teen|three|char|chaar|four|aadha|aadhi|half|quarter|dedh|dhai|pachas|pachaas)\b)/)
     .map(clause => clause.trim()).filter(Boolean)
     .map(clause => ({
       text: clause,
@@ -162,11 +166,13 @@ export function voicePackCountFromTranscript(transcript) {
   const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
   const clauses = amountClauses(text);
   const eaten = [...new Set(clauses.filter(clause => clause.kind === 'eaten')
-    .map(clause => packCountFromText(clause.text)).filter(count => count !== null))];
+    .flatMap(clause => packCountsFromText(clause.text).map(item => item.count))
+    .filter(count => count !== null))];
   if (eaten.length === 1) return eaten[0];
   if (eaten.length > 1) return null;
   const neutral = [...new Set(clauses.filter(clause => clause.kind === 'neutral')
-    .map(clause => packCountFromText(clause.text)).filter(count => count !== null))];
+    .flatMap(clause => packCountsFromText(clause.text).map(item => item.count))
+    .filter(count => count !== null))];
   if (neutral.length === 1) return neutral[0];
   if (neutral.length > 1) return null;
   return packCountFromText(text) ?? 1;
@@ -185,20 +191,30 @@ export function voicePackCountFromTranscript(transcript) {
 export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
   const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
   const packWeight = Number(packWeightGrams);
-  const clauses = amountClauses(text).map(clause => ({
-    ...clause,
-    count: packCountFromText(clause.text),
-    grams: clauseEatenGrams(clause.text),
-    approximate: amountIsApproximate(clause.text),
-  }));
+  const clauses = amountClauses(text).map(clause => {
+    const occurrences = packCountsFromText(clause.text);
+    return {
+      ...clause,
+      occurrences,
+      count: occurrences.length === 1 ? occurrences[0].count : null,
+      grams: clauseEatenGrams(clause.text),
+      approximate: amountIsApproximate(clause.text),
+    };
+  });
   const ambiguous = { ambiguous: true, scale: 1, grams: null, count: null, description: 'unknown amount' };
   const distinct = values => [...new Set(values)];
-  const eatenCounts = distinct(clauses.filter(clause => clause.kind === 'eaten' && clause.count !== null)
-    .map(clause => clause.count));
-  const neutralCounts = distinct(clauses.filter(clause => clause.kind === 'neutral' && clause.count !== null)
-    .map(clause => clause.count));
-  const notEatenCounts = distinct(clauses.filter(clause => clause.kind === 'not_eaten' && clause.count !== null)
-    .map(clause => clause.count));
+  const countsOf = kind => distinct(clauses.filter(clause => clause.kind === kind)
+    .flatMap(clause => clause.occurrences.map(item => item.count))
+    .filter(count => count !== null));
+  const eatenCounts = countsOf('eaten');
+  const neutralCounts = countsOf('neutral');
+  const notEatenCounts = countsOf('not_eaten');
+  // A count form with no valid count, 0% pack, and two count
+  // occurrences in one eaten clause, ek pack do pack khaya,
+  // are ambiguous amounts, never a default whole pack.
+  if (clauses.some(clause => clause.kind !== 'not_eaten'
+    && clause.occurrences.some(item => item.count === null))) return ambiguous;
+  if (clauses.some(clause => clause.kind === 'eaten' && clause.occurrences.length > 1)) return ambiguous;
   const eatenGrams = distinct(clauses.filter(clause => clause.kind === 'eaten')
     .flatMap(clause => clause.grams));
   const neutralGrams = distinct(clauses.filter(clause => clause.kind === 'neutral')
@@ -207,6 +223,12 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
     .flatMap(clause => clause.grams));
   const hasEatenClause = clauses.some(clause => clause.kind === 'eaten');
   if (eatenCounts.length > 1 || eatenGrams.length > 1) return ambiguous;
+  // A neutral count or gram amount beside a different eaten
+  // amount is part of the amount or a second amount: ek
+  // pack, aadha pack khaya never scales by the half alone.
+  // Bought and remaining amounts stay not_eaten and lose.
+  if (eatenCounts.length && neutralCounts.some(count => !eatenCounts.includes(count))) return ambiguous;
+  if (eatenGrams.length && neutralGrams.some(grams => !eatenGrams.includes(grams))) return ambiguous;
   if (!eatenCounts.length && !eatenGrams.length
     && (neutralCounts.length > 1 || neutralGrams.length > 1)) return ambiguous;
   if (!eatenGrams.length && neutralGrams.length > 1) return ambiguous;
@@ -232,10 +254,12 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
     if (notEatenCounts.length === 1 && hasEatenClause) count = notEatenCounts[0];
     else if (notEatenGrams.length === 1 && hasEatenClause) grams = notEatenGrams[0];
   }
+  const clauseHasCount = clause => count !== null
+    && clause.occurrences.some(item => item.count === count);
   const chosenClauses = clauses.filter(clause =>
-    (count !== null && clause.count === count && clause.kind !== 'not_eaten')
+    (clauseHasCount(clause) && clause.kind !== 'not_eaten')
     || (grams !== null && clause.grams.includes(grams) && clause.kind !== 'not_eaten')
-    || (count !== null && clause.count === count && hasEatenClause));
+    || (clauseHasCount(clause) && hasEatenClause));
   if ((count !== null || grams !== null) && chosenClauses.some(clause => clause.approximate)) {
     return ambiguous;
   }

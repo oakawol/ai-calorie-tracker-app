@@ -882,7 +882,7 @@ test('configured Exa search runs first and exact packet result is cached', async
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       const parsed = JSON.parse(body);
@@ -940,7 +940,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       if (String(req.url).startsWith('/v2/chat')) {
@@ -1009,7 +1009,7 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       const parsed = JSON.parse(body);
@@ -1104,7 +1104,7 @@ test('GPT-6 Luna mixed meal searches packet component once and preserves home fo
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       const parsed = JSON.parse(body);
@@ -1357,7 +1357,7 @@ test('packet search once per scan: differing fallback identity stays unknown', a
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       if (!body) { offCalls += 1; return res.end(JSON.stringify({ hits: [], products: [] })); }
@@ -1626,7 +1626,7 @@ test('voice branded item uses Exa and Qwen3.7 extraction with Web matched badge'
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
           url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
-          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+          highlights: ['Power of Millet. Baked Not Fried. Made with No Palm Oil. Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
         }] }));
       }
       const parsed = JSON.parse(body);

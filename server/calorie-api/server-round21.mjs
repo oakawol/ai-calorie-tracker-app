@@ -294,7 +294,8 @@ export function photoExactPackProof(estimate, kind = 'photo') {
     .every(field => Number.isFinite(estimate[field]) && estimate[field] >= 0);
   const trueZeroDrink = estimate.estimated_calories === 0
     && estimate.protein_g === 0 && estimate.carbs_g === 0 && estimate.fat_g === 0
-    && /\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b|\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/i.test(String(estimate.food_name || ''));
+    && !/\b(candy|candies|sweet|sweets|gummy|gummies|lollipop|toffee|chocolate|lozenge|jelly)\b/i.test(String(estimate.food_name || ''))
+    && (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b|\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/i.test(String(estimate.food_name || '')));
   if (!core || (!(estimate.estimated_calories > 0) && !trueZeroDrink)) return null;
   // Typed and voice words never print a label: a back_label
   // food type or badge there is a model claim, never proof.

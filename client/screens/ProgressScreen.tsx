@@ -18,6 +18,7 @@ import ImagePlus from 'lucide-react-native/icons/image-plus';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
+import { latestBodyPerField, newestProgressPhotos } from '../../shared/progressLatest';
 import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -619,28 +620,19 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
   const [thigh, setThigh] = useState('');
   const [savingBody, setSavingBody] = useState(false);
   const savingBodyRef = useRef(false);
-  const latestBody = useMemo(() => {
-    let latest: (typeof d.bodyLogs)[number] | undefined;
-    for (const item of d.bodyLogs) {
-      if (item.date > today) continue;
-      if (!latest || item.date > latest.date) latest = { ...item };
-      else if (item.date === latest.date) {
-        if (item.bodyFatPct !== undefined) latest.bodyFatPct = item.bodyFatPct;
-        if (item.waistCm !== undefined) latest.waistCm = item.waistCm;
-        if (item.chestCm !== undefined) latest.chestCm = item.chestCm;
-        if (item.armCm !== undefined) latest.armCm = item.armCm;
-        if (item.thighCm !== undefined) latest.thighCm = item.thighCm;
-      }
-    }
-    return latest;
-  }, [d.bodyLogs, today]);
+  // Latest value for each field on its own. A newer waist only
+  // log must not hide an older body fat value.
+  const latestBody = useMemo(
+    () => latestBodyPerField(d.bodyLogs, today),
+    [d.bodyLogs, today],
+  );
   const validMeasure = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;
   return (
   <Card>
     <Text style={s.label}>Body</Text>
     <Text style={s.sub}>
       {latestBody
-        ? `Latest on ${latestBody.date}${validMeasure(latestBody.bodyFatPct) ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${validMeasure(latestBody.waistCm) ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${validMeasure(latestBody.chestCm) ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${validMeasure(latestBody.armCm) ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${validMeasure(latestBody.thighCm) ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
+        ? `Latest values${validMeasure(latestBody.bodyFatPct) ? ` · body fat ${latestBody.bodyFatPct}% on ${latestBody.dates.bodyFatPct}` : ''}${validMeasure(latestBody.waistCm) ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)} on ${latestBody.dates.waistCm}` : ''}${validMeasure(latestBody.chestCm) ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)} on ${latestBody.dates.chestCm}` : ''}${validMeasure(latestBody.armCm) ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)} on ${latestBody.dates.armCm}` : ''}${validMeasure(latestBody.thighCm) ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)} on ${latestBody.dates.thighCm}` : ''}`
         : validMeasure(profileBodyFatPct)
           ? `Profile body fat ${profileBodyFatPct}%. Add measurements to track change over time.`
           : 'No body measurements yet. Add body fat or tape measurements below.'}
@@ -680,8 +672,10 @@ const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAd
 }) {
   useAppTheme();
   const d = useNutritionPick(['progressPhotos']);
+  // Newest first, and on the same day the photo saved later
+  // shows first because photos carry a date but no time.
   const recentPhotos = useMemo(
-    () => [...d.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6),
+    () => newestProgressPhotos(d.progressPhotos, 6),
     [d.progressPhotos],
   );
   const latestPhoto = recentPhotos[0];

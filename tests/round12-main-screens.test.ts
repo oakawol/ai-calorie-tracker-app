@@ -24,8 +24,8 @@ describe('round twelve main screens track', () => {
     expect(store).toContain('if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) return current;');
     expect(store).toContain("throw new Error('Body fat should be between 5 and 60 percent.');");
     const progress = read('client/screens/ProgressScreen.tsx');
-    expect(progress).toContain('else if (item.date === latest.date) {');
-    expect(progress).toContain('if (item.waistCm !== undefined) latest.waistCm = item.waistCm;');
+    expect(progress).toContain('latestBodyPerField(d.bodyLogs, today)');
+    expect(read('shared/progressLatest.ts')).toContain('latestBodyPerField');
   });
 
   it('reminder toggle late result cannot write into the next account', () => {

@@ -146,7 +146,7 @@ test('round28 server optional evidence is labeled, not a number coincidence', ()
     nutrition_per_100g: { ...candidateInput.nutrition_per_100g, trans_fat_g: 0 },
   }, [{
     ...item,
-    snippet: 'Energy 519 kcal protein 6.7 carbs 59.2 fat 28.4 fiber 3.6 sugar 3.4 sodium 645 saturated fat 6.3 0g trans fat added sugar 2',
+    snippet: 'No palm oil. Energy 519 kcal protein 6.7 carbs 59.2 fat 28.4 fiber 3.6 sugar 3.4 sodium 645 saturated fat 6.3 0g trans fat added sugar 2',
   }], estimate());
   assert.equal(labeled.nutrition_per_100g.trans_fat_g, 0);
   assert.equal(labeled.nutrition_per_100g.added_sugar_g, 2);

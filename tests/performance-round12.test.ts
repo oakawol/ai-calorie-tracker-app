@@ -153,7 +153,7 @@ describe('audit round 12 chat context', () => {
     ];
     const context = contextWith('2026-12-20', weights);
     expect(context).toContain('weight 68 kg (logged 2026-12-20)');
-    expect(context).toContain('2026-12-19: no food logged, water 0 ml, sleep not logged, weight 68.5 kg');
+    expect(context).toContain('2026-12-19: no food logged, water unknown, sleep not logged, weight 68.5 kg');
     expect(context).toContain('down 1 kg from 69 kg on 2026-12-19 to 68 kg on 2026-12-20');
     expect(context).toContain('Recent logged weights: 2026-10-01 74 kg, 2026-12-19 69 kg, 2026-12-19 68.5 kg, 2026-12-20 68 kg');
     expect(contextWith('2026-12-20', [...weights].sort((x, y) => (x.date < y.date ? -1 : 1)))).toBe(context);

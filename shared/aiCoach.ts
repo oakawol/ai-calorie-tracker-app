@@ -8,6 +8,8 @@ export interface AiCoachDayInput {
   fiberCoveragePct?: number | null;
   waterMl: number;
   waterGoalMl: number;
+  /** True when a logged food has unknown water, so waterMl is a floor. */
+  waterIsFloor?: boolean;
   steps: number | null;
   stepsGoal: number;
   weightKg: number;
@@ -23,6 +25,7 @@ export interface AiCoachDaySummary extends AiCoachDayInput {
   fiberCoveragePct: number;
   fiberLabel: string;
   waterLeftMl: number;
+  waterIsFloor: boolean;
   stepsLeft: number | null;
   weightToGoalKg: number;
   focusLabel: string;
@@ -67,6 +70,7 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
     : fiberCoveragePct < 100
       ? `at least ${fiber} / ${fiberGoal} g`
       : `${fiber} / ${fiberGoal} g`;
+  const waterIsFloor = input.waterIsFloor === true;
   const waterLeftMl = Math.max(0, waterGoalMl - waterMl);
   const stepsLeft = steps === null ? null : Math.max(0, stepsGoal - steps);
 
@@ -83,8 +87,10 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
     insight = `Protein is the gap today. You still need ${proteinLeft} g, so make the next meal protein first and keep it light.`;
     planSubtitle = 'Protein first, calories in control';
   } else if (waterLeftMl >= 750) {
-    focusLabel = 'Water is low today';
-    insight = `You still need ${(waterLeftMl / 1000).toFixed(1)} L of water. Sip steadily through the rest of today.`;
+    focusLabel = waterIsFloor ? 'Known water is low today' : 'Water is low today';
+    insight = waterIsFloor
+      ? `Known water is at least ${(waterMl / 1000).toFixed(1)} L and some food water is unknown, so you need at most ${(waterLeftMl / 1000).toFixed(1)} L more. Sip steadily through the rest of today.`
+      : `You still need ${(waterLeftMl / 1000).toFixed(1)} L of water. Sip steadily through the rest of today.`;
     planSubtitle = 'Water first, then your next meal';
   } else if (fiberCoveragePct <= 0) {
     focusLabel = 'Fiber is unknown today';
@@ -126,6 +132,7 @@ export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummar
     fiberCoveragePct,
     fiberLabel,
     waterLeftMl,
+    waterIsFloor,
     stepsLeft,
     weightToGoalKg: oneDecimal(Math.abs(weightKg - goalWeightKg)),
     focusLabel,

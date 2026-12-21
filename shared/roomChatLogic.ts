@@ -373,6 +373,45 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
   return segments.filter(segment => segment.text.length > 0);
 }
 
+export interface MentionMemberLike {
+  userId: string;
+  displayName: string;
+  nickname?: string;
+}
+
+// Names owned by exactly one member, counting both the nickname
+// and the display name like the server ping scan. A name shared
+// by two members pings nobody on the server, so it must not
+// highlight in the bubble and must not be offered as a mention
+// suggestion either. Picking it inserted an ambiguous mention
+// that looked right and notified no one.
+export function uniqueMentionNames(members: MentionMemberLike[]): string[] {
+  const owners = new Map<string, { name: string; ids: Set<string> }>();
+  for (const member of members) {
+    for (const raw of [member.nickname, member.displayName]) {
+      const name = String(raw || '').replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      const folded = foldMentionText(name);
+      if (folded === 'everyone') continue;
+      if (!owners.has(folded)) owners.set(folded, { name, ids: new Set() });
+      owners.get(folded)!.ids.add(member.userId);
+    }
+  }
+  return [...owners.values()].filter(entry => entry.ids.size === 1).map(entry => entry.name);
+}
+
+// A suggestion inserts the member display name, so that exact
+// name must be unique owned. Everyone is never a suggestion:
+// that mention pings the whole room, not that one member.
+export function mentionSuggestionNameIsUnique(
+  members: MentionMemberLike[],
+  displayName: string,
+): boolean {
+  const folded = foldMentionText(displayName.replace(/\s+/g, ' ').trim());
+  if (!folded || folded === 'everyone') return false;
+  return uniqueMentionNames(members).some(name => foldMentionText(name) === folded);
+}
+
 export function mentionedNames(text: string, memberNames: string[]): string[] {
   const found = new Set<string>();
   for (const segment of parseRichTextSegments(text, memberNames)) {

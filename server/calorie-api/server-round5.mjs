@@ -202,10 +202,32 @@ export function mentionIds(text, members, senderId) {
   names.sort((a, b) => b.name.length - a.name.length);
   const ids = [];
   const add = id => { if (id && id !== senderId && !ids.includes(id)) ids.push(id); };
+  // An at sign inside a link is part of the link, never a ping.
+  // The client highlight already skips URL spans, so the server
+  // scan skips the same spans or a profile link like
+  // https://example.com/@Aviral pinged Aviral with no highlight.
+  const urlSpans = [];
+  for (const match of folded.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    let end = match.index + match[0].length;
+    // Sentence punctuation and unbalanced closing brackets after
+    // the link are not part of it, matching the client trim.
+    while (end > match.index && ".,!?;:'\u201d\u2019\u00bb\u203a\u2026`~*\\|".includes(folded[end - 1])) end -= 1;
+    for (const [close, open] of [[')', '('], [']', '['], ['}', '{']]) {
+      while (end > match.index && folded[end - 1] === close) {
+        const span = folded.slice(match.index, end);
+        if (span.split(close).length - 1 <= span.split(open).length - 1) break;
+        end -= 1;
+        while (end > match.index && ".,!?;:'\u201d\u2019\u00bb\u203a\u2026`~*\\|".includes(folded[end - 1])) end -= 1;
+      }
+    }
+    urlSpans.push([match.index, end]);
+  }
   let index = 0;
   while (index < folded.length) {
     const at = folded.indexOf('@', index);
     if (at < 0) break;
+    const urlSpan = urlSpans.find(([start, end]) => at >= start && at < end);
+    if (urlSpan) { index = urlSpan[1]; continue; }
     const before = codePointBefore(folded, at);
     if (before && (MENTION_WORD_CHAR.test(before) || before === '.')) {
       index = at + 1;

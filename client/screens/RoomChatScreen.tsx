@@ -86,7 +86,7 @@ import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
-import { linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
+import { linkPreviewImageVersion, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, mentionSuggestionNameIsUnique, uniqueMentionNames, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -103,10 +103,11 @@ import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
-import { fiberGoalG, stepsKcal, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { resolveFiberGoalG, resolveWaterGoalMl, stepsKcal, sumMacros } from '../../shared/nutrition';
+import { waterIsFloor } from '../../shared/water';
 import { buildAiCoachDaySummary } from '../../shared/aiCoach';
 import { waterTotalMlForDay } from '../../shared/chatActions';
-import { microSummary } from '../MicronutrientsCard';
+import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
@@ -801,19 +802,21 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   const status = linkPreviewStatus(preview);
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [faviconUri, setFaviconUri] = useState<string | null>(null);
+  const previewVersion = linkPreviewImageVersion(preview);
   useEffect(() => {
     let alive = true;
     setImageUri(null);
     setFaviconUri(null);
     if (status !== 'ready' || message.queued) return () => { alive = false; };
+    const version = previewVersion;
     if (preview?.hasImage) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'image').then(uri => { if (alive) setImageUri(uri); });
+      void roomLinkPreviewImageUri(roomId, message.id, 'image', version).then(uri => { if (alive) setImageUri(uri); });
     }
     if (preview?.hasFavicon) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'favicon').then(uri => { if (alive) setFaviconUri(uri); });
+      void roomLinkPreviewImageUri(roomId, message.id, 'favicon', version).then(uri => { if (alive) setFaviconUri(uri); });
     }
     return () => { alive = false; };
-  }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, roomId, status]);
+  }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, previewVersion, roomId, status]);
   if (!preview || !status) return null;
   const open = () => void Linking.openURL(preview.finalUrl || preview.url).catch(() => undefined);
   const cardBackground = own ? 'rgba(255,255,255,0.16)' : dm.surface;
@@ -2320,25 +2323,41 @@ export default function RoomChatScreen() {
     onAccent: '#FFFFFF',
   }), [appColors, dm]);
   const signedIn = n.authKind === 'oracle' && !!n.user;
+  const catalogueReady = useFoodCatalogueReady();
   const coachSummary = useMemo(() => {
     const today = n.todayDate;
     const todayLogs = n.logs.filter(log => log.date === today);
     const todayMacros = sumMacros(todayLogs);
-    let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;
-    if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
-    let waterGoal = n.goals.waterMl ?? n.profile.waterGoalMl ?? 0;
-    if (!waterGoal) { try { waterGoal = waterGoalMl(n.profile); } catch { waterGoal = 2500; } }
-    const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
+    // Same sources as Home and the Coach screen. A custom profile
+    // goal wins over a stale saved goal, fiber coverage comes
+    // from the micro summary, and catalogueReady is a real
+    // dependency because microSummary reads the lazily loaded
+    // catalogue for fiber.
+    const fiberGoal = resolveFiberGoalG(n.profile, n.goals);
+    const waterGoal = resolveWaterGoalMl(n.profile, n.goals);
+    const micros = microSummary(todayLogs);
+    let latestWeightLog: (typeof n.weights)[number] | undefined;
+    for (const log of n.weights) {
+      if (log.date <= today && (!latestWeightLog || log.date.localeCompare(latestWeightLog.date) >= 0)) {
+        latestWeightLog = log;
+      }
+    }
+    const latestWeight = latestWeightLog?.weight ?? n.profile.weight;
     return buildAiCoachDaySummary({
       calories: todayMacros.calories, calorieGoal: n.goals.calories,
       protein: todayMacros.protein, proteinGoal: n.goals.protein,
-      fiber: microSummary(todayLogs).fiberG, fiberGoal,
+      fiber: micros.fiberG, fiberGoal,
+      fiberCoveragePct: todayLogs.length
+        ? micros.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0
+        : 100,
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today), waterGoalMl: waterGoal,
+      waterIsFloor: waterIsFloor(todayLogs),
       steps: null, stepsGoal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       weightKg: latestWeight, goalWeightKg: n.profile.targetWeight,
       streakDays: n.streak.current,
     });
-  }, [n.goals, n.logs, n.profile, n.streak.current, n.todayDate, n.waterLogs, n.weights]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.goals, n.logs, n.profile, n.streak.current, n.todayDate, n.waterLogs, n.weights, catalogueReady]);
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const ownAvatarRef = profilePhotoAvatarRef(n.profile.profilePhotoUpdatedAt);
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -5680,7 +5699,10 @@ export default function RoomChatScreen() {
       setReplyTo(current => current?.id === replyToId ? null : current);
       setShowAttach(false);
     }
-    applyRooms(applyMessageToRooms(roomsRef.current, message, me, roomId), undefined, { unread: 'local', captured });
+    // Own game invite updates the preview only. Passing the room
+    // as active cleared its unread badge even when older unread
+    // messages were still unseen above.
+    applyRooms(applyMessageToRooms(roomsRef.current, message, me, null), undefined, { unread: 'local', captured });
   });
 
   const handleGameAction = useCallback(async (message: RoomMessage, action: ChatGameAction) => {
@@ -7302,7 +7324,10 @@ export default function RoomChatScreen() {
   }, [messages, roomSearch, searchResults, activeRoomId]);
   const memberNamesRef = useRef<string[]>([]);
   const memberNames = useMemo(() => {
-    const names = activeRoom?.members.map(member => memberDisplayName(member)) ?? [];
+    // Only unique owned names highlight. A shared display name
+    // pings nobody on the server, so highlighting it promised a
+    // mention that never happened.
+    const names = activeRoom ? uniqueMentionNames(activeRoom.members) : [];
     const previous = memberNamesRef.current;
     if (names.length === previous.length && names.every((name, index) => name === previous[index])) return previous;
     memberNamesRef.current = names;
@@ -7311,7 +7336,9 @@ export default function RoomChatScreen() {
   const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
-      .filter(member => member.userId !== me && mentionNameMatchesQuery(memberDisplayName(member), mentionQuery))
+      .filter(member => member.userId !== me
+        && mentionSuggestionNameIsUnique(activeRoom.members, memberDisplayName(member))
+        && mentionNameMatchesQuery(memberDisplayName(member), mentionQuery))
       .slice(0, 5), [activeRoom, me, mentionQuery]);
   const openFullImageRef = useRef(openFullImage);
   openFullImageRef.current = openFullImage;

@@ -1,6 +1,8 @@
 import { localDate, parseLocalDate, shiftDate } from './dates';
 import { balanceScores } from './insights';
-import { fiberGoalG, resolveWaterGoalMl, sumMacros } from './nutrition';
+import { resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from './nutrition';
+import { latestBodyPerField } from './progressLatest';
+import { waterIsFloor } from './water';
 import type { BodyLog, FoodLog, Goals, Macros, MealType, Profile, Routine, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
 import type { IndoreWeather } from './weather';
 
@@ -264,6 +266,7 @@ export function buildChatContext(input: ChatContextInput): string {
   }
   if (lastDayLogs) foodWaterByDate.set(lastLogDate, lastFoodWater);
   const loggedWaterByDate = new Map<string, number>();
+  const loggedWaterDates = new Set<string>();
   let lastWaterDate = '';
   let lastWaterInRange = false;
   let lastWaterTotal = 0;
@@ -274,16 +277,30 @@ export function buildChatContext(input: ChatContextInput): string {
       lastWaterInRange = log.date >= oldestNeededDate && log.date <= today && neededDates.has(log.date);
       lastWaterTotal = lastWaterInRange ? loggedWaterByDate.get(log.date) ?? 0 : 0;
     }
-    if (lastWaterInRange) lastWaterTotal += log.amountMl;
+    if (lastWaterInRange) {
+      lastWaterTotal += log.amountMl;
+      if (Number.isFinite(log.amountMl) && log.amountMl >= 0) loggedWaterDates.add(log.date);
+    }
   }
   if (lastWaterInRange) loggedWaterByDate.set(lastWaterDate, lastWaterTotal);
   const waterForDate = (date: string) => round(
     (loggedWaterByDate.get(date) ?? 0) + (foodWaterByDate.get(date) ?? 0),
   );
+  // Water honesty for one day. A logged food with unknown water
+  // makes the total a floor, never an exact total. A day with no
+  // water log and no known food water is unknown, never zero.
+  const waterStateForDate = (date: string) => {
+    const dayEntries = logsByDate.get(date) ?? [];
+    const floor = waterIsFloor(dayEntries);
+    const known = loggedWaterDates.has(date)
+      || (dayEntries.length > 0 && !floor);
+    return { total: waterForDate(date), floor, known };
+  };
   const entries = logsByDate.get(today) ?? [];
   const total = totalsByDate.get(today) ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
-  let fiberGoal = goals.fiber ?? profile.fiberGoalG ?? 0;
-  if (!fiberGoal) { try { fiberGoal = fiberGoalG(profile); } catch { fiberGoal = 30; } }
+  // A custom profile goal wins over a stale saved goal, the
+  // same source Home uses.
+  const fiberGoal = resolveFiberGoalG(profile, goals);
   const waterGoal = resolveWaterGoalMl(profile, goals);
   const water = waterForDate(today);
   const stepsGoal = profile.dailyStepsGoal && profile.dailyStepsGoal > 0 ? profile.dailyStepsGoal : 8000;
@@ -480,7 +497,12 @@ export function buildChatContext(input: ChatContextInput): string {
     } else {
       parts.push('no food logged');
     }
-    parts.push(`water ${waterForDate(date)} ml`);
+    const dayWater = waterStateForDate(date);
+    parts.push(!dayWater.known && !dayWater.floor
+      ? 'water unknown'
+      : dayWater.floor
+        ? `water at least ${dayWater.total} ml, some food water unknown`
+        : `water ${dayWater.total} ml`);
     parts.push(daySleep ? `sleep ${oneDecimal(daySleep.hours)}h` : 'sleep not logged');
     if (dayWeight) parts.push(`weight ${oneDecimal(dayWeight.weight)} kg`);
     recent.push(`${date}: ${parts.join(', ')}`);
@@ -548,14 +570,18 @@ export function buildChatContext(input: ChatContextInput): string {
     : routines.length
       ? `Routines today: ${routineLines.join('; ')}${routineDropped ? `; plus ${routineDropped} more routines not shown` : ''}.`
       : 'Routines: none saved yet.';
-  let latestBody: BodyLog | undefined;
-  for (const log of input.bodyLogs ?? []) {
-    if (log.date > today || (log.bodyFatPct === undefined && log.waistCm === undefined)) continue;
-    if (!latestBody || log.date >= latestBody.date) latestBody = log;
-  }
-  const bodyText = latestBody
-    ? `Latest body log ${latestBody.date}:${finite(latestBody.bodyFatPct) ? ` body fat ${oneDecimal(latestBody.bodyFatPct)} percent` : ''}${finite(latestBody.waistCm) ? ` waist ${oneDecimal(latestBody.waistCm)} cm` : ''}.`
-    : null;
+  // Latest value for each field on its own, with its own date.
+  // A newer waist only log must not hide older body fat, and
+  // chest, arm and thigh count the same as waist.
+  const latestBody = latestBodyPerField(input.bodyLogs ?? [], today);
+  const bodyParts = latestBody ? [
+    ...(latestBody.bodyFatPct !== undefined ? [`body fat ${oneDecimal(latestBody.bodyFatPct)} percent on ${latestBody.dates.bodyFatPct}`] : []),
+    ...(latestBody.waistCm !== undefined ? [`waist ${oneDecimal(latestBody.waistCm)} cm on ${latestBody.dates.waistCm}`] : []),
+    ...(latestBody.chestCm !== undefined ? [`chest ${oneDecimal(latestBody.chestCm)} cm on ${latestBody.dates.chestCm}`] : []),
+    ...(latestBody.armCm !== undefined ? [`arm ${oneDecimal(latestBody.armCm)} cm on ${latestBody.dates.armCm}`] : []),
+    ...(latestBody.thighCm !== undefined ? [`thigh ${oneDecimal(latestBody.thighCm)} cm on ${latestBody.dates.thighCm}`] : []),
+  ] : [];
+  const bodyText = bodyParts.length ? `Latest body values: ${bodyParts.join(', ')}.` : null;
   const activityText = profile.activity <= 1.2 ? 'sedentary'
     : profile.activity <= 1.375 ? 'lightly active'
       : profile.activity <= 1.45 ? 'moderately active'
@@ -581,6 +607,12 @@ export function buildChatContext(input: ChatContextInput): string {
     : 'Today meals: nothing logged yet.';
   const recentFit = fitWholeLines(recent, 1000);
   const recentText = `Recent 14 days:\n${recentFit.lines.join('\n')}${recentFit.dropped ? `\nPlus ${recentFit.dropped} recent day lines not shown.` : ''}`;
+  const todayWater = waterStateForDate(today);
+  const todayWaterText = !todayWater.known && !todayWater.floor
+    ? `Today water: unknown of ${round(waterGoal)} ml. No water is logged yet.`
+    : todayWater.floor
+      ? `Today water: at least ${todayWater.total} ml of ${round(waterGoal)} ml including known food water. Some food water is unknown, so the real total can be higher.`
+      : `Today water: ${todayWater.total} ml of ${round(waterGoal)} ml including food water.`;
   const lines = [
     `Date: ${today} (${weekday}). Local time: ${localTime}, ${isDay ? 'daytime' : 'night'}.`,
     `Profile: name ${name || 'not set'}${finite(profile.age) && profile.age > 0 ? `, age ${round(profile.age)}` : ''}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity ${activityText}${profile.trainingExperience ? `, training ${clean(profile.trainingExperience, 24)}` : ''}${finite(profile.bodyFatPct) ? `, body fat ${oneDecimal(profile.bodyFatPct)} percent` : ''}.`,
@@ -588,9 +620,9 @@ export function buildChatContext(input: ChatContextInput): string {
     ...(dynamicText ? [dynamicText] : []),
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${fiberText}.`,
     mealsText,
-    `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,
+    todayWaterText,
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
-    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100${entries.length && (input.fiberG === null || fiberCoverage < 100) ? ' using known fiber only' : ''}. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
+    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${todayWater.floor || !todayWater.known ? 'at least ' : ''}${scores.recovery} of 100${input.sleepHours === null ? ' (based on known water only, sleep missing)' : todayWater.floor || !todayWater.known ? ' (using known water only)' : ''}. Nutrition score ${scores.nutrition} of 100${entries.length && (input.fiberG === null || fiberCoverage < 100) ? ' using known fiber only' : ''}. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
     `Streak: ${input.streak.current} days current, ${input.streak.longest} days longest.`,
     routinesText,
     ...(bodyText ? [bodyText] : []),

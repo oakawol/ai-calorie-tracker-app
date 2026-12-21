@@ -408,8 +408,12 @@ export function roomLinkPreviewImageUri(
   roomId: string,
   messageId: string,
   kind: 'image' | 'favicon',
+  previewVersion = '',
 ): Promise<string | null> {
-  const key = `${activeChatMediaCacheAccount() || 'guest'}:${roomId}:${messageId}:${kind}`;
+  // Editing a message to a new link keeps the same message id.
+  // Without the preview identity in the key the cache served the
+  // old link image and favicon for the new card.
+  const key = `${activeChatMediaCacheAccount() || 'guest'}:${roomId}:${messageId}:${kind}:${previewVersion}`;
   const cached = linkPreviewImageCache.get(key);
   if (cached) {
     linkPreviewImageCache.delete(key);

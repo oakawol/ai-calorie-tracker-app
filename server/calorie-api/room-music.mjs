@@ -141,9 +141,12 @@ export function parseSaavnSongId(input) {
   if (!text) return null;
   if (SAAVN_SONG_ID_PATTERN.test(text)) return text;
   try {
-    const url = new URL(text.startsWith('http') ? text : `https://${text}`);
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
     const host = url.hostname.toLowerCase();
-    if (!host.endsWith('jiosaavn.com') && !host.endsWith('saavn.com')) return null;
+    // Exact host or a real subdomain only. A suffix test also
+    // accepted lookalike hosts ending in the same letters.
+    const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
+    if (!saavnHost) return null;
     const segments = url.pathname.split('/').filter(Boolean);
     const last = segments[segments.length - 1] || '';
     return SAAVN_SONG_ID_PATTERN.test(last) ? last : null;
@@ -320,7 +323,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
         status: 'playing',
         positionMs: sameSong ? musicPositionAt(current, serverNowMs) : 0,
         updatedAt: serverNowMs,
-        durationMs: sameSong ? current.durationMs : 0,
+        durationMs: sameSong ? current.durationMs : (clampPositionMs(durationByQueueId?.[target]) ?? 0),
       },
       changed: true,
     };
@@ -399,7 +402,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
 // Removing a paused or stopped current song only moves the pointer:
 // the next song keeps that same paused or idle status and never
 // starts playing on its own.
-export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBeforeRemoval, serverNowMs) {
+export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBeforeRemoval, serverNowMs, durationByQueueId = null) {
   const current = {
     currentQueueId: state?.currentQueueId || null,
     status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
@@ -419,7 +422,10 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
       status: nextId ? current.status : 'idle',
       positionMs: 0,
       updatedAt: serverNowMs,
-      durationMs: 0,
+      // The next song keeps its known duration. Zeroing it made
+      // the progress bar and end detection forget a known length
+      // until a client reported the duration again.
+      durationMs: nextId ? (clampPositionMs(durationByQueueId?.[nextId]) ?? 0) : 0,
     },
     changed: true,
   };
@@ -427,7 +433,7 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
 
 export const MUSIC_STALE_PLAYING_MS = 2 * 60 * 60 * 1000;
 
-export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) {
+export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline, durationByQueueId = null) {
   const current = {
     currentQueueId: state?.currentQueueId || null,
     status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
@@ -453,7 +459,7 @@ export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) 
       status: nextId ? 'playing' : 'idle',
       positionMs: 0,
       updatedAt: serverNowMs,
-      durationMs: 0,
+      durationMs: nextId ? (clampPositionMs(durationByQueueId?.[nextId]) ?? 0) : 0,
     },
     changed: true,
   };

@@ -14,9 +14,12 @@ export function parseSaavnSongId(input: string): string | null {
   const bare = cleanSongId(text);
   if (bare) return bare;
   try {
-    const url = new URL(text.startsWith('http') ? text : `https://${text}`);
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
     const host = url.hostname.toLowerCase();
-    if (!host.endsWith('jiosaavn.com') && !host.endsWith('saavn.com')) return null;
+    // Exact host or a real subdomain only. A suffix test also
+    // accepted lookalike hosts ending in the same letters.
+    const saavnHost = ['jiosaavn.com', 'saavn.com'].some(domain => host === domain || host.endsWith(`.${domain}`));
+    if (!saavnHost) return null;
     const segments = url.pathname.split('/').filter(Boolean);
     const last = segments[segments.length - 1] ?? '';
     return cleanSongId(last);

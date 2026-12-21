@@ -48,7 +48,7 @@ describe('audit round 9 coach context grouping', () => {
     expect(context).toContain('breakfast: 370 kcal, protein 12 g, carbs 57 g, fat 12 g. Foods: Poha (1 plate, 250 kcal, protein 6 g, carbs 45 g, fat 7 g); Milk (1 glass, 120 kcal, protein 6 g, carbs 12 g, fat 5 g).');
     expect(context).toContain('lunch: 300 kcal, protein 15 g, carbs 40 g, fat 8 g. Foods: Dal (1 bowl, 300 kcal, protein 15 g, carbs 40 g, fat 8 g).');
     expect(context.indexOf('breakfast:')).toBeLessThan(context.indexOf('lunch:'));
-    expect(context).toContain('Today water: 801 ml of 3000 ml including food water.');
+    expect(context).toContain('Today water: at least 801 ml of 3000 ml including known food water. Some food water is unknown, so the real total can be higher.');
     expect(context).toContain('2026-12-20: 500 kcal, protein 18 g, carbs 80 g, fat 12 g from 1 foods, water 351 ml, sleep 6h, weight 69.5 kg');
     expect(context).not.toContain('Old food');
   });

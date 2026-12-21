@@ -99,6 +99,13 @@ export function loadingChatLinkPreview(text: string): ChatLinkPreview | undefine
   return { status: 'loading', url, host };
 }
 
+// Identity of one preview generation for image caching. An edit
+// to a new link, or a refetch of the same link, changes this.
+export function linkPreviewImageVersion(preview?: ChatLinkPreview | null): string {
+  if (!preview) return '';
+  return [preview.url || '', preview.finalUrl || '', preview.fetchedAt || 0].join('|');
+}
+
 export function linkPreviewStatus(preview?: ChatLinkPreview | null): 'loading' | 'ready' | 'fallback' | null {
   if (!preview) return null;
   if (preview.status) return preview.status;

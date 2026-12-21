@@ -67,6 +67,8 @@ export function identityRescueKey(identity = {}) {
     text(identity.product_variant),
     number(identity.price_inr),
     number(identity.pack_weight_grams),
+    number(identity.printed_per_serve_calories),
+    number(identity.label_serving_grams),
     ...claims,
   ].join('|');
 }
