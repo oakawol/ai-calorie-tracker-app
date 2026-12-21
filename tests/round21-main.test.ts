@@ -225,7 +225,7 @@ describe('round 21 main fixes', () => {
     }
 
     const weekly = read('client/screens/WeeklyReportScreen.tsx');
-    expect(weekly).toContain('weeklyGoalMessage(n.profile.goal, avgCalories, loggedGoalCalories, loggedDays.length)');
+    expect(weekly).toContain('weeklyGoalMessage(n.profile.goal, avgCalories ?? 0, loggedGoalCalories, loggedDays.length)');
     expect(weekly).toContain("estimatedKg: n.profile.goal === 'gain' ? estimatedGainKg : estimatedFatLossKg");
     expect(weekly).toContain('weeklyCompletedMessage({');
   });

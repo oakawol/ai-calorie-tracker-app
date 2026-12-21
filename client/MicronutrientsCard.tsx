@@ -4,7 +4,7 @@ import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import type { FoodLog } from '../shared/types';
-import { formatMicroValue, microRowTone, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
+import { formatMicroValue, microPercentSpokenLabel, microRowTone, MICRO_TARGETS, microSummary as summarizeMicros, spokenMicroLabel, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
@@ -64,11 +64,29 @@ export function useFoodCatalogueReady(): boolean {
 }
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
+  if (!low.length) return null;
+  const chipStyle = {
+    flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6,
+    minHeight: 44, backgroundColor: C.cardInner, borderColor: C.line,
+    borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 10,
+  };
+  const chipText = (row: MicroRow) => <>
+    <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
+    <Text style={{ color: C[microRowTone(row.key, row.exactPct)], fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
+  </>;
+  // Without its own action the chip is visual only. The card around it
+  // carries one button label, so chips never nest a second button.
+  if (!onPress) {
+    return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {low.map(row => <View key={row.key} style={chipStyle}>{chipText(row)}</View>)}
+    </View>;
+  }
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pctLabel.replace('%', ' percent')} onPress={onPress}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
-      <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
-      <Text style={{ color: (row.exactPct ?? 0) >= 50 ? C.green : C.coral, fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
+    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button"
+      accessibilityLabel={'Low nutrient ' + row.label + ' ' + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100) + ' of daily value'}
+      accessibilityHint="Opens the full vitamins and minerals list"
+      onPress={onPress} style={chipStyle}>
+      {chipText(row)}
     </FeedbackPressable>)}
   </View>;
 }
@@ -88,7 +106,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
     </FeedbackPressable>
     {([['Vitamins', summary.vitaminsPct, summary.vitaminsPctLabel, C.lavender], ['Minerals', summary.mineralsPct, summary.mineralsPctLabel, C.periwinkle]] as const).map(([label, pct, pctLabel, color]) => <View key={label} style={{ gap: 6 }}>
       <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pctLabel}</Text></View>
-      <Progress value={(pct ?? 0) / 100} color={color} />
+      <Progress value={(pct ?? 0) / 100} color={color} accessibilityLabel={label + ' progress'} accessibilityValueText={spokenMicroLabel(pctLabel)} />
     </View>)}
     <LowChips low={summary.low} onPress={toggle} />
     {expanded && <View style={{ gap: 12 }}>
@@ -104,7 +122,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
             <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.valueLabel + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + row.pctLabel + ')' + (row.coveragePct < 100 ? ' · ' + row.coverageLabel + ' known' : '') : 'Unknown'}</Text>
           </View>
-          <Progress value={row.value / row.rda} color={C[microRowTone(row.key, row.exactPct)]} />
+          <Progress value={row.value / row.rda} color={C[microRowTone(row.key, row.exactPct)]} accessibilityLabel={row.label + ' progress'} accessibilityValueText={row.known ? microPercentSpokenLabel(row.exactPct, row.coveragePct < 100) + ' of daily value' : 'Unknown'} />
         </View>)}
       </View>)}
       <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unknown nutrients stay blank and are never counted as zero.</Text>

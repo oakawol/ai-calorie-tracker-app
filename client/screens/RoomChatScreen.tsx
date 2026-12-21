@@ -95,7 +95,7 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionNameMatchesQuery, mentionQueryForDraft, meteringToLevel, replaceMentionQuery, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -115,7 +115,7 @@ import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCle
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
-import { clearRoomCache, clearRoomTombstones, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
+import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
@@ -3332,6 +3332,7 @@ export default function RoomChatScreen() {
       linkPreview: entry.kind === 'text' ? loadingChatLinkPreview(entry.text) : undefined,
       voiceNote: entry.kind === 'voice' && !entry.audioFile ? true : undefined,
       queued: true,
+      queueSeq: entry.queueSeq,
       localUri: entry.fileUri,
     };
   }, [me, n.profile.displayName, n.user?.id, ownAvatarRef]);
@@ -3457,6 +3458,20 @@ export default function RoomChatScreen() {
         return plainValuesEqual(previous, candidate) ? previous : candidate;
       });
     }
+    // Secret, mute and leave changes write the rooms cache at
+    // once. Debouncing them let a busy list starve the save and
+    // a kill revived the stale list, secret room visible in the
+    // normal list included. Ordinary updates still debounce.
+    const mergedById = new Map(merged.map(room => [room.id, room]));
+    const urgentCacheSave = roomsRef.current.some(previous => {
+      const room = mergedById.get(previous.id);
+      if (!room) return true;
+      return !!room && (
+        room.secret !== previous.secret
+        || room.muted !== previous.muted
+        || room.mentionNotifications !== previous.mentionNotifications
+      );
+    });
     if (merged.length === roomsRef.current.length
       && merged.every((room, index) => room === roomsRef.current[index])
       && (nextMe === undefined || nextMe === meRef.current)) {
@@ -3469,7 +3484,10 @@ export default function RoomChatScreen() {
     if (nextMe !== undefined) { meRef.current = nextMe; setMe(nextMe); }
     const cacheOwner = options?.captured?.accountId ?? generationAccountRef.current;
     if (cacheOwner && cacheOwner === generationAccountRef.current) {
-      void saveCachedRooms(cacheOwner, merged, nextMe ?? meRef.current);
+      void saveCachedRooms(
+        cacheOwner, merged, nextMe ?? meRef.current,
+        urgentCacheSave ? { immediate: true } : undefined,
+      );
     }
   }, [isCapturedAccountCurrent]);
 
@@ -3549,6 +3567,16 @@ export default function RoomChatScreen() {
     // room or showing the recording presence there.
     if (activeRoomRef.current !== room.id) cancelVoiceSession();
     const token = ++openRoomTokenRef.current;
+    // Room switch clears the old room rows at once. Keeping them
+    // painted the previous room under the new header, and the
+    // debounced cache save then wrote room A messages under
+    // room B. Reopening the same room keeps its rows for the
+    // instant paint.
+    if ((activeRoomRef.current && activeRoomRef.current !== room.id)
+      || messagesRef.current.some(message => message.roomId && message.roomId !== room.id)) {
+      messagesRef.current = [];
+      setMessages([]);
+    }
     activeRoomRef.current = room.id;
     setActiveRoomId(room.id);
     if (room.secret) {
@@ -3634,10 +3662,10 @@ export default function RoomChatScreen() {
       const cachedClientIds = new Set(
         cached.messages.map(old => clientMessageIdentity(old)).filter(Boolean),
       );
-      setMessages([...cached.messages, ...queuedHere().filter(item => {
+      setMessages(resortQueuedBubbles([...cached.messages, ...queuedHere().filter(item => {
         const identity = clientMessageIdentity(item);
         return !identity || !cachedClientIds.has(identity);
-      })].sort(compareMessageOrder));
+      })].sort(compareMessageOrder)));
       if (anchorRef.current?.roomId === room.id) {
         anchorRef.current = { ...recomputeUnreadUnloaded(anchorRef.current, cached.messages, meRef.current), roomId: room.id };
         setUnreadAnchor(anchorRef.current);
@@ -3647,7 +3675,7 @@ export default function RoomChatScreen() {
       setLoading(false);
       setUpdating(true);
     } else {
-      setMessages(queuedHere());
+      setMessages(resortQueuedBubbles(queuedHere()));
       setLoading(true);
       setUpdating(false);
     }
@@ -3974,6 +4002,11 @@ export default function RoomChatScreen() {
       // chat to the normal list. Inactive is a banner, call screen
       // or app switcher peek over the app and never hides.
       if (state === 'background') hideSecretReveal();
+      // No debounced rooms change stays behind on background,
+      // where the app may be killed before the timer lands.
+      if (state === 'background' && generationAccountRef.current) {
+        void flushCachedRooms(generationAccountRef.current);
+      }
       if (state === 'active') tryOpenPendingRoom();
     });
     return () => sub.remove();
@@ -4504,6 +4537,8 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     if (!activeRoomId || !accountId || !messages.length) return;
+    // A list still tagged with another room never saves here.
+    if (messages.some(message => message.roomId && message.roomId !== activeRoomId)) return;
     if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current);
     const roomId = activeRoomId;
     const captured = captureAccount();
@@ -5235,17 +5270,26 @@ export default function RoomChatScreen() {
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
           void removeQueuedFile(entry.fileUri);
           void removeQueuedFile(entry.lensOverlayUri);
+          // The confirmed bubble keeps its tap order for the
+          // session and the movable rows resort, so an album
+          // tapped before a text stays above it even when the
+          // text bubble painted first while the album copied.
+          const confirmed = typeof entry.queueSeq === 'number'
+            ? { ...message, queueSeq: entry.queueSeq }
+            : message;
           setMessages(current => {
             const localIndex = current.findIndex(item => item.queued && item.clientMessageId === entry.clientId && item.userId === message.userId);
             if (localIndex < 0) return current;
             if (current.some(item => item.id === message.id)) {
-              return current
+              return resortQueuedBubbles(current
                 .filter(item => item.clientMessageId !== entry.clientId || item.userId !== message.userId || !item.queued)
-                .map(item => item.id === message.id ? mergeRoomMessageReceiptState(item, message) : item);
+                .map(item => item.id === message.id
+                  ? { ...mergeRoomMessageReceiptState(item, confirmed), queueSeq: confirmed.queueSeq }
+                  : item));
             }
             const next = [...current];
-            next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], message);
-            return next;
+            next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], confirmed);
+            return resortQueuedBubbles(next);
           });
         } catch (e) {
           if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
@@ -5347,7 +5391,7 @@ export default function RoomChatScreen() {
       setMessages(current => current.some(item => item.clientMessageId === next.clientId
         && (item.queued || item.userId === meRef.current))
         ? current
-        : [...current, queuedToMessage(next)]);
+        : resortQueuedBubbles([...current, queuedToMessage(next)]));
     }
     void flushQueue();
     } finally {
@@ -5404,7 +5448,7 @@ export default function RoomChatScreen() {
           .filter(item => item.queued || item.userId === meRef.current)
           .map(item => item.clientMessageId).filter(Boolean));
         const missing = persisted.filter(entry => !knownClientIds.has(entry.clientId));
-        return missing.length ? [...current, ...missing.map(entry => queuedToMessage(entry))] : current;
+        return missing.length ? resortQueuedBubbles([...current, ...missing.map(entry => queuedToMessage(entry))]) : current;
       });
     }
     void flushQueue();
@@ -5443,7 +5487,7 @@ export default function RoomChatScreen() {
           const missing = saved
             .filter(entry => entry.roomId === activeRoomRef.current && !knownClientIds.has(entry.clientId))
             .map(entry => queuedToMessage(entry));
-          return missing.length ? [...current, ...missing] : current;
+          return missing.length ? resortQueuedBubbles([...current, ...missing]) : current;
         });
       }
       void flushQueue();

@@ -32,11 +32,21 @@ const tombstoneKey = (userId: string, roomId: string) => roomCacheKey(userId, `t
 const knownIndexByUser = new Map<string, string[]>();
 const generationByUser = new Map<string, number>();
 const operationByUser = new Map<string, Promise<unknown>>();
+// Rooms saves debounce for 800 ms, but never starve: a busy
+// room list kept resetting the timer, so a secret, mute or
+// leave change could sit unwritten while updates kept landing,
+// and a kill or background then revived the stale list, secret
+// room showing in the normal list included. The first pending
+// save sets a hard deadline, urgent changes flush at once, and
+// backgrounding flushes whatever is pending.
+export const ROOMS_SAVE_DEBOUNCE_MS = 800;
+export const ROOMS_SAVE_MAX_WAIT_MS = 3000;
 const pendingRoomsSave = new Map<string, {
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
   rooms: ChatRoom[];
   me: string;
   generation: number;
+  firstAt: number;
   resolvers: (() => void)[];
 }>();
 
@@ -135,7 +145,9 @@ export function recordRoomTombstones(
     // read filter runs.
     const cached = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
     if (cached && Array.isArray(cached.messages)) {
-      const messages = filterTombstonedMessages(cached.messages, next);
+      const messages = filterTombstonedMessages(
+        cached.messages.filter(message => !message.roomId || message.roomId === roomId), next,
+      );
       const pinnedMessageIds = (cached.pinnedMessageIds ?? []).filter(id => !next.includes(id));
       if (messages.length !== cached.messages.length
         || pinnedMessageIds.length !== (cached.pinnedMessageIds ?? []).length) {
@@ -195,35 +207,75 @@ async function writeCachedRooms(userId: string, rooms: ChatRoom[], me: string): 
   }
 }
 
-export function saveCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
+function flushPendingRoomsSave(
+  userId: string,
+  entry: NonNullable<ReturnType<typeof pendingRoomsSave.get>>,
+): Promise<void> {
+  if (pendingRoomsSave.get(userId) !== entry) return Promise.resolve();
+  pendingRoomsSave.delete(userId);
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = null;
+  if (generationFor(userId) !== entry.generation) {
+    entry.resolvers.forEach(done => done());
+    return Promise.resolve();
+  }
+  return enqueue(userId, async () => {
+    if (generationFor(userId) !== entry.generation) return;
+    await writeCachedRooms(userId, entry.rooms, entry.me);
+  }).catch(() => undefined).finally(() => {
+    entry.resolvers.forEach(done => done());
+  });
+}
+
+// Write the pending rooms list now. Backgrounding calls this so
+// no debounced change is left behind when the app may be killed.
+export function flushCachedRooms(userId: string): Promise<void> {
+  if (!userId) return Promise.resolve();
+  const entry = pendingRoomsSave.get(userId);
+  return entry ? flushPendingRoomsSave(userId, entry) : Promise.resolve();
+}
+
+export function saveCachedRooms(
+  userId: string,
+  rooms: ChatRoom[],
+  me: string,
+  options?: { immediate?: boolean },
+): Promise<void> {
   if (!userId) return Promise.resolve();
   const generation = generationFor(userId);
-  const pending = pendingRoomsSave.get(userId);
-  if (pending && pending.generation === generation) {
-    clearTimeout(pending.timer);
-    pending.rooms = rooms;
-    pending.me = me;
+  let entry = pendingRoomsSave.get(userId);
+  if (entry && entry.generation === generation) {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.rooms = rooms;
+    entry.me = me;
+  } else {
+    if (entry) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.resolvers.forEach(done => done());
+    }
+    entry = {
+      timer: null, rooms, me, generation,
+      firstAt: Date.now(), resolvers: [],
+    };
+    pendingRoomsSave.set(userId, entry);
   }
-  const entry = pending && pending.generation === generation
-    ? pending
-    : { timer: null as unknown as ReturnType<typeof setTimeout>, rooms, me, generation, resolvers: [] as (() => void)[] };
-  if (entry !== pending) pendingRoomsSave.set(userId, entry);
-  return new Promise(resolve => {
-    entry.resolvers.push(resolve);
-    entry.timer = setTimeout(() => {
-      if (pendingRoomsSave.get(userId) === entry) pendingRoomsSave.delete(userId);
-      if (generationFor(userId) !== entry.generation) {
-        entry.resolvers.forEach(done => done());
-        return;
-      }
-      void enqueue(userId, async () => {
-        if (generationFor(userId) !== entry.generation) return;
-        await writeCachedRooms(userId, entry.rooms, entry.me);
-      }).finally(() => {
-        entry.resolvers.forEach(done => done());
-      });
-    }, 800);
+  const pending = entry;
+  const promise = new Promise<void>(resolve => {
+    pending.resolvers.push(resolve);
   });
+  if (options?.immediate) {
+    void flushPendingRoomsSave(userId, pending);
+    return promise;
+  }
+  const wait = Math.min(
+    ROOMS_SAVE_DEBOUNCE_MS,
+    Math.max(0, pending.firstAt + ROOMS_SAVE_MAX_WAIT_MS - Date.now()),
+  );
+  pending.timer = setTimeout(() => {
+    void flushPendingRoomsSave(userId, pending);
+  }, wait);
+  return promise;
 }
 
 export function loadCachedRoomMessages(userId: string, roomId: string): Promise<CachedRoomMessages | null> {
@@ -234,13 +286,22 @@ export function loadCachedRoomMessages(userId: string, roomId: string): Promise<
     const cached = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
     if (generationFor(userId) !== generation) return null;
     if (!cached || !Array.isArray(cached.messages)) return null;
+    // A cache poisoned by an old room switch heals here: rows
+    // tagged with another room never paint in this one.
+    const ownMessages = cached.messages.filter(
+      message => !message.roomId || message.roomId === roomId,
+    );
     // Validated cache: tombstoned rows never paint, even from
     // a cache written before the hide landed.
     const tombstones = await readTombstones(userId, roomId);
-    if (!tombstones.length) return cached;
+    if (!tombstones.length) {
+      return ownMessages.length === cached.messages.length
+        ? cached
+        : { ...cached, messages: ownMessages };
+    }
     return {
       ...cached,
-      messages: filterTombstonedMessages(cached.messages, tombstones),
+      messages: filterTombstonedMessages(ownMessages, tombstones),
       pinnedMessageIds: (cached.pinnedMessageIds ?? []).filter(id => !tombstones.includes(id)),
     };
   });
@@ -260,7 +321,11 @@ export function saveCachedRoomMessages(
     // A stale prefetch or debounced save must not write a
     // hidden or deleted row back into the cache.
     const tombstones = await readTombstones(userId, roomId);
-    const clean = filterTombstonedMessages(cacheableMessages(messages), tombstones);
+    // Room tag guard: a list still holding the previous room
+    // rows must never save under this room id. Rows without a
+    // tag are legacy cache shape and stay.
+    const own = messages.filter(message => !message.roomId || message.roomId === roomId);
+    const clean = filterTombstonedMessages(cacheableMessages(own), tombstones);
     await writeJson(roomKey(userId, roomId), {
       messages: clean,
       hasMore,
@@ -293,7 +358,7 @@ export function clearRoomCache(userId: string): Promise<void> {
   generationByUser.set(userId, generationFor(userId) + 1);
   const pending = pendingRoomsSave.get(userId);
   if (pending) {
-    clearTimeout(pending.timer);
+    if (pending.timer) clearTimeout(pending.timer);
     pendingRoomsSave.delete(userId);
     pending.resolvers.forEach(done => done());
   }

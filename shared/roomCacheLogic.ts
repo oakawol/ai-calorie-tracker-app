@@ -23,6 +23,7 @@ export interface CacheMessageLike {
   seq?: number;
   clientMessageId?: string;
   queued?: boolean;
+  queueSeq?: number;
   localUri?: string;
   deleted?: boolean;
   kind?: string;
@@ -64,6 +65,9 @@ export function cacheableMessages<T extends CacheMessageLike>(messages: T[]): T[
     const copy = { ...message };
     delete copy.localUri;
     delete copy.queued;
+    // Session only tap order. A cached row must never resort
+    // against live queued bubbles on the next open.
+    delete copy.queueSeq;
     return copy;
   };
   // The list on screen is already in order almost every save.

@@ -134,10 +134,33 @@ function percentLabel(exactPct: number | null, partial: boolean): string {
   if (exactPct === null) return 'Unknown';
   // Partial coverage is a floor, never an exact total: unknown foods can
   // only add more, so the label carries an at least marker.
+  // The words show the true percent. Only the bar is capped at full.
   const prefix = partial ? '≥' : '';
   if (exactPct > 0 && exactPct < 1) return prefix + '<1%';
-  return prefix + Math.min(100, Math.round(exactPct)) + '%';
+  return prefix + Math.round(exactPct) + '%';
 }
+
+/** Spoken percent for screen readers. Symbols become plain words. */
+export function microPercentSpokenLabel(
+  exactPct: number | null,
+  partial: boolean,
+): string {
+  if (exactPct === null) return 'percent unknown';
+  const prefix = partial ? 'at least ' : '';
+  if (exactPct > 0 && exactPct < 1) return prefix + 'less than 1 percent';
+  return prefix + Math.round(exactPct) + ' percent';
+}
+
+/** Turn a visual percent label into words a screen reader can speak. */
+export function spokenMicroLabel(label: string): string {
+  return label
+    .replace(/≥/g, 'at least ')
+    .replace(/<1%/g, 'less than 1 percent')
+    .replace(/%/g, ' percent');
+}
+
+/** A nutrient is only called low below this share of its daily value. */
+export const LOW_MICRO_THRESHOLD_PCT = 70;
 function coverageLabel(coverage: number): string {
   if (coverage <= 0) return '0%';
   if (coverage < 0.01) return '<1%';
@@ -503,6 +526,8 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       ...target,
       value,
       valueLabel: (known && coverage < 1 ? '≥' : '') + formatMicroValue(value),
+      // Bar percent stays capped at full. exactPct and pctLabel keep
+      // the true percent for words and accessibility.
       pct: exactPct === null ? 0 : Math.min(100, Math.round(exactPct)),
       exactPct,
       pctLabel: percentLabel(exactPct, known && coverage < 1),
@@ -516,7 +541,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
   const groupExactPct = (group: MicroTarget['group']): number | null => {
     const knownRows = knownGroupRows(group);
     return knownRows.length
-      ? knownRows.reduce((sum, row) => sum + Math.min(100, row.exactPct ?? 0), 0) / knownRows.length
+      ? knownRows.reduce((sum, row) => sum + (row.exactPct ?? 0), 0) / knownRows.length
       : null;
   };
   const groupPct = (group: MicroTarget['group']): number | null => {
@@ -536,11 +561,15 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
   const byLowest = (a: MicroRow, b: MicroRow) =>
     (a.exactPct ?? Number.POSITIVE_INFINITY) - (b.exactPct ?? Number.POSITIVE_INFINITY)
     || b.coveragePct - a.coveragePct;
-  const lowVitamins = knownGroupRows('vitamins').sort(byLowest).slice(0, 2);
-  const lowMinerals = knownGroupRows('minerals').sort(byLowest).slice(0, 2);
+  // Low chips use a real threshold. The lowest nutrient at or above
+  // the threshold is not low and never gets a low chip.
+  const isLow = (row: MicroRow) =>
+    row.known && row.exactPct !== null && row.exactPct < LOW_MICRO_THRESHOLD_PCT;
+  const lowVitamins = knownGroupRows('vitamins').filter(isLow).sort(byLowest).slice(0, 2);
+  const lowMinerals = knownGroupRows('minerals').filter(isLow).sort(byLowest).slice(0, 2);
   const lowKeys = new Set([...lowVitamins, ...lowMinerals].map(row => row.key));
   const lowFill = rows
-    .filter(row => row.group !== 'other' && row.known && !lowKeys.has(row.key))
+    .filter(row => row.group !== 'other' && isLow(row) && !lowKeys.has(row.key))
     .sort(byLowest)
     .slice(0, Math.max(0, 4 - lowVitamins.length - lowMinerals.length));
   const low = entries.length ? [...lowVitamins, ...lowMinerals, ...lowFill] : [];

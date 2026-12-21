@@ -21,13 +21,86 @@ function cleanText(value, max = 200) {
   return cleaned && cleaned.length <= max ? cleaned : undefined;
 }
 
+// One grouped number parser for the whole server. Indian and
+// western grouping, 1,250 and 1,00,000, are thousands. A comma
+// with one or two digits after it is a decimal comma, 56,2.
+// A single comma with three digits after it is ambiguous, so
+// the caller cap decides: 1,250 mg sodium is grouped, while
+// 1,250 g protein can only be the decimal 1.25. Both separators
+// together make the last one the decimal separator. Malformed
+// grouping is not a number at all.
+function validNumberGrouping(intPart, separator) {
+  const groups = intPart.split(separator);
+  if (groups.length === 1) return /^\d+$/.test(groups[0]);
+  if (!groups.every(group => /^\d+$/.test(group))) return false;
+  const western = groups[0].length <= 3 && groups.slice(1).every(group => group.length === 3);
+  const indian = groups.at(-1).length === 3 && groups[0].length <= 2
+    && groups.slice(1, -1).every(group => group.length === 2);
+  return western || indian;
+}
+
+export function parseGroupedNumber(value, max = Number.POSITIVE_INFINITY) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value !== 'string') return NaN;
+  const text = value.trim();
+  if (!/^[+-]?\d[\d.,]*\d$/.test(text) && !/^[+-]?\d$/.test(text)) return NaN;
+  if (/[.,]{2}/.test(text)) return NaN;
+  const sign = text.startsWith('-') ? -1 : 1;
+  const body = text.replace(/^[+-]/, '');
+  const hasDot = body.includes('.');
+  const hasComma = body.includes(',');
+  let parsed = NaN;
+  if (hasDot && hasComma) {
+    const decimalAt = Math.max(body.lastIndexOf('.'), body.lastIndexOf(','));
+    const decimalSep = body[decimalAt];
+    const groupSep = decimalSep === '.' ? ',' : '.';
+    const intPart = body.slice(0, decimalAt);
+    const fracPart = body.slice(decimalAt + 1);
+    if (!/^\d+$/.test(fracPart) || intPart.includes(decimalSep)
+      || !validNumberGrouping(intPart, groupSep)) return NaN;
+    parsed = Number(`${intPart.split(groupSep).join('')}.${fracPart}`);
+  } else if (hasComma) {
+    const parts = body.split(',');
+    if (parts.length > 2) {
+      if (!validNumberGrouping(body, ',')) return NaN;
+      parsed = Number(parts.join(''));
+    } else if (parts[1].length === 3 && parts[0] !== '0' && !/^0\d/.test(parts[0])) {
+      const grouped = Number(parts.join(''));
+      const decimal = Number(`${parts[0]}.${parts[1]}`);
+      parsed = grouped <= max ? grouped : decimal;
+    } else {
+      parsed = Number(`${parts[0]}.${parts[1]}`);
+    }
+  } else if (hasDot) {
+    const parts = body.split('.');
+    if (parts.length > 2) {
+      if (validNumberGrouping(body, '.')) parsed = Number(parts.join(''));
+      else if (parts.at(-1).length <= 2
+        && validNumberGrouping(parts.slice(0, -1).join('.'), '.')) {
+        parsed = Number(`${parts.slice(0, -1).join('')}.${parts.at(-1)}`);
+      } else return NaN;
+    } else parsed = Number(body);
+  } else parsed = Number(body);
+  return Number.isFinite(parsed) ? sign * parsed : NaN;
+}
+
+// Grouped numbers inside evidence text read the same way:
+// sodium 1,250 mg and protein 6,7 g both become plain numbers
+// before any label check. A sentence comma never joins digits.
+export function normalizeGroupedNumbersInText(text) {
+  return String(text || '').replace(
+    /(?<![\d.,])\d+(?:[.,]\d+)+/g,
+    token => {
+      const parsed = parseGroupedNumber(token);
+      return Number.isFinite(parsed) ? String(parsed) : token;
+    },
+  );
+}
+
 function cleanNumber(value, max) {
   // Extraction models sometimes return numbers as strings. Accept a
   // plain numeric string, never a value with units or extra text.
-  const number = typeof value === 'number' ? value
-    : typeof value === 'string' && /^-?\d+(?:[.,]\d+)?$/.test(value.trim())
-      ? Number(value.trim().replace(',', '.'))
-      : NaN;
+  const number = parseGroupedNumber(value, max);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : undefined;
 }
 
@@ -253,15 +326,55 @@ function isManufacturerHost(host, brand) {
     .some(domain => host === domain || host.endsWith(`.${domain}`));
 }
 
+// A grounded source URL is exact. The model URL must be one
+// provided result link, allowing only a www prefix or a
+// trailing slash difference, and the provided link itself is
+// what rides along. A bare retailer homepage may resolve only
+// when exactly one provided result sits on that host. An
+// invented product path on a real host, or a homepage with
+// several same host results, is not grounded. Title only
+// grounding with no link keeps the old host proof.
+function groundedSourceUrl(sourceUrl, groundingSources = []) {
+  if (!groundingSources.length) return sourceUrl;
+  const uris = groundingSources
+    .map(source => source?.uri || source?.url)
+    .filter(uri => typeof uri === 'string' && uri);
+  const canonical = value => {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:') return null;
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      const pathname = url.pathname.replace(/\/+$/, '') || '/';
+      return `${host}${pathname}${url.search}`;
+    } catch { return null; }
+  };
+  const wanted = canonical(sourceUrl);
+  if (!wanted) return null;
+  const exact = uris.find(uri => canonical(uri) === wanted);
+  if (exact) return exact;
+  if (uris.length) {
+    try {
+      const url = new URL(sourceUrl);
+      const bareHomepage = (url.pathname === '/' || url.pathname === '')
+        && !url.search && !url.hash;
+      if (bareHomepage) {
+        const host = url.hostname.toLowerCase().replace(/^www\./, '');
+        const sameHost = uris.filter(uri => sourceHost(uri) === host);
+        if (sameHost.length === 1) return sameHost[0];
+      }
+    } catch { /* an unparseable URL is not grounded */ }
+    return null;
+  }
+  const host = sourceHost(sourceUrl);
+  const titleGrounded = groundingSources.some(source =>
+    normalizePacketText(source?.title) === normalizePacketText(host));
+  return titleGrounded ? sourceUrl : null;
+}
+
 function reliableSource(candidate, groundingSources = []) {
   const host = sourceHost(candidate.source_url);
   if (!host) return false;
-  const grounded = groundingSources.some(source => {
-    const groundedHost = sourceHost(source?.uri || source?.url);
-    const title = normalizePacketText(source?.title);
-    return groundedHost === host || title === normalizePacketText(host);
-  });
-  if (groundingSources.length && !grounded) return false;
+  if (groundingSources.length && !groundedSourceUrl(candidate.source_url, groundingSources)) return false;
   if (RETAIL_HOSTS.some(retail => host === retail || host.endsWith(`.${retail}`))) return true;
   // Manufacturer route: a known maker domain for this brand, or
   // the registrable domain label exactly the brand, at least 3
@@ -506,13 +619,9 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     confidence: value.confidence,
   };
   if (!reliableSource(candidate, groundingSources)) return null;
-  const groundedSource = groundingSources.find(source => {
-    const host = sourceHost(candidate.source_url);
-    const groundedHost = sourceHost(source?.uri || source?.url);
-    const title = normalizePacketText(source?.title);
-    return groundedHost === host || title === normalizePacketText(host);
-  });
-  if (groundedSource?.uri || groundedSource?.url) candidate.source_url = groundedSource.uri || groundedSource.url;
+  const groundedUrl = groundedSourceUrl(candidate.source_url, groundingSources);
+  if (groundingSources.length && !groundedUrl) return null;
+  if (groundedUrl) candidate.source_url = groundedUrl;
   return candidate;
 }
 
@@ -570,6 +679,70 @@ function multipackClause(clause) {
     || /\d\s*[x\u00d7*]\s*\d/.test(clause);
 }
 
+// Evidence sections belong to a flavour. A nutrition, weight
+// or price section headed by another flavour, Vanilla values
+// beside a Chocolate candidate, proves nothing for this SKU,
+// however exact its numbers are. Sections split on sentence
+// marks and flavour headings. An other flavour section stays
+// blocked until a section naming the wanted flavour resets
+// it. A plain also available mention with no values drops
+// alone and never blocks the wanted section after it.
+function evidenceItemText(item, allowedFlavourText = null) {
+  const raw = `${String(item?.title || '')}\n${String(item?.snippet || '')}`;
+  const text = normalizeGroupedNumbersInText(raw).toLowerCase();
+  if (allowedFlavourText === null) return ` ${text} `;
+  const allowed = flavourTokensIn(allowedFlavourText);
+  const flavourWords = [...FLAVOUR_TOKENS].sort((a, b) => b.length - a.length).join('|');
+  const headingSplit = new RegExp(`(?=\\b(?:${flavourWords})(?:\\s+(?:flavour|flavor))?\\s*:)`, 'g');
+  const segments = text.split(/\n+|(?<=[.;|])\s+/).flatMap(part => part.split(headingSplit));
+  const kept = [];
+  let otherSection = false;
+  for (const segment of segments) {
+    const trimmed = segment.trim();
+    if (!trimmed) continue;
+    const flavours = flavourTokensIn(trimmed);
+    const other = [...flavours].filter(token => !allowed.has(token));
+    const wanted = [...flavours].some(token => allowed.has(token));
+    // A flavour word in an ingredient list is not a section
+    // heading. Only a heading like segment, flavour at the
+    // start, flavour with a colon, or flavour naming the
+    // nutrition, weight or price section, opens a section.
+    // A plain other flavour mention drops its own segment so
+    // its values prove nothing, without blocking what follows.
+    const words = normalizePacketText(trimmed).split(' ').filter(Boolean);
+    const flavourAt = words.findIndex(word => FLAVOUR_TOKENS.has(word));
+    const ingredientList = /^\s*(?:ingredients?|contains|made with)\b/.test(trimmed);
+    const headingLike = !ingredientList && flavourAt >= 0 && (
+      flavourAt <= 3
+      || new RegExp(`\\b(?:${[...FLAVOUR_TOKENS].join('|')})(?:\\s+(?:flavour|flavor|variant))?\\s*[:\\-]`).test(trimmed)
+      || /\b(?:nutrition|facts|per 100|per pack|per serve|per serving)\b/.test(trimmed)
+      || (words.length <= 8 && /\d\s*(?:kg|grams?|gms?|gm|g|ml)\b|\b(?:mrp|price|rs|₹)\b/.test(trimmed))
+    );
+    if (other.length && !wanted) {
+      const availabilityOnly = /\b(?:also available|available in|other flavours?|other flavors?)\b/.test(trimmed)
+        && !/\b(?:energy|calories|protein|carbs?|fat|fiber|fibre|sugar|sodium|nutrition|mrp|price|rs|₹)\b/.test(trimmed)
+        && !/\d\s*(?:kg|grams?|gms?|gm|g|ml|kcal)\b/.test(trimmed);
+      if (!availabilityOnly && headingLike) otherSection = true;
+      continue;
+    }
+    if (other.length && wanted) {
+      // A comparison heading names both flavours. Its values
+      // belong to neither side clearly, so the section and
+      // what follows it stay blocked until a wanted section.
+      // An ingredient list naming both drops alone.
+      if (headingLike) otherSection = true;
+      continue;
+    }
+    // Only a wanted flavour heading reopens the section. A
+    // wanted flavour word inside another flavour section, an
+    // ingredient mention, never reopens it.
+    if (wanted && headingLike) otherSection = false;
+    if (otherSection) continue;
+    kept.push(trimmed);
+  }
+  return ` ${kept.join('. ')} `;
+}
+
 // Nutrition basis is part of the proof. Values printed per
 // serving or per pack never prove a per 100 g candidate, and
 // per 100 g values never prove a per pack candidate, unless
@@ -577,9 +750,8 @@ function multipackClause(clause) {
 // serving, or a serving that is the whole pack. An unlabelled
 // nutrition list keeps the old reading only when the source
 // names no basis at all.
-function nutritionBasisContexts(item, value) {
-  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
-    .toLowerCase().replace(/(\d),(\d)/g, '$1$2');
+function nutritionBasisContexts(item, value, allowedFlavourText = null) {
+  const text = evidenceItemText(item, allowedFlavourText);
   const markerPattern = /\bper\s+100\s*(?:grams?|gms?|gm|g|ml)\b|\/\s*100\s*(?:grams?|gms?|gm|g|ml)\b|\b100\s*(?:grams?|gms?|gm|g|ml)\s+basis\b|\bper\s+\d+(?:\.\d+)?\s*(?:grams?|gms?|gm|g|ml)\s+(?:serving|serve|portion)\b|\bper\s+(?:serving|serve|portion)\b|\beach\s+(?:serving|serve|portion)\b|\bper\s+(?:pack|packet|bottle|can|bar|pouch|sachet|tub|box)\b|\b(?:whole|entire|full)\s+(?:pack|packet|bottle|can|bar|pouch)\b|\bone\s+(?:pack|packet|bottle|can|bar|pouch)\s+contains\b|\bper\s+(?:piece|pc|unit|cookie|biscuit)\b|\beach\s+(?:piece|pc|unit)\b|\bper\s+(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|litres?|liters?|l|ml)\b/g;
   const markers = [];
   for (const match of text.matchAll(markerPattern)) {
@@ -615,12 +787,11 @@ function nutritionBasisContexts(item, value) {
   return contexts;
 }
 
-function labeledNutrientEvidence(item, key, value, contexts = null) {
+function labeledNutrientEvidence(item, key, value, contexts = null, allowedFlavourText = null) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return false;
   if (contexts) return contexts.some(context => labeledNutrientEvidence(context.text, key, value));
   const text = typeof item === 'string' ? item
-    : ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
-      .toLowerCase().replace(/(\d),(\d)/g, '$1$2');
+    : evidenceItemText(item, allowedFlavourText);
   const tolerance = nutrientEvidenceTolerance(key, value);
   const close = number => Math.abs(number - value) <= tolerance;
   // Sodium in milligrams is proven by its printed conversions
@@ -693,10 +864,9 @@ function labeledNutrientEvidence(item, key, value, contexts = null) {
 // never by the same number as a price, a rating or a nutrient.
 // A serving size or a per 100 g basis is not the pack weight,
 // and a multipack piece weight is not a single pack.
-function labeledWeightEvidence(item, packWeight) {
+function labeledWeightEvidence(item, packWeight, allowedFlavourText = null) {
   if (typeof packWeight !== 'number' || !Number.isFinite(packWeight) || packWeight <= 0) return false;
-  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
-    .toLowerCase().replace(/,/g, '');
+  const text = evidenceItemText(item, allowedFlavourText);
   const close = grams => Math.abs(grams - packWeight) <= 0.11;
   const unitGrams = unit => ({
     kg: 1000, kilogram: 1000, kilograms: 1000, g: 1, gram: 1, grams: 1,
@@ -752,10 +922,9 @@ function labeledWeightEvidence(item, packWeight) {
 // Printed price is proven beside a currency or price label,
 // never by the same number as a weight or a nutrient. A
 // discount amount, Rs 10 off, is not the printed price.
-function labeledPriceEvidence(item, price) {
+function labeledPriceEvidence(item, price, allowedFlavourText = null) {
   if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return false;
-  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
-    .toLowerCase().replace(/,/g, '');
+  const text = evidenceItemText(item, allowedFlavourText);
   const close = number => Math.abs(number - price) <= 0.01;
   const patterns = [
     /(?:₹|rs\.?|inr|mrp|price)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)/g,
@@ -1040,11 +1209,33 @@ const FLAVOUR_TOKENS = new Set([
   'roasted', 'smoked', 'tandoori', 'achari', 'hing', 'jeera', 'methi',
   'schezwan', 'manchurian', 'ketchup', 'mustard', 'wasabi', 'salsa',
   'nacho', 'ranch', 'amchur', 'imli', 'tamarind',
+  // Sweet flavours are variant identity too. A Chocolate bar
+  // against a Vanilla bar is another SKU even when both
+  // variant fields only say a generic word like Classic.
+  'chocolate', 'choco', 'cocoa', 'vanilla', 'strawberry', 'mango',
+  'coffee', 'caramel', 'butterscotch', 'pistachio', 'pista', 'kesar',
+  'saffron', 'cardamom', 'elaichi', 'rose', 'banana', 'orange',
+  'pineapple', 'coconut', 'almond', 'hazelnut', 'peanut', 'honey',
+  'matcha', 'blueberry', 'raspberry', 'blackcurrant', 'lychee',
+  'peach', 'apple', 'milk', 'malai', 'kulfi', 'falooda', 'thandai',
+  'badam', 'kaju', 'cashew', 'walnut', 'raisin', 'fig',
+  'jaggery', 'gur', 'paan', 'supari',
 ]);
+// One flavour, two spellings. Pudina is mint, imli is
+// tamarind and choco is chocolate on either side of a match.
+const FLAVOUR_SYNONYMS = new Map(Object.entries({
+  pudina: 'mint', imli: 'tamarind', chilli: 'chili', bbq: 'barbecue',
+  hing: 'asafoetida', jeera: 'cumin', methi: 'fenugreek',
+  choco: 'chocolate', cocoa: 'chocolate', pista: 'pistachio',
+  kesar: 'saffron', elaichi: 'cardamom', badam: 'almond',
+  kaju: 'cashew', gur: 'jaggery', paan: 'pan', cheesy: 'cheese',
+  piri: 'peri',
+}));
 
 function flavourTokensIn(text) {
   return new Set(normalizePacketText(text).split(' ')
-    .filter(token => FLAVOUR_TOKENS.has(token)));
+    .filter(token => FLAVOUR_TOKENS.has(token))
+    .map(token => FLAVOUR_SYNONYMS.get(token) || token));
 }
 
 function flavourIdentityMatches(leftText, rightText) {
@@ -1080,7 +1271,17 @@ function itemIdentityMatches(value, item, estimate = null) {
     `${estimate.food_name || ''} ${estimate.product_variant || ''}`,
     `${value.product_name || value.food_name || ''} ${value.variant || ''}`,
   );
-  return brandMatches && productMatches && variantMatches && claimMatches && flavourMatches;
+  // A source naming only another flavour is another SKU
+  // listing, even when the candidate variant field is generic.
+  const allowedFlavours = flavourTokensIn(
+    `${estimate?.food_name || ''} ${estimate?.product_variant || ''} ${value.product_name || value.food_name || ''} ${value.variant || ''}`,
+  );
+  const itemFlavours = flavourTokensIn(text);
+  const itemFlavourMatches = !allowedFlavours.size
+    || ![...itemFlavours].some(token => !allowedFlavours.has(token))
+    || [...itemFlavours].some(token => allowedFlavours.has(token));
+  return brandMatches && productMatches && variantMatches && claimMatches && flavourMatches
+    && itemFlavourMatches;
 }
 
 // Serving grams printed in a source, tied to the word serving
@@ -1088,9 +1289,8 @@ function itemIdentityMatches(value, item, estimate = null) {
 // (56.2 g). A candidate serving_size_g field alone proves
 // nothing, so per serving values become per pack or per 100 g
 // values only when a source prints that serving weight.
-function explicitServingGrams(item) {
-  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
-    .toLowerCase().replace(/(\d),(\d)/g, '$1$2');
+function explicitServingGrams(item, allowedFlavourText = null) {
+  const text = evidenceItemText(item, allowedFlavourText);
   const unit = '(kg|kilograms?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|litres?|liters?|l)';
   const patterns = [
     new RegExp(`\\b(?:serving|serve|portion)\\s+size\\s*[:\\-=]?\\s*\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
@@ -1113,17 +1313,77 @@ function explicitServingGrams(item) {
   return grams;
 }
 
+// Exa ranking is identity first. Exact brand and variant
+// phrases, printed claims, labelled pack weight and price,
+// and printed per serve calories all outrank a generic page
+// that only repeats nutrition words. Another flavour listing
+// ranks below every wanted flavour listing. Manufacturer
+// pages rank first for the same identity, Open Food Facts
+// last. Stable order breaks ties, so one search stays one
+// deterministic shortlist for Luna extraction.
+export function rankPacketSearchItems(items, estimate) {
+  const allowedFlavourText = `${estimate?.brand || ''} ${estimate?.food_name || ''} ${estimate?.product_variant || ''}`;
+  const allowedFlavours = flavourTokensIn(allowedFlavourText);
+  const identityTokens = [...tokens(allowedFlavourText)];
+  const claimAtomics = (Array.isArray(estimate?.claims) ? estimate.claims : [])
+    .flatMap(claim => canonicalClaim(claim).split(' + '))
+    .map(claim => claim.trim()).filter(Boolean);
+  return (items || []).map((item, index) => {
+    const rawText = `${item?.title || ''} ${item?.snippet || ''}`;
+    const text = normalizePacketText(rawText);
+    const textTokens = new Set(text.split(' ').filter(Boolean));
+    let score = identityTokens.filter(token => textTokens.has(token)).length * 8;
+    if (estimate?.brand && brandTextIncludes(rawText, estimate.brand)) score += 30;
+    if (estimate?.product_variant && packetTextIncludes(rawText, estimate.product_variant)) score += 30;
+    for (const claim of claimAtomics) {
+      if (claimPhraseInText(rawText, claim)) score += 18;
+    }
+    if (estimate?.pack_weight_grams
+      && labeledWeightEvidence(item, estimate.pack_weight_grams, allowedFlavourText)) score += 25;
+    if (estimate?.price_inr !== undefined
+      && labeledPriceEvidence(item, estimate.price_inr, allowedFlavourText)) score += 20;
+    const printed = Number(estimate?.printed_per_serve_calories);
+    if (printed > 0) {
+      const grouped = normalizeGroupedNumbersInText(rawText).toLowerCase();
+      const perServe = new RegExp(
+        `(?:energy|calories|kcal)[^0-9]{0,24}${printed}(?:\\.0)?\\s*(?:kcal|cal)?[^.]{0,32}(?:per\\s+(?:serve|serving)|/\\s*(?:serve|serving))`
+        + `|${printed}(?:\\.0)?\\s*kcal[^.]{0,32}(?:per\\s+(?:serve|serving)|/\\s*(?:serve|serving))`
+        + `|(?:per\\s+(?:serve|serving))[^0-9]{0,24}${printed}(?:\\.0)?\\s*(?:kcal|cal)?`,
+      );
+      if (perServe.test(grouped)) score += 20;
+    }
+    const nutritionLabels = ['nutrition', 'protein', 'carbohydrate', 'carbs', 'sodium',
+      'calories', 'saturated', 'trans fat', 'added sugar']
+      .filter(label => packetTextIncludes(rawText, label)).length;
+    score += Math.min(30, nutritionLabels * 5);
+    const itemFlavours = flavourTokensIn(rawText);
+    const otherFlavours = [...itemFlavours].filter(token => !allowedFlavours.has(token));
+    if (otherFlavours.length && allowedFlavours.size) {
+      score -= [...itemFlavours].some(token => allowedFlavours.has(token)) ? 25 : 80;
+    }
+    try {
+      const host = new URL(item.link).hostname.toLowerCase().replace(/^www\./, '');
+      if (packetManufacturerDomains(estimate?.brand)
+        .some(domain => host === domain || host.endsWith(`.${domain}`))) score += 25;
+      if (host === 'openfoodfacts.org' || host.endsWith('.openfoodfacts.org')) score -= 20;
+    } catch { /* an unparseable link ranks on text alone */ }
+    return { item, index, score };
+  }).sort((a, b) => b.score - a.score || a.index - b.index).map(row => row.item);
+}
+
 export function packetCandidateWithSourceEvidence(value, items = [], estimate = null) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !items.length) return null;
   const per100 = value.nutrition_per_100g && typeof value.nutrition_per_100g === 'object' ? value.nutrition_per_100g : {};
   const perPack = value.nutrition_per_pack && typeof value.nutrition_per_pack === 'object' ? value.nutrition_per_pack : {};
+  const allowedFlavourText = `${estimate?.food_name || ''} ${estimate?.product_variant || ''} ${value.brand || ''} ${value.product_name || value.food_name || ''} ${value.variant || ''}`;
   const identityItems = items.filter(item => {
     if (!itemIdentityMatches(value, item, estimate)) return false;
     // Weight and price carry their own labels or units in the
     // identity source. The same numbers as a rating, a review
-    // count or a nutrient prove neither.
-    return labeledWeightEvidence(item, value.pack_weight_g) &&
-      (value.price_inr === undefined || labeledPriceEvidence(item, value.price_inr));
+    // count or a nutrient prove neither. Weight and price in
+    // another flavour section prove neither either.
+    return labeledWeightEvidence(item, value.pack_weight_g, allowedFlavourText) &&
+      (value.price_inr === undefined || labeledPriceEvidence(item, value.price_inr, allowedFlavourText));
   });
   if (!identityItems.length) return null;
   const sourceHostValue = sourceHost(value.source_url);
@@ -1139,7 +1399,7 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     // per-100g macros is not evidence for either, and a core
     // number that only appears as a price or a weight is a
     // coincidence, never proof.
-    const contexts = nutritionBasisContexts(item, value);
+    const contexts = nutritionBasisContexts(item, value, allowedFlavourText);
     const packWeight = Number(value.pack_weight_g) || 0;
     // Per serving values are per pack or per 100 g values only
     // when a source ties the serving grams to that weight: the
@@ -1148,8 +1408,8 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     // the extraction model may have copied from the pack
     // weight, never proves the equivalence.
     const printedServingGrams = new Set([
-      ...explicitServingGrams(item),
-      ...identityItems.flatMap(identityItem => [...explicitServingGrams(identityItem)]),
+      ...explicitServingGrams(item, allowedFlavourText),
+      ...identityItems.flatMap(identityItem => [...explicitServingGrams(identityItem, allowedFlavourText)]),
     ]);
     const servingIs = target => target > 0 && [...printedServingGrams]
       .some(grams => Math.abs(grams - target) <= Math.max(0.11, target * 0.01));
@@ -1160,7 +1420,7 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     // this pack nutrition. Per serving values tied by printed
     // serving grams to the pack weight are the one exception,
     // and a 100 g pack makes per 100 g and per pack one basis.
-    const itemWeightProven = labeledWeightEvidence(item, packWeight);
+    const itemWeightProven = labeledWeightEvidence(item, packWeight, allowedFlavourText);
     const contextsFor = name => contexts.filter(context => {
       if (name === 'per100') {
         return context.type === 'unknown' || context.type === 'per100'
@@ -1227,6 +1487,32 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
   return null;
 }
 
+// Printed front energy per serve is identity. A candidate
+// whose calories cannot make that printed serve is another
+// SKU or another serving, however well the name matches. A
+// known label serving, or a candidate serving smaller than
+// the pack, pins the expected serve calories. With no known
+// serving the printed serve still cannot pass the whole pack.
+function printedPerServeMatches(estimate, candidate) {
+  const printed = Number(estimate?.printed_per_serve_calories);
+  if (!(printed > 0)) return true;
+  const per100 = Number(candidate?.nutrition_per_100g?.calories_kcal);
+  if (!(per100 > 0)) return false;
+  const packWeight = Number(candidate?.pack_weight_g) || 0;
+  const labelServing = Number(estimate?.label_serving_grams) || 0;
+  const candidateServing = Number(candidate?.serving_size_g) || 0;
+  const serving = labelServing > 0 ? labelServing
+    : candidateServing > 0 && packWeight > 0 && candidateServing < packWeight - 0.11
+      ? candidateServing : 0;
+  if (serving > 0) {
+    const expected = per100 * serving / 100;
+    return Math.abs(printed - expected) <= Math.max(5, expected * 0.08);
+  }
+  if (!(packWeight > 0)) return false;
+  const whole = per100 * packWeight / 100;
+  return printed <= whole + Math.max(5, whole * 0.08);
+}
+
 export function packetIdentityMatches(estimate, candidate) {
   if (!estimate || !candidate) return false;
   const estimateBrand = estimate.brand || '';
@@ -1236,7 +1522,9 @@ export function packetIdentityMatches(estimate, candidate) {
     ? brandExactMatches(estimateBrand, candidate.brand)
     : brandTextIncludes(estimateName, candidate.brand);
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
-  const variantTokens = (value) => new Set([...tokens(value)].filter(token => !['flavour', 'flavor', 'taste'].includes(token)));
+  const variantTokens = (value) => new Set([...tokens(value)]
+    .filter(token => !['flavour', 'flavor', 'flavoured', 'flavored', 'taste'].includes(token))
+    .map(token => FLAVOUR_SYNONYMS.get(token) || token));
   const estimateVariant = variantTokens(estimate.product_variant);
   const candidateVariant = variantTokens(candidate.variant);
   // A known printed variant is exact identity. A candidate with
@@ -1262,7 +1550,7 @@ export function packetIdentityMatches(estimate, candidate) {
     candidateName,
   );
   return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
-    && flavourMatches
+    && flavourMatches && printedPerServeMatches(estimate, candidate)
     && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
@@ -1397,6 +1685,20 @@ function packetComponentIndex(estimate, candidate) {
   return -1;
 }
 
+// Ingredient source proof by flow. A printed label source is
+// proof only in a photo, where the mixed prompt marks the
+// packet ingredient itself. Typed and voice words claiming a
+// printed label, and any searched source claim, strip to a
+// plain AI estimate. Validation uses this same rule, so the
+// printed mark survives the real photo flow.
+export function ingredientSourceForFlow(rawSource, kind = 'photo') {
+  const source = String(rawSource || '').trim() || 'AI estimate';
+  const printedSource = /\b(?:printed|back|nutrition)\s+label\b/i.test(source);
+  if (printedSource) return kind === 'photo' ? 'printed label' : 'AI estimate';
+  if (/web search|google search|open food facts/i.test(source)) return 'AI estimate';
+  return source;
+}
+
 function printedPacketComponent(estimate, ingredient, kind = 'photo') {
   // Words alone never print a label: a back_label badge or
   // food type on a typed or voice estimate is a model claim.
@@ -1478,7 +1780,7 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
 }
 
 function packetComponentAmount(quantity, candidate) {
-  const raw = String(quantity || '').toLowerCase().replace(/,/g, '');
+  const raw = normalizeGroupedNumbersInText(String(quantity || '')).toLowerCase();
   const packWeight = candidate.pack_weight_g;
   // Nutrient grams in the quantity text, protein 2 g or
   // 20 g protein, name nutrition, never the amount eaten.
@@ -1928,8 +2230,24 @@ function openFoodFactsClaims(product) {
 
 export function openFoodFactsCandidate(product) {
   if (!product || typeof product !== 'object') return null;
+  // A listing sold only outside India is another market SKU.
+  // Countries present with no India reject the row. No country
+  // data at all stays unknown and identity decides as before.
+  const countryTags = Array.isArray(product.countries_tags) ? product.countries_tags : [];
+  const countryNames = typeof product.countries === 'string'
+    ? product.countries.split(',').map(name => name.trim()).filter(Boolean) : [];
+  const countries = [...countryTags, ...countryNames]
+    .map(country => String(country || '').toLowerCase().trim()).filter(Boolean);
+  if (countries.length && !countries.some(country =>
+    country === 'india' || country === 'in' || country.endsWith(':india') || country.endsWith(':in'))) {
+    return null;
+  }
   const nutriments = product.nutriments || {};
-  const quantityText = String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : ''));
+  // Quantity commas are grouped or decimal, never stripped:
+  // 1,000 g is one kilogram and 56,2 g is 56.2 g.
+  const quantityText = normalizeGroupedNumbersInText(
+    String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : '')),
+  );
   // Every multipack form is ambiguous, single against total:
   // 6 x 50 g, 50 g x 6, 6*50g, pack of 6, 6 pack, 6 pcs.
   if (/\d\s*(?:kg|grams?|gms?|gm|g|ml|l)?\s*[x×*]\s*\d/i.test(quantityText)
@@ -1979,7 +2297,7 @@ export function openFoodFactsCandidate(product) {
   const packWeight = quantityMatch
     ? Number(quantityMatch[1]) * unitGrams(quantityMatch[2])
     : undefined;
-  const servingText = String(product.serving_size || '');
+  const servingText = normalizeGroupedNumbersInText(String(product.serving_size || ''));
   const servingMatch = /(?:~|≈|\bapprox|\babout\b|\bdrained\b|\d\s*(?:-|–|—|to)\s*\d)/i.test(servingText)
     ? null
     : servingText.match(/(\d+(?:\.\d+)?)\s*(kg|grams?|gms?|gm|g|millilitres?|milliliters?|ml|cl|litres?|liters?|l)\b/i);

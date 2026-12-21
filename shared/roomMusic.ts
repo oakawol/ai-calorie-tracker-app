@@ -88,6 +88,26 @@ export function shouldApplyMusicCorrection(lastCorrectionAt: number, now: number
   return lastCorrectionAt <= 0 || now - lastCorrectionAt >= MUSIC_CORRECTION_MIN_GAP_MS;
 }
 
+// A dismissed music banner stays dismissed for that song. The
+// old rule cleared the dismissal on every playing status, so a
+// host pause and play of the same song brought the banner back
+// after the user had closed it. Only a different song, or a
+// fresh session after idle, shows it again.
+export interface MusicBannerState {
+  status: 'playing' | 'paused' | 'idle';
+  currentQueueId: string | null;
+}
+
+export function shouldUndismissMusicBanner(
+  previous: MusicBannerState | null,
+  next: MusicBannerState | null,
+): boolean {
+  if (!next?.currentQueueId) return false;
+  if (!previous) return next.status === 'playing';
+  if (previous.currentQueueId !== next.currentQueueId) return true;
+  return previous.status === 'idle' && next.status !== 'idle';
+}
+
 export function formatMusicTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(total / 3600);

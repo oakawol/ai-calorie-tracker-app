@@ -19,8 +19,8 @@ import {
   type CompanionVisibility,
 } from '../../shared/companionVisibility';
 import { shouldCompanionSpeak, type CompanionSpeechReason } from '../../shared/companionSpeech';
+import { companionEventDecision, companionSeenKey, type CompanionCounts, type CompanionSyncStatus } from '../../shared/companionEvents';
 
-const SEEN_KEY = 'reshape.companion.seen.v1';
 const VISIBLE_X = 8;
 
 // Bottom companion. It appears only for a meaningful event. After speaking
@@ -28,12 +28,16 @@ const VISIBLE_X = 8;
 // nothing is rendered at all while hidden so content stays untouched.
 export function GlobalCompanion() {
   const pathname = usePathname();
-  const n = useNutritionPick(['logs', 'profile', 'ready', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['logs', 'profile', 'ready', 'syncStatus', 'user', 'waterLogs', 'weights']);
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const { width } = useWindowDimensions();
   const speechWidth = companionSpeechMaxWidth(width);
   const firstName = firstNameFrom(n.profile.displayName);
   const eligible = isCompanionEligibleRoute(pathname);
+  const syncStatus = n.syncStatus;
+  const owner = n.user?.id ?? 'guest';
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
 
   const [reducedMotion, setReducedMotion] = useState(false);
   const [visibility, setVisibility] = useState<CompanionVisibility>('hidden');
@@ -45,7 +49,9 @@ export function GlobalCompanion() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenRef = useRef<Record<string, string[]>>({});
   const seenLoadedRef = useRef<Promise<void> | null>(null);
-  const countsRef = useRef<{ logs: number; water: number; weights: number } | null>(null);
+  const countsRef = useRef<CompanionCounts | null>(null);
+  const previousOwnerRef = useRef<string | null>(null);
+  const previousSyncRef = useRef<CompanionSyncStatus | null>(null);
   const lastSpokeAtRef = useRef<number | null>(null);
   const lastEventKeyRef = useRef<string | null>(null);
   const speechTokenRef = useRef(0);
@@ -70,6 +76,28 @@ export function GlobalCompanion() {
       subscription.remove();
     };
   }, []);
+
+  // Owner reset. A new owner never inherits counts, seen lines,
+  // cooldown or a visible bubble from the person before. Counts seed
+  // again from that owner diary, so cloud data earns no praise.
+  useEffect(() => {
+    if (previousOwnerRef.current === owner) return;
+    previousOwnerRef.current = owner;
+    speechTokenRef.current += 1;
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+    moveRef.current?.stop();
+    countsRef.current = null;
+    previousSyncRef.current = null;
+    lastSpokeAtRef.current = null;
+    lastEventKeyRef.current = null;
+    seenRef.current = {};
+    seenLoadedRef.current = null;
+    setLine('Coming with you!');
+    setVisibility('hidden');
+    slide.setValue(companionHiddenOffset(speechWidthRef.current));
+    fade.setValue(0);
+  }, [fade, owner, slide]);
 
   const beginLeave = useCallback(() => {
     setVisibility(current => nextCompanionVisibility(current, 'speechFinished'));
@@ -148,8 +176,11 @@ export function GlobalCompanion() {
       enter.start();
     }
 
+    const speakOwner = owner;
+    const seenKey = companionSeenKey(speakOwner);
     if (!seenLoadedRef.current) {
-      seenLoadedRef.current = AsyncStorage.getItem(SEEN_KEY).then(saved => {
+      seenLoadedRef.current = AsyncStorage.getItem(seenKey).then(saved => {
+        if (ownerRef.current !== speakOwner) return;
         if (saved) {
           try {
             seenRef.current = JSON.parse(saved) as Record<string, string[]>;
@@ -160,15 +191,16 @@ export function GlobalCompanion() {
       }).catch(() => undefined);
     }
     void seenLoadedRef.current.then(() => {
+      if (ownerRef.current !== speakOwner) return;
       if (token !== speechTokenRef.current) return;
       if (Date.now() - now >= COMPANION_SPEAK_MS) return;
       const result = pickCompanionLine(category, seenRef.current[category] ?? []);
       seenRef.current = { ...seenRef.current, [category]: result.seen };
-      void AsyncStorage.setItem(SEEN_KEY, JSON.stringify(seenRef.current)).catch(() => undefined);
+      void AsyncStorage.setItem(seenKey, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
     });
     return true;
-  }, [beginLeave, eligible, fade, slide]);
+  }, [beginLeave, eligible, fade, owner, slide]);
 
   useEffect(() => () => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -176,13 +208,25 @@ export function GlobalCompanion() {
   }, []);
 
   // Meaningful events only. Plain navigation never brings the companion back.
+  // Counts seed on owner change and while cloud data lands. Seeded
+  // cloud meals, water and weights never earn praise.
   useEffect(() => {
+    const previousSyncStatus = previousSyncRef.current;
+    previousSyncRef.current = syncStatus;
     if (!n.ready) return;
     const counts = { logs: n.logs.length, water: n.waterLogs.length, weights: n.weights.length };
     const previous = countsRef.current;
     countsRef.current = counts;
-    if (!previous) return;
-    if (counts.logs > previous.logs) {
+    const decision = companionEventDecision({
+      owner,
+      ownerChanged: false,
+      previous,
+      next: counts,
+      syncStatus,
+      previousSyncStatus,
+    });
+    if (decision.kind !== 'speak') return;
+    if (decision.category === 'foodLogged') {
       // Linear max instead of copying and sorting every log. Strict
       // greater keeps the first log on a createdAt tie, matching the
       // stable descending sort this replaces.
@@ -190,13 +234,11 @@ export function GlobalCompanion() {
       for (const log of n.logs) {
         if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
       }
-      speak('foodLogged', 'meaningful', `food:${counts.logs}`, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
-    } else if (counts.water > previous.water) {
-      speak('water', 'meaningful', `water:${counts.water}`);
-    } else if (counts.weights > previous.weights) {
-      speak('weight', 'meaningful', `weight:${counts.weights}`);
+      speak('foodLogged', 'meaningful', decision.eventKey, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
+    } else {
+      speak(decision.category, 'meaningful', decision.eventKey);
     }
-  }, [n.logs, n.ready, n.waterLogs.length, n.weights.length, speak]);
+  }, [n.logs, n.ready, n.waterLogs.length, n.weights.length, owner, speak, syncStatus]);
 
   if (!eligible || !n.ready || visibility === 'hidden') return null;
 

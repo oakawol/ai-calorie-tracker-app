@@ -21,8 +21,8 @@ describe('round ten main screens track', () => {
     const fiber = microSummary([entry], []).rows.find(row => row.key === 'fiber_g');
     expect(fiber?.known).toBe(false);
     const source = read('client/screens/WeeklyReportScreen.tsx');
-    expect(source).toContain('loggedDays.length && !microTotals.known.fiber_g');
-    expect(source).toContain("dailyFiber === null ? 'unknown'");
+    expect(source).toContain('!loggedDays.length || !microTotals.known.fiber_g');
+    expect(source).toContain("dailyFiber === null ? 'Unknown'");
     expect(source).toContain('fiberFloor');
     expect(source).toContain('waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date)');
     expect(source).toContain('weekWaterFloor');

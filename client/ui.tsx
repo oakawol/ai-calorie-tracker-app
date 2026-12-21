@@ -263,7 +263,12 @@ export function Field({ label, value, onChange, keyboard = false, keyboardType, 
   );
 }
 
-export function Progress({ value, color }: { value: number; color: string }) {
+export function Progress({ value, color, accessibilityLabel, accessibilityValueText }: {
+  value: number;
+  color: string;
+  accessibilityLabel?: string;
+  accessibilityValueText?: string;
+}) {
   const { colors } = useAppTheme();
   const reduced = useReducedMotion();
   const safeValue = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
@@ -275,8 +280,21 @@ export function Progress({ value, color }: { value: number; color: string }) {
     animation.start();
     return () => animation.stop();
   }, [animated, reduced, value]);
+  // The bar itself is capped at full. The spoken value can carry the
+  // true percent when it passes one hundred.
   return (
-    <View style={{ height: 6, backgroundColor: colors.cardInner, borderRadius: 8, overflow: 'hidden' }}>
+    <View
+      accessible={Boolean(accessibilityLabel)}
+      accessibilityRole={accessibilityLabel ? 'progressbar' : undefined}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityValue={accessibilityLabel ? {
+        min: 0,
+        max: 100,
+        now: Math.round(safeValue * 100),
+        text: accessibilityValueText,
+      } : undefined}
+      style={{ height: 6, backgroundColor: colors.cardInner, borderRadius: 8, overflow: 'hidden' }}
+    >
       <Animated.View style={{ height: 6, width: '100%', backgroundColor: color, borderRadius: 8, transformOrigin: 'left center', transform: [{ scaleX: animated }] }} />
     </View>
   );

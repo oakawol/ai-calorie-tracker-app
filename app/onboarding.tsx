@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '../shared/sha256';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import GenderOptions from '../client/GenderOptions';
 import { calculateDailyTargets, calculateMinBurnToday, calculateTdee, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 import { onboardingDraftKey, useNutritionPick } from '../src/store';
+import { onboardingMode } from '../shared/journeyMode';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { PaceSlider } from '../src/components/PaceSlider';
@@ -110,6 +111,7 @@ function UnitToggle({ options, value, onChange, colors }: {
 }
 
 export default function OnboardingScreen() {
+  const params = useLocalSearchParams<{ mode?: string }>();
   const n = useNutritionPick(['appSettings', 'completeOnboarding', 'profile', 'ready', 'updateAppSettings', 'user']);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
@@ -139,6 +141,15 @@ export default function OnboardingScreen() {
   const [healthBusy, setHealthBusy] = useState(false);
   const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
+  // New journey mode belongs to the owner who opened it. An account
+  // switch during setup falls back to review, so the next person can
+  // never reset a journey they did not ask to restart.
+  const requestedMode = onboardingMode(params.mode);
+  const [modeOwner, setModeOwner] = useState<string | null>(null);
+  useEffect(() => {
+    if (n.ready && modeOwner === null) setModeOwner(owner);
+  }, [modeOwner, n.ready, owner]);
+  const mode = requestedMode === 'new' && modeOwner === owner ? 'new' : 'review';
   const initialized = useRef<string | null>(null);
   const draftLoadedFor = useRef<string | null>(null);
   const draftKey = onboardingDraftKey(owner);
@@ -351,7 +362,7 @@ export default function OnboardingScreen() {
     setBusy(true);
     setError('');
     try {
-      await n.completeOnboarding(profile);
+      await n.completeOnboarding(profile, { newJourney: mode === 'new' });
       await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
       cancelDraft();
       await AsyncStorage.removeItem(draftKey).catch(() => undefined);

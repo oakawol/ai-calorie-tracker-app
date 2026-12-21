@@ -1,5 +1,6 @@
 // Round 24 server helpers. Pure functions so the rules can be
 // tested without booting the server. server.mjs wires them in.
+import { normalizeGroupedNumbersInText } from './packet-search.mjs';
 
 // ------------------------------------------------------------------
 // Chat daily budget day in IST. The user day starts at midnight in
@@ -105,8 +106,69 @@ function packCountFromText(text) {
   const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
   return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
 }
+const EATEN_MARKER = /\b(?:khaya|khaye|khayi|khana|ate|eaten|eat|had|finished|khatam|piya|piye|drank|drink)\b/;
+const NOT_EATEN_MARKER = /\b(?:liya|liye|bought|buy|bacha|bache|bachi|remaining|left|diya|diye|gave|rakha|stored|ordered|order kiya)\b/;
+
+function amountClauses(text) {
+  return text.split(/\s*[,;]\s*|\s+\baur\b\s+|\s+\band\b\s+(?!(?:a\s+)?half\b)/)
+    .map(clause => clause.trim()).filter(Boolean)
+    .map(clause => ({
+      text: clause,
+      kind: EATEN_MARKER.test(clause) && !NOT_EATEN_MARKER.test(clause) ? 'eaten'
+        : NOT_EATEN_MARKER.test(clause) && !EATEN_MARKER.test(clause) ? 'not_eaten'
+          : 'neutral',
+    }));
+}
+
+function clauseEatenGrams(clause) {
+  const grams = [];
+  const gramPattern = /(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g|ml|litres?|liters?|l)\b/g;
+  for (const match of clause.matchAll(gramPattern)) {
+    const unit = match[2];
+    const value = Number(match[1]) * (unit.startsWith('k') || unit.startsWith('l') ? 1000 : 1);
+    if (!Number.isFinite(value) || value <= 0 || value > 5000) continue;
+    const before = clause.slice(Math.max(0, match.index - 28), match.index);
+    const after = clause.slice(match.index + match[0].length, match.index + match[0].length + 28);
+    // Nutrient grams name nutrition, never the amount
+    // eaten: aadha pack khaya protein 2 gram tha, 20 gram
+    // protein wala aadha pack and protein 20 gram wala pack
+    // are half a pack, not 2 or 20 grams eaten.
+    if (/\b(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\s*[:\-]?\s*$/.test(before)) continue;
+    if (/^\s*(?:of\s+)?(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt)\b/.test(after)) continue;
+    // Pack identity grams: 56 gram pack, 56 gram wala pack,
+    // 56 gram ke pack ka aadha, pack 56 gram ka tha, net
+    // weight 56 gram.
+    if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
+    if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
+    grams.push(Math.round(value * 10) / 10);
+  }
+  return [...new Set(grams)];
+}
+
+function amountIsApproximate(clause) {
+  // An approx or range amount is not exact: lagbhag aadha
+  // pack, 30-40 gram khaya, ek ya do pack khaye. An approx
+  // price far from the amount does not block the amount.
+  if (/\d\s*(?:-|–|—|to)\s*\d+\s*(?:kg|grams?|gms?|g|ml|packs?|packets?|bars?|bottles?|cans?)\b/.test(clause)) return true;
+  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(clause)) return true;
+  if (/\b(?:ek|one|do|two|teen|three|char|four|\d+)\s+(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\s+(?:ya|or)\s+(?:ek|one|do|two|teen|three|char|four|\d+)\b/.test(clause)) return true;
+  const approx = /\b(?:lagbhag|approx\.?|approximately|about|around|karib|takreeban)\b|~/.exec(clause);
+  if (!approx) return false;
+  const amountAt = clause.search(/\b(?:aadha|aadhi|half|quarter|packs?|packets?|bars?|bottles?|cans?)\b|\d+\s*(?:kg|grams?|gms?|g|ml)\b/);
+  return amountAt >= 0 && Math.abs(amountAt - approx.index) <= 28;
+}
+
 export function voicePackCountFromTranscript(transcript) {
-  const text = String(transcript || '').toLowerCase();
+  const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
+  const clauses = amountClauses(text);
+  const eaten = [...new Set(clauses.filter(clause => clause.kind === 'eaten')
+    .map(clause => packCountFromText(clause.text)).filter(count => count !== null))];
+  if (eaten.length === 1) return eaten[0];
+  if (eaten.length > 1) return null;
+  const neutral = [...new Set(clauses.filter(clause => clause.kind === 'neutral')
+    .map(clause => packCountFromText(clause.text)).filter(count => count !== null))];
+  if (neutral.length === 1) return neutral[0];
+  if (neutral.length > 1) return null;
   return packCountFromText(text) ?? 1;
 }
 
@@ -115,36 +177,69 @@ export function voicePackCountFromTranscript(transcript) {
 // the pack, a fraction pack scales the pack, and a pack count
 // scales the pack. Grams naming the pack itself, 56 gram
 // pack, are identity, never an eaten amount beside a fraction.
+// The eaten count wins over a bought or remaining count: do
+// pack liye, ek pack khaya is one pack eaten. Two different
+// eaten amounts, a range or an approx amount is ambiguous
+// and never exact, so the caller gates it to unknown instead
+// of scaling exact nutrition by a guessed amount.
 export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
-  const text = String(transcript || '').toLowerCase().replace(/,/g, '');
+  const text = normalizeGroupedNumbersInText(String(transcript || '')).toLowerCase();
   const packWeight = Number(packWeightGrams);
-  const count = packCountFromText(text);
-  const eatenGrams = [];
-  if (Number.isFinite(packWeight) && packWeight > 0) {
-    const gramPattern = /(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g|ml|litres?|liters?|l)\b/g;
-    for (const match of text.matchAll(gramPattern)) {
-      const unit = match[2];
-      const grams = Number(match[1]) * (unit.startsWith('k') || unit.startsWith('l') ? 1000 : 1);
-      if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) continue;
-      const before = text.slice(Math.max(0, match.index - 28), match.index);
-      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 28);
-      // Nutrient grams name nutrition, never the amount
-      // eaten: aadha pack khaya protein 2 gram tha, 20 gram
-      // protein wala aadha pack and protein 20 gram wala pack
-      // are half a pack, not 2 or 20 grams eaten.
-      if (/\b(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt|calories|energy)\s*[:\-]?\s*$/.test(before)) continue;
-      if (/^\s*(?:of\s+)?(?:protein|carbs?|carbohydrates?|fat|fiber|fibre|sugar|sodium|salt)\b/.test(after)) continue;
-      // Pack identity grams: 56 gram pack, 56 gram wala pack,
-      // 56 gram ke pack ka aadha, pack 56 gram ka tha, net
-      // weight 56 gram.
-      if (/^\s*(?:wala|wali|ka|ki|ke|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
-      if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
-      eatenGrams.push(Math.round(grams * 10) / 10);
-    }
+  const clauses = amountClauses(text).map(clause => ({
+    ...clause,
+    count: packCountFromText(clause.text),
+    grams: clauseEatenGrams(clause.text),
+    approximate: amountIsApproximate(clause.text),
+  }));
+  const ambiguous = { ambiguous: true, scale: 1, grams: null, count: null, description: 'unknown amount' };
+  const distinct = values => [...new Set(values)];
+  const eatenCounts = distinct(clauses.filter(clause => clause.kind === 'eaten' && clause.count !== null)
+    .map(clause => clause.count));
+  const neutralCounts = distinct(clauses.filter(clause => clause.kind === 'neutral' && clause.count !== null)
+    .map(clause => clause.count));
+  const notEatenCounts = distinct(clauses.filter(clause => clause.kind === 'not_eaten' && clause.count !== null)
+    .map(clause => clause.count));
+  const eatenGrams = distinct(clauses.filter(clause => clause.kind === 'eaten')
+    .flatMap(clause => clause.grams));
+  const neutralGrams = distinct(clauses.filter(clause => clause.kind === 'neutral')
+    .flatMap(clause => clause.grams));
+  const notEatenGrams = distinct(clauses.filter(clause => clause.kind === 'not_eaten')
+    .flatMap(clause => clause.grams));
+  const hasEatenClause = clauses.some(clause => clause.kind === 'eaten');
+  if (eatenCounts.length > 1 || eatenGrams.length > 1) return ambiguous;
+  if (!eatenCounts.length && !eatenGrams.length
+    && (neutralCounts.length > 1 || neutralGrams.length > 1)) return ambiguous;
+  if (!eatenGrams.length && neutralGrams.length > 1) return ambiguous;
+  let count = eatenCounts[0] ?? null;
+  let grams = eatenGrams[0] ?? null;
+  if (count === null && grams === null) {
+    count = neutralCounts[0] ?? null;
+    grams = neutralGrams[0] ?? null;
+  } else if (grams === null && count !== null && neutralGrams.length === 1
+    && !eatenCounts.length) {
+    grams = neutralGrams[0];
+  } else if (count === null && grams !== null && neutralCounts.length === 1
+    && !eatenGrams.length) {
+    count = neutralCounts[0];
   }
-  const distinctGrams = [...new Set(eatenGrams)];
-  if (distinctGrams.length === 1) {
-    const grams = distinctGrams[0];
+  if (count === null && grams === null) {
+    // Bought or remaining packs with no eaten amount named
+    // how much was eaten only when an eaten clause follows:
+    // ek pack liya aur khaya is that one pack. Do pack liye
+    // alone never scales exact nutrition by two.
+    const stated = [...notEatenCounts, ...notEatenGrams];
+    if (stated.length && !hasEatenClause) return ambiguous;
+    if (notEatenCounts.length === 1 && hasEatenClause) count = notEatenCounts[0];
+    else if (notEatenGrams.length === 1 && hasEatenClause) grams = notEatenGrams[0];
+  }
+  const chosenClauses = clauses.filter(clause =>
+    (count !== null && clause.count === count && clause.kind !== 'not_eaten')
+    || (grams !== null && clause.grams.includes(grams) && clause.kind !== 'not_eaten')
+    || (count !== null && clause.count === count && hasEatenClause));
+  if ((count !== null || grams !== null) && chosenClauses.some(clause => clause.approximate)) {
+    return ambiguous;
+  }
+  if (grams !== null && Number.isFinite(packWeight) && packWeight > 0) {
     const scale = grams / packWeight;
     const countGrams = count === null ? null : count * packWeight;
     const agreesWithCount = countGrams !== null
@@ -152,16 +247,18 @@ export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
     if (!agreesWithCount && scale > 0 && scale <= 20) {
       return { scale, grams, count: null, description: `${grams} g` };
     }
+    if (scale > 20) return ambiguous;
   }
   if (count !== null) {
-    const grams = Number.isFinite(packWeight) && packWeight > 0
+    const countGrams = Number.isFinite(packWeight) && packWeight > 0
       ? Math.round(count * packWeight * 10) / 10 : null;
     const description = count === 0.5 ? 'half pack'
       : count === 0.25 ? 'quarter pack'
         : count === 0.75 ? 'three quarters pack'
           : `${count} ${count === 1 ? 'pack' : 'packs'}`;
-    return { scale: count, grams, count, description };
+    return { scale: count, grams: countGrams, count, description };
   }
+  if (grams !== null) return ambiguous;
   return { scale: 1, grams: null, count: 1, description: '1 pack' };
 }
 
@@ -212,7 +309,7 @@ export function foodAliasSpans(words, aliasesByFood) {
 // when the same gram quantity, or a whole pack multiple of it,
 // is in the user stated quantities.
 export function userStatedGrams(text) {
-  const raw = String(text || '').toLowerCase().replace(/,/g, '');
+  const raw = normalizeGroupedNumbersInText(String(text || '')).toLowerCase();
   return [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g)\b/g)]
     .map(match => Number(match[1]) * (match[2].startsWith('k') ? 1000 : 1))
     .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);

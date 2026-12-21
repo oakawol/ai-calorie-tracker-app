@@ -385,7 +385,13 @@ test('round31 server manufacturer Exa domains preference', () => {
   ), null);
   assert.match(r31ServerSource, /packetManufacturerDomains\(estimate\.brand\)/);
   assert.match(r31ServerSource, /includeDomains: \[\.\.\.new Set\(\[/);
-  assert.match(r31ServerSource, /score \+= 25/);
+  // Round33: ranking lives in packet-search with identity,
+  // claims, weight and per serve scoring, manufacturer first.
+  assert.match(r31ServerSource, /rankPacketSearchItems/);
+  assert.match(
+    fs.readFileSync(path.join(r31Here, 'packet-search.mjs'), 'utf8'),
+    /score \+= 25/,
+  );
 });
 
 test('round31 server Luna first Exa then OFF search once unknown unknown logo same', () => {

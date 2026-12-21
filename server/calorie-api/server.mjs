@@ -52,9 +52,9 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
-  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
-  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetTextIncludes,
-  pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
+  canonicalPacketClaim, cleanPacketSearchCandidate, hasPrintedPacketComponent, ingredientSourceForFlow, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizeGroupedNumbersInText, normalizePacketText,
+  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetTextIncludes, parseGroupedNumber,
+  pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate, rankPacketSearchItems,
 } from './packet-search.mjs';
 import {
   isobmffHasSensitiveMetadata, stripImageMetadataBuffer, tiffHasSensitiveMetadata,
@@ -1022,20 +1022,19 @@ function cleanIngredientEstimates(value, options = {}) {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     return cleaned && cleaned.length <= max && !BAD_VOICE_WORDS.has(cleaned.toLowerCase()) ? cleaned : null;
   };
-  const cleanNumber = (value, max) => { const token = typeof value === 'string' ? value.trim().match(/^-?\d+(?:[.,]\d+)?/) : null; const number = typeof value === 'number' ? value : token ? Number(token[0].replace(',', '.')) : NaN; return Number.isFinite(number) && number >= 0 && number <= max ? number : null; };
+  const cleanNumber = (value, max) => { const token = typeof value === 'string' ? value.trim().match(/^[+-]?\d[\d.,]*\d|^[+-]?\d/) : null; const number = typeof value === 'number' ? value : token ? parseGroupedNumber(token[0], max) : NaN; return Number.isFinite(number) && number >= 0 && number <= max ? number : null; };
   return value.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) bad();
     const name = cleanText(item.name, 120);
     const quantity = cleanText(item.quantity, 80) || '1 serving';
     const rawSource = cleanText(item.source, 120) || 'AI estimate';
-    const source = /printed|back label|nutrition label|web search|google search|open food facts/i.test(rawSource)
-      ? 'AI estimate' : rawSource;
+    const source = ingredientSourceForFlow(rawSource, options.kind || '');
     // Ingredient quantity grams are model text. Caps scale only
     // when that weight is proven: the user stated the same gram
     // quantity, or it fits inside a printed or searched pack
     // weight the server already proved. A model claimed 5 kg
     // ingredient alone keeps the flat caps.
-    const quantityGrams = [...quantity.toLowerCase().replace(/,/g, '')
+    const quantityGrams = [...normalizeGroupedNumbersInText(quantity).toLowerCase()
       .matchAll(/(\d+(?:\.\d+)?)\s*(kg|grams?|g)\b/g)]
       .map(match => Number(match[1]) * (match[2] === 'kg' ? 1000 : 1))
       .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
@@ -1298,8 +1297,8 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   }
   const numberValue = (field, max) => {
     const raw = value[field];
-    const token = typeof raw === 'string' ? raw.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
-    const number = typeof raw === 'number' ? raw : token ? Number(token[0].replace(',', '.')) : NaN;
+    const token = typeof raw === 'string' ? raw.trim().match(/^[+-]?\d[\d.,]*\d|^[+-]?\d/) : null;
+    const number = typeof raw === 'number' ? raw : token ? parseGroupedNumber(token[0], max) : NaN;
     return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
   };
   // Caps scale only with proven weight: printed back label, a
@@ -1317,6 +1316,7 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(value.ingredients, {
       statedGrams: userStatedGrams(options.userText || ''),
       provenGrams,
+      kind: options.kind || '',
     });
   } catch { ingredients = undefined; }
   const ingredientTotalsValue = ingredients?.length ? ingredientTotals(ingredients) : null;
@@ -1638,25 +1638,6 @@ function packetSearchSnippet(text) {
   return windows.join(' ... ').slice(0, 2500);
 }
 
-function rankPacketSearchItems(items, estimate) {
-  const identityTokens = normalizePacketText([estimate.brand, estimate.food_name, estimate.product_variant].filter(Boolean).join(' ')).split(' ').filter(Boolean);
-  return items.map((item, index) => {
-    const text = normalizePacketText(`${item.title} ${item.snippet}`);
-    let score = identityTokens.filter(token => text.includes(token)).length * 10;
-    if (/nutrition|protein|carbohydrate|carbs|sodium|calories|saturated|trans fat|added sugar/.test(text)) score += 30;
-    if (estimate.price_inr !== undefined && new RegExp(`(^| )${estimate.price_inr}( |$)`).test(text)) score += 10;
-    // Manufacturer pages rank first for the same identity,
-    // then retailers and databases, Open Food Facts last.
-    try {
-      const host = new URL(item.link).hostname.toLowerCase().replace(/^www\./, '');
-      if (packetManufacturerDomains(estimate.brand)
-        .some(domain => host === domain || host.endsWith(`.${domain}`))) score += 25;
-    } catch { /* an unparseable link ranks on text alone */ }
-    if (item.link.includes('openfoodfacts.org')) score -= 20;
-    return { item, index, score };
-  }).sort((a, b) => b.score - a.score || a.index - b.index).map(row => row.item);
-}
-
 function packetSearchCacheKey(estimate) {
   const identity = [
     normalizePacketText(estimate.brand),
@@ -1664,9 +1645,14 @@ function packetSearchCacheKey(estimate) {
     normalizePacketText(estimate.product_variant),
     estimate.price_inr === undefined ? '' : String(estimate.price_inr),
     estimate.pack_weight_grams ? String(Math.round(estimate.pack_weight_grams * 10) / 10) : '',
+    // Printed per serve calories and its label serving are
+    // identity. A candidate cached for one printed serve
+    // never answers a scan printing another serve.
+    estimate.printed_per_serve_calories ? String(Math.round(estimate.printed_per_serve_calories)) : '',
+    estimate.label_serving_grams ? String(Math.round(estimate.label_serving_grams * 10) / 10) : '',
     ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(canonicalPacketClaim).filter(Boolean))].sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v4|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v5|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
@@ -1811,13 +1797,12 @@ async function openFoodFactsPacketSearch(estimate) {
   // Labels ride along so controlled label tags can prove a
   // printed claim. No variant field exists, so variant stays
   // unknown unless the product name itself carries it.
-  const fields = 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries_tags,labels_tags,labels';
+  const fields = 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries,countries_tags,labels_tags,labels';
   const urls = [
     `${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${new URLSearchParams({ q: query, page_size: '20', fields })}`,
     `${process.env.OPEN_FOOD_FACTS_SEARCH_BASE ? OPEN_FOOD_FACTS_SEARCH_BASE : 'https://world.openfoodfacts.org'}/cgi/search.pl?${new URLSearchParams({ search_terms: query, search_simple: '1', action: 'process', json: '1', page_size: '20', fields })}`,
   ];
   let providerError = false;
-  let sawRows = false;
   for (const url of urls) {
     throwIfScannerDeadline();
     try {
@@ -1828,7 +1813,6 @@ async function openFoodFactsPacketSearch(estimate) {
       if (!response.ok) { cancelProviderBody(response); providerError = true; continue; }
       const payload = await readProviderJson(response, 2 * 1024 * 1024);
       const rows = providerList(Array.isArray(payload?.hits) ? payload.hits : payload?.products, OFF_ROWS_MAX);
-      if (rows.length) sawRows = true;
       const candidates = rows.map(openFoodFactsCandidate)
         .filter(candidate => candidate && packetIdentityMatches(estimate, candidate));
       const picked = pickOpenFoodFactsCandidate(candidates);
@@ -1841,7 +1825,10 @@ async function openFoodFactsPacketSearch(estimate) {
       providerError = true;
     }
   }
-  return { candidate: null, providerError: providerError && !sawRows };
+  // Any endpoint error means the search did not finish. Rows
+  // from the other endpoint with no exact match never prove
+  // there is no exact pack, so no negative cache is written.
+  return { candidate: null, providerError };
 }
 
 function gateUnsearchedPacket(estimate, kind) {
@@ -2222,6 +2209,21 @@ async function enrichVoiceEstimate(transcript, estimate) {
   // pack and a pack count all scale the searched whole pack
   // the same way, for voice and typed text alike.
   const amount = voicePackAmountFromTranscript(transcript, enriched.pack_weight_grams);
+  if (amount.ambiguous) {
+    // Two different eaten amounts, a range or an approx
+    // amount is not exact. The searched pack stays unknown
+    // instead of scaling exact nutrition by a guessed amount.
+    const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g,
+      source_name, source_url, source_confidence, quantity, serving_grams,
+      pack_weight_grams, label_serving_grams, ...unknown } = enriched;
+    return {
+      ...unknown,
+      needs_pack_weight: true,
+      confidence: enriched.confidence === 'high' ? 'medium' : enriched.confidence,
+      source_badges: ['unknown'],
+      unknown_nutrients: ['fiber', 'sugar'],
+    };
+  }
   if (amount.scale === 1) return enriched;
   const scaled = { ...enriched };
   for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
@@ -2638,7 +2640,8 @@ function cleanPacketIdentity(value) {
   if (!brand || !foodName) return null;
   const number = (field, max) => {
     const raw = value[field];
-    const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/[^0-9.]/g, '')) : NaN;
+    const token = typeof raw === 'string' ? raw.match(/[+-]?\d[\d.,]*\d|[+-]?\d/) : null;
+    const parsed = typeof raw === 'number' ? raw : token ? parseGroupedNumber(token[0], max) : NaN;
     return Number.isFinite(parsed) && parsed > 0 && parsed <= max ? parsed : undefined;
   };
   return {

@@ -130,6 +130,9 @@ export interface RoomMessage {
   steps?: StepsSnapshot;
   game?: ChatGameState;
   queued?: boolean;
+  // Session only tap order on my queued and just confirmed
+  // bubbles, so display order follows the tap, not copy time.
+  queueSeq?: number;
   localUri?: string;
 }
 

@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingV
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
 import Camera from 'lucide-react-native/icons/camera';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
@@ -62,6 +63,7 @@ import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
 import { createTapGuard } from '../../shared/tapGuard';
+import { isExternalAddParams, isWidgetAddUrl } from '../../shared/addEntryDate';
 
 
 const MEALS: { id: MealType; label: string }[] = [
@@ -711,6 +713,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'updateAppSettings', 'updateFoodLog', 'uploadMealPhoto', 'user', 'waterLogs']);
+  const setSelectedDate = n.setSelectedDate;
   const pullRefresh = usePullRefresh();
   const aiProcessing = useAiProcessing();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -815,6 +818,7 @@ export default function LogScreen() {
   const previousOwnerRef = useRef(accountOwnerKey);
   const [fastTick, setFastTick] = useState(0);
   const dateStripRef = useRef<ScrollView>(null);
+  const externalAddKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -855,6 +859,19 @@ export default function LogScreen() {
     if (params.mode) {
       const mapped: AddMode = params.mode === 'AI Photo' ? 'Photo' : params.mode === 'Describe' ? 'Voice' : params.mode === 'Quick Add' ? 'QuickAdd' : (params.mode as AddMode);
       if (['Photo', 'Voice', 'Search', 'Barcode', 'QuickAdd'].includes(mapped)) {
+        // Widget add links have no tap stamp and always mean today.
+        // The global add button stamps its tap, so a past day chosen
+        // inside Nutrition stays. Reset once per external link so a
+        // later past day choice is never pulled back by stale params.
+        if (isExternalAddParams(params.mode, params.t)) {
+          const externalKey = params.mode + ':' + (params.meal ?? '');
+          if (externalAddKeyRef.current !== externalKey) {
+            externalAddKeyRef.current = externalKey;
+            setSelectedDate(today);
+          }
+        } else {
+          externalAddKeyRef.current = null;
+        }
         setMode(mapped);
         if (mapped === 'Photo') openFoodCamera(false);
         setMeal(['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '') ? params.meal as MealType : autoMeal());
@@ -862,7 +879,15 @@ export default function LogScreen() {
     } else if (['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
       setMeal(params.meal as MealType);
     }
-  }, [openFoodCamera, params.mode, params.meal, params.t]);
+  }, [openFoodCamera, params.mode, params.meal, params.t, setSelectedDate, today]);
+  // A repeat widget tap with the same mode leaves route params
+  // unchanged, so the link event itself resets the day to today.
+  useEffect(() => {
+    const subscription = Linking.addEventListener('url', (event) => {
+      if (isWidgetAddUrl(event.url)) setSelectedDate(today);
+    });
+    return () => subscription.remove();
+  }, [setSelectedDate, today]);
   useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
   // The fasting clock keeps moving while this screen stays open.
   useEffect(() => {

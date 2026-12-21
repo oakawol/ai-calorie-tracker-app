@@ -59,6 +59,8 @@ import {
   shouldApplyMusicCorrection,
   shouldApplyMusicSync,
   shouldClearMusicEndedSent,
+  shouldUndismissMusicBanner,
+  type MusicBannerState,
   type MusicJoinedScope,
   type AudioPlayerTransportState,
 } from '../shared/roomMusic';
@@ -138,6 +140,7 @@ function RoomMusicPartyInner({
   const [joinedScope, setJoinedScope] = useState<MusicJoinedScope | null>(null);
   const [seekWidth, setSeekWidth] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  const bannerStateRef = useRef<MusicBannerState | null>(null);
   const lastSyncRef = useRef(0);
   const lastCorrectionRef = useRef(0);
   const reportedDurationRef = useRef('');
@@ -188,6 +191,7 @@ function RoomMusicPartyInner({
     setNotice('');
     setJoinedScope(null);
     setDismissed(false);
+    bannerStateRef.current = null;
     lastSyncRef.current = 0;
     lastCorrectionRef.current = 0;
     reportedDurationRef.current = '';
@@ -243,8 +247,16 @@ function RoomMusicPartyInner({
     setDismissed(false);
   }, [invite]);
 
+  // A pause and play of the same song keeps a dismissed banner
+  // dismissed. A new song or a fresh session shows it again.
   useEffect(() => {
-    if (music?.status === 'playing') setDismissed(false);
+    const next: MusicBannerState | null = music
+      ? { status: music.status, currentQueueId: music.currentQueueId }
+      : null;
+    if (shouldUndismissMusicBanner(bannerStateRef.current, next)) {
+      setDismissed(false);
+    }
+    bannerStateRef.current = next;
   }, [music?.status, music?.currentQueueId]);
 
   // A session that stops or finishes ends the join. The next

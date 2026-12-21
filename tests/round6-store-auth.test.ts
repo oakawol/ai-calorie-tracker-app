@@ -110,7 +110,7 @@ describe('round six store auth wiring', () => {
     const store = read('src/store.tsx');
     expect(store).toContain('await AsyncStorage.removeItem(GUEST_DRAFT_KEY)');
     expect(store).toContain('onboardingDraftKey(owner)');
-    expect(store).toContain('const explicitStart = !dataRef.current.profile.onboardingCompleted;');
+    expect(store).toContain("shouldResetJourneyStart(options?.newJourney ? 'new' : 'review'");
     expect(store).toContain('journeyStartDate: explicitStart ? diaryToday');
   });
 

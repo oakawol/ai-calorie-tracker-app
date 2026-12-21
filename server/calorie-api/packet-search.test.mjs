@@ -35,7 +35,7 @@ const kurkure = {
 };
 
 test('front only Kurkure exact SKU fills weight and sodium without inventing fiber', () => {
-  const candidate = cleanPacketSearchCandidate(kurkure, [{ title: 'blinkit.com', uri: 'https://blinkit.com/prn/example' }]);
+  const candidate = cleanPacketSearchCandidate(kurkure, [{ title: 'blinkit.com', uri: kurkure.source_url }]);
   const merged = mergePacketSearchEstimate({
     food_name: 'Kurkure Jowar Puffs Chatpata Masala',
     brand: 'Kurkure',

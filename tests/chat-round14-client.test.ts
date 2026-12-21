@@ -77,7 +77,7 @@ describe('round 14 chat client', () => {
     expect(roomChat).toContain('setMessages(current => refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored));');
     expect(roomChat).toContain('const merged = mergeMissingMessages(current, result.messages);');
     expect(roomChat).not.toContain('if (!merged.some(old => old.id === item.id)) merged.push(item);');
-    expect(roomChat).toContain('].sort(compareMessageOrder));');
+    expect(roomChat).toContain('].sort(compareMessageOrder)));');
   });
 
   it('keeps message identity on nickname save and identical coach lists', () => {

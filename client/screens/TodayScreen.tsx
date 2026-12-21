@@ -20,6 +20,7 @@ import Trash2 from 'lucide-react-native/icons/trash-2';
 import HydrationCard, { waterIsFloor, waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
+import { microPercentSpokenLabel, spokenMicroLabel } from '../../shared/microSummary';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
@@ -293,6 +294,16 @@ export default function TodayScreen() {
   // loaded food catalogue, so totals must recompute once it arrives.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
+  // One spoken label for the whole card. Low chips inside it are
+  // visual only, so no button nests inside this button on Android
+  // or iOS. Percent words carry the true percent.
+  const microAccessibilityLabel = 'Open Nutrition for vitamins and minerals. Vitamins '
+    + spokenMicroLabel(micros.vitaminsPctLabel) + '. Minerals '
+    + spokenMicroLabel(micros.mineralsPctLabel) + '.'
+    + (micros.low.length
+      ? ' Low nutrients: ' + micros.low.map(row => row.label + ' '
+        + microPercentSpokenLabel(row.exactPct, row.coveragePct < 100)).join(', ') + '.'
+      : '');
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = health?.steps ?? null;
@@ -543,7 +554,7 @@ export default function TodayScreen() {
           </View>
         </Card>
 
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition for vitamins and minerals" onPress={() => go('/log')}>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={microAccessibilityLabel} onPress={() => go('/log')}>
           <Card>
             <View style={s.row}>
               <Text style={s.label}>Vitamins and Minerals</Text>
@@ -553,7 +564,7 @@ export default function TodayScreen() {
               <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '800' }}>{pctLabel}</Text></View>
               <Progress value={(pct ?? 0) / 100} color={color} />
             </View>)}
-            <LowChips low={micros.low} onPress={() => go('/log')} />
+            <LowChips low={micros.low} />
           </Card>
         </FeedbackPressable>
 

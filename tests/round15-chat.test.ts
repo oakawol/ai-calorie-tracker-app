@@ -222,7 +222,7 @@ describe('round 15 room receipts', () => {
 });
 
 function cacheMessage(id: string, seq: number, extra: Partial<CacheMessageLike> = {}): CacheMessageLike {
-  return { id, roomId: 'r', userId: 'other', createdAt: seq, seq, ...extra };
+  return { id, roomId: 'room1', userId: 'other', createdAt: seq, seq, ...extra };
 }
 
 describe('round 15 cacheable messages', () => {

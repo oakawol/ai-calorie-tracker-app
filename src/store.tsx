@@ -24,6 +24,7 @@ import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatM
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
 import { ageToSyncFromDob, diaryDateFor, dynamicCalorieGoals, isValidWeightKg, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
+import { shouldResetJourneyStart } from '../shared/journeyMode';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
@@ -57,7 +58,7 @@ interface NutritionContext extends AccountData {
   removeSavedFood(id: string): Promise<void>;
   addSavedFood(id: string, date?: string, options?: AddSavedFoodOptions): Promise<FoodLog>;
   addSavedFood(id: string, options: AddSavedFoodOptions): Promise<FoodLog>;
-  completeOnboarding(profile: Profile): Promise<void>;
+  completeOnboarding(profile: Profile, options?: { newJourney?: boolean }): Promise<void>;
   addWater(amountMl: number, date?: string): Promise<WaterLog>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
   healthSyncMessage: string | null; syncHealth(): Promise<void>; refreshData(): Promise<void>;
@@ -1766,15 +1767,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       }
       return updated;
     },
-    async completeOnboarding(profile) {
+    async completeOnboarding(profile, options) {
       // Reviewing onboarding must not wipe custom protein, fiber and water
       // goals or the journey start weight that the form never shows.
-      // Finishing setup for the first time is the explicit new journey
-      // start so start weight and journey start date reset to today.
+      // Only the explicit new journey mode, or finishing setup for the
+      // first time, resets start weight and journey start date to today.
       // A simple review after setup keeps the old journey values.
       const defined = Object.fromEntries(Object.entries(profile).filter(([, value]) => value !== undefined));
       const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
-      const explicitStart = !dataRef.current.profile.onboardingCompleted;
+      const explicitStart = shouldResetJourneyStart(options?.newJourney ? 'new' : 'review', dataRef.current.profile.onboardingCompleted ?? false);
       const nextProfile = migrateProfileAvatar({ ...dataRef.current.profile, ...defined,
         startWeight: explicitStart ? profile.weight : dataRef.current.profile.startWeight ?? profile.weight,
         journeyStartDate: explicitStart ? diaryToday : dataRef.current.profile.journeyStartDate ?? diaryToday,

@@ -385,15 +385,19 @@ export function mentionedNames(text: string, memberNames: string[]): string[] {
 // must start a word, so an email address never opens
 // suggestions, while an opening bracket or quote before it
 // still does. The query carries every character a display name
-// can carry: combining marks for Hindi names, and the dot,
-// hyphen, apostrophe and underscore inside punctuation names.
-// The end is not trimmed: picking a member inserts "@Name " and
-// that trailing space matches no member name, so the list
-// closes, while "@Gym " still matches a multiword name like
-// "Gym Dost".
-const MENTION_QUERY_CHARS = String.raw`[\p{L}\p{N}\p{M} .\-'’_&\p{Extended_Pictographic}\u200d\ufe0f]`;
+// can carry: combining marks for Hindi names, and punctuation
+// and symbols inside names like C++, A/B, (Boss), Mr. X? or
+// Aviral! Typing that punctuation used to close the suggestion
+// list at once, so those members could never be picked. The @
+// itself stays out, so a second mention still starts a fresh
+// query, and a sentence tail after a picked name simply matches
+// no member and closes the list. The end is not trimmed:
+// picking a member inserts "@Name " and that trailing space
+// matches no member name, so the list closes, while "@Gym "
+// still matches a multiword name like "Gym Dost".
+const MENTION_QUERY_CHARS = String.raw`[\p{L}\p{N}\p{M}\p{S}\p{Extended_Pictographic} .,!?;:'’‘"“”()\[\]{}<>+\-–—/\\|#$%^&*=~` + '`' + String.raw`_•·…¡¿«»‹›「」『』【】〈〉《》（）［］｛｝\u200d\ufe0f]`;
 const MENTION_QUERY_PATTERN = new RegExp(
-  String.raw`(?:^|[\s(\[{"'“‘])@(${MENTION_QUERY_CHARS}{0,60})$`,
+  String.raw`(?:^|[\s(\[{<"'“‘«‹,;:!?*#>+=\-–—|~` + '`' + String.raw`&])@(${MENTION_QUERY_CHARS}{0,60})$`,
   'u',
 );
 const MENTION_REPLACE_PATTERN = new RegExp(
@@ -960,6 +964,62 @@ export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | '
   entries: readonly T[],
 ): T[] {
   return [...entries].sort(compareQueuedEntries);
+}
+
+// Display order for my queued bubbles. Bubble append order is
+// file copy finish order, not tap order: an album tapped first
+// copies for a while, a text tapped after it shows at once, and
+// the album bubble then appended below the text. Confirmation
+// replaced each bubble in place, so the wrong order stayed even
+// after the server order was album then text. Queued bubbles
+// carry their queueSeq, and a confirmed bubble keeps it for the
+// session, so the movable rows resort by tap order inside the
+// slots they already hold. Confirmed rows from other people
+// never move. Two confirmed movable rows order by server seq.
+export interface QueuedBubbleLike {
+  id: string;
+  clientMessageId?: string;
+  queued?: boolean;
+  queueSeq?: number;
+  albumId?: string;
+  albumIndex?: number;
+  createdAt: number;
+  seq?: number;
+}
+
+export function resortQueuedBubbles<T extends QueuedBubbleLike>(messages: readonly T[]): T[] {
+  const movable = messages.filter(
+    message => message.queued || typeof message.queueSeq === 'number',
+  );
+  if (movable.length < 2) return [...messages];
+  const sorted = [...movable].sort((a, b) => {
+    if (!a.queued && !b.queued
+      && typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) {
+      return a.seq - b.seq;
+    }
+    return compareQueuedEntries(
+      {
+        clientId: a.clientMessageId ?? a.id,
+        createdAt: a.createdAt,
+        albumId: a.albumId,
+        albumIndex: a.albumIndex,
+        queueSeq: a.queueSeq,
+      },
+      {
+        clientId: b.clientMessageId ?? b.id,
+        createdAt: b.createdAt,
+        albumId: b.albumId,
+        albumIndex: b.albumIndex,
+        queueSeq: b.queueSeq,
+      },
+    );
+  });
+  let cursor = 0;
+  return messages.map(message => (
+    message.queued || typeof message.queueSeq === 'number'
+      ? sorted[cursor++]!
+      : message
+  ));
 }
 
 // The album upload bar tracks one album at a time: the

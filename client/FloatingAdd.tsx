@@ -9,7 +9,7 @@ import Plus from 'lucide-react-native/icons/plus';
 import ScanBarcode from 'lucide-react-native/icons/scan-barcode';
 import Search from 'lucide-react-native/icons/search';
 import X from 'lucide-react-native/icons/x';
-import { localDate } from '../shared/dates';
+import { globalAddResetsToToday } from '../shared/addEntryDate';
 import { useNutritionPick } from '../src/store';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { isTabletLandscape } from '../shared/tabletLayout';
@@ -41,7 +41,9 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
   const go = (mode: string) => {
     void hapticTabSelect();
     setOpen(false);
-    if (pathname === '/') n.setSelectedDate(n.todayDate);
+    // Global add means today from every tab except Nutrition. A past
+    // day chosen inside Nutrition stays for a past day add there.
+    if (globalAddResetsToToday(pathname)) n.setSelectedDate(n.todayDate);
     router.push({ pathname: '/log', params: { mode, t: String(Date.now()) } });
   };
   const openSheet = () => {

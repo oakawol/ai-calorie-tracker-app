@@ -489,7 +489,7 @@ export default function ProfileScreen() {
         </View>
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           <View style={{ flex: 1, flexBasis: '47%', minWidth: 0 }}>
-            <Button title={n.profile.onboardingCompleted ? 'Review onboarding' : 'Complete setup'} secondary onPress={() => router.push('/onboarding')} />
+            <Button title={n.profile.onboardingCompleted ? 'Review onboarding' : 'Complete setup'} secondary onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'review' } })} />
           </View>
           {!n.user && (
             <View style={{ flex: 1, flexBasis: '47%', minWidth: 0 }}>
@@ -533,7 +533,7 @@ export default function ProfileScreen() {
           carbs={n.goals.carbs}
           fat={n.goals.fat}
           onEdit={openEditJourney}
-          onStart={() => router.push('/onboarding')} unitSystem={unitSystem} dynamicExtraCalories={n.dynamicExtraCalories}
+          onStart={() => router.push({ pathname: '/onboarding', params: { mode: 'new' } })} unitSystem={unitSystem} dynamicExtraCalories={n.dynamicExtraCalories}
         />
       </ProfileSection>
 
@@ -544,7 +544,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${journeySource.stepsGoal} · water ${journeySource.waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
-        <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
+        <Button title="Start a new journey" secondary onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'new' } })} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.text, fontWeight: '700' }}>Dynamic Calories</Text>
