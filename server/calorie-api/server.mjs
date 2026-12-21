@@ -61,7 +61,7 @@ import {
 } from './image-metadata.mjs';
 import {
   WS_COACH_MAX_MESSAGE_BYTES, WS_ROOM_MAX_MESSAGE_BYTES,
-  WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame,
+  WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame, readClientWsFrameHeader, validateWsClosePayload,
 } from './ws-fragments.mjs';
 import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
 import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from './server-guards.mjs';
@@ -9431,7 +9431,7 @@ function handleCoachVoiceSocket(req, socket) {
   let modelUsed = GEMINI_LIVE_MODEL;
   const buffer = new ChunkBuffer();
   const controlLimiter = new ControlFrameLimiter();
-  const reassembler = new WsMessageReassembler(WS_COACH_MAX_MESSAGE_BYTES);
+  const reassembler = new WsMessageReassembler(WS_COACH_MAX_MESSAGE_BYTES, undefined, { onTimeout: () => closeProtocol(1002) });
   let startedAt = 0;
   let reservedDay = '';
   let finished = false;
@@ -9506,9 +9506,11 @@ function handleCoachVoiceSocket(req, socket) {
     }, 1200);
     pendingUserTimer.unref?.();
   };
-  const finish = (reason = 'ended', message = '') => {
+  const finish = (reason = 'ended', message = '', wireClosing = false) => {
     if (finished) return;
     finished = true;
+    reassembler.reset();
+    buffer.clear();
     releasePreAuth();
     clearTimeout(authTimer);
     clearTimeout(pendingUserTimer);
@@ -9532,7 +9534,7 @@ function handleCoachVoiceSocket(req, socket) {
         COACH_VOICE_MAX_SECONDS > 0 ? Math.min(seconds, COACH_VOICE_MAX_SECONDS) : seconds);
       if (!upstreamEverReady) refundCoachVoiceSession(reservedDay, user.id);
     }
-    if (conversation && user) {
+    if (!wireClosing && conversation && user) {
       send({
         type: reason === 'error' ? 'error' : 'ended',
         code: reason,
@@ -9541,7 +9543,7 @@ function handleCoachVoiceSocket(req, socket) {
         conversation: chatConversationSummary(user.id, conversation.id),
         messages: savedMessages,
       });
-    } else if (message) {
+    } else if (!wireClosing && message) {
       send({ type: 'error', code: reason, message });
     }
     try { upstream?.close(); } catch { /* already gone */ }
@@ -9895,55 +9897,55 @@ function handleCoachVoiceSocket(req, socket) {
     }
   };
 
+  const closeProtocol = (code, payload = null) => {
+    if (finished) return;
+    try { wsSendRaw(socket, payload ? Buffer.concat([Buffer.from([0x88, payload.length]), payload]) : wsCloseFrame(code)); } catch {}
+    finish('ended', '', true);
+    setTimeout(() => { try { socket.destroy(); } catch {} }, 150).unref?.();
+  };
   const closeTooLarge = () => {
     finish('too_large', 'That photo is too large for voice chat.');
-    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
+    try { wsSendRaw(socket, wsCloseFrame(1009)); } catch { /* gone */ }
     setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
   };
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
+    if (finished) return;
     buffer.push(chunk);
     for (;;) {
-      if (buffer.length < 2) return;
-      const header = buffer.head(14);
-      const fin = (header[0] & 0x80) !== 0;
-      const opcode = header[0] & 0x0f;
-      const masked = (header[1] & 0x80) !== 0;
-      let length = header[1] & 0x7f;
-      let offset = 2;
-      if (length === 126) {
-        if (buffer.length < 4) return;
-        length = header.readUInt16BE(2);
-        offset = 4;
-      } else if (length === 127) {
-        if (buffer.length < 10) return;
-        const bigLength = header.readBigUInt64BE(2);
-        if (bigLength > BigInt(WS_COACH_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
-        length = Number(bigLength);
-        offset = 10;
-      }
-      if (length > WS_COACH_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
-      const maskLength = masked ? 4 : 0;
+      const header = readClientWsFrameHeader(buffer.head(14), WS_COACH_MAX_MESSAGE_BYTES);
+      if (header.status === 'pending') return;
+      if (header.status === 'protocol_error') { closeProtocol(1002); return; }
+      if (header.status === 'too_large') { closeTooLarge(); return; }
+      const { fin, opcode, length, offset, maskLength } = header;
       if (buffer.length < offset + maskLength + length) return;
       const frame = buffer.consume(offset + maskLength + length);
-      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const mask = frame.subarray(offset, offset + 4);
       const payload = frame.subarray(offset + maskLength);
-      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-      if (opcode === 0x8) { finish('ended'); return; }
+      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) {
+        const validation = validateWsClosePayload(payload);
+        if (validation !== 'ok') { closeProtocol(validation === 'invalid_utf8' ? 1007 : 1002); return; }
+        closeProtocol(1000, payload);
+        return;
+      }
       if (opcode === 0x9) {
         if (payload.length > WS_CONTROL_MAX_PAYLOAD) {
           finish('ended');
           return;
         }
         if (controlLimiter.allow()) {
-          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+          try { wsSendRaw(socket, Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
         }
         continue;
       }
       if (opcode === 0x0a) { controlLimiter.allow(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status === 'protocol_error' || assembled.status === 'invalid_utf8') {
+        closeProtocol(assembled.status === 'invalid_utf8' ? 1007 : 1002); return;
+      }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }
@@ -9991,7 +9993,7 @@ function handleRoomSocket(req, socket) {
   });
   let user = null;
   const buffer = new ChunkBuffer();
-  const reassembler = new WsMessageReassembler(WS_ROOM_MAX_MESSAGE_BYTES);
+  const reassembler = new WsMessageReassembler(WS_ROOM_MAX_MESSAGE_BYTES, undefined, { onTimeout: () => closeProtocol(1002) });
   let lastActivityAt = now();
   let lastSeenWrittenAt = 0;
   const authTimer = setTimeout(() => { if (!user) socket.destroy(); }, 10000);
@@ -10004,7 +10006,11 @@ function handleRoomSocket(req, socket) {
     if (user && socket.oakawolSessionExpiresAt && socket.oakawolSessionExpiresAt < now()) { socket.destroy(); return; }
     try { socket.write(Buffer.from([0x89, 0])); } catch {}
   }, 30000);
+  let closing = false;
   const cleanup = () => {
+    closing = true;
+    reassembler.reset();
+    buffer.clear();
     releasePreAuth();
     clearTimeout(authTimer);
     clearInterval(pingTimer);
@@ -10029,49 +10035,49 @@ function handleRoomSocket(req, socket) {
     }
     for (const row of rooms) broadcastPresence(row.room_id);
   };
-  const closeTooLarge = () => {
-    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
-    try { socket.end(); } catch { /* gone */ }
-    setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
+  const closeProtocol = (code, payload = null) => {
+    if (closing) return;
+    cleanup();
+    try { wsSendRaw(socket, payload ? Buffer.concat([Buffer.from([0x88, payload.length]), payload]) : wsCloseFrame(code)); } catch {}
+    try { socket.end(); } catch {}
+    setTimeout(() => { try { socket.destroy(); } catch {} }, 150).unref?.();
   };
+  const closeTooLarge = () => closeProtocol(1009);
   socket.on('close', cleanup);
   socket.on('error', cleanup);
   socket.on('data', chunk => {
+    if (closing) return;
     buffer.push(chunk);
     for (;;) {
-      if (buffer.length < 2) return;
-      const header = buffer.head(14);
-      const fin = (header[0] & 0x80) !== 0;
-      const opcode = header[0] & 0x0f;
-      const masked = (header[1] & 0x80) !== 0;
-      let length = header[1] & 0x7f;
-      let offset = 2;
-      if (length === 126) { if (buffer.length < 4) return; length = header.readUInt16BE(2); offset = 4; }
-      else if (length === 127) {
-        if (buffer.length < 10) return;
-        const bigLength = header.readBigUInt64BE(2);
-        if (bigLength > BigInt(WS_ROOM_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
-        length = Number(bigLength);
-        offset = 10;
-      }
-      if (length > WS_ROOM_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
-      const maskLength = masked ? 4 : 0;
+      const header = readClientWsFrameHeader(buffer.head(14), WS_ROOM_MAX_MESSAGE_BYTES);
+      if (header.status === 'pending') return;
+      if (header.status === 'protocol_error') { closeProtocol(1002); return; }
+      if (header.status === 'too_large') { closeTooLarge(); return; }
+      const { fin, opcode, length, offset, maskLength } = header;
       if (buffer.length < offset + maskLength + length) return;
       const frame = buffer.consume(offset + maskLength + length);
-      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const mask = frame.subarray(offset, offset + 4);
       const payload = frame.subarray(offset + maskLength);
-      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-      if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
+      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) {
+        const validation = validateWsClosePayload(payload);
+        if (validation !== 'ok') { closeProtocol(validation === 'invalid_utf8' ? 1007 : 1002); return; }
+        closeProtocol(1000, payload);
+        return;
+      }
       if (opcode === 0x9) {
         if (payload.length > WS_CONTROL_MAX_PAYLOAD) { closeTooLarge(); return; }
         if (eventBuckets.allow('control')) {
-          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+          try { wsSendRaw(socket, Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
         }
         continue;
       }
       if (opcode === 0xa) { if (eventBuckets.allow('control')) lastActivityAt = now(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status === 'protocol_error' || assembled.status === 'invalid_utf8') {
+        closeProtocol(assembled.status === 'invalid_utf8' ? 1007 : 1002); return;
+      }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(assembled.payload.toString()); } catch { continue; }
@@ -10429,7 +10435,7 @@ function handleTranscribeLiveSocket(req, socket) {
   };
   const buffer = new ChunkBuffer();
   const controlLimiter = new ControlFrameLimiter();
-  const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
+  const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES, undefined, { onTimeout: () => closeProtocol(1002) });
   let finished = false;
   let audioBytes = 0;
   let finalText = '';
@@ -10440,15 +10446,17 @@ function handleTranscribeLiveSocket(req, socket) {
   let setupTimer = null;
   let endTimer = null;
   const send = payload => wsSend(socket, payload);
-  const finish = (reason = 'ended', message = '') => {
+  const finish = (reason = 'ended', message = '', wireClosing = false) => {
     if (finished) return;
     finished = true;
+    reassembler.reset();
+    buffer.clear();
     refundIfNotReady();
     releasePreAuth();
     clearTimeout(authTimer); clearTimeout(maxTimer); clearTimeout(idleTimer); clearTimeout(setupTimer); clearTimeout(endTimer);
     if (user && transcribeLiveSockets.get(user.id) === socket) transcribeLiveSockets.delete(user.id);
-    if (message || reason !== 'ended') send({ type: 'error', code: reason, message: message || 'Live transcription paused.' });
-    else {
+    if (!wireClosing && (message || reason !== 'ended')) send({ type: 'error', code: reason, message: message || 'Live transcription paused.' });
+    else if (!wireClosing) {
       // Keep tail words that are still interim when an earlier part is
       // already final, instead of returning only the final part.
       const tail = interimText && finalText && !finalText.toLowerCase().endsWith(interimText.toLowerCase())
@@ -10572,55 +10580,55 @@ function handleTranscribeLiveSocket(req, socket) {
       endTimer.unref?.();
     }
   };
+  const closeProtocol = (code, payload = null) => {
+    if (finished) return;
+    try { wsSendRaw(socket, payload ? Buffer.concat([Buffer.from([0x88, payload.length]), payload]) : wsCloseFrame(code)); } catch {}
+    finish('ended', '', true);
+    setTimeout(() => { try { socket.destroy(); } catch {} }, 150).unref?.();
+  };
   const closeTooLarge = () => {
     finish('too_large', 'Live transcription paused.');
-    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
+    try { wsSendRaw(socket, wsCloseFrame(1009)); } catch { /* gone */ }
     setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
   };
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
+    if (finished) return;
     buffer.push(chunk);
     for (;;) {
-      if (buffer.length < 2) return;
-      const header = buffer.head(14);
-      const fin = (header[0] & 0x80) !== 0;
-      const opcode = header[0] & 0x0f;
-      const masked = (header[1] & 0x80) !== 0;
-      let length = header[1] & 0x7f;
-      let offset = 2;
-      if (length === 126) {
-        if (buffer.length < 4) return;
-        length = header.readUInt16BE(2);
-        offset = 4;
-      } else if (length === 127) {
-        if (buffer.length < 10) return;
-        const bigLength = header.readBigUInt64BE(2);
-        if (bigLength > BigInt(WS_TRANSCRIBE_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
-        length = Number(bigLength);
-        offset = 10;
-      }
-      if (length > WS_TRANSCRIBE_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
-      const maskLength = masked ? 4 : 0;
+      const header = readClientWsFrameHeader(buffer.head(14), WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
+      if (header.status === 'pending') return;
+      if (header.status === 'protocol_error') { closeProtocol(1002); return; }
+      if (header.status === 'too_large') { closeTooLarge(); return; }
+      const { fin, opcode, length, offset, maskLength } = header;
       if (buffer.length < offset + maskLength + length) return;
       const frame = buffer.consume(offset + maskLength + length);
-      const mask = masked ? frame.subarray(offset, offset + 4) : null;
+      const mask = frame.subarray(offset, offset + 4);
       const payload = frame.subarray(offset + maskLength);
-      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-      if (opcode === 0x8) { finish('ended'); return; }
+      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) {
+        const validation = validateWsClosePayload(payload);
+        if (validation !== 'ok') { closeProtocol(validation === 'invalid_utf8' ? 1007 : 1002); return; }
+        closeProtocol(1000, payload);
+        return;
+      }
       if (opcode === 0x9) {
         if (payload.length > WS_CONTROL_MAX_PAYLOAD) {
           finish('ended');
           return;
         }
         if (controlLimiter.allow()) {
-          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
+          try { wsSendRaw(socket, Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {}
         }
         continue;
       }
       if (opcode === 0x0a) { controlLimiter.allow(); continue; }
       const assembled = reassembler.push(fin, opcode, payload);
       if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status === 'protocol_error' || assembled.status === 'invalid_utf8') {
+        closeProtocol(assembled.status === 'invalid_utf8' ? 1007 : 1002); return;
+      }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }

@@ -17,13 +17,15 @@ export class ChunkBuffer {
     this.length += chunk.length;
   }
 
+  clear() {
+    this.chunks = [];
+    this.headIndex = 0;
+    this.headOffset = 0;
+    this.length = 0;
+  }
+
   compact() {
-    if (!this.length) {
-      this.chunks = [];
-      this.headIndex = 0;
-      this.headOffset = 0;
-      return;
-    }
+    if (!this.length) { this.clear(); return; }
     if (this.headIndex >= 1024 && this.headIndex * 2 >= this.chunks.length) {
       this.chunks = this.chunks.slice(this.headIndex);
       this.headIndex = 0;
@@ -59,6 +61,7 @@ export class ChunkBuffer {
       result = Buffer.from(first.subarray(this.headOffset, this.headOffset + wanted));
       this.headOffset += wanted;
       if (this.headOffset >= first.length) {
+        this.chunks[this.headIndex] = null;
         this.headIndex += 1;
         this.headOffset = 0;
       }
@@ -72,6 +75,7 @@ export class ChunkBuffer {
         parts.push(chunk.subarray(this.headOffset, this.headOffset + take));
         remaining -= take;
         if (take === available) {
+          this.chunks[this.headIndex] = null;
           this.headIndex += 1;
           this.headOffset = 0;
         } else {
