@@ -26,5 +26,7 @@ describe('unread opening and Android chat load', () => {
     expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 8}");
     expect(screen).toContain("windowSize={Platform.OS === 'android' ? 3 : 7}");
     expect(screen).toContain('messages.slice(-8)');
+    expect(screen).toContain('cachePolicy="memory-disk"');
+    expect(screen).not.toContain('cachePolicy="disk"');
   });
 });

@@ -91,7 +91,7 @@ describe('chat media phone cache', () => {
     const roomChat = read('src/lib/roomChat.ts');
     expect(screen).toContain('primeRoomMediaCache(event.roomId, [event.message], { media: false })');
     expect(screen).not.toContain('.catch(() => roomImageFileUri(roomId, message))');
-    expect(screen).toContain('cachePolicy="disk"');
+    expect(screen).toContain('cachePolicy="memory-disk"');
     expect(roomChat).toContain('THUMB_DOWNLOAD_LIMIT = 2');
     expect(roomChat).toContain("!keep.has(queued.message.id)");
     expect(screen).toContain('Reply to this photo');

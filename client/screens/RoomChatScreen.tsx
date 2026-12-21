@@ -1643,7 +1643,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
-      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
+      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
@@ -1663,7 +1663,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   );
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
-      <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
+      <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1800,7 +1800,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
   }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, retryAttempt]);
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           {(failed && !uri) || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) ? (
@@ -1935,7 +1935,7 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open video full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={onLongPress ? () => onLongPress(message) : undefined} delayLongPress={350} style={styles.imageBox}>
       {thumb
-        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" onError={() => {
+        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="memory-disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" onError={() => {
             if (thumbRetry >= 2) { setThumb(null); setThumbFailed(true); return; }
             evictCachedRoomThumb(roomId, message);
             setThumb(null);
@@ -9120,7 +9120,7 @@ export default function RoomChatScreen() {
           openingSettleUntilRef.current = 0;
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
-          setChatScrolling(true);
+          if (!heavyChatRef.current) setChatScrolling(true);
         }}
         onScrollEndDrag={() => {
           // A fling continues as momentum after the finger lifts, so do
@@ -9130,17 +9130,17 @@ export default function RoomChatScreen() {
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           chatScrollResumeRef.current = setTimeout(() => {
             chatDraggingRef.current = false;
-            setChatScrolling(false);
+            if (!heavyChatRef.current) setChatScrolling(false);
           }, 120);
         }}
         onMomentumScrollBegin={() => {
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
-          setChatScrolling(true);
+          if (!heavyChatRef.current) setChatScrolling(true);
         }}
         onMomentumScrollEnd={() => {
           chatDraggingRef.current = false;
-          setChatScrolling(false);
+          if (!heavyChatRef.current) setChatScrolling(false);
         }}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={64}
