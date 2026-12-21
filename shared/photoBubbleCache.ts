@@ -180,3 +180,30 @@ export function evictPhotoBubbleForMessage(
   }
   evictPhotoBubbleByMessageId(roomId, message.id);
 }
+
+// A thumbnail fetch that failed offline left its bubble on the
+// tap to view fallback forever: nothing changed its effect
+// inputs when the socket reconnected or the app foregrounded,
+// so it never retried until a remount. Failed bubbles subscribe
+// here and the screen bumps the epoch on reconnect and on
+// foreground. Only failed bubbles listen, so a bump never
+// rerenders photos that already show.
+let photoThumbRetryEpoch = 0;
+const photoThumbRetryListeners = new Set<(epoch: number) => void>();
+
+export function getPhotoThumbRetryEpoch(): number {
+  return photoThumbRetryEpoch;
+}
+
+export function subscribePhotoThumbRetry(listener: (epoch: number) => void): () => void {
+  photoThumbRetryListeners.add(listener);
+  return () => { photoThumbRetryListeners.delete(listener); };
+}
+
+export function bumpPhotoThumbRetry(): number {
+  photoThumbRetryEpoch += 1;
+  for (const listener of [...photoThumbRetryListeners]) {
+    try { listener(photoThumbRetryEpoch); } catch { /* one bubble only */ }
+  }
+  return photoThumbRetryEpoch;
+}

@@ -523,15 +523,15 @@ export default function OnboardingScreen() {
                 <>
                   <UnitToggle options={['kg', 'lb']} value={targetUnit} onChange={setTargetUnit} colors={colors} />
                   {targetUnit === 'kg' ? (
-                    <WheelPicker label="Target weight" value={targetKg} min={30} max={Math.max(200, Math.ceil(targetKg))} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
+                    <WheelPicker label="Target weight" value={targetKg} min={30} max={400} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
                   ) : (
                     <WheelPicker
                       label="Target weight"
                       value={Math.round(targetKg * KG_TO_LB)}
                       min={66}
-                      max={Math.max(441, Math.ceil(targetKg * KG_TO_LB))}
+                      max={882}
                       unit="lb"
-                      onChange={value => setTargetKg(Math.round(value / KG_TO_LB * 10) / 10)}
+                      onChange={value => setTargetKg(Math.max(30, Math.min(400, Math.round(value / KG_TO_LB * 10) / 10)))}
                       onFocus={() => setCompanionFocus('target')}
                       colors={colors}
                     />
@@ -585,15 +585,15 @@ export default function OnboardingScreen() {
                       <UnitToggle options={['kg', 'lb']} value={weightUnit} onChange={setWeightUnit} colors={colors} />
                     </View>
                     {weightUnit === 'kg' ? (
-                      <WheelPicker label="Current weight" value={weightKg} min={30} max={Math.max(200, Math.ceil(weightKg))} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
+                      <WheelPicker label="Current weight" value={weightKg} min={30} max={400} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
                     ) : (
                       <WheelPicker
                         label="Current weight"
                         value={Math.round(weightKg * KG_TO_LB)}
                         min={66}
-                        max={Math.max(441, Math.ceil(weightKg * KG_TO_LB))}
+                        max={882}
                         unit="lb"
-                        onChange={value => setWeightKg(Math.round(value / KG_TO_LB * 10) / 10)}
+                        onChange={value => setWeightKg(Math.max(30, Math.min(400, Math.round(value / KG_TO_LB * 10) / 10)))}
                         onFocus={() => setCompanionFocus('weight')}
                         colors={colors}
                       />

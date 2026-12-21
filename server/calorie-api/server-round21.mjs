@@ -26,8 +26,10 @@ export const UNSUBSCRIBE_PAGE_HEADERS = Object.freeze({
 // the models whose key exists, in the same order the attempts
 // run, and the named model fields point at the chain position
 // they always meant or null when that provider cannot run. The
-// extraction chain is Luna, Qwen, Gemini. Typed and voice parse
-// share that chain. Coach voice and voice logging name their
+// chains list the real attempts, repeats included: extraction
+// is Luna, Qwen, then every Gemini extraction model, and typed
+// and voice parse are Luna, Qwen, Gemini, its fallback model,
+// then the Luna retry. Coach voice and voice logging name their
 // Gemini models only with a Gemini key. Chat names Gemini only
 // with its key and otherwise the Cloudflare model only when
 // Cloudflare is configured. Food sprite names its model only
@@ -41,6 +43,8 @@ export function healthModelChains({
   pollinationsModel = '',
   aiGatewayModel = '',
   geminiModel = '',
+  geminiFallbackModel = '',
+  extractionGeminiModels = [],
   cohereVisionModel = '',
   cloudflareChatModel = '',
   foodImageModel = '',
@@ -63,9 +67,38 @@ export function healthModelChains({
   ].filter(entry => entry.model);
   const scannerChain = scannerEntries.map(entry => entry.model);
   const scannerProviders = scannerEntries.map(entry => entry.provider);
-  const extractionEntries = scannerEntries.filter(entry => entry.provider !== 'cohere');
+  const lunaEntry = scannerEntries.find(entry => entry.provider === 'pollinations');
+  const qwenEntry = scannerEntries.find(entry => entry.provider === 'vercel-ai-gateway');
+  const extractionGemini = geminiKey
+    ? (Array.isArray(extractionGeminiModels) && extractionGeminiModels.length
+      ? extractionGeminiModels.filter(Boolean)
+      : [geminiModel].filter(Boolean))
+      .map(model => ({ provider: 'gemini', model }))
+    : [];
+  const extractionEntries = [lunaEntry, qwenEntry, ...extractionGemini].filter(Boolean);
   const extractionChain = extractionEntries.map(entry => entry.model);
   const extractionProviders = extractionEntries.map(entry => entry.provider);
+  // Typed and voice parse real attempts: Luna, Qwen, Gemini and
+  // its fallback model inside the Gemini attempt, then Luna
+  // once more with the retry prompt.
+  const typedGeminiModels = geminiKey
+    ? [...new Set([geminiModel, geminiFallbackModel].filter(Boolean))]
+    : [];
+  const typedEntries = [
+    lunaEntry,
+    qwenEntry,
+    ...typedGeminiModels.map(model => ({ provider: 'gemini', model })),
+    ...(lunaEntry ? [lunaEntry] : []),
+  ].filter(Boolean);
+  const typedChain = typedEntries.map(entry => entry.model);
+  const typedProviders = typedEntries.map(entry => entry.provider);
+  const chatEntries = [
+    ...(geminiKey && geminiModel ? [{ provider: 'gemini', model: geminiModel }] : []),
+    ...(cloudflareConfigured && cloudflareChatModel
+      ? [{ provider: 'cloudflare', model: cloudflareChatModel },
+        { provider: 'cloudflare', model: cloudflareChatModel }]
+      : []),
+  ];
   return {
     scannerConfigured: scannerChain.length > 0,
     scannerChain,
@@ -85,22 +118,28 @@ export function healthModelChains({
     scannerExtractionModel: extractionChain[0] || null,
     scannerExtractionFallbackModel: extractionChain[1] || null,
     scannerExtractionSecondFallbackModel: extractionChain[2] || null,
+    scannerExtractionThirdFallbackModel: extractionChain[3] || null,
+    scannerExtractionFourthFallbackModel: extractionChain[4] || null,
     scannerVisionFallbackModel: named(cohereKey, cohereVisionModel),
     scannerVisionFallbackConfigured: Boolean(cohereKey),
     scannerCommandVisionConfigured: Boolean(cohereKey),
     scannerCommandVisionModel: named(cohereKey, cohereVisionModel),
     vercelGatewayConfigured: Boolean(aiGatewayKey),
     vercelGatewayModel: named(aiGatewayKey, aiGatewayModel),
-    typedLoggingChain: extractionChain,
-    typedLoggingProviders: extractionProviders,
-    typedLoggingModel: extractionChain[0] || null,
-    typedLoggingFallbackModel: extractionChain[1] || null,
-    typedLoggingSecondFallbackModel: extractionChain[2] || null,
-    voiceLoggingParserChain: extractionChain,
-    voiceLoggingParserProviders: extractionProviders,
-    voiceLoggingParserModel: extractionChain[0] || null,
-    voiceLoggingParserFallbackModel: extractionChain[1] || null,
-    voiceLoggingParserSecondFallbackModel: extractionChain[2] || null,
+    typedLoggingChain: typedChain,
+    typedLoggingProviders: typedProviders,
+    typedLoggingModel: typedChain[0] || null,
+    typedLoggingFallbackModel: typedChain[1] || null,
+    typedLoggingSecondFallbackModel: typedChain[2] || null,
+    typedLoggingThirdFallbackModel: typedChain[3] || null,
+    typedLoggingFourthFallbackModel: typedChain[4] || null,
+    voiceLoggingParserChain: typedChain,
+    voiceLoggingParserProviders: typedProviders,
+    voiceLoggingParserModel: typedChain[0] || null,
+    voiceLoggingParserFallbackModel: typedChain[1] || null,
+    voiceLoggingParserSecondFallbackModel: typedChain[2] || null,
+    voiceLoggingParserThirdFallbackModel: typedChain[3] || null,
+    voiceLoggingParserFourthFallbackModel: typedChain[4] || null,
     coachVoiceConfigured: Boolean(geminiKey),
     coachVoiceModel: named(geminiKey, geminiLiveModel),
     coachVoiceFallbackModel: named(geminiKey, geminiLiveFallbackModel),
@@ -108,6 +147,8 @@ export function healthModelChains({
     voiceLoggingLiveModel: named(geminiKey, geminiTranscribeLiveModel),
     voiceLoggingFallbackModel: named(geminiKey, geminiTranscribeModel),
     chatConfigured: Boolean(geminiKey || cloudflareConfigured),
+    chatChain: chatEntries.map(entry => entry.model),
+    chatProviders: chatEntries.map(entry => entry.provider),
     chatModel: named(geminiKey, geminiModel)
       || (cloudflareConfigured && cloudflareChatModel ? cloudflareChatModel : null),
     chatFallbackModel: geminiKey && cloudflareConfigured && cloudflareChatModel

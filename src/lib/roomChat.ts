@@ -27,8 +27,9 @@ import {
   evictPhotoBubbleByMessageId, evictPhotoBubbleForMessage,
 } from '../../shared/photoBubbleCache';
 import {
-  clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue, nextQueuedEntry,
-  queueEntryRetry, queueRetryDelayMs, queuedFileBase64, recordQueueEntryFailure,
+  claimQueueEntry, clearQueueEntryRetry, isQueueEntryCancelled, loadRoomQueue,
+  nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs,
+  QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueEntryFailure, releaseQueueEntryClaim,
   saveRoomQueue, type QueuedRoomEntry,
 } from './roomOfflineQueue';
 
@@ -243,8 +244,8 @@ export type RoomSocketEvent =
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
-  | { type: 'read'; roomId: string; userId: string; at: number; seq?: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
-  | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
+  | { type: 'read'; roomId: string; userId: string; at: number; seq?: number; receipts?: { userId: string; deliveredAt: number; readAt: number; deliveredSeq?: number; readSeq?: number; joinedAt?: number }[] }
+  | { type: 'delivered'; roomId: string; userId: string; at: number; seq?: number; receipts?: { userId: string; deliveredAt: number; readAt: number; deliveredSeq?: number; readSeq?: number; joinedAt?: number }[] }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
   | { type: 'room_secret'; roomId: string; secret: boolean }
@@ -858,9 +859,44 @@ export async function markRoomRead(roomId: string, at?: number, seq?: number): P
   await post(`/rooms/${roomId}/read`, body);
 }
 
-export async function markRoomDelivered(roomId: string, at: number): Promise<void> {
+// A delivered receipt carries the message sequence with the
+// time, like a read mark does. Time alone cannot order two
+// messages from the same millisecond, so a delivered tick
+// stopped one message short whenever a burst shared a time.
+export interface DeliveredMark { at: number; seq?: number }
+
+export function mergeDeliveredMark(
+  current: DeliveredMark | undefined,
+  at: number,
+  seq?: number,
+): DeliveredMark {
+  const nextSeq = typeof seq === 'number' && Number.isFinite(seq) && seq > 0
+    ? Math.floor(seq) : undefined;
+  if (!current) return { at: Math.floor(at), seq: nextSeq };
+  return {
+    at: Math.max(current.at, Math.floor(at)),
+    seq: nextSeq === undefined ? current.seq
+      : current.seq === undefined ? nextSeq : Math.max(current.seq, nextSeq),
+  };
+}
+
+export function deliveredMarkCovers(
+  sent: DeliveredMark | undefined,
+  at: number,
+  seq?: number,
+): boolean {
+  if (!sent || sent.at < Math.floor(at)) return false;
+  if (typeof seq === 'number' && seq > 0) {
+    return typeof sent.seq === 'number' && sent.seq >= Math.floor(seq);
+  }
+  return true;
+}
+
+export async function markRoomDelivered(roomId: string, at: number, seq?: number): Promise<void> {
   if (!Number.isFinite(at) || at <= 0) return;
-  await post(`/rooms/${roomId}/delivered`, { at: Math.floor(at) });
+  const body: { at: number; seq?: number } = { at: Math.floor(at) };
+  if (typeof seq === 'number' && seq > 0) body.seq = Math.floor(seq);
+  await post(`/rooms/${roomId}/delivered`, body);
 }
 
 // Delivered receipts batch together instead of one request per room
@@ -870,20 +906,20 @@ export async function markRoomDelivered(roomId: string, at: number): Promise<voi
 // chat screen reporting the same message collapse into one receipt.
 // HTTP stays the fallback while the socket is reconnecting, and a
 // batched entry the socket already delivered is skipped at flush.
-const deliveredBatch = new Map<string, number>();
+const deliveredBatch = new Map<string, DeliveredMark>();
 let deliveredBatchTimer: ReturnType<typeof setTimeout> | null = null;
-export function queueRoomDelivered(roomId: string, at: number): void {
+export function queueRoomDelivered(roomId: string, at: number, seq?: number): void {
   if (!Number.isFinite(at) || at <= 0) return;
   const value = Math.floor(at);
-  if (queueSocketDelivered(roomId, value)) return;
-  deliveredBatch.set(roomId, Math.max(deliveredBatch.get(roomId) || 0, value));
+  if (queueSocketDelivered(roomId, value, seq)) return;
+  deliveredBatch.set(roomId, mergeDeliveredMark(deliveredBatch.get(roomId), value, seq));
   if (deliveredBatchTimer) return;
   deliveredBatchTimer = setTimeout(() => {
     deliveredBatchTimer = null;
     const entries = [...deliveredBatch.entries()]
-      .filter(([id, entryAt]) => !socketDeliveredAlready(id, entryAt));
+      .filter(([id, mark]) => !socketDeliveredAlready(id, mark.at, mark.seq));
     deliveredBatch.clear();
-    void Promise.all(entries.map(([id, entryAt]) => markRoomDelivered(id, entryAt).catch(() => undefined)));
+    void Promise.all(entries.map(([id, mark]) => markRoomDelivered(id, mark.at, mark.seq).catch(() => undefined)));
   }, 900);
 }
 
@@ -891,7 +927,7 @@ export async function syncRoomDeliveryReceipts(): Promise<void> {
   const { rooms, me } = await listRooms();
   rooms
     .filter(room => room.lastMessage && room.lastMessage.userId !== me)
-    .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt));
+    .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt, room.lastMessage!.seq));
 }
 
 export async function reactToMessage(roomId: string, messageId: string, emoji: string, burst = false): Promise<RoomMessage> {
@@ -1900,7 +1936,7 @@ export interface RoomSocket {
   sendPresenceState(foreground: boolean, activeRoomId: string | null): void;
   sendTyping(roomId: string, typing: boolean): void;
   sendRecording(roomId: string, recording: boolean): void;
-  sendDelivered(roomId: string, at: number): void;
+  sendDelivered(roomId: string, at: number, seq?: number): void;
   close(): void;
 }
 
@@ -1940,12 +1976,12 @@ let generation = 0;
 // with. Undefined means no attempt yet in this shared session.
 let socketToken: string | null | undefined;
 let authFailed = false;
-const pendingDelivered = new Map<string, number>();
+const pendingDelivered = new Map<string, DeliveredMark>();
 // Newest delivered receipt already sent on this connection, per
 // room. The bridge and the chat screen report the same message, so
 // the second report drops instead of sending a duplicate receipt.
 // Cleared when the connection drops so the next one re-syncs.
-const socketDeliveredAt = new Map<string, number>();
+const socketDeliveredAt = new Map<string, DeliveredMark>();
 let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | null = null;
 // While a late subscriber join checks whether the token changed,
 // presence sends are retained but not flushed: the new subscriber
@@ -2002,11 +2038,11 @@ const flushPresenceState = (): void => {
 
 const flushDelivered = (): void => {
   if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
-  for (const [roomId, at] of [...pendingDelivered.entries()]) {
+  for (const [roomId, mark] of [...pendingDelivered.entries()]) {
     try {
-      socket.send(JSON.stringify({ type: 'delivered', roomId, at }));
-      socketDeliveredAt.set(roomId, Math.max(socketDeliveredAt.get(roomId) || 0, at));
-      if (pendingDelivered.get(roomId) === at) pendingDelivered.delete(roomId);
+      socket.send(JSON.stringify({ type: 'delivered', roomId, at: mark.at, seq: mark.seq }));
+      socketDeliveredAt.set(roomId, mergeDeliveredMark(socketDeliveredAt.get(roomId), mark.at, mark.seq));
+      if (pendingDelivered.get(roomId) === mark) pendingDelivered.delete(roomId);
     } catch {
       return;
     }
@@ -2016,16 +2052,16 @@ const flushDelivered = (): void => {
 // True when the live shared socket owns this receipt, either sent
 // now, already sent on this connection, or pending for the next
 // ready. False means the caller should use the HTTP fallback.
-function queueSocketDelivered(roomId: string, at: number): boolean {
+function queueSocketDelivered(roomId: string, at: number, seq?: number): boolean {
   if (!ready) return false;
-  if ((socketDeliveredAt.get(roomId) || 0) >= at) return true;
-  pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, at));
+  if (deliveredMarkCovers(socketDeliveredAt.get(roomId), at, seq)) return true;
+  pendingDelivered.set(roomId, mergeDeliveredMark(pendingDelivered.get(roomId), at, seq));
   flushDelivered();
   return true;
 }
 
-function socketDeliveredAlready(roomId: string, at: number): boolean {
-  return ready && (socketDeliveredAt.get(roomId) || 0) >= at;
+function socketDeliveredAlready(roomId: string, at: number, seq?: number): boolean {
+  return ready && deliveredMarkCovers(socketDeliveredAt.get(roomId), at, seq);
 }
 
 function clearRoomSocketTimers(): void {
@@ -2311,14 +2347,14 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       if (closed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
       try { socket.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
-    sendDelivered(roomId, at) {
+    sendDelivered(roomId, at, seq) {
       if (closed || !Number.isFinite(at) || at <= 0) return;
       const value = Math.floor(at);
-      if (queueSocketDelivered(roomId, value)) return;
-      pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, value));
+      if (queueSocketDelivered(roomId, value, seq)) return;
+      pendingDelivered.set(roomId, mergeDeliveredMark(pendingDelivered.get(roomId), value, seq));
       // HTTP is the durable fallback only while the socket is reconnecting.
       // It batches so a burst of messages stays one small set of requests.
-      queueRoomDelivered(roomId, value);
+      queueRoomDelivered(roomId, value, seq);
     },
     close() {
       if (closed) return;
@@ -2530,7 +2566,7 @@ export async function roomMessagesAround(roomId: string, messageId: string): Pro
 // sends from here, a parked album keeps its park, and a cancel
 // that lands mid upload unsends the landed message instead of
 // letting it appear.
-const offlineFlushInFlight = new Map<string, Promise<number>>();
+const offlineFlushInFlight = new Map<string, { job: Promise<number>; startedAt: number }>();
 
 async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> {
   const noopProgress = () => undefined;
@@ -2615,7 +2651,15 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
 export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   if (!ownerId) return Promise.resolve(0);
   const existing = offlineFlushInFlight.get(ownerId);
-  if (existing) return existing;
+  // A hung send orphaned this claim and every later cold start,
+  // socket live and foreground flush returned the dead job, so
+  // the queue never sent again. Past the orphan window the
+  // claim is dropped and a fresh flush starts. The old job
+  // finally only removes its own claim, and server dedupe by
+  // client id covers a send that was only slow.
+  if (existing && Date.now() - existing.startedAt < QUEUE_CLAIM_ORPHAN_MS) return existing.job;
+  if (existing) offlineFlushInFlight.delete(ownerId);
+  pruneOrphanQueueClaims();
   const job = (async (): Promise<number> => {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return 0;
@@ -2641,15 +2685,28 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       // send. Load already filters it, but a cancel can land
       // between the load and this pick.
       if (isQueueEntryCancelled(entry)) {
+        clearQueueEntryRetry(entry.clientId);
         const fresh = await loadRoomQueue(ownerId);
         await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
         continue;
       }
+      // Claim the entry so the screen flush does not upload the
+      // same file at the same time. A live claim means the
+      // screen owns this room head, so stop instead of spinning:
+      // the next foreground or socket flush picks it up, and an
+      // orphan claim is pruned past its window.
+      if (!claimQueueEntry(entry.clientId)) break;
+      try {
       let landedId: string;
       try {
         landedId = await sendQueuedEntryHeadless(entry);
       } catch (error) {
-        if (isQueueEntryCancelled(entry)) continue;
+        if (isQueueEntryCancelled(entry)) {
+          clearQueueEntryRetry(entry.clientId);
+          const fresh = await loadRoomQueue(ownerId);
+          await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+          continue;
+        }
         const failures = (queueEntryRetry(entry.clientId)?.failures ?? 0) + 1;
         const status = (error as { status?: number } | null)?.status;
         const delay = status === 429 ? 60000 : queueRetryDelayMs(failures);
@@ -2672,11 +2729,14 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       // cancelled while this send ran are never overwritten.
       const fresh = await loadRoomQueue(ownerId);
       await saveRoomQueue(ownerId, fresh.filter(item => item.clientId !== entry.clientId));
+      } finally {
+        releaseQueueEntryClaim(entry.clientId);
+      }
     }
     return sent;
   })().finally(() => {
-    if (offlineFlushInFlight.get(ownerId) === job) offlineFlushInFlight.delete(ownerId);
+    if (offlineFlushInFlight.get(ownerId)?.job === job) offlineFlushInFlight.delete(ownerId);
   });
-  offlineFlushInFlight.set(ownerId, job);
+  offlineFlushInFlight.set(ownerId, { job, startedAt: Date.now() });
   return job;
 }

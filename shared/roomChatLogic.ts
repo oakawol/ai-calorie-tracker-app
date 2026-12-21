@@ -19,6 +19,8 @@ export interface RoomReceipt {
   userId: string;
   deliveredAt: number;
   readAt: number;
+  deliveredSeq?: number;
+  readSeq?: number;
   joinedAt?: number;
 }
 
@@ -33,12 +35,16 @@ interface SenderReceiptSummary {
   alwaysCount: number;
   alwaysMinRead: number;
   alwaysMinDelivered: number;
+  alwaysMinReadSeq: number;
+  alwaysMinDeliveredSeq: number;
   joinedAts: number[];
   minRead: number[];
   minDelivered: number[];
+  minReadSeq: number[];
+  minDeliveredSeq: number[];
 }
 
-export function applyRoomReceipts<T extends { userId: string; createdAt: number; queued?: boolean; delivered: boolean; read: boolean }>(
+export function applyRoomReceipts<T extends { userId: string; createdAt: number; seq?: number; queued?: boolean; delivered: boolean; read: boolean }>(
   messages: T[],
   receipts: RoomReceipt[],
 ): T[] {
@@ -60,13 +66,29 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
       }
       datedReceipts.sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0));
     }
+    // Sequence wins over time when every counted receipt
+    // carries one: two messages in one millisecond have one
+    // time but two sequences, and a time only receipt marked
+    // the later one read or delivered too. A missing sequence
+    // poisons the minimum to NaN and time stays the fallback
+    // for an older server.
+    const readSeqOf = (receipt: RoomReceipt) => receipt.readSeq ?? Number.NaN;
+    const deliveredSeqOf = (receipt: RoomReceipt) => (
+      receipt.deliveredSeq === undefined && receipt.readSeq === undefined
+        ? Number.NaN
+        : Math.max(receipt.deliveredSeq ?? 0, receipt.readSeq ?? 0)
+    );
     const summary: SenderReceiptSummary = {
       alwaysCount: 0,
       alwaysMinRead: Number.POSITIVE_INFINITY,
       alwaysMinDelivered: Number.POSITIVE_INFINITY,
+      alwaysMinReadSeq: Number.POSITIVE_INFINITY,
+      alwaysMinDeliveredSeq: Number.POSITIVE_INFINITY,
       joinedAts: [],
       minRead: [],
       minDelivered: [],
+      minReadSeq: [],
+      minDeliveredSeq: [],
     };
     for (const receipt of alwaysReceipts) {
       if (receipt.userId === senderId) continue;
@@ -76,16 +98,24 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
         summary.alwaysMinDelivered,
         Math.max(receipt.deliveredAt, receipt.readAt),
       );
+      summary.alwaysMinReadSeq = Math.min(summary.alwaysMinReadSeq, readSeqOf(receipt));
+      summary.alwaysMinDeliveredSeq = Math.min(summary.alwaysMinDeliveredSeq, deliveredSeqOf(receipt));
     }
     let minRead = Number.POSITIVE_INFINITY;
     let minDelivered = Number.POSITIVE_INFINITY;
+    let minReadSeq = Number.POSITIVE_INFINITY;
+    let minDeliveredSeq = Number.POSITIVE_INFINITY;
     for (const receipt of datedReceipts) {
       if (receipt.userId === senderId) continue;
       minRead = Math.min(minRead, receipt.readAt);
       minDelivered = Math.min(minDelivered, Math.max(receipt.deliveredAt, receipt.readAt));
+      minReadSeq = Math.min(minReadSeq, readSeqOf(receipt));
+      minDeliveredSeq = Math.min(minDeliveredSeq, deliveredSeqOf(receipt));
       summary.joinedAts.push(receipt.joinedAt as number);
       summary.minRead.push(minRead);
       summary.minDelivered.push(minDelivered);
+      summary.minReadSeq.push(minReadSeq);
+      summary.minDeliveredSeq.push(minDeliveredSeq);
     }
     summaryBySender.set(senderId, summary);
     return summary;
@@ -117,8 +147,21 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
         summary.alwaysMinDelivered,
         low > 0 ? summary.minDelivered[low - 1]! : Number.POSITIVE_INFINITY,
       );
-      const read = message.read || minRead >= message.createdAt;
-      const delivered = message.delivered || read || minDelivered >= message.createdAt;
+      const minReadSeq = Math.min(
+        summary.alwaysMinReadSeq,
+        low > 0 ? summary.minReadSeq[low - 1]! : Number.POSITIVE_INFINITY,
+      );
+      const minDeliveredSeq = Math.min(
+        summary.alwaysMinDeliveredSeq,
+        low > 0 ? summary.minDeliveredSeq[low - 1]! : Number.POSITIVE_INFINITY,
+      );
+      const seq = typeof message.seq === 'number' && message.seq > 0 ? message.seq : null;
+      const read = message.read || (seq !== null && Number.isFinite(minReadSeq)
+        ? minReadSeq >= seq
+        : minRead >= message.createdAt);
+      const delivered = message.delivered || read || (seq !== null && Number.isFinite(minDeliveredSeq)
+        ? minDeliveredSeq >= seq
+        : minDelivered >= message.createdAt);
       if (delivered === message.delivered && read === message.read) continue;
       updated = { ...message, delivered, read };
     }
@@ -570,6 +613,42 @@ export function heavyWindowSlice<T>(
   };
 }
 
+// The anchored row can leave the list or change identity while
+// scrolled up: it is hidden or deleted, an album shrinks to one
+// photo so its key flips from album to message, a partial album
+// page completes so a message key flips to album, or a system
+// stack splits. Falling back to the newest window then jumps
+// the whole chat. Reanchor instead: first to the current row
+// that still carries one of the anchored row message ids, then
+// to the next surviving row after it, then the nearest before.
+export function heavyReanchorKey<T>(
+  previous: readonly T[],
+  current: readonly T[],
+  anchorKey: string | null,
+  keyOf: (item: T) => string,
+  identitiesOf: (item: T) => readonly string[],
+): string | null {
+  if (!anchorKey) return null;
+  if (current.some(item => keyOf(item) === anchorKey)) return anchorKey;
+  const previousIndex = previous.findIndex(item => keyOf(item) === anchorKey);
+  if (previousIndex < 0) return null;
+  const anchoredIds = new Set(identitiesOf(previous[previousIndex]!));
+  if (anchoredIds.size) {
+    const sameRow = current.find(item => identitiesOf(item).some(id => anchoredIds.has(id)));
+    if (sameRow) return keyOf(sameRow);
+  }
+  const currentKeys = new Set(current.map(keyOf));
+  for (let index = previousIndex + 1; index < previous.length; index += 1) {
+    const key = keyOf(previous[index]!);
+    if (currentKeys.has(key)) return key;
+  }
+  for (let index = previousIndex - 1; index >= 0; index -= 1) {
+    const key = keyOf(previous[index]!);
+    if (currentKeys.has(key)) return key;
+  }
+  return null;
+}
+
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;
@@ -596,6 +675,37 @@ export interface QueuedRoomEntry {
   steps?: StepsSnapshot;
   createdAt: number;
   attempts: number;
+}
+
+// Queue order is send order. Album photos carry baseAt plus
+// their index, so a message queued in the same few milliseconds
+// interleaved into the album on a plain createdAt sort after a
+// restart or a load merge, splitting the album send. An album
+// sorts as one block at its base time, photos by album index
+// inside it. Everything else sorts by createdAt, and the
+// client id breaks exact ties so the order never depends on
+// which snapshot a flusher happened to hold.
+export function compareQueuedEntries(
+  a: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>,
+  b: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>,
+): number {
+  const baseAt = (entry: typeof a) => entry.albumId
+    ? entry.createdAt - (entry.albumIndex ?? 0)
+    : entry.createdAt;
+  const baseDiff = baseAt(a) - baseAt(b);
+  if (baseDiff !== 0) return baseDiff;
+  if (a.albumId && a.albumId === b.albumId) {
+    const indexDiff = (a.albumIndex ?? 0) - (b.albumIndex ?? 0);
+    if (indexDiff !== 0) return indexDiff;
+  }
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  return a.clientId < b.clientId ? -1 : a.clientId > b.clientId ? 1 : 0;
+}
+
+export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex'>>(
+  entries: readonly T[],
+): T[] {
+  return [...entries].sort(compareQueuedEntries);
 }
 
 export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
@@ -639,7 +749,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         attempts: typeof entry.attempts === 'number' ? entry.attempts : 0,
       });
     }
-    return entries.sort((a, b) => a.createdAt - b.createdAt);
+    return sortQueuedEntries(entries);
   } catch {
     return [];
   }

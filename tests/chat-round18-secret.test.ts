@@ -65,7 +65,7 @@ describe('round 18 secret unlock and grace', () => {
   it('tab away schedules grace with an open secret chat and return cancels it', () => {
     expect(screen).toContain('cancelDeferredFocus(); scheduleSecretHide(); socket.close()');
     expect(screen).not.toContain('if (!activeRoomRef.current) scheduleSecretHide()');
-    expect(screen).toContain('if (secretRevealedRef.current || secretActiveRoomRef.current) clearSecretHideTimer();');
+    expect(screen).toContain('if (secretListShowingRef.current || secretActiveRoomRef.current) clearSecretHideTimer();');
     // Expiry closes a secret room still open behind the tab and
     // lands on the normal list. Round 20: in a normal room or
     // Coach it resets only the secret tap state.

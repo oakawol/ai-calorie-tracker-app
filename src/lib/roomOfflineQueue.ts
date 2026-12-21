@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { parseQueuedRoomEntries, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { compareQueuedEntries, parseQueuedRoomEntries, sortQueuedEntries, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 
 export type { QueuedRoomEntry };
 
@@ -66,6 +66,45 @@ export function clearAllQueueEntryRetries(): void {
   queueRetryByClientId.clear();
 }
 
+// One flusher claims an entry while it sends. The screen flush
+// and the headless bridge flush used to send the same entry at
+// once and lean on server dedupe, doubling a large upload. A
+// claim is released in a finally on every path, and a claim
+// older than the orphan window is pruned before the next pick:
+// a hung upload or a killed flusher must not block that entry
+// forever. Server dedupe by client id still covers the prune
+// racing a send that was only slow, never dead.
+export const QUEUE_CLAIM_ORPHAN_MS = 10 * 60 * 1000;
+const queueClaimByClientId = new Map<string, number>();
+
+export function pruneOrphanQueueClaims(now: number = Date.now()): number {
+  let pruned = 0;
+  for (const [clientId, claimedAt] of [...queueClaimByClientId.entries()]) {
+    if (now - claimedAt >= QUEUE_CLAIM_ORPHAN_MS) {
+      queueClaimByClientId.delete(clientId);
+      pruned += 1;
+    }
+  }
+  return pruned;
+}
+
+export function claimQueueEntry(clientId: string, now: number = Date.now()): boolean {
+  if (!clientId) return false;
+  pruneOrphanQueueClaims(now);
+  if (queueClaimByClientId.has(clientId)) return false;
+  queueClaimByClientId.set(clientId, now);
+  return true;
+}
+
+export function releaseQueueEntryClaim(clientId: string): void {
+  queueClaimByClientId.delete(clientId);
+}
+
+export function isQueueEntryClaimed(clientId: string, now: number = Date.now()): boolean {
+  pruneOrphanQueueClaims(now);
+  return queueClaimByClientId.has(clientId);
+}
+
 export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
   try {
     return parseQueuedRoomEntries(await AsyncStorage.getItem(queueKey(userId)))
@@ -87,7 +126,7 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
   // A stale snapshot from either flusher can never write a
   // cancelled entry back into storage.
   const live = entries.filter(entry => !isQueueEntryCancelled(entry));
-  pendingSaves.set(queueKey(userId), JSON.stringify(live.slice(0, 500)));
+  pendingSaves.set(queueKey(userId), JSON.stringify(sortQueuedEntries(live).slice(0, 500)));
   saveDrain ??= (async () => {
     try {
       while (pendingSaves.size) {
@@ -121,11 +160,14 @@ export function nextQueuedEntry(
 ): QueuedRoomEntry | null {
   const seenRooms = new Set<string>();
   let best: QueuedRoomEntry | null = null;
-  for (const entry of entries) {
+  // Room order is queue order, never array order: a snapshot
+  // from either flusher can hold a later entry first, and the
+  // first array row of a room used to block its earlier rows.
+  for (const entry of sortQueuedEntries(entries)) {
     if (seenRooms.has(entry.roomId)) continue;
     seenRooms.add(entry.roomId);
     if ((retryAtByClientId.get(entry.clientId) ?? 0) > now) continue;
-    if (!best || entry.createdAt < best.createdAt) best = entry;
+    if (!best || compareQueuedEntries(entry, best) < 0) best = entry;
   }
   return best;
 }
@@ -136,7 +178,7 @@ export function mergeLoadedQueue(saved: QueuedRoomEntry[], live: QueuedRoomEntry
   const byClientId = new Map<string, QueuedRoomEntry>();
   for (const entry of saved) byClientId.set(entry.clientId, entry);
   for (const entry of live) byClientId.set(entry.clientId, entry);
-  return [...byClientId.values()].sort((a, b) => a.createdAt - b.createdAt);
+  return sortQueuedEntries([...byClientId.values()]);
 }
 
 let clientIdCounter = 0;

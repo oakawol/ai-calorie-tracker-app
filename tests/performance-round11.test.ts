@@ -75,10 +75,10 @@ describe('audit round 11 nutrition', () => {
   it('keeps invalid profile and calorie errors exact', () => {
     const invalid = { ...profile, age: 17 };
     expect(() => calculateGoals(invalid)).toThrowError(
-      new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).'),
+      new RangeError('Enter a valid adult age (18 to 100), height (100 to 250 cm), and weight (30 to 400 kg).'),
     );
     expect(() => calculateMacrosForCalories(invalid, -1)).toThrowError(
-      new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).'),
+      new RangeError('Enter a valid adult age (18 to 100), height (100 to 250 cm), and weight (30 to 400 kg).'),
     );
     expect(() => calculateMacrosForCalories(profile, 10001)).toThrowError(
       new RangeError('Calories must be positive and no greater than 10,000.'),

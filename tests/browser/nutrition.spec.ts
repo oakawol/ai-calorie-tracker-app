@@ -105,7 +105,7 @@ test('tab navigation and manual barcode lookup show normalized nutrition', async
   await page.getByRole('tab', { name: 'Barcode', exact: true }).click();
   await page.getByLabel('Or enter barcode manually', { exact: true }).fill('bad-code');
   await page.getByRole('button', { name: 'Look up barcode' }).click();
-  await expect(page.getByText('Enter a valid 8–14 digit product barcode.')).toBeVisible();
+  await expect(page.getByText('Enter a valid 8 to 14 digit product barcode.')).toBeVisible();
   await page.getByLabel('Or enter barcode manually', { exact: true }).fill('1234567890123');
   await page.getByRole('button', { name: 'Look up barcode' }).click();
   await expect(page.getByText('QA toasted oats', { exact: true })).toBeVisible();

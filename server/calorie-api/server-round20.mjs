@@ -77,11 +77,19 @@ export function packetSearchHealth({
   pollinationsModel = '',
   aiGatewayModel = '',
   geminiModel = '',
+  extractionGeminiModels = [],
 } = {}) {
+  // Real extraction attempts: Luna, Qwen, then every Gemini
+  // extraction model in order, repeats included.
+  const geminiModels = geminiKey
+    ? (Array.isArray(extractionGeminiModels) && extractionGeminiModels.length
+      ? extractionGeminiModels.filter(Boolean)
+      : [geminiModel].filter(Boolean))
+    : [];
   const models = [
     ...(pollinationsKey && pollinationsModel ? [pollinationsModel] : []),
     ...(aiGatewayKey && aiGatewayModel ? [aiGatewayModel] : []),
-    ...(geminiKey && geminiModel ? [geminiModel] : []),
+    ...geminiModels,
   ];
   const canExtract = models.length > 0;
   const sources = [

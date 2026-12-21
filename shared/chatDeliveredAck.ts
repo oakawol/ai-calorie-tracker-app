@@ -1,6 +1,7 @@
 export interface ChatDeliveredAck {
   roomId: string;
   createdAt: number;
+  seq?: number;
 }
 
 const ROOM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,7 +27,12 @@ export function parseChatDeliveredAck(payload: unknown): ChatDeliveredAck | null
       const roomId = typeof record.roomId === 'string' ? record.roomId : '';
       const createdAt = Number(record.createdAt);
       if (ROOM_ID.test(roomId) && Number.isFinite(createdAt) && createdAt > 0) {
-        return { roomId, createdAt: Math.floor(createdAt) };
+        const seq = Number(record.seq);
+        return {
+          roomId,
+          createdAt: Math.floor(createdAt),
+          seq: Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : undefined,
+        };
       }
       for (const key of ['data', 'dataString', 'body', 'payload', 'notification', 'request', 'content', 'trigger', 'remoteMessage']) {
         const value = record[key];

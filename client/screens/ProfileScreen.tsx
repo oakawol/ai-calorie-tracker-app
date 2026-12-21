@@ -25,7 +25,7 @@ import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutritionPick } from '../../src/store';
-import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl, targetDirectionError } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, maintainStableDays, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl, targetDirectionError } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { effectivePacePlan, snapPace } from '../../shared/pace';
 import { calorieFloor } from '../../shared/gender';
@@ -242,21 +242,12 @@ export default function ProfileScreen() {
     ? shiftDate(n.todayDate, Math.ceil((remainingKg / weeklyRate) * 7))
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
-  const stableDays = useMemo(() => {
-    const pastWeights = sortedWeights;
-    if (n.profile.goal !== 'maintain' || pastWeights.length === 0) return 0;
-    const low = goalWeight - 0.5;
-    const high = goalWeight + 0.5;
-    let firstStableDate: string | null = null;
-    for (let index = pastWeights.length - 1; index >= 0; index -= 1) {
-      const entry = pastWeights[index]!;
-      if (entry.weight < low || entry.weight > high) break;
-      firstStableDate = entry.date;
-    }
-    if (!firstStableDate) return 0;
-    const days = Math.round((new Date(`${pastWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
-    return Math.max(1, days);
-  }, [goalWeight, n.profile.goal, sortedWeights]);
+  const stableDays = useMemo(
+    () => n.profile.goal === 'maintain'
+      ? maintainStableDays(sortedWeights, goalWeight, n.todayDate)
+      : 0,
+    [goalWeight, n.profile.goal, n.todayDate, sortedWeights],
+  );
   const scrollSectionIntoView = useCallback((id: string) => {
     const y = sectionOffsets.current[id];
     if (y === undefined) return;

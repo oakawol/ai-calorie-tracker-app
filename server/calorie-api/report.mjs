@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { isValidDateString } from './server-guards.mjs';
 import { APP_LOGO_PDF } from './app-logo.mjs';
 import { reportFiberGoalG, signedJourneyPercent } from './server-round22.mjs';
+import { pdfNameFit } from './server-round24.mjs';
 
 let MICRO_CATALOGUE = { keys: [], foods: {} };
 try {
@@ -80,16 +81,18 @@ const INGREDIENT_ALIASES = { banana: 'banana', kela: 'banana', oats: 'oats', oat
 function ingredientMicroFor(log) {
   const serving = String(log?.serving || '').replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '');
   const text = /[,;+]/.test(serving) ? serving : /[,;+]/.test(String(log?.transcript || '')) ? String(log.transcript) : serving;
-  const clauses = text.split(/\s*(?:,|;|\+)\s*/);
+  const clauses = text.split(/\s*(?:,|;|\+)\s*/).filter(clause => clause.trim());
   const parsed = [];
+  let unknownWeight = false;
+  let unmatchedClause = false;
   for (const clause of clauses) {
-    const match = clause.trim().match(/^(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
-    if (!match) continue;
-    const quantity = Number(match[1]);
+    const match = clause.trim().match(/^(\d+(?:\.\d+)?|half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das)\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
+    if (!match) { unmatchedClause = true; continue; }
+    const quantity = Number(match[1]) || { half: 0.5, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 }[match[1].toLowerCase()];
     const unit = String(match[2] || '').toLowerCase();
     const phrase = match[3].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
     const alias = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length).find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
-    if (!alias || !Number.isFinite(quantity) || quantity <= 0) continue;
+    if (!alias || !Number.isFinite(quantity) || quantity <= 0) { unmatchedClause = true; continue; }
     const profile = INGREDIENT_PROFILES[INGREDIENT_ALIASES[alias]];
     let grams = null;
     if (['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(unit)) grams = quantity;
@@ -100,8 +103,20 @@ function ingredientMicroFor(log) {
     else if (['handful', 'handfuls'].includes(unit)) grams = quantity * 25;
     else if (profile.gramsPerPiece) grams = quantity * profile.gramsPerPiece;
     if (grams) parsed.push({ profile, grams: grams * servingMultiplier(log) });
+    // Only an explicit piece count with no known piece weight is
+    // unknown weight. A serving phrase keeps the catalogue serving
+    // fallback, exactly like the app catalogue estimate.
+    else if (['piece', 'pieces', 'pc', 'pcs'].includes(unit)) unknownWeight = true;
+    else unmatchedClause = true;
   }
-  if (!parsed.length) return null;
+  if (!parsed.length) {
+    // A matched food with unknown piece weight must not fall back to
+    // a full catalogue serving in the weekly report. The empty
+    // estimate blocks that fallback, so coverage stays at zero and
+    // the nutrient stays unknown. Stored exact values still count
+    // in microFor below.
+    return unknownWeight ? { values: {}, coverage: {} } : null;
+  }
   const totalGrams = parsed.reduce((sum, item) => sum + item.grams, 0);
   const values = {};
   const coverage = {};
@@ -116,7 +131,14 @@ function ingredientMicroFor(log) {
       knownGrams += item.grams;
       value += Number(raw) * item.grams / 100;
     }
-    if (known) { values[target.key] = value; coverage[target.key] = Math.min(1, knownGrams / totalGrams); }
+    if (known) {
+      values[target.key] = value;
+      // An unknown weight or unmatched part means the known part is
+      // only a floor, never full coverage.
+      coverage[target.key] = unknownWeight || unmatchedClause
+        ? Math.min(0.99, knownGrams / totalGrams)
+        : Math.min(1, knownGrams / totalGrams);
+    }
   }
   return { values, coverage };
 }
@@ -183,8 +205,10 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   });
   const waterLogs = objectRows(diary.waterLogs).filter(w => inRange(w.date, range));
   const sleepLogs = objectRows(diary.sleepLogs).filter(w => inRange(w.date, range));
+  // Future weigh ins never enter this report: latest, journey
+  // and the trend chart all stop at the report week end.
   const allWeights = objectRows(diary.weights)
-    .filter(w => isValidDateString(w.date) && num(w.weight) > 0)
+    .filter(w => isValidDateString(w.date) && w.date <= range.end && num(w.weight) > 0)
     .map(w => ({ ...w, weight: num(w.weight) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const weekWeights = allWeights.filter(w => inRange(w.date, range));
@@ -496,7 +520,8 @@ function summaryPage(report, pageNo, total) {
   card(p, 34, 640, 527, 104);
   p.rrect(58, 658, 68, 68, 14, C.cream, C.border, 2);
   p.logo(62, 662, 60);
-  p.text(report.name, 146, 712, 17, true);
+  const fittedName = pdfNameFit(report.name, 174, 17);
+  p.text(fittedName.text, 146, 712, fittedName.size, true);
   p.text(profile.goal === 'lose' ? 'Goal: Lose weight' : profile.goal === 'gain' ? 'Goal: Gain weight' : 'Goal: Maintain weight', 146, 690, 11, false, C.muted);
   p.text(`${report.loggedDays} of 7 days logged  |  ${report.meals} meals`, 146, 668, 11, true, C.green);
   const stats = [
@@ -693,8 +718,10 @@ function progressPage(report, pageNo, total) {
   const weights = report.allWeights.slice(-14);
   if (weights.length >= 2) {
     const values = weights.map(w => w.weight);
+    // The goal line stays inside the chart on both sides: a
+    // gain goal above every weigh in used to draw off the card.
     const min = Math.min(...values, report.goalWeight || Infinity) - 0.6;
-    const max = Math.max(...values) + 0.6;
+    const max = Math.max(...values, report.goalWeight || -Infinity) + 0.6;
     const x0 = 70, x1 = 525, y0 = 540, y1 = 640;
     for (let i = 0; i <= 3; i++) {
       const gy = y0 + (y1 - y0) * i / 3;

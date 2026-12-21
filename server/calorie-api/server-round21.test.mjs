@@ -66,9 +66,10 @@ test('unsubscribe headers block referrer sniffing framing and stray loads', () =
   assert.match(csp, /frame-ancestors 'none'/);
   assert.doesNotMatch(csp, /script-src|unsafe-eval/);
   // Same logo asset as the email, and every unsubscribe response
-  // (200 form, 200 done, 400, 429) carries the headers.
+  // (200 form, 200 already off, 200 done, 400, 429) carries the
+  // headers.
   assert.equal(EMAIL_LOGO_URL, 'https://oakawol.online/email-logo.png');
-  assert.equal((serverSource.match(/UNSUBSCRIBE_PAGE_HEADERS/g) || []).length, 5);
+  assert.equal((serverSource.match(/UNSUBSCRIBE_PAGE_HEADERS/g) || []).length, 6);
 });
 
 test('svg SMIL targets and values are entity decoded before deciding', () => {

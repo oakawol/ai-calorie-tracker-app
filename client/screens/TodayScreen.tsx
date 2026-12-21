@@ -290,7 +290,7 @@ export default function TodayScreen() {
   // loaded food catalogue, so totals must recompute once it arrives.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
-  const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, goal, micros.rows), [entries, goal, micros.rows, n.appSettings.homeNutrients]);
+  const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = health?.steps ?? null;
   const burn = useMemo(() => {

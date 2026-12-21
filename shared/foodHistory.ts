@@ -195,7 +195,7 @@ export function frequentFoods(history: readonly FoodHistoryEntry[], limit = 20):
 
 /** A routine is logged as one named snapshot with the sum of its saved portions. */
 export function combineFoods(name: string, foods: readonly Food[]): Food {
-  if (!name.trim() || name.trim().length > 300 || foods.length === 0 || foods.length > 30) throw new RangeError('Name your routine and include 1–30 foods.');
+  if (!name.trim() || name.trim().length > 300 || foods.length === 0 || foods.length > 30) throw new RangeError('Name your routine and include 1 to 30 foods.');
   foods.forEach(validateFood);
   const macros = foods.reduce((sum, food) => ({ calories: sum.calories + food.macros.calories, protein: sum.protein + food.macros.protein,
     carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });

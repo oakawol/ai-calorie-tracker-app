@@ -1,0 +1,155 @@
+// Round 24 server helpers. Pure functions so the rules can be
+// tested without booting the server. server.mjs wires them in.
+
+// ------------------------------------------------------------------
+// Chat daily budget day in IST. The user day starts at midnight in
+// India, not at 5:30 in the morning when the UTC date flips.
+export function istChatDay(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+// ------------------------------------------------------------------
+// Weekly unsubscribe is idempotent. The first POST turns the mail
+// off and bumps the version, which used to make the same link a
+// 400 on a double tap or a mail scanner retry. The token from
+// just before that bump still reads as already off, and only
+// while the mail is still off: after the user turns it back on
+// in Profile the version moves again and the old link is stale.
+export function unsubscribeTokenState({ tokenVersion, currentVersion, weeklyEnabled } = {}) {
+  const token = Number(tokenVersion);
+  const current = Number(currentVersion) || 0;
+  if (!Number.isInteger(token) || token < 0) return null;
+  if (token === current) return weeklyEnabled === false ? 'already_off' : 'current';
+  if (token === current - 1 && weeklyEnabled === false) return 'already_off';
+  return null;
+}
+
+// ------------------------------------------------------------------
+// Voice pack count comes from the transcript only. The model
+// serving text is not proof of how many packs the user ate, so
+// it never scales the searched pack nutrition.
+const PACK_COUNT_WORDS = {
+  ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4,
+  chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6,
+  chhah: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8,
+  nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5,
+};
+export function voicePackCountFromTranscript(transcript) {
+  const text = String(transcript || '').toLowerCase();
+  const match = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)\s*(?:whole\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/);
+  if (!match) return 1;
+  const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
+  return Number.isFinite(count) && count > 0 && count <= 20 ? count : 1;
+}
+
+// ------------------------------------------------------------------
+// Multiword food aliases. A phrase alias like chana dal, cottage
+// cheese or double roti never matched a single word list, and
+// the words inside it matched other foods instead. Longest alias
+// wins and consumes its words, so chana inside chana dal is not
+// also chole and roti inside double roti is not also roti.
+// Returns one span per alias match: food, start index, word count.
+export function foodAliasSpans(words, aliasesByFood) {
+  const list = Array.isArray(words) ? words : [];
+  const phrases = [];
+  for (const [food, aliases] of Object.entries(aliasesByFood || {})) {
+    for (const alias of aliases || []) {
+      const parts = String(alias).toLowerCase().split(/\s+/).filter(Boolean);
+      if (parts.length) phrases.push({ food, parts });
+    }
+  }
+  phrases.sort((a, b) => b.parts.length - a.parts.length);
+  const consumed = new Array(list.length).fill(false);
+  const spans = [];
+  for (const phrase of phrases) {
+    for (let start = 0; start + phrase.parts.length <= list.length; start += 1) {
+      let matches = true;
+      for (let offset = 0; offset < phrase.parts.length; offset += 1) {
+        if (consumed[start + offset] || list[start + offset] !== phrase.parts[offset]) {
+          matches = false;
+          break;
+        }
+      }
+      if (!matches) continue;
+      for (let offset = 0; offset < phrase.parts.length; offset += 1) {
+        consumed[start + offset] = true;
+      }
+      spans.push({ food: phrase.food, start, length: phrase.parts.length });
+    }
+  }
+  return spans.sort((a, b) => a.start - b.start);
+}
+
+// ------------------------------------------------------------------
+// Estimate caps scale only with proven weight. A model claimed
+// pack or serving weight alone never raises the caps: proof is a
+// printed back label read, a complete front pack read, searched
+// pack nutrition, or a gram quantity the user stated. Ingredient
+// quantity grams are model text too, so they scale caps only
+// when the same gram quantity, or a whole pack multiple of it,
+// is in the user stated quantities.
+export function userStatedGrams(text) {
+  const raw = String(text || '').toLowerCase().replace(/,/g, '');
+  return [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g)\b/g)]
+    .map(match => Number(match[1]) * (match[2].startsWith('k') ? 1000 : 1))
+    .filter(value => Number.isFinite(value) && value > 0 && value <= 5000);
+}
+
+export function gramsProvenByUser(grams, statedGrams = []) {
+  const value = Number(grams);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  for (const stated of statedGrams) {
+    if (Math.abs(value - stated) <= Math.max(0.11, stated * 0.01)) return value;
+    const multiple = value / stated;
+    if (Number.isInteger(Math.round(multiple)) && Math.abs(multiple - Math.round(multiple)) <= 0.01
+      && Math.round(multiple) >= 2 && Math.round(multiple) <= 20) return value;
+  }
+  return 0;
+}
+
+export function provenEstimateGrams(estimate = {}, { kind = '', userText = '', searchedProof = false } = {}) {
+  const packGrams = Number(estimate.pack_weight_grams) || 0;
+  const servingGrams = Number(estimate.serving_grams) || 0;
+  const printed = kind === 'packet' || kind === 'label'
+    || estimate.food_type === 'back_label';
+  // Pack weight wins over serving grams: a serving larger than
+  // its own pack is a model error, never extra proof.
+  if (printed) return packGrams || servingGrams;
+  // Searched proof is a server side flag from the merge, never a
+  // field the model can claim in its own JSON.
+  if (searchedProof === true) return packGrams || servingGrams;
+  const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+    .every(field => Number.isFinite(Number(estimate[field])) && estimate[field] !== undefined
+      && estimate[field] !== null && Number(estimate[field]) >= 0);
+  const frontPrinted = estimate.food_type === 'packet'
+    && estimate.needs_pack_weight !== true && packGrams > 0
+    && optionalComplete && estimate.confidence !== 'low';
+  if (frontPrinted) return packGrams;
+  const stated = userStatedGrams(userText);
+  return Math.max(
+    gramsProvenByUser(packGrams, stated),
+    gramsProvenByUser(servingGrams, stated),
+  );
+}
+
+// ------------------------------------------------------------------
+// PDF name fit with a printable fallback. A long name shrinks,
+// then trims with an ellipsis, so it never runs over the stats
+// beside it. A name with no printable letters in the PDF font
+// falls back instead of printing blank.
+export function pdfNameFit(name, maxWidth = 174, baseSize = 17) {
+  const printable = String(name ?? '')
+    .replace(/[×]/g, 'x').replace(/[·•]/g, ' ').replace(/[–—]/g, ' ')
+    .replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, ' ').trim();
+  const text = printable || 'Friend';
+  const widthAt = size => text.length * size * 0.56;
+  let size = baseSize;
+  while (size > 11 && widthAt(size) > maxWidth) size -= 1;
+  if (widthAt(size) <= maxWidth) return { text, size };
+  const maxChars = Math.max(4, Math.floor(maxWidth / (size * 0.56)));
+  return { text: `${text.slice(0, maxChars - 3).trimEnd()}...`, size };
+}

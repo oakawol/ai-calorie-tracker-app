@@ -29,6 +29,15 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   disabledRef.current = disabled;
   const touchStartAtRef = useRef(0);
   const firstMoveAtRef = useRef(0);
+  // One release per acquire. Release, terminate, disable and
+  // unmount can all fire for the same touch, and an unguarded
+  // second release decremented the counted list lock another
+  // row swipe still held, unlocking scroll mid swipe.
+  const releaseLock = () => {
+    if (!lockedRef.current) return;
+    lockedRef.current = false;
+    callbacks.current.onLockChange?.(false);
+  };
   const pan = useRef(PanResponder.create({
     // A vertical scroll never grants this responder, so release/terminate
     // never run and the axis would stay latched vertical forever.
@@ -80,24 +89,17 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       }
       triggered.current = false;
       axis.current = 'none';
-      lockedRef.current = false;
-      callbacks.current.onLockChange?.(false);
+      releaseLock();
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
       triggered.current = false;
       axis.current = 'none';
-      lockedRef.current = false;
-      callbacks.current.onLockChange?.(false);
+      releaseLock();
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
   })).current;
 
-  const releaseLock = () => {
-    if (!lockedRef.current) return;
-    lockedRef.current = false;
-    callbacks.current.onLockChange?.(false);
-  };
   // If this row unmounts or is disabled mid swipe the release handler never
   // runs and the chat list would stay scroll locked forever.
   useEffect(() => () => releaseLock(), []);

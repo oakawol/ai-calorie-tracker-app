@@ -8,15 +8,26 @@ import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
 export const CHAT_DELIVERED_TASK = 'oakawol-chat-delivered';
 const PENDING_DELIVERED_KEY = '@oakawol/pending-delivered-acks/v1';
 
-type PendingDelivered = Record<string, number>;
+type PendingDelivered = Record<string, { at: number; seq?: number }>;
+type StoredPendingDelivered = Record<string, number | { at?: unknown; seq?: unknown }>;
 
 async function readPendingDelivered(): Promise<PendingDelivered> {
   try {
     const parsed = JSON.parse(await AsyncStorage.getItem(PENDING_DELIVERED_KEY) || '{}') as unknown;
     if (!parsed || typeof parsed !== 'object') return {};
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
-      .filter(([, at]) => Number.isFinite(Number(at)) && Number(at) > 0)
-      .map(([roomId, at]) => [roomId, Math.floor(Number(at))]));
+    // Older builds stored a bare time per room. Read both
+    // shapes so a pending ack from before the seq carry still
+    // retries instead of dropping.
+    return Object.fromEntries(Object.entries(parsed as StoredPendingDelivered)
+      .map(([roomId, value]) => {
+        const at = typeof value === 'number' ? value : Number(value?.at);
+        const seq = typeof value === 'number' ? Number.NaN : Number(value?.seq);
+        return [roomId, {
+          at: Math.floor(at),
+          seq: Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : undefined,
+        }] as const;
+      })
+      .filter(([, mark]) => Number.isFinite(mark.at) && mark.at > 0));
   } catch {
     return {};
   }
@@ -29,21 +40,27 @@ async function writePendingDelivered(pending: PendingDelivered): Promise<void> {
   } catch { /* the next foreground sync still repairs delivery */ }
 }
 
-async function queuePendingDelivered(roomId: string, at: number): Promise<void> {
+async function queuePendingDelivered(roomId: string, at: number, seq?: number): Promise<void> {
   const pending = await readPendingDelivered();
-  pending[roomId] = Math.max(pending[roomId] || 0, Math.floor(at));
+  const current = pending[roomId];
+  pending[roomId] = {
+    at: Math.max(current?.at || 0, Math.floor(at)),
+    seq: seq === undefined ? current?.seq
+      : current?.seq === undefined ? seq : Math.max(current.seq, seq),
+  };
   await writePendingDelivered(pending);
 }
 
-async function clearPendingDelivered(roomId: string, at: number): Promise<void> {
+async function clearPendingDelivered(roomId: string, at: number, seq?: number): Promise<void> {
   const pending = await readPendingDelivered();
-  if ((pending[roomId] || 0) <= at) {
+  const current = pending[roomId];
+  if (!current || (current.at <= at && (seq === undefined || (current.seq ?? 0) <= seq))) {
     delete pending[roomId];
     await writePendingDelivered(pending);
   }
 }
 
-async function sendDeliveredAck(roomId: string, at: number): Promise<boolean> {
+async function sendDeliveredAck(roomId: string, at: number, seq?: number): Promise<boolean> {
   const session = await oracleSessionToken().catch(() => null);
   if (!session) return false;
   const controller = new AbortController();
@@ -52,15 +69,15 @@ async function sendDeliveredAck(roomId: string, at: number): Promise<boolean> {
     const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/delivered`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
-      body: JSON.stringify({ at: Math.floor(at) }),
+      body: JSON.stringify({ at: Math.floor(at), ...(seq ? { seq: Math.floor(seq) } : {}) }),
       signal: controller.signal,
     }).catch(() => null);
     if (response?.ok) {
-      await clearPendingDelivered(roomId, at);
+      await clearPendingDelivered(roomId, at, seq);
       return true;
     }
     if (response && [400, 403, 404].includes(response.status)) {
-      await clearPendingDelivered(roomId, at);
+      await clearPendingDelivered(roomId, at, seq);
       return true;
     }
     return false;
@@ -73,8 +90,8 @@ async function sendDeliveredAck(roomId: string, at: number): Promise<boolean> {
 export async function flushPendingDeliveredAcks(): Promise<void> {
   if (Platform.OS === 'web') return;
   const pending = await readPendingDelivered();
-  for (const [roomId, at] of Object.entries(pending)) {
-    await sendDeliveredAck(roomId, at).catch(() => false);
+  for (const [roomId, mark] of Object.entries(pending)) {
+    await sendDeliveredAck(roomId, mark.at, mark.seq).catch(() => false);
   }
 }
 
@@ -85,10 +102,10 @@ export async function clearPendingDeliveredAcks(): Promise<void> {
 export async function ackDeliveredPayload(payload: unknown): Promise<boolean> {
   const ack = parseChatDeliveredAck(payload);
   if (!ack) return false;
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt)) return true;
+  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq)) return true;
   await new Promise(resolve => setTimeout(resolve, 1200));
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt)) return true;
-  await queuePendingDelivered(ack.roomId, ack.createdAt);
+  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq)) return true;
+  await queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq);
   return false;
 }
 

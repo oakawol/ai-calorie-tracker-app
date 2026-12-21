@@ -51,7 +51,7 @@ describe('whole app smoothness guards', () => {
     const bridge = read('client/ChatNotificationBridge.tsx');
     expect(roomCache).toContain('800');
     expect(roomCache).toContain('pendingRoomsSave');
-    expect(bridge).toContain('queueRoomDelivered(event.roomId, event.message.createdAt)');
+    expect(bridge).toContain('queueRoomDelivered(event.roomId, event.message.createdAt, event.message.seq)');
     expect(bridge).not.toContain('markRoomDelivered(event.roomId');
   });
 

@@ -60,7 +60,7 @@ describe('heavy chat media audit', () => {
   });
 
   it('persists the oldest queue entries first', () => {
-    expect(queue).toContain('live.slice(0, 500)');
+    expect(queue).toContain('sortQueuedEntries(live).slice(0, 500)');
   });
 
   it('shows a fetched older page in heavy chat', () => {

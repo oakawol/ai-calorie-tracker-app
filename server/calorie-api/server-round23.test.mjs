@@ -56,8 +56,8 @@ test('typed and voice packet search once per scan across all identities', () => 
   assert.match(voice, /keepBestUnknownEstimate\(bestUnknown, enriched\)/);
   assert.match(voice, /return \{ \.\.\.enriched, transcript \}/);
   // Luna first in the typed and voice attempt order.
-  assert.ok(voice.indexOf('pollinationsTextEstimate(voiceParsePrompt(transcript, false))')
-    < voice.indexOf('vercelTextEstimate(voiceParsePrompt(transcript, false))'));
+  assert.ok(voice.indexOf('pollinationsTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })')
+    < voice.indexOf('vercelTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })'));
 });
 
 test('packet optional unknown keeps core, copy guard and mirror align', () => {

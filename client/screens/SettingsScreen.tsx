@@ -11,7 +11,7 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, ageToSyncFromDob, formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, ageToSyncFromDob, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -38,7 +38,7 @@ import { FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePullRefresh } from '../usePullRefresh';
 
-const HOME_NUTRIENTS = ['Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
+const HOME_NUTRIENTS: readonly string[] = HOME_NUTRIENT_PICKS;
 const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
 const localKey = (accountId?: string) => `oakawol.settings.local.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 

@@ -33,7 +33,13 @@ export function normalizePacketText(value) {
   return String(value || '')
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/[!|]/g, 'i')
+    // A stylised brand letter, NO!CE, reads as i only between
+    // letters. A trailing mark is plain punctuation.
+    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i')
+    // An apostrophe inside a brand joins the word, so the printed
+    // Haldiram's and a listing Haldirams are the same identity.
+    // Other punctuation only separates words.
+    .replace(/['’](?=[a-z0-9])/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
@@ -109,7 +115,9 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   const variant = cleanText(value.variant, 160);
   const packWeight = cleanNumber(value.pack_weight_g, 5000);
   const servingSize = cleanNumber(value.serving_size_g, 5000);
-  const price = cleanNumber(value.price_inr, 100000);
+  // A zero price is a missing price, never a printed price.
+  const rawPrice = cleanNumber(value.price_inr, 100000);
+  const price = rawPrice > 0 ? rawPrice : undefined;
   const sourceName = cleanText(value.source_name, 160);
   const sourceUrl = cleanText(value.source_url, 1000);
   if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
@@ -154,7 +162,13 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   if (perPackCopiesPer100) return null;
   for (const [key] of NUTRIENTS) {
     const number = cleanNumber(perPack[key], perPackCap(key));
-    if (number !== undefined) exactPack[key] = number;
+    if (number === undefined) continue;
+    // A zero per pack value is an unknown placeholder unless the
+    // printed per 100 g value is also zero. It must never erase a
+    // known per 100 g value or dress unknown fiber, sugar or
+    // sodium up as an exact zero.
+    if (number === 0 && cleanNumber(per100[key], Number.POSITIVE_INFINITY) !== 0) continue;
+    exactPack[key] = number;
   }
   let hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
   // Per-serve numbers copied into nutrition_per_pack must never become a
@@ -172,6 +186,9 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     }
   }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
+  // An all zero core is a placeholder block, not exact nutrition.
+  if (nutrition.calories_kcal === 0 && nutrition.protein_g === 0
+    && nutrition.carbs_g === 0 && nutrition.fat_g === 0) return null;
   if (nutrition.calories_kcal > 950) return null;
   if (nutrition.protein_g + nutrition.carbs_g + nutrition.fat_g > 102) return null;
   // Converted per 100 g values must fit one hundred grams on their own
@@ -266,6 +283,19 @@ function nutrientEvidenceTolerance(key, value) {
   return Math.max(0.11, value * 0.02);
 }
 
+function claimsMatch(estimateClaims, candidateClaims, candidateText = '') {
+  const wanted = (Array.isArray(estimateClaims) ? estimateClaims : [])
+    .map(claim => normalizePacketText(claim)).filter(Boolean);
+  if (!wanted.length) return true;
+  const offered = new Set((Array.isArray(candidateClaims) ? candidateClaims : [])
+    .map(claim => normalizePacketText(claim)).filter(Boolean));
+  const text = normalizePacketText(candidateText);
+  // Punctuation never changes a claim: No palm-oil, No Palm Oil
+  // and No palm oil! are one claim. A printed claim the candidate
+  // does not carry, in its claims or its name, is another SKU.
+  return wanted.every(claim => offered.has(claim) || text.includes(claim));
+}
+
 function itemIdentityMatches(value, item, estimate = null) {
   const text = normalizePacketText(`${item?.title || ''} ${item?.snippet || ''}`);
   const brand = normalizePacketText(value.brand || estimate?.brand);
@@ -274,7 +304,8 @@ function itemIdentityMatches(value, item, estimate = null) {
   const brandMatches = !brand || text.includes(brand) || tokenOverlap(brand, text) >= 0.99;
   const productMatches = !product || tokenOverlap(product, text) >= 0.6;
   const variantMatches = !variant || text.includes(variant) || tokenOverlap(variant, text) >= 0.99;
-  return brandMatches && productMatches && variantMatches;
+  const claimMatches = claimsMatch(estimate?.claims, value.claims, text);
+  return brandMatches && productMatches && variantMatches && claimMatches;
 }
 
 export function packetCandidateWithSourceEvidence(value, items = [], estimate = null) {
@@ -341,7 +372,9 @@ export function packetIdentityMatches(estimate, candidate) {
     (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
     (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
-  return brandMatches && productMatches && variantMatches && priceMatches && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
+  const claimMatches = claimsMatch(estimate.claims, candidate.claims, candidateName);
+  return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
+    && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
 const BADGE_ORDER = ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'];
@@ -775,8 +808,16 @@ export function openFoodFactsCandidate(product) {
 export function pickOpenFoodFactsCandidate(candidates) {
   const list = (candidates || []).filter(Boolean);
   if (!list.length) return { candidate: null, conflict: false };
-  const weights = [...new Set(list.map(item => item.pack_weight_g))];
-  if (weights.length !== 1) return { candidate: null, conflict: false };
+  const weights = [...new Set(list.map(item => item.pack_weight_g))].sort((a, b) => a - b);
+  // Rounded listings of one SKU, 56 g beside 56.2 g, are one
+  // weight and the precise listing wins. Weights further apart
+  // are different packs at possibly different printed prices,
+  // and Open Food Facts carries no price to separate them, so
+  // that is a conflict: the second endpoint must not override
+  // it with a single weight of its own.
+  const nearWeights = weights.length === 1
+    || weights.at(-1) - weights[0] <= Math.max(0.6, weights.at(-1) * 0.01);
+  if (!nearWeights) return { candidate: null, conflict: true };
   const limits = [
     ['calories_kcal', 10, 0.1], ['protein_g', 0.5, 0.2],
     ['carbs_g', 0.5, 0.2], ['fat_g', 0.5, 0.2],
@@ -793,6 +834,8 @@ export function pickOpenFoodFactsCandidate(candidates) {
       return { candidate: null, conflict: true };
     }
   }
-  const candidate = list.find(item => item.nutrition_per_100g.sodium_mg !== undefined) || list[0];
+  const preciseWeight = weights.find(weight => !Number.isInteger(weight)) ?? weights[0];
+  const precise = list.filter(item => item.pack_weight_g === preciseWeight);
+  const candidate = precise.find(item => item.nutrition_per_100g.sodium_mg !== undefined) || precise[0];
   return { candidate, conflict: false };
 }

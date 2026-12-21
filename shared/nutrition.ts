@@ -18,7 +18,7 @@ function assertProfile(profile: Profile): void {
       profile.weight < 30 || profile.weight > 400 || profile.targetWeight < 30 || profile.targetWeight > 400 ||
       (activity !== 1.2 && activity !== 1.375 && activity !== 1.45 && activity !== 1.55 &&
         activity !== 1.625 && activity !== 1.725 && activity !== 1.8 && activity !== 1.9)) {
-    throw new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).');
+    throw new RangeError('Enter a valid adult age (18 to 100), height (100 to 250 cm), and weight (30 to 400 kg).');
   }
   if ((profile.sex !== 'male' && profile.sex !== 'female' && profile.sex !== 'transgender' && profile.sex !== 'attackHelicopter') ||
       (profile.goal !== 'lose' && profile.goal !== 'maintain' && profile.goal !== 'gain')) throw new RangeError('Choose a valid gender and goal.');
@@ -107,6 +107,49 @@ export function targetDirectionError(
     return 'Your target weight should be above your current weight for muscle gain.';
   }
   return null;
+}
+/**
+ * Days a maintain goal has stayed inside half a kilo of target.
+ * The claim needs cover, not just two far apart weigh ins: the
+ * latest weigh in must be inside the last week, and walking back
+ * each in range weigh in must sit within a week of the next one.
+ * A stale latest weigh in or a long uncovered gap ends the count
+ * instead of stretching stable across days nobody measured.
+ */
+export function maintainStableDays(
+  weights: readonly { date: string; weight: number }[],
+  goalWeightKg: number,
+  todayDate: string,
+): number {
+  if (!Number.isFinite(goalWeightKg) || goalWeightKg < 30 || goalWeightKg > 400) return 0;
+  const dayNumber = (date: string): number | null => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+    const parsed = new Date(`${date}T12:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null;
+    return Math.round(parsed.getTime() / 86400000);
+  };
+  const today = dayNumber(todayDate);
+  if (today === null) return 0;
+  const past = weights
+    .map(entry => ({ day: dayNumber(entry.date), weight: entry.weight }))
+    .filter((entry): entry is { day: number; weight: number } => entry.day !== null
+      && entry.day <= today
+      && Number.isFinite(entry.weight) && entry.weight >= 30 && entry.weight <= 400)
+    .sort((a, b) => a.day - b.day);
+  const latest = past.at(-1);
+  if (!latest || today - latest.day > 7) return 0;
+  const low = goalWeightKg - 0.5;
+  const high = goalWeightKg + 0.5;
+  let firstStableDay: number | null = null;
+  let nextDay = latest.day;
+  for (let index = past.length - 1; index >= 0; index -= 1) {
+    const entry = past[index]!;
+    if (entry.weight < low || entry.weight > high) break;
+    if (nextDay - entry.day > 7) break;
+    firstStableDay = entry.day;
+    nextDay = entry.day;
+  }
+  return firstStableDay === null ? 0 : latest.day - firstStableDay + 1;
 }
 function waterGoalUnchecked(profile: Profile): number {
   if (profile.waterGoalMl) return Math.round(profile.waterGoalMl);

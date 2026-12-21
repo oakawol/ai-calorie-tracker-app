@@ -1460,6 +1460,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       scrollToEnd();
     };
     aiProcessing.startAiJob({
+      ownerKey: ownerAtSend ?? 'guest',
       key: aiJobKey('ai-chat', pending.clientMessageId),
       title: attachedPhoto ? 'Looking at your photo' : 'AI is thinking of a reply',
       detail: pending.content,
@@ -1588,6 +1589,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         setBusy(true);
         setVoiceNote('Writing down your voice…');
         aiProcessing.startAiJob({
+          ownerKey: ownerAtStart ?? 'guest',
           key: aiJobKey('ai-chat-dictation', `${recordedUri}-${Date.now()}`),
           title: 'Writing down your voice',
           detail: 'Turning your recording into words.',

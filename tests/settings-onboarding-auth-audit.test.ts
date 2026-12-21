@@ -26,7 +26,9 @@ describe('settings onboarding auth audit', () => {
     expect(normalized.dayCutoffHour).toBe(6);
     expect(normalized.glassSizeMl).toBe(DEFAULT_APP_SETTINGS.glassSizeMl);
     expect(normalized.waterUnit).toBe('floz');
-    expect(normalized.homeNutrients).toEqual(['Iron', 'Sugar']);
+    // Sugar and Fat are legacy picks. They already sit on Home, so
+    // normalize drops them instead of duplicating a card.
+    expect(normalized.homeNutrients).toEqual(['Iron']);
     expect(normalized.wakingTime).toBe(DEFAULT_APP_SETTINGS.wakingTime);
     expect(normalized.reminderFrequency).toBe(6);
     expect(normalized.automaticReminders).toBe(DEFAULT_APP_SETTINGS.automaticReminders);

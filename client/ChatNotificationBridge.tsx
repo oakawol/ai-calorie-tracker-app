@@ -3,7 +3,8 @@ import { AppState, InteractionManager, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
-import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue, getUnreadSummary, listRooms, queueRoomDelivered, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
@@ -244,7 +245,34 @@ export default function ChatNotificationBridge() {
         scheduleBadgeSync();
         return;
       }
-      if (event.type === 'message_update' || event.type === 'message_hidden') {
+      if (event.type === 'message_update' || event.type === 'message_hidden' || event.type === 'message_cleanup') {
+        // The chat screen may not be mounted, for example on
+        // Home or in a secret chat grace. Without a tombstone
+        // here the instant room cache painted the hidden,
+        // deleted or cleaned up message again on the next open,
+        // secret rooms included, and the coalesced room lookup
+        // kept serving the stale room to the next banner.
+        roomLookup.invalidate();
+        if (event.type === 'message_update' && event.message.deleted) {
+          removeCachedRoomMedia(event.roomId, event.message);
+          if (capturedOwner) void recordRoomTombstones(capturedOwner, event.roomId, [event.message.id]);
+        } else if (event.type === 'message_hidden') {
+          if (event.hidden) {
+            if (event.identity) removeCachedRoomMediaByIdentity(event.roomId, event.identity);
+            else removeCachedRoomMediaById(event.roomId, event.messageId);
+            if (capturedOwner) void recordRoomTombstones(capturedOwner, event.roomId, [event.messageId]);
+          } else if (capturedOwner) {
+            void clearRoomTombstones(capturedOwner, event.roomId, [event.messageId]);
+          }
+        } else if (event.type === 'message_cleanup') {
+          const identityById = new Map((event.identities ?? []).map(item => [item.id, item]));
+          for (const messageId of event.messageIds) {
+            const identity = identityById.get(messageId);
+            if (identity) removeCachedRoomMediaByIdentity(event.roomId, identity);
+            else removeCachedRoomMediaById(event.roomId, messageId);
+          }
+          if (capturedOwner) void recordRoomTombstones(capturedOwner, event.roomId, event.messageIds);
+        }
         scheduleBadgeSync();
         return;
       }
@@ -257,7 +285,7 @@ export default function ChatNotificationBridge() {
         if (oldest === undefined) break;
         seenSocketMessages.delete(oldest);
       }
-      queueRoomDelivered(event.roomId, event.message.createdAt);
+      queueRoomDelivered(event.roomId, event.message.createdAt, event.message.seq);
       // Never banner my own message or a silent send. The server
       // marks silent live messages so this phone stays quiet too.
       // A silent message still counts unread, so it syncs the badge.

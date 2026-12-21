@@ -19,8 +19,8 @@ describe('approved model routing', () => {
     expect(photo.indexOf('vercelVisionEstimate')).toBeLessThan(photo.indexOf('geminiEstimate'));
     expect(photo.indexOf('geminiEstimate')).toBeLessThan(photo.indexOf('cohereVisionEstimate'));
     expect(photo).not.toContain('cloudflareVisionEstimate');
-    expect(server).toContain('vercelTextEstimate(voiceParsePrompt(transcript, false))');
-    expect(server).toContain('pollinationsTextEstimate(voiceParsePrompt(transcript, false))');
+    expect(server).toContain('vercelTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })');
+    expect(server).toContain('pollinationsTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })');
     expect(server.indexOf('pollinationsTextEstimate(voiceParsePrompt')).toBeLessThan(server.indexOf('vercelTextEstimate(voiceParsePrompt'));
     expect(server).toContain('enrichVoiceEstimate');
     expect(server).toContain("async function pollinationsChatJson(content, reasoningEffort = 'medium', maxTokens = 2400)");

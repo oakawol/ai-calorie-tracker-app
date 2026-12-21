@@ -1238,7 +1238,7 @@ export default function LogScreen() {
     const target = captureScanTarget();
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
-      key: aiJobKey('barcode', lookupCode),
+      key: aiJobKey('barcode', lookupCode, [`${target.date}:${target.meal}`]),
       title: 'Checking the barcode',
       detail: lookupCode,
       statuses: [
@@ -1371,7 +1371,7 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
-      key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`),
+      key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`, [`${target.date}:${target.meal}`, hint, previousFood?.id]),
       title: 'Reading front and back label',
       detail: 'Matching label numbers with product nutrition.',
       statuses: [
@@ -1422,7 +1422,7 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
-      key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
+      key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`, [`${target.date}:${target.meal}`, readingLabel ? undefined : hint]),
       title: readingLabel ? 'Reading the packet label' : 'Understanding your meal',
       detail: barcodeCode ? `Barcode ${barcodeCode}` : readingLabel ? 'Reading the printed nutrition table.' : 'Estimating the portion and macros from your photo.',
       statuses: readingLabel ? [
@@ -1579,7 +1579,7 @@ export default function LogScreen() {
         const target = captureScanTarget();
         aiProcessing.startAiJob({
           ownerKey: jobOwner,
-          key: aiJobKey('food-text', mealText),
+          key: aiJobKey('food-text', mealText, [`${target.date}:${target.meal}`]),
           title: 'Understanding your meal',
           detail: mealText,
           statuses: [
@@ -2271,7 +2271,7 @@ export default function LogScreen() {
                 setMessage('');
                 aiProcessing.startAiJob({
                   ownerKey: jobOwner,
-                  key: aiJobKey('voice-transcript', transcriptText),
+                  key: aiJobKey('voice-transcript', transcriptText, [target ? `${target.date}:${target.meal}` : 'no-target', snapshot.id]),
                   title: 'Checking the transcript',
                   detail: transcriptText,
                   statuses: ['Hang tight. Loading the macros.', 'Checking the food I heard again.', 'Almost there. Bringing you the numbers.'],
@@ -2379,7 +2379,7 @@ export default function LogScreen() {
                   setMessage('');
                   aiProcessing.startAiJob({
                     ownerKey: jobOwner,
-                    key: aiJobKey('food-correction', `${snapshot.id}:${correctionText}`),
+                    key: aiJobKey('food-correction', `${snapshot.id}:${correctionText}`, [target ? `${target.date}:${target.meal}` : 'no-target']),
                     title: 'AI is making the correction',
                     detail: correctionText,
                     statuses: ['Hang tight. Loading the macros.', 'Updating the numbers from your correction.', 'Almost there. Bringing you the corrected result.'],

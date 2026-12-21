@@ -69,6 +69,15 @@ export function formatWaterPairMl(totalMl: number, goalMl: number, unit: WaterUn
 }
 
 /**
+ * Extra nutrients that can be picked for Home. Calories, protein,
+ * fiber, carbs, fats, sugar and water already sit on Home, so a legacy
+ * pick of one of those must not duplicate a card or eat a pick slot.
+ */
+export const HOME_NUTRIENT_PICKS = [
+  'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium',
+] as const;
+
+/**
  * Diary data can arrive from an older build or another device with values
  * this build never writes. Coerce every setting to a safe value so one bad
  * field cannot crash Settings or silently disable a consumer.
@@ -106,8 +115,13 @@ export function normalizeAppSettings(
       : defaults.glassSizeMl,
     waterUnit: value.waterUnit === 'floz' ? 'floz' : 'ml',
     homeNutrients: Array.isArray(value.homeNutrients)
-      ? [...new Set(value.homeNutrients.filter((item): item is string => typeof item === 'string'))].slice(0, 2)
-      : [...defaults.homeNutrients],
+      ? [...new Set(value.homeNutrients.filter(
+        (item): item is string => typeof item === 'string'
+          && (HOME_NUTRIENT_PICKS as readonly string[]).includes(item),
+      ))].slice(0, 2)
+      : [...defaults.homeNutrients].filter(
+        item => (HOME_NUTRIENT_PICKS as readonly string[]).includes(item),
+      ).slice(0, 2),
     wakingTime: clock('wakingTime', defaults.wakingTime),
     sleepingTime: clock('sleepingTime', defaults.sleepingTime),
     reminderFrequency: Math.round(num('reminderFrequency', defaults.reminderFrequency, 1, 6)),

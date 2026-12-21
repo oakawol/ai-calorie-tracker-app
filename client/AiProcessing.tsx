@@ -469,6 +469,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       identity: job.identity,
       macroPreview: job.macroPreview,
       stayOnScreen: job.stayOnScreen,
+      ownerKey: job.ownerKey,
       createdAt: job.createdAt,
     })));
   }, []);
@@ -540,14 +541,8 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
 
   const startAiJob = useCallback(<T,>(options: AiJobOptions<T>): boolean => {
     if (options.ownerKey !== undefined && aiJobOwnerRef.current !== null && options.ownerKey !== aiJobOwnerRef.current) return false;
-    const duplicateSnapshot = findDuplicateAiJob([...jobsRef.current.values()], options.key);
-    const duplicateJob = duplicateSnapshot ? jobsRef.current.get(duplicateSnapshot.id) : undefined;
-    if (duplicateSnapshot && duplicateJob?.ownerKey !== undefined && options.ownerKey !== undefined && duplicateJob.ownerKey !== options.ownerKey) {
-      if (duplicateJob.showTimer) clearTimeout(duplicateJob.showTimer);
-      duplicateJob.cancelled = true;
-      duplicateJob.controller.abort();
-      removeJob(duplicateJob.id);
-    } else if (duplicateSnapshot && duplicateSnapshot.status !== 'error') {
+    const duplicateSnapshot = findDuplicateAiJob([...jobsRef.current.values()], options.key, options.ownerKey);
+    if (duplicateSnapshot && duplicateSnapshot.status !== 'error') {
       openJob(duplicateSnapshot.id);
       return false;
     } else if (duplicateSnapshot) removeJob(duplicateSnapshot.id);

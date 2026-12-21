@@ -31,18 +31,27 @@ export function voicePacketSearchHealth(sources = []) {
 // part of the key. A missing price or weight stays missing in the
 // key, never a fake zero that would match a real printed value.
 export function identityRescueKey(identity = {}) {
-  const text = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  // Punctuation never splits an identity: Haldiram's beside
+  // Haldirams and No palm-oil beside No Palm Oil are one key.
+  // Printed claims are part of the key, so a claim variant is
+  // never skipped as a duplicate of the regular pack.
+  const text = value => String(value || '').toLowerCase().normalize('NFKD')
+    .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i').replace(/['’](?=[a-z0-9])/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
   const number = value => {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0
       ? String(Math.round(parsed * 10) / 10) : '';
   };
+  const claims = (Array.isArray(identity.claims) ? identity.claims : [])
+    .map(text).filter(Boolean).sort();
   return [
     text(identity.brand),
     text(identity.food_name),
     text(identity.product_variant),
     number(identity.price_inr),
     number(identity.pack_weight_grams),
+    ...claims,
   ].join('|');
 }
 

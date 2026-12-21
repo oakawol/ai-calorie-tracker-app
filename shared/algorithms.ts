@@ -109,7 +109,7 @@ export function smoothWeightTrend(weights: readonly Pick<WeightLog, 'date' | 'we
 export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeResult {
   const { profile, weights, intake, asOfDate, windowDays = 28 } = input;
   const asOfDay = dayNumber(asOfDate);
-  if (!Number.isInteger(windowDays) || windowDays < 14 || windowDays > 90) throw new RangeError('Use a 14–90 day adaptation window.');
+  if (!Number.isInteger(windowDays) || windowDays < 14 || windowDays > 90) throw new RangeError('Use a 14 to 90 day adaptation window.');
   const baselineTdee = calculateTdee(profile);
   const result: AdaptiveTdeeResult = { status: 'insufficient-data', reason: 'Log at least 14 days of weights and confirm complete food diaries to unlock an estimate.',
     tdee: baselineTdee, baselineTdee, suggestedGoals: calculateTargetsForTdee(profile, baselineTdee), averageIntake: null, weightChangeKgPerWeek: null, days: 0, completeDays: 0 };
