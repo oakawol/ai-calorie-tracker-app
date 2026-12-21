@@ -28,6 +28,7 @@ import { useNutritionPick } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday, calculateTdee, fiberGoalG, maintainStableDays, proteinGoalG, resolveFiberGoalG, resolveWaterGoalMl, targetDirectionError, waterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { effectivePacePlan, snapPace } from '../../shared/pace';
+import { journeyTargetError } from '../../shared/profileTargets';
 import { calorieFloor } from '../../shared/gender';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
@@ -327,30 +328,20 @@ export default function ProfileScreen() {
       weight: weightGoal !== journeySource.weightGoal,
     };
     if (!Object.values(changed).some(Boolean)) { setMessageIsError(false); setMessage('Journey targets already saved.'); return; }
-    const fields = [
-      [changed.rate, fatLossRate], [changed.protein, proteinGoal], [changed.fiber, fiberGoal],
-      [changed.steps, stepsGoal], [changed.water, waterGoal], [changed.weight, weightGoal],
-    ] as const;
-    const allowZeroRate = n.profile.goal === 'maintain';
-    const invalid = fields.some(([isChanged, value], index) => {
-      if (!isChanged) return false;
-      const parsed = Number(value);
-      if (!Number.isFinite(parsed)) return true;
-      if (index === 0 && allowZeroRate) return parsed < 0;
-      if (index === 3) return !Number.isInteger(parsed) || parsed < 1;
-      return parsed <= 0;
-    });
-    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for changed journey targets. Steps goal is a whole number of at least 1.'); return; }
     const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
     const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
-    if ((changed.protein && Number(proteinGoal) > 500) || (changed.fiber && Number(fiberGoal) > 200)
-      || (changed.steps && Number(stepsGoal) > 30000) || (changed.water && waterMl > 10000)
-      || (changed.weight && (targetKg < 30 || targetKg > 400))
-      || (changed.rate && weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1)) {
-      setMessageIsError(true);
-      setMessage('Check your journey targets. Protein up to 500 g. Fiber up to 200 g. Steps up to 30000. Water up to 10 litres. Weight goal between 30 and 400 kg.');
-      return;
-    }
+    // No silent clamp. A target outside the supported range is
+    // rejected with the exact range and nothing is saved.
+    const targetError = journeyTargetError({
+      goal: n.profile.goal,
+      rateKgPerWeek: changed.rate ? weeklyRateKgFromInput(Number(fatLossRate), unitSystem) : undefined,
+      proteinG: changed.protein ? Number(proteinGoal) : undefined,
+      fiberG: changed.fiber ? Number(fiberGoal) : undefined,
+      steps: changed.steps ? Number(stepsGoal) : undefined,
+      waterMl: changed.water ? waterMl : undefined,
+      weightKg: changed.weight ? targetKg : undefined,
+    });
+    if (targetError) { setMessageIsError(true); setMessage(targetError); return; }
     const journeyDirectionError = changed.weight
       ? targetDirectionError(n.profile.goal, latestWeight, targetKg)
       : null;
@@ -358,18 +349,18 @@ export default function ProfileScreen() {
     const ownerAtTap = n.user?.id ?? 'guest';
     void act(async () => {
       const patch: Partial<Profile> = {};
+      const savedNotes: string[] = [];
       if (changed.rate) {
-        const rawRate = Number(fatLossRate);
-        patch.weeklyRateKg = n.profile.goal === 'maintain'
-          ? Math.min(1, Math.max(0, weeklyRateKgFromInput(rawRate, unitSystem)))
-          : n.profile.goal === 'gain'
-            ? snapPace(weeklyRateKgFromInput(rawRate, unitSystem), 'gain')
-            : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate, unitSystem)));
+        const rateKg = weeklyRateKgFromInput(Number(fatLossRate), unitSystem);
+        patch.weeklyRateKg = n.profile.goal === 'gain' ? snapPace(rateKg, 'gain') : rateKg;
+        if (Math.abs(patch.weeklyRateKg - rateKg) > 0.001) {
+          savedNotes.push(`Bulk pace uses ${patch.weeklyRateKg.toFixed(2)} kg a week, the nearest supported pace step.`);
+        }
       }
-      if (changed.protein) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal)));
-      if (changed.fiber) patch.fiberGoalG = Math.max(5, Math.round(Number(fiberGoal)));
-      if (changed.steps) patch.dailyStepsGoal = Math.max(1, Math.round(Number(stepsGoal)));
-      if (changed.water) patch.waterGoalMl = Math.max(250, Math.round(waterMl));
+      if (changed.protein) patch.proteinGoalG = Number(proteinGoal);
+      if (changed.fiber) patch.fiberGoalG = Number(fiberGoal);
+      if (changed.steps) patch.dailyStepsGoal = Number(stepsGoal);
+      if (changed.water) patch.waterGoalMl = Math.round(waterMl);
       if (changed.weight) patch.targetWeight = targetKg;
       // The real protein goal can be capped by the calorie budget or the
       // bulk range. After save the field must show that capped goal, not
@@ -405,6 +396,13 @@ export default function ProfileScreen() {
       if (patch.dailyStepsGoal !== undefined) setStepsGoal(String(patch.dailyStepsGoal));
       if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
       if (patch.targetWeight !== undefined) setWeightGoal(String(Number(weightValueKg(patch.targetWeight, unitSystem).toFixed(1))));
+      if (patch.proteinGoalG !== undefined && cappedProteinGoal !== null
+        && cappedProteinGoal !== patch.proteinGoalG) {
+        savedNotes.push(`Protein goal in use is ${cappedProteinGoal} g because your calorie target caps protein. Your typed ${patch.proteinGoalG} g request is saved.`);
+      }
+      return savedNotes.length
+        ? `Journey targets saved. ${savedNotes.join(' ')}`
+        : 'Journey targets saved.';
     }, 'Journey targets saved.', ownerAtTap);
   };
   return (

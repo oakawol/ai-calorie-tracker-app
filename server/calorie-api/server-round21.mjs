@@ -296,9 +296,11 @@ export function photoExactPackProof(estimate, kind = 'photo') {
     && estimate.protein_g === 0 && estimate.carbs_g === 0 && estimate.fat_g === 0
     && /\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b|\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/i.test(String(estimate.food_name || ''));
   if (!core || (!(estimate.estimated_calories > 0) && !trueZeroDrink)) return null;
-  const printed = kind === 'packet' || kind === 'label'
+  // Typed and voice words never print a label: a back_label
+  // food type or badge there is a model claim, never proof.
+  const printed = kind !== 'voice' && (kind === 'packet' || kind === 'label'
     || estimate.food_type === 'back_label'
-    || Boolean(estimate.source_badges?.includes('back_label'));
+    || Boolean(estimate.source_badges?.includes('back_label')));
   if (printed) return 'printed';
   const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
     .every(field => Number.isFinite(estimate[field]) && estimate[field] >= 0);

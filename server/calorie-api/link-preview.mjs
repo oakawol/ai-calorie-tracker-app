@@ -15,20 +15,31 @@ export const LINK_PREVIEW_FAVICON_MAX_BYTES = 256 * 1024;
 export const LINK_PREVIEW_TIMEOUT_MS = 6000;
 export const LINK_PREVIEW_MAX_REDIRECTS = 3;
 
-const TRAILING_PUNCTUATION = /[)\].,!?;:'"”’]+$/;
+// Balanced bracket trimmer, same rule as the client rich text
+// parser and the link preview library: sentence punctuation goes
+// one character at a time, a closing bracket balanced inside the
+// URL stays (for example a Wikipedia title in brackets), and an
+// unbalanced closing bracket goes even when punctuation follows it.
+export function trimLinkUrlTail(candidate) {
+  let end = candidate.length;
+  while (end > 0) {
+    const tail = candidate[end - 1];
+    if ('.,!?;:\'"”’'.includes(tail)) { end -= 1; continue; }
+    const open = tail === ')' ? '(' : tail === ']' ? '[' : tail === '}' ? '{' : null;
+    if (!open) break;
+    const slice = candidate.slice(0, end);
+    const opens = slice.split(open).length - 1;
+    const closes = slice.split(tail).length - 1;
+    if (closes <= opens) break;
+    end -= 1;
+  }
+  return candidate.slice(0, end);
+}
 
 export function extractFirstLinkUrl(text) {
   const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
   if (!match) return null;
-  let candidate = match[0];
-  // Trim sentence punctuation but keep a closing bracket that belongs
-  // to the URL itself, for example a Wikipedia title in brackets.
-  for (;;) {
-    const trimmed = candidate.replace(TRAILING_PUNCTUATION, '');
-    if (trimmed === candidate) break;
-    if (candidate.endsWith(')') && (candidate.match(/\(/g) || []).length >= (candidate.match(/\)/g) || []).length) break;
-    candidate = trimmed;
-  }
+  const candidate = trimLinkUrlTail(match[0]);
   try {
     const parsed = new URL(candidate);
     if (!['http:', 'https:'].includes(parsed.protocol)) return null;

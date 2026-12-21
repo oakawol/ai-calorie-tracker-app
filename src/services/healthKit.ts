@@ -13,6 +13,8 @@ import {
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
 import { mergedSleepMinutes } from '../../shared/sleepIntervals';
+import { HEALTH_EXTRA_NUTRIENT_TYPES, healthExtraNutrientValues } from '../../shared/healthMealExport';
+import { appleHealthWriteState } from '../../shared/healthStatus';
 export type { StepsBucket, StepsDetail, StepsRange, WalkingSession } from '../../shared/stepsDetail';
 // Web has no health provider of its own. Naming Apple Health there
 // told Android and desktop users to connect a service their device
@@ -22,12 +24,19 @@ export const HEALTH_PROVIDER_NAME = Platform.OS === 'android' ? 'Health Connect'
 export { openHealthConnectSettings };
 
 type HealthKit = typeof import('@kingstinct/react-native-healthkit');
-export interface HealthStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
+export interface HealthStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string; partial?: boolean; missing?: string[] }
 export interface HealthSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null }
 const READ_TYPES = ['HKQuantityTypeIdentifierStepCount', 'HKQuantityTypeIdentifierActiveEnergyBurned', 'HKQuantityTypeIdentifierBodyMass', 'HKQuantityTypeIdentifierDistanceWalkingRunning'] as const;
 const EXTRA_READ_TYPES = ['HKCategoryTypeIdentifierSleepAnalysis', 'HKWorkoutTypeIdentifier'] as const;
 const NUTRITION_TYPES = ['HKQuantityTypeIdentifierDietaryEnergyConsumed', 'HKQuantityTypeIdentifierDietaryProtein', 'HKQuantityTypeIdentifierDietaryCarbohydrates', 'HKQuantityTypeIdentifierDietaryFatTotal'] as const;
-const WRITE_TYPES = [...NUTRITION_TYPES, 'HKQuantityTypeIdentifierBodyMass'] as const;
+// Extra nutrients match the Android Nutrition record fields.
+// HealthKit entitlement and usage text already cover nutrition,
+// so this needs no native config change and no new IPA or APK.
+// It ships in the normal OTA bucket. Existing users approve the
+// new write types once with Review permissions.
+const EXTRA_NUTRITION_TYPES = HEALTH_EXTRA_NUTRIENT_TYPES.map(([, type]) => type);
+const ALL_NUTRITION_TYPES = [...NUTRITION_TYPES, ...EXTRA_NUTRITION_TYPES] as const;
+const WRITE_TYPES = [...ALL_NUTRITION_TYPES, 'HKQuantityTypeIdentifierBodyMass'] as const;
 const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
 const settingsKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/v1`;
 const pendingDeleteKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/pending-meal-deletes/v1`;
@@ -99,9 +108,19 @@ async function getHealthStatusOnce(accountId?: string): Promise<HealthStatus> {
   const module = await loadHealthKit();
   if (!module) return unavailableStatus();
   const enabled = await optedIn(accountId);
-  return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
-    ? 'Apple Health sync is enabled. Only data you allow in Apple Health is available; no data can also mean read access was declined.'
-    : 'Connect Apple Health to read steps, distance, workouts, active energy, weight and recovery, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
+  if (!enabled) {
+    return { available: true, enabled, requiresDevelopmentBuild: false, partial: false, missing: [],
+      message: 'Connect Apple Health to read steps, distance, workouts, active energy, weight and recovery, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
+  }
+  const authorized = (type: string) =>
+    module.authorizationStatusFor(type as typeof WRITE_TYPES[number]) === module.AuthorizationStatus.sharingAuthorized;
+  const missing: string[] = [];
+  if (NUTRITION_TYPES.some(type => !authorized(type))) missing.push('meal saving');
+  if (EXTRA_NUTRITION_TYPES.some(type => !authorized(type))) missing.push('extra nutrient saving');
+  if (!authorized('HKQuantityTypeIdentifierBodyMass')) missing.push('weight saving');
+  const permission = appleHealthWriteState(missing);
+  return { available: true, enabled, requiresDevelopmentBuild: false,
+    partial: permission.partial, missing: permission.missing, message: permission.message };
 }
 /** Manual sync must not report success while disconnected or in Expo Go. */
 export async function requireHealthConnection(accountId?: string): Promise<HealthStatus> {
@@ -142,9 +161,10 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 }
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
-export function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
+export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthSummary> {
   const key = `${scope(accountId)}:${date}`;
-  if (Platform.OS !== 'android') {
+  if (options?.fresh) summaryCache.delete(key);
+  if (Platform.OS !== 'android' && !options?.fresh) {
     const cached = summaryCache.get(key);
     if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
   }
@@ -378,8 +398,12 @@ export async function readStepsDetail(range: StepsRange, accountId?: string): Pr
   };
 }
 
-function ensureSharing(module: HealthKit, types: readonly (typeof WRITE_TYPES[number])[]): void {
-  if (types.some(type => module.authorizationStatusFor(type) !== module.AuthorizationStatus.sharingAuthorized)) {
+function sharingAuthorized(module: HealthKit, type: string): boolean {
+  return module.authorizationStatusFor(type as typeof WRITE_TYPES[number])
+    === module.AuthorizationStatus.sharingAuthorized;
+}
+function ensureSharing(module: HealthKit, types: readonly string[]): void {
+  if (types.some(type => !sharingAuthorized(module, type))) {
     throw new Error('Allow Oakawol Calorie Tracker to write nutrition and weight in Apple Health to finish syncing.');
   }
 }
@@ -408,9 +432,13 @@ async function readPendingDeletes(accountId?: string): Promise<string[]> {
   return [...loaded];
 }
 async function deleteMealSamples(module: HealthKit, id: string, accountId?: string): Promise<void> {
-  ensureSharing(module, NUTRITION_TYPES);
-  for (const type of NUTRITION_TYPES) {
+  let missing = false;
+  for (const type of ALL_NUTRITION_TYPES) {
+    if (!sharingAuthorized(module, type)) { missing = true; continue; }
     await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(type, id, accountId) } });
+  }
+  if (missing) {
+    throw new Error('Apple Health is partly connected. Some saved meal parts cannot be removed until you tap Review permissions and allow meal saving.');
   }
 }
 async function deleteWeightSamples(module: HealthKit, date: string, accountId?: string): Promise<void> {
@@ -527,16 +555,32 @@ function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
       await clearPendingDelete(log.id, accountId);
       return;
     }
-    ensureSharing(module, NUTRITION_TYPES);
     const timestamp = healthExportTimestamp(log);
-    const values = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
-    for (let index = 0; index < NUTRITION_TYPES.length; index++) {
-      const type = NUTRITION_TYPES[index]!; const value = values[index]!;
-      if (value === 0) {
-        await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(type, log.id, accountId) } });
+    const mainValues = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
+    const entries: { type: string; unit: 'kcal' | 'g'; value: number | undefined; extra: boolean }[] = [
+      ...NUTRITION_TYPES.map((type, index) => ({
+        type, unit: index === 0 ? 'kcal' as const : 'g' as const,
+        value: mainValues[index]!, extra: false,
+      })),
+      ...healthExtraNutrientValues(log).map(extra => ({
+        type: extra.type, unit: 'g' as const, value: extra.grams, extra: true,
+      })),
+    ];
+    const allowed = entries.filter(entry => sharingAuthorized(module, entry.type));
+    if (!allowed.some(entry => !entry.extra)) {
+      throw new Error('Allow Oakawol Calorie Tracker to write nutrition in Apple Health to finish syncing. Tap Review permissions in Profile.');
+    }
+    // Allowed parts still save when permission is partial. The
+    // status message names the missing part in plain words.
+    for (const entry of allowed) {
+      if (entry.value === undefined || (!entry.extra && entry.value === 0)) {
+        // Unknown extra deletes any old sample. It never becomes
+        // zero. A known true zero extra writes zero below, same
+        // as the Android Nutrition record.
+        await module.deleteObjects(entry.type as typeof WRITE_TYPES[number], { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(entry.type, log.id, accountId) } });
         continue;
       }
-      const result = await module.saveQuantitySample(type, type === NUTRITION_TYPES[0] ? 'kcal' : 'g', value, timestamp, timestamp, { HKSyncIdentifier: syncId(type, log.id, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
+      const result = await module.saveQuantitySample(entry.type as typeof WRITE_TYPES[number], entry.unit, entry.value, timestamp, timestamp, { HKSyncIdentifier: syncId(entry.type, log.id, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
       if (!result) throw new Error('Apple Health could not save this meal. Your diary is saved; try syncing again.');
     }
   });

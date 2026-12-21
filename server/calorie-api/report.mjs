@@ -96,6 +96,11 @@ function parseIngredientClauses(text, log) {
     'bread', 'cake', 'milkshake', 'shake', 'smoothie', 'butter',
     'chocolate', 'cookie', 'cookies', 'bar', 'flour', 'powder',
     'pudding', 'muffin', 'pancake', 'pancakes', 'pie', 'jam', 'chips',
+    // Milk coffee, banana curry and milk tea are composites
+    // with an unknown split, exactly like banana bread. The
+    // whole cup or bowl never lands on the milk or banana
+    // profile at full coverage.
+    'coffee', 'curry', 'tea', 'chai', 'soup', 'salad', 'sabzi', 'juice',
   ]);
   for (const clause of clauses) {
     const match = clause.trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);

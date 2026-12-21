@@ -349,7 +349,11 @@ export function applyMusicControl(state, action, serverNowMs, queueIds, duration
     };
   }
   if (type === 'next' || type === 'ended') {
-    if (type === 'ended' && action?.queueId !== current.currentQueueId) {
+    // A late ended from a client player must never restart or
+    // advance a paused or stopped room. Manual next is separate
+    // and still advances from any status.
+    if (type === 'ended' && (action?.queueId !== current.currentQueueId
+      || current.status !== 'playing')) {
       return { state: current, changed: false };
     }
     const index = queue.indexOf(current.currentQueueId);

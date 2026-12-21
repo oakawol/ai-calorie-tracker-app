@@ -39,8 +39,11 @@ test('typed and voice packet search once per scan across all identities', () => 
     serverSource.indexOf('async function enrichPacketEstimate'),
     serverSource.indexOf('async function geminiEstimate'),
   );
-  // No voice exemption from the once per scan slot.
-  assert.doesNotMatch(enrich, /photoScan|kind !== 'voice'/);
+  // No voice exemption from the once per scan slot. Round31:
+  // kind !== 'voice' in enrich is the printed label exclusion,
+  // voice words never finish exact without that one search.
+  assert.doesNotMatch(enrich, /photoScan/);
+  assert.match(enrich, /const printedLabel = kind !== 'voice'/);
   assert.match(enrich, /if \(context\?\.packetSearchOnce\) \{/);
   assert.match(enrich, /context\.packetSearchOnce = \{ promise \}/);
   assert.match(enrich, /packet_search=once_per_scan_spent/);
@@ -56,8 +59,8 @@ test('typed and voice packet search once per scan across all identities', () => 
   assert.match(voice, /keepBestUnknownEstimate\(bestUnknown, enriched\)/);
   assert.match(voice, /return \{ \.\.\.enriched, transcript \}/);
   // Luna first in the typed and voice attempt order.
-  assert.ok(voice.indexOf('pollinationsTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })')
-    < voice.indexOf('vercelTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })'));
+  assert.ok(voice.indexOf("pollinationsTextEstimate(voiceParsePrompt(transcript, false), { kind: 'voice', userText: transcript })")
+    < voice.indexOf("vercelTextEstimate(voiceParsePrompt(transcript, false), { kind: 'voice', userText: transcript })"));
 });
 
 test('packet optional unknown keeps core, copy guard and mirror align', () => {

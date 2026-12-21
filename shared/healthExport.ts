@@ -11,7 +11,9 @@ import { healthConnectMealExtras, healthConnectMealType } from './healthConnectM
  */
 export function mealExportFingerprint(log: FoodLog): string {
   return sha256(JSON.stringify([
-    log.id, log.date, log.createdAt, log.name,
+    // Version 2 forces one re export so Apple Health receives
+    // the extra nutrients Android already had.
+    2, log.id, log.date, log.createdAt, log.name,
     log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat,
     // Meal type and extra nutrients are part of the written record.
     // Including them makes old meals re export once with the new fields.

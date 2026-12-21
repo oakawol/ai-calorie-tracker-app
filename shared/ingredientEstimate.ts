@@ -395,8 +395,25 @@ function formatQuantity(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
+function scaleBracketText(text: string, scale: number): string {
+  // A bracketed weight is part of the quantity: 2 pieces (100 g)
+  // doubled is 4 pieces (200 g), never 4 pieces (100 g). A percent
+  // in brackets is a share, not an amount, so it stays as written.
+  return text.replace(/\(([^()]*)\)|\[([^\[\]]*)\]/g, (whole, round: string | undefined, square: string | undefined) => {
+    const inner = (round ?? square ?? '').trim();
+    const open = whole.startsWith('[') ? '[' : '(';
+    const close = open === '[' ? ']' : ')';
+    if (!inner || inner.includes('%')) return whole;
+    const about = inner.match(/^(about|approx\.?|around|~)\s+(.+)$/i);
+    const body = about ? about[2]! : inner;
+    if (!new RegExp(`^${QUANTITY}(?:\\s|$)`).test(body)) return whole;
+    const scaled = scaleQuantityText(body, scale);
+    return `${open}${about ? `${about[1]} ` : ''}${scaled}${close}`;
+  });
+}
+
 function scaleQuantityText(quantity: string, scale: number): string {
-  const text = quantity.trim();
+  const text = scaleBracketText(quantity.trim(), scale);
   // A range scales at both ends: "100-150 g" doubled is "200-300 g",
   // and each end may itself be a decimal, fraction, or mixed fraction.
   const range = text.match(new RegExp(`^(${QUANTITY})(?:\\s*([a-zA-Z]+))?\\s*(-|\\u2013|\\u2014|to)\\s*(${QUANTITY})\\s*(.*)$`, 'i'));
@@ -411,7 +428,13 @@ function scaleQuantityText(quantity: string, scale: number): string {
   }
   const match = text.match(new RegExp(`^(${QUANTITY})\\s*(.*)$`));
   const value = match ? quantityValue(match[1]!) : null;
-  if (!match || value === null) return `${formatQuantity(scale)} × ${quantity}`;
+  if (!match || value === null) {
+    // A quantity that is only a bracketed amount already scaled
+    // inside the brackets. Adding a multiplier in front would
+    // count the same change twice.
+    if (text !== quantity.trim()) return text;
+    return `${formatQuantity(scale)} × ${quantity}`;
+  }
   const formatted = formatQuantity(value * scale);
   return match[2] ? `${formatted} ${match[2]}` : formatted;
 }
@@ -421,7 +444,7 @@ export function scaleIngredientEstimates(
   multiplier: number,
 ): IngredientEstimate[] | undefined {
   if (!ingredients?.length) return undefined;
-  const scale = Number.isFinite(multiplier) && multiplier > 0 ? Math.max(0.01, multiplier) : 1;
+  const scale = Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
   return ingredients.map(item => ({
     ...item,
     quantity: scale === 1 ? item.quantity : scaleQuantityText(item.quantity, scale),

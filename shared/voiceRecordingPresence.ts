@@ -53,7 +53,20 @@ export function pruneVoiceRecorders(current: VoiceRecordersByRoom, at = Date.now
 }
 
 export function voiceRecordingLabel(recorders: VoiceRecorderPresence[]): string {
-  const names = [...new Set(recorders.map(recorder => recorder.displayName.trim()).filter(Boolean))];
+  // Count people by user id, not by name: two members who share
+  // a display name are two recorders, and one member listed
+  // twice is still one.
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const recorder of recorders) {
+    const name = recorder.displayName.trim();
+    if (!name) continue;
+    if (recorder.userId) {
+      if (seen.has(recorder.userId)) continue;
+      seen.add(recorder.userId);
+    }
+    names.push(name);
+  }
   if (!names.length) return '';
   if (names.length === 1) return `${names[0]} recording audio…`;
   if (names.length === 2) return `${names[0]} and ${names[1]} recording audio…`;

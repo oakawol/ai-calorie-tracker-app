@@ -117,7 +117,7 @@ export function scannerPrivacyLines(mode: ScannerMode, savedMode: ScannerMode, i
             : 'Your key stays in secure device storage and is sent to Google when scanning.',
         ]
       : [
-          'Works with OpenAI, OpenRouter, Groq, Together and other OpenAI compatible APIs. Pick a model that supports images.',
+          'Works with OpenAI, OpenRouter, Groq, Together and other OpenAI compatible APIs. Pick a model that supports images and JSON replies. The test button checks text only and does not prove photo support.',
           'Photos and typed meals go only to your provider. Voice recording needs Server scanner or your Gemini key.',
           isWeb
             ? 'In this browser, your key stays in memory and clears on reload.'
@@ -281,6 +281,9 @@ async function fetchKeyTest(url: string, init: RequestInit, timeoutMessage: stri
     clearTimeout(timer);
   }
 }
+
+export const GEMINI_KEY_TEST_SUCCESS = 'Gemini key works for a text reply. Photo scanning uses this same key and still needs Gemini quota for the photo.';
+export const OPENAI_TEST_SUCCESS = 'Text connection works. This test did not send a photo. Photo scanning still needs a model that supports images and JSON replies.';
 
 export async function testGeminiApiKey(apiKey?: string): Promise<void> {
   const candidate = apiKey?.trim() || (await getScannerCredentials()).apiKey;

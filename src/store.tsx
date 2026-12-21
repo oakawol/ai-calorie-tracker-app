@@ -1298,7 +1298,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const stepsDate = localDate();
       const [imported, summary] = await Promise.all([
         readHealthWeights(90, owner),
-        readHealthSummary(stepsDate, owner).catch(() => null),
+        readHealthSummary(stepsDate, owner, { fresh: manual }).catch(() => null),
       ]);
       if (turn !== revision.current) {
         healthSyncQueued.current = Boolean(healthSyncQueued.current || manual);
@@ -1324,7 +1324,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // sync forces the full ninety day export as the recovery path.
       for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeMealToHealth(log, owner, { force: manual }); }
       for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeWeightToHealth(weight, owner, { force: manual }); }
-      if (turn === revision.current) setHealthSyncMessage(`Health sync finished automatically. ${HEALTH_PROVIDER_NAME} controls which health data is shared; missing readings can mean no data or restricted access.`);
+      if (turn === revision.current) {
+        setHealthSyncMessage(status.partial
+          ? `${manual ? 'Health sync finished for allowed parts. ' : 'Health sync finished automatically for allowed parts. '}${status.message}`
+          : manual
+            ? `Health sync finished. ${HEALTH_PROVIDER_NAME} controls which health data is shared; missing readings can mean no data or restricted access.`
+            : `Health sync finished automatically. ${HEALTH_PROVIDER_NAME} controls which health data is shared; missing readings can mean no data or restricted access.`);
+      }
     } catch (err) {
       if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : `${HEALTH_PROVIDER_NAME} sync could not finish. Try again.`);
       if (manual) throw err;

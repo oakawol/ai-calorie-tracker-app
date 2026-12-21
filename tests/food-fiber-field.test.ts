@@ -20,7 +20,7 @@ describe('food confirm fiber and sugar fields', () => {
     expect(screen).toContain("fiber: extraText(extras.fiber)");
     expect(screen).toContain("sugar: extraText(extras.sugar)");
     expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [extraKey]: undefined }))");
-    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [extraKey]: value / Math.max(0.01, multiplier) }))");
+    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [extraKey]: value / Math.max(0.000001, multiplier) }))");
   });
 
   it('saves edited fiber and sugar into diary totals without stale values', () => {

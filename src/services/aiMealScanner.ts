@@ -6,6 +6,7 @@ import { getScannerCredentials } from '../lib/scannerSettings';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
 import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
+import { openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
 export type { ScannerIdentity };
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
@@ -639,7 +640,9 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
         { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
       ]),
     ] }],
-    max_tokens: 1200,
+    // Same output room as the Gemini photo path. A smaller cap cut
+    // long ingredient answers in half and lost the whole scan.
+    max_tokens: 2048,
     response_format: { type: 'json_object' },
   });
   if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
@@ -665,10 +668,13 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
   const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
   const first: unknown = choices[0];
   const message = isRecord(first) && isRecord(first.message) ? first.message : null;
-  const content = typeof message?.content === 'string' ? message.content : '';
+  const content = openAiContentText(message?.content);
   const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   let estimate: unknown;
-  try { estimate = JSON.parse(jsonText); } catch { throw new Error('No meal estimate was returned. Try a vision model or clearer photo.'); }
+  try { estimate = JSON.parse(jsonText); } catch {
+    if (openAiRanOutOfTokens(first)) throw new Error('Your AI provider ran out of room before finishing this photo scan. Try again or pick a model with more output room.');
+    throw new Error('No meal estimate was returned. Try a vision model or clearer photo.');
+  }
   return validateEstimate(estimate, { requireIngredients, stripIngredients: !requireIngredients });
 }
 
@@ -759,7 +765,7 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
       const payload: unknown = await response.json().catch(() => null);
       const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
       const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : null;
-      const content = typeof message?.content === 'string' ? message.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim() : '';
+      const content = openAiContentText(message?.content).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
       try { return cleanScannerIdentity(JSON.parse(content)); } catch { return null; }
     }
     if (!apiKey) return null;

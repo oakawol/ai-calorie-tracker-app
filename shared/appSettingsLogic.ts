@@ -79,8 +79,21 @@ export function formatWaterMl(ml: number, unit: WaterUnit, style: 'compact' | 'f
   return `${Math.round(finite(ml)).toLocaleString()} ml`;
 }
 export function formatWaterPairMl(totalMl: number, goalMl: number, unit: WaterUnit): string {
-  if (unit === 'floz') return `${trim(waterValueMl(totalMl, unit), 1)} / ${trim(waterValueMl(goalMl, unit), 1)} fl oz`;
-  return `${trim(totalMl / 1000, 1)} / ${trim(goalMl / 1000, 1)} L`;
+  // Pair rounding must never make an unfinished goal look finished,
+  // an over goal total look exact, or a real drink look like zero.
+  // Add decimal places only when the short form would hide that gap.
+  const total = unit === 'floz' ? waterValueMl(totalMl, unit) : finite(totalMl) / 1000;
+  const goal = unit === 'floz' ? waterValueMl(goalMl, unit) : finite(goalMl) / 1000;
+  let digits = 1;
+  while (digits < 3) {
+    const shownTotal = Number(total.toFixed(digits));
+    const shownGoal = Number(goal.toFixed(digits));
+    const hidesGap = total !== goal && shownTotal === shownGoal;
+    const hidesDrink = total > 0 && shownTotal === 0;
+    if (!hidesGap && !hidesDrink) break;
+    digits += 1;
+  }
+  return `${trim(total, digits)} / ${trim(goal, digits)} ${unit === 'floz' ? 'fl oz' : 'L'}`;
 }
 
 /**

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import Bell from 'lucide-react-native/icons/bell';
@@ -89,6 +89,18 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
     return () => { active = false; };
   }, [account]);
+  // Returning from Health Connect or Apple Health settings must
+  // show fresh permission status, not the cached Connected pill.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') return;
+      void getHealthStatus(account).then(setHealth).catch(() => undefined);
+      void refreshBackgroundSteps();
+    });
+    return () => subscription.remove();
+  // refreshBackgroundSteps reads the current account each call.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account]);
   const { wakingTime, sleepingTime, reminderFrequency, automaticReminders } = n.appSettings;
   useEffect(() => {
     let active = true;
@@ -177,9 +189,10 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         <SectionTitle
           icon={<HeartPulse color={C.red} size={20} />}
           title={HEALTH_PROVIDER_NAME}
-          pill={<StatusPill label={health?.enabled ? 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? 'good' : 'neutral'} />}
+          pill={<StatusPill label={health?.enabled ? health.partial ? 'Partly connected' : 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? health.partial ? 'warn' : 'good' : 'neutral'} />}
         />
         <Text style={s.sub}>Steps, active energy, weight, recovery and nutrition.</Text>
+        {!!health?.message && <Text style={s.sub}>{health.message}</Text>}
         {!health?.available && health && <Text style={s.sub}>{Platform.OS === 'android' ? 'Install or update Health Connect, then try again.' : Platform.OS === 'ios' ? 'Available in the iOS app with Apple Health enabled.' : 'Available in the iOS and Android app.'}</Text>}
         <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
           <Button
@@ -194,10 +207,13 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
               await refreshBackgroundSteps();
             })}
           />
-          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(n.syncHealth)} />}
+          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async () => { await n.syncHealth(); setHealth(await getHealthStatus(account)); })} />}
         </View>
         {Platform.OS === 'android' && health?.available && (
           <Button title="Manage permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />
+        )}
+        {Platform.OS === 'ios' && health?.enabled && health.partial && (
+          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async () => { setHealth(await requestHealthAccess(account)); await refreshBackgroundSteps(); })} />
         )}
       </InnerCard>
 

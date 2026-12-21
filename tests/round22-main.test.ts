@@ -78,7 +78,7 @@ describe('round 22 main fixes', () => {
     const log = read('client/screens/LogScreen.tsx');
     expect(log).toContain('cookingStyleServingGrams(approxBaseGrams, effectiveCookingStyle, multiplier');
     expect(log).toContain('g with cooking style');
-    expect(log.match(/baseMacros\.fat \* Math\.max\(0\.01, multiplier\)/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(log.match(/baseMacros\.fat \* Math\.max\(0\.000001, multiplier\)/g)?.length).toBeGreaterThanOrEqual(4);
   });
 
   it('store physical check drops impossible optional nutrients to unknown', () => {

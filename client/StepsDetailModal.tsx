@@ -112,7 +112,10 @@ function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSyst
     </Text>
     <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{parts.join(' · ')}</Text>
     {session.steps === null && session.distanceMeters === null && (
-      <Text style={[s.sub, { fontSize: 12 }]}>Steps and distance were not recorded for this session.</Text>
+      <Text style={[s.sub, { fontSize: 12 }]}>Steps and distance unknown for this session.</Text>
+    )}
+    {session.steps !== null && session.distanceMeters === null && (
+      <Text style={[s.sub, { fontSize: 12 }]}>Distance unknown for this session.</Text>
     )}
   </View>;
 }
@@ -241,8 +244,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               {detailRange === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
               <Text style={s.sub}>
                 {[
-                  totalDistance ? `Distance ${totalDistance}` : 'Distance unavailable',
-                  detail.totalActiveCalories !== null ? `Active burn ${NUMBER_FORMAT.format(Math.round(detail.totalActiveCalories))} kcal` : 'Active burn unavailable',
+                  totalDistance ? `Distance ${totalDistance}` : 'Distance unknown',
+                  detail.totalActiveCalories !== null ? `Active burn ${NUMBER_FORMAT.format(Math.round(detail.totalActiveCalories))} kcal` : 'Active burn unknown',
                 ].join(' · ')}
               </Text>
             </View>
@@ -281,7 +284,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 </View>
                 <Text style={[s.sub, { fontSize: 12 }]}>
                   {selectedBucket
-                    ? `${selectedLabel} · ${NUMBER_FORMAT.format(selectedBucket.steps ?? 0)} steps${selectedDistance ? ` · ${selectedDistance}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
+                    ? `${selectedLabel} · ${selectedBucket.steps === null ? 'Steps unknown' : `${NUMBER_FORMAT.format(selectedBucket.steps)} steps`} · ${selectedDistance ?? 'Distance unknown'}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ' · Active burn unknown'}`
                     : detailRange === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
                 </Text>
               </View>

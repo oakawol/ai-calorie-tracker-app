@@ -5474,7 +5474,7 @@ export default function RoomChatScreen() {
     // command, so the edited text stays exactly what was typed.
     const secretCommand = editing ? null : secretChatCommand(draftRef.current);
     if (secretCommand !== null) {
-      setReplyTo(null);
+      setReplyTo(current => current?.id === sentReplyToId ? null : current);
       const previousSecret = roomsRef.current.find(room => room.id === sentRoomId)?.secret;
       applyRooms(
         roomsRef.current.map(room => room.id === sentRoomId ? { ...room, secret: secretCommand } : room),
@@ -5504,9 +5504,12 @@ export default function RoomChatScreen() {
         undefined,
         { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['secret'] } },
       );
-      setReplyTo(null);
+      // A reply or draft started while the command was in flight
+      // is new work. Clear only the exact reply and saved draft
+      // this send carried.
+      setReplyTo(current => current?.id === sentReplyToId ? null : current);
       if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
-      draftsByRoomRef.current.delete(sentRoomId);
+      if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
       setShowEmoji(false);
       void hapticStrongSelection();
       showToast(secretCommand ? 'Secret chat on.' : 'Secret chat off.');
@@ -5514,7 +5517,7 @@ export default function RoomChatScreen() {
     }
     const silentCommand = editing ? null : silentChatCommand(draftRef.current);
     if (silentCommand !== null) {
-      setReplyTo(null);
+      setReplyTo(current => current?.id === sentReplyToId ? null : current);
       const previousSilent = roomsRef.current.find(room => room.id === sentRoomId)?.silentSend;
       applyRooms(
         roomsRef.current.map(room => room.id === sentRoomId ? { ...room, silentSend: silentCommand } : room),
@@ -5544,9 +5547,9 @@ export default function RoomChatScreen() {
         undefined,
         { captured, confirmRoomFields: { roomId: sentRoomId, fields: ['silentSend'] } },
       );
-      setReplyTo(null);
+      setReplyTo(current => current?.id === sentReplyToId ? null : current);
       if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
-      draftsByRoomRef.current.delete(sentRoomId);
+      if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
       setShowEmoji(false);
       void hapticStrongSelection();
       showToast(silentCommand ? 'Silent on. They will not get notifications.' : 'Silent off. Notifications are on again.');
@@ -5572,7 +5575,9 @@ export default function RoomChatScreen() {
       setReplyTo(current => current?.id === sentReplyToId ? null : current);
     }
     if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
-    draftsByRoomRef.current.delete(sentRoomId);
+    // Same guard for the saved draft on edit and normal send: a
+    // newer draft saved by a room switch during the send stays.
+    if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
     setShowEmoji(false);
   });
 

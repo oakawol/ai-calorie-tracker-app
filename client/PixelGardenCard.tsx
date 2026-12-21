@@ -93,6 +93,7 @@ interface PixelGardenCardProps {
   waterMl: number;
   waterGoalMl?: number;
   waterIsFloor?: boolean;
+  waterUnit?: 'ml' | 'floz';
   mealsLogged: number;
 }
 

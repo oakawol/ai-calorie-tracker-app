@@ -147,8 +147,8 @@ describe('round 5 main screens', () => {
     const health = read('src/services/healthKit.ts');
     expect(health).toContain('HKSyncVersion: Date.now()');
     expect(health).not.toContain('HKSyncVersion: 1');
-    expect(health).toContain('if (value === 0)');
-    expect(health).toContain('deleteObjects(type');
+    expect(health).toContain('(!entry.extra && entry.value === 0)');
+    expect(health).toContain('deleteObjects(entry.type');
     expect(health).toContain('addWeightTombstone');
     expect(health).toContain('readWeightTombstones');
     const connect = read('src/services/healthConnect.ts');

@@ -137,6 +137,105 @@ function registrableLabel(host) {
   return labels.at(-2) || '';
 }
 
+// Manufacturer domains for the one Exa search. The prompt has
+// always preferred manufacturer pages, but the Exa domain list
+// held only retailers and databases, so a manufacturer page
+// could never be found. Two safe routes only: a known maker
+// domain for a known brand, and the brand label domain itself,
+// the same proof reliableSource below accepts. A generic brand
+// word, Fresh or Royal, proves no domain, and a host that only
+// contains the brand text is never included or trusted.
+const GENERIC_BRAND_TOKENS = new Set([
+  'fresh', 'natural', 'organic', 'india', 'indian', 'food', 'foods',
+  'snack', 'snacks', 'best', 'royal', 'classic', 'premium', 'pure',
+  'happy', 'good', 'great', 'new', 'top', 'star', 'gold', 'golden',
+  'healthy', 'health', 'tasty', 'yummy', 'delicious', 'special',
+]);
+const MANUFACTURER_DOMAINS = new Map(Object.entries({
+  kurkure: ['pepsico.in', 'pepsico.com'],
+  lay: ['pepsico.in', 'pepsico.com'],
+  pepsi: ['pepsico.in', 'pepsico.com'],
+  'mountain dew': ['pepsico.in', 'pepsico.com'],
+  '7 up': ['pepsico.in', 'pepsico.com'],
+  mirinda: ['pepsico.in', 'pepsico.com'],
+  tropicana: ['pepsico.in', 'pepsico.com'],
+  maggi: ['nestle.in', 'nestle.com'],
+  nescafe: ['nestle.in', 'nestle.com'],
+  kitkat: ['nestle.in', 'nestle.com'],
+  munch: ['nestle.in', 'nestle.com'],
+  milkybar: ['nestle.in', 'nestle.com'],
+  cerelac: ['nestle.in', 'nestle.com'],
+  nestle: ['nestle.in', 'nestle.com'],
+  cadbury: ['cadbury.co.in', 'mondelezinternational.com'],
+  oreo: ['mondelezinternational.com'],
+  bournvita: ['mondelezinternational.com'],
+  tang: ['mondelezinternational.com'],
+  'coca cola': ['coca-cola.com'],
+  coke: ['coca-cola.com'],
+  sprite: ['coca-cola.com'],
+  fanta: ['coca-cola.com'],
+  'thums up': ['coca-cola.com'],
+  limca: ['coca-cola.com'],
+  'minute maid': ['coca-cola.com'],
+  kinley: ['coca-cola.com'],
+  haldiram: ['haldirams.com'],
+  britannia: ['britannia.co.in', 'britannia.com'],
+  parle: ['parleproducts.com', 'parleagro.com'],
+  'parle g': ['parleproducts.com'],
+  frooti: ['parleagro.com'],
+  appy: ['parleagro.com'],
+  amul: ['amul.com', 'amul.in'],
+  'mother dairy': ['motherdairy.com'],
+  dabur: ['dabur.com'],
+  bingo: ['itcportal.com'],
+  sunfeast: ['itcportal.com'],
+  yippee: ['itcportal.com'],
+  aashirvaad: ['itcportal.com'],
+  itc: ['itcportal.com'],
+  tata: ['tataconsumer.com', 'tata.com'],
+  'tata sampann': ['tataconsumer.com'],
+  'tata tea': ['tataconsumer.com'],
+  balaji: ['balajiwafers.com'],
+  bikaji: ['bikaji.com'],
+  'too yumm': ['tooyumm.com'],
+  'yoga bar': ['yogabars.in'],
+  epigamia: ['epigamia.com'],
+  'country delight': ['countrydelight.in'],
+  'milky mist': ['milkymist.com'],
+  heritage: ['heritagefoods.in'],
+  'kwality wall': ['kwalitywalls.in', 'hul.co.in'],
+  magnum: ['kwalitywalls.in', 'hul.co.in'],
+  cornetto: ['kwalitywalls.in', 'hul.co.in'],
+  kissan: ['hul.co.in'],
+  knorr: ['hul.co.in'],
+  bru: ['hul.co.in'],
+  lipton: ['hul.co.in'],
+  horlicks: ['haleon.com'],
+  boost: ['haleon.com'],
+  complan: ['zyduslife.com'],
+  'protein x': ['zyduslife.com'],
+}));
+
+export function packetManufacturerDomains(brand) {
+  const canonical = canonicalBrandText(brand);
+  const token = canonical.replace(/ /g, '');
+  const domains = [...(MANUFACTURER_DOMAINS.get(canonical) || [])];
+  if (token.length >= 3 && !GENERIC_BRAND_TOKENS.has(token)
+    && /^[a-z0-9]+$/.test(token)) {
+    domains.push(`${token}.com`, `${token}.in`, `${token}.co.in`);
+    // The possessive domain, haldirams.com for Haldiram, and the
+    // hyphen form of a two word brand, coca-cola.com.
+    if (!token.endsWith('s')) domains.push(`${token}s.com`);
+    if (canonical.includes(' ')) domains.push(`${canonical.replace(/ /g, '-')}.com`);
+  }
+  return [...new Set(domains)].slice(0, 8);
+}
+
+function isManufacturerHost(host, brand) {
+  return packetManufacturerDomains(brand)
+    .some(domain => host === domain || host.endsWith(`.${domain}`));
+}
+
 function reliableSource(candidate, groundingSources = []) {
   const host = sourceHost(candidate.source_url);
   if (!host) return false;
@@ -147,12 +246,15 @@ function reliableSource(candidate, groundingSources = []) {
   });
   if (groundingSources.length && !grounded) return false;
   if (RETAIL_HOSTS.some(retail => host === retail || host.endsWith(`.${retail}`))) return true;
-  // Manufacturer route: the registrable domain label must be exactly
-  // the brand, at least 3 characters. A host that merely contains the
-  // brand text, like fakeamul.com or amul.example.com, is not the
-  // manufacturer. Subdomains of the real brand domain still count.
+  // Manufacturer route: a known maker domain for this brand, or
+  // the registrable domain label exactly the brand, at least 3
+  // characters and never a generic word. A host that merely
+  // contains the brand text, like fakeamul.com or
+  // amul.example.com, is not the manufacturer. Subdomains of
+  // the real maker or brand domain still count.
+  if (isManufacturerHost(host, candidate.brand)) return true;
   const brandToken = canonicalBrandText(candidate.brand).replace(/ /g, '');
-  if (brandToken.length < 3) return false;
+  if (brandToken.length < 3 || GENERIC_BRAND_TOKENS.has(brandToken)) return false;
   // The domain carries the possessive form, haldirams.com for the
   // logo Haldiram's. Fold the label through the same canonical
   // form as the brand so both spellings name one manufacturer.
@@ -610,12 +712,15 @@ function nutrientEvidenceTolerance(key, value) {
 // fat after the plural fold in normalizePacketText.
 const CLAIM_FREE_SUBJECTS = [
   'added sugar', 'added salt', 'added flavoring', 'added coloring',
-  'palm oil', 'tran fat',
+  // Sugar alcohol is its own subject, never sugar: no sugar
+  // alcohol and sugar alcohol free say nothing about sugar,
+  // and low sugar alcohol is not a low sugar claim.
+  'sugar alcohol', 'palm oil', 'tran fat',
   'artificial flavoring', 'artificial coloring',
   'artificial flavor', 'artificial color', 'artificial preservative',
   'flavoring', 'coloring', 'flavor', 'color',
   'sugar', 'gluten', 'preservative', 'cholesterol', 'lactose',
-  'dairy', 'caffeine', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
+  'dairy', 'caffeine', 'alcohol', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
 ];
 // A combined printed claim is two claims in one line: no
 // artificial flavours or preservatives, without added
@@ -774,10 +879,20 @@ function claimPhraseInText(text, claim) {
   while (index >= 0) {
     const before = haystack.slice(0, index).trim().split(' ').filter(Boolean);
     const previous = before.at(-1) || '';
+    const after = haystack.slice(index + needle.length).trim().split(' ').filter(Boolean);
+    // A compound word after the phrase is another claim: low
+    // sugar alcohol and no sugar alcohol never prove low
+    // sugar or no sugar. The sugar alcohol claim itself ends
+    // in alcohol and still matches its own phrase.
+    const compound = claim.endsWith('sugar') && after[0] === 'alcohol';
     // A negation inside the claim itself, baked not fried, is
-    // part of the needle. Only a negation word standing right
-    // before the whole phrase turns it into its opposite.
-    if (!CLAIM_NEGATIONS.has(previous)) return true;
+    // part of the needle. A negation right before the phrase,
+    // and a withdrawn claim, no longer sugar free, not any
+    // longer no palm oil, formerly gluten free, is the
+    // opposite claim, never proof of it.
+    const withdrawn = /(?:^| )(?:no longer|not any longer|not longer|no more|not anymore|formerly|previously|used to be)(?: a| the)?$/
+      .test(before.slice(-5).join(' '));
+    if (!compound && !withdrawn && !CLAIM_NEGATIONS.has(previous)) return true;
     index = haystack.indexOf(needle, index + 1);
   }
   return false;
@@ -800,6 +915,37 @@ function claimsMatch(estimateClaims, candidateClaims, candidateText = '') {
     || claimPhraseInText(candidateText, claim));
 }
 
+// A missing variant field never makes a wrong variant exact.
+// When the variant fields are absent the flavour words in the
+// two names are the variant: Chatpata Masala in the estimate
+// name against Tangy Tomato in the candidate name is another
+// SKU even when the shared product words overlap enough and
+// the price agrees. Every flavour word in the estimate name
+// must stand in the candidate name, so a subset flavour,
+// Masala alone for Chatpata Masala, never matches, while a
+// generic name can still be completed by a searched variant.
+const FLAVOUR_TOKENS = new Set([
+  'masala', 'chatpata', 'tangy', 'tomato', 'peri', 'piri', 'cheese',
+  'cheesy', 'spicy', 'sweet', 'sour', 'salted', 'classic', 'original',
+  'pudina', 'mint', 'onion', 'cream', 'barbecue', 'bbq', 'jalapeno',
+  'chilli', 'chili', 'lemon', 'lime', 'pepper', 'garlic', 'oregano',
+  'roasted', 'smoked', 'tandoori', 'achari', 'hing', 'jeera', 'methi',
+  'schezwan', 'manchurian', 'ketchup', 'mustard', 'wasabi', 'salsa',
+  'nacho', 'ranch', 'amchur', 'imli', 'tamarind',
+]);
+
+function flavourTokensIn(text) {
+  return new Set(normalizePacketText(text).split(' ')
+    .filter(token => FLAVOUR_TOKENS.has(token)));
+}
+
+function flavourIdentityMatches(leftText, rightText) {
+  const left = flavourTokensIn(leftText);
+  const right = flavourTokensIn(rightText);
+  if (!left.size) return true;
+  return [...left].every(token => right.has(token));
+}
+
 function itemIdentityMatches(value, item, estimate = null) {
   const text = normalizePacketText(`${item?.title || ''} ${item?.snippet || ''}`);
   const brand = normalizePacketText(value.brand || estimate?.brand);
@@ -809,7 +955,41 @@ function itemIdentityMatches(value, item, estimate = null) {
   const productMatches = !product || tokenOverlap(product, text) >= 0.6;
   const variantMatches = !variant || packetTextIncludes(text, variant) || tokenOverlap(variant, text) >= 0.99;
   const claimMatches = claimsMatch(estimate?.claims, value.claims, text);
-  return brandMatches && productMatches && variantMatches && claimMatches;
+  const flavourMatches = !estimate || flavourIdentityMatches(
+    `${estimate.food_name || ''} ${estimate.product_variant || ''}`,
+    `${value.product_name || value.food_name || ''} ${value.variant || ''}`,
+  );
+  return brandMatches && productMatches && variantMatches && claimMatches && flavourMatches;
+}
+
+// Serving grams printed in a source, tied to the word serving
+// itself: serving size 56.2 g, per 56.2 g serving, per serving
+// (56.2 g). A candidate serving_size_g field alone proves
+// nothing, so per serving values become per pack or per 100 g
+// values only when a source prints that serving weight.
+function explicitServingGrams(item) {
+  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
+    .toLowerCase().replace(/(\d),(\d)/g, '$1$2');
+  const unit = '(kg|kilograms?|grams?|gms?|gm|g|millilitres?|milliliters?|ml|litres?|liters?|l)';
+  const patterns = [
+    new RegExp(`\\b(?:serving|serve|portion)\\s+size\\s*[:\\-]?\\s*\\(?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
+    new RegExp(`\\b(?:serving|serve|portion)\\s*(?:[:\\-]\\s*\\(?\\s*|\\(\\s*)(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
+    new RegExp(`\\bper\\s+(\\d+(?:\\.\\d+)?)\\s*${unit}\\s+(?:serving|serve|portion)\\b`, 'g'),
+    new RegExp(`(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${unit}\\s+(?:serving|serve|portion)\\b`, 'g'),
+    new RegExp(`\\b(?:per|each|one|1)\\s+(?:serving|serve|portion)\\s*(?:of\\s+|\\(\\s*)(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'g'),
+  ];
+  const grams = new Set();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index + match[0].lastIndexOf(match[1]);
+      if (!exactNumberContext(text, start, start + match[1].length)) continue;
+      const factor = match[2] === 'kg' || match[2].startsWith('kilogram')
+        || match[2] === 'l' || match[2].startsWith('lit') ? 1000 : 1;
+      const value = Number(match[1]) * factor;
+      if (Number.isFinite(value) && value > 0 && value <= 5000) grams.add(Math.round(value * 10) / 10);
+    }
+  }
+  return grams;
 }
 
 export function packetCandidateWithSourceEvidence(value, items = [], estimate = null) {
@@ -840,16 +1020,25 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     // coincidence, never proof.
     const contexts = nutritionBasisContexts(item, value);
     const packWeight = Number(value.pack_weight_g) || 0;
-    const servingWeight = Number(value.serving_size_g) || 0;
+    // Per serving values are per pack or per 100 g values only
+    // when a source ties the serving grams to that weight: the
+    // nutrition source itself, or an identity source for the
+    // same exact SKU. The candidate serving field alone, which
+    // the extraction model may have copied from the pack
+    // weight, never proves the equivalence.
+    const printedServingGrams = new Set([
+      ...explicitServingGrams(item),
+      ...identityItems.flatMap(identityItem => [...explicitServingGrams(identityItem)]),
+    ]);
+    const servingIs = target => target > 0 && [...printedServingGrams]
+      .some(grams => Math.abs(grams - target) <= Math.max(0.11, target * 0.01));
     const allowedTypes = name => name === 'per100'
       ? ['unknown', 'per100',
         ...(packWeight && Math.abs(packWeight - 100) <= 0.11 ? ['pack'] : []),
-        ...(servingWeight && Math.abs(servingWeight - 100) <= 0.11 ? ['serving'] : [])]
+        ...(servingIs(100) ? ['serving'] : [])]
       : ['unknown', 'pack',
         ...(packWeight && Math.abs(packWeight - 100) <= 0.11 ? ['per100'] : []),
-        ...(servingWeight && packWeight
-          && Math.abs(servingWeight - packWeight) <= Math.max(0.11, packWeight * 0.01)
-          ? ['serving'] : [])];
+        ...(servingIs(packWeight) ? ['serving'] : [])];
     const basis = ['per100', 'perPack'].find(name => {
       const source = name === 'per100' ? per100 : perPack;
       const allowed = contexts.filter(context => allowedTypes(name).includes(context.type));
@@ -866,6 +1055,14 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
         if (supported.nutrition_per_100g) delete supported.nutrition_per_100g[key];
         if (supported.nutrition_per_pack) delete supported.nutrition_per_pack[key];
       }
+    }
+    // A printed serving weight that contradicts the candidate
+    // serving field makes that field unknown. It never rides
+    // along to scale a later merge on a wrong basis.
+    if (supported.serving_size_g && printedServingGrams.size
+      && ![...printedServingGrams].some(grams =>
+        Math.abs(grams - supported.serving_size_g) <= Math.max(0.11, supported.serving_size_g * 0.01))) {
+      delete supported.serving_size_g;
     }
     supported.source_url = item.link;
     if (!identityItems.includes(item)) supported.source_name = sourceHost(item.link) || supported.source_name;
@@ -900,7 +1097,15 @@ export function packetIdentityMatches(estimate, candidate) {
     (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
   const claimMatches = claimsMatch(estimate.claims, candidate.claims, candidateName);
+  // Missing variant fields on either side: the flavour words
+  // in the names still name the variant, and a different or
+  // subset flavour is a different SKU.
+  const flavourMatches = flavourIdentityMatches(
+    `${estimateName} ${estimate.product_variant || ''}`,
+    candidateName,
+  );
   return brandMatches && productMatches && variantMatches && priceMatches && claimMatches
+    && flavourMatches
     && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
@@ -928,10 +1133,15 @@ function searchedPacketNutrition(candidate, precise = false) {
 export function isMixedPacketEstimate(estimate, kind = 'photo') {
   if (!estimate || kind === 'packet' || kind === 'label') return false;
   if (estimate.food_type === 'mixed') return true;
-  if (estimate.food_type === 'home_meal' || estimate.food_type === 'back_label') return false;
+  if (estimate.food_type === 'home_meal') return false;
+  // A back_label food type from typed or voice words is a
+  // claim, never a printed label. It must not hide a mixed
+  // meal from the component search or finish exact unsearched.
+  if (estimate.food_type === 'back_label' && kind !== 'voice') return false;
   return (estimate.ingredients?.length ?? 0) > 1 && Boolean(
     estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
-    estimate.claims?.length || estimate.needs_pack_weight,
+    estimate.claims?.length || estimate.needs_pack_weight ||
+    estimate.food_type === 'back_label' || estimate.food_type === 'packet',
   );
 }
 
@@ -1030,9 +1240,12 @@ function packetComponentIndex(estimate, candidate) {
   return -1;
 }
 
-function printedPacketComponent(estimate, ingredient) {
+function printedPacketComponent(estimate, ingredient, kind = 'photo') {
   void ingredient;
-  return Boolean(estimate.source_badges?.includes('back_label'));
+  // Words alone never print a label: a back_label badge or
+  // food type on a typed or voice estimate is a model claim.
+  return kind !== 'voice'
+    && Boolean(estimate.source_badges?.includes('back_label'));
 }
 
 /**
@@ -1043,7 +1256,8 @@ function printedPacketComponent(estimate, ingredient) {
 export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
   const ingredients = (estimate.ingredients || []).map(item => ({ ...item }));
   const proven = estimate.needs_pack_weight !== true && Boolean(estimate.source_badges?.some(badge =>
-    badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label'));
+    badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts'
+    || (badge === 'back_label' && kind !== 'voice')));
   const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   if (kind === 'photo') badges.add('front');
   if (proven) {
@@ -1071,7 +1285,7 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
     return { ...base, ingredients, unknown_nutrients: ['fiber', 'sugar'] };
   }
   const nextIngredients = ingredients.map((item, itemIndex) => {
-    if (itemIndex !== index || printedPacketComponent(estimate, item)) return item;
+    if (itemIndex !== index || printedPacketComponent(estimate, item, kind)) return item;
     const { fiber_g: _fiber, sugar_g: _sugar, ...rest } = item;
     return rest;
   });
@@ -1091,29 +1305,47 @@ function packetComponentAmount(quantity, candidate) {
     'one-half': 0.5, 'one half': 0.5,
     'two thirds': 2 / 3, dedh: 1.5, dhai: 2.5,
     ek: 1, one: 1, do: 2, two: 2,
-    teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5,
+    teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5,
+    chhe: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8,
+    nau: 9, nine: 9, das: 10, ten: 10,
   };
   // A fraction pack is a fraction, never its denominator: 1/2
   // pack is half a pack, not two packs. Half a pack, a half
   // pack, quarter pack and one and a half packs read the same.
+  // Two and a half packs is two and a half, never the half
+  // alone, and 2 1/2 packs and 2½ packs read the same way.
   const containerWord = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
   // A pack weight may sit between the count and the container:
   // half of a 56.2 g pack, half a 56.2 gm pack. That weight
   // names the pack, it is not the amount eaten.
   const descriptor = '(?:of\\s+(?:a\\s+|the\\s+)?)?(?:a\\s+|the\\s+)?(?:\\d+(?:\\.\\d+)?\\s*(?:kg|grams?|gms?|gm|g|ml)\\s+)?(?:whole\\s+)?';
+  const wholeWord = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)';
+  const mixedCount = raw.match(new RegExp(
+    `\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half[\\s-]+${descriptor}${containerWord}\\b`,
+  ));
+  const mixedFraction = raw.match(new RegExp(
+    `\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`,
+  ));
+  const mixedUnicode = raw.match(new RegExp(
+    `\\b(\\d+)\\s*([½¼¾])[\\s-]*${descriptor}${containerWord}\\b`,
+  ));
   const fraction = raw.match(new RegExp(`\\b(\\d+)\\s*\\/\\s*(\\d+)[\\s-]+${descriptor}${containerWord}\\b`));
   const unicodeFraction = raw.match(new RegExp(`([½¼¾])[\\s-]*${descriptor}${containerWord}\\b`));
-  const mixedCount = raw.match(new RegExp(`\\b(?:one|ek|1)\\s+and\\s+(?:a\\s+)?half[\\s-]+${descriptor}${containerWord}\\b`));
-  const container = fraction || unicodeFraction || mixedCount || raw.match(new RegExp(
-    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|five)[\\s-]+${descriptor}${containerWord}\\b`,
+  const container = mixedCount || mixedFraction || mixedUnicode || fraction || unicodeFraction || raw.match(new RegExp(
+    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|one-half|one half|\\d+(?:\\.\\d+)?|half|aadha|aadhi|quarter|chauthai|dedh|dhai|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)[\\s-]+${descriptor}${containerWord}\\b`,
   ));
   if (container) {
-    const count = fraction
-      ? Number(fraction[1]) / Number(fraction[2])
-      : unicodeFraction
-        ? { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicodeFraction[1]]
-        : mixedCount ? 1.5
-          : countWords[container[1]] ?? Number(container[1]);
+    const count = mixedCount
+      ? (countWords[mixedCount[1]] ?? Number(mixedCount[1])) + 0.5
+      : mixedFraction
+        ? Number(mixedFraction[1]) + Number(mixedFraction[2]) / Number(mixedFraction[3])
+        : mixedUnicode
+          ? Number(mixedUnicode[1]) + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[mixedUnicode[2]]
+          : fraction
+            ? Number(fraction[1]) / Number(fraction[2])
+            : unicodeFraction
+              ? { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicodeFraction[1]]
+              : countWords[container[1]] ?? Number(container[1]);
     if (!Number.isFinite(count) || count <= 0 || count > 20) return null;
     const wholeGrams = count * packWeight;
     if (distinctGrams.length > 1) return null;
@@ -1180,7 +1412,7 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
   }
   // Printed back label values win even when the model did not return
   // a pack weight. Search may only fill missing fiber and sugar.
-  const printedWins = printedPacketComponent(estimate, ingredient) &&
+  const printedWins = printedPacketComponent(estimate, ingredient, kind) &&
     estimate.needs_pack_weight !== true;
   const exactName = [candidate.brand, candidate.product_name, candidate.variant].filter(Boolean).join(' ');
   const quantity = amount.count === 1 && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
@@ -1251,7 +1483,10 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   // as the pack weight was readable. Search only fills missing
   // values, and only when the printed basis is known, so a searched
   // whole pack number never lands beside printed per serve macros.
-  const printedCore = estimate.needs_pack_weight !== true && (
+  // Typed and voice words never print a label, so a back_label
+  // food type or badge there is a model claim and search
+  // values replace it like any other packet estimate.
+  const printedCore = kind !== 'voice' && estimate.needs_pack_weight !== true && (
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
     || Boolean(estimate.source_badges?.includes('back_label'))
   );
@@ -1265,28 +1500,65 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   if (estimate.pack_weight_grams &&
       Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
   const merged = { ...estimate };
+  if (kind === 'voice' && merged.food_type === 'back_label') merged.food_type = 'packet';
   const fields = merged;
-  const serveGrams = estimate.label_serving_grams || candidate.serving_size_g ||
-    (estimate.serving_grams && estimate.serving_grams < candidate.pack_weight_g * 0.99 ? estimate.serving_grams : undefined);
   const wholeCalories = searched.estimated_calories;
-  const perServeCalories = serveGrams && wholeCalories ? wholeCalories * serveGrams / candidate.pack_weight_g : undefined;
   const close = (value, target) => target !== undefined && Math.abs(value - target) <= Math.max(8, target * 0.15);
-  const printedPerServe = printedCore && Boolean(serveGrams) && close(estimate.estimated_calories, perServeCalories) &&
-    !close(estimate.estimated_calories, wholeCalories);
-  const printedWhole = printedCore && (kind === 'packet'
-    ? !printedPerServe
-    : close(estimate.estimated_calories, wholeCalories));
+  // The printed basis is the gram amount whose searched
+  // calories match the printed calories: the whole pack, the
+  // label serving, the estimate serving, the candidate
+  // serving, or 100 g. A label read per 100 g with a 100 g
+  // serving is a 100 g basis even when the searched serving
+  // is 20 g, so missing values fill at the 100 g scale and
+  // never at the 20 g serving scale beside per 100 g macros.
+  let printedBasisGrams = null;
+  if (printedCore && wholeCalories) {
+    const basisOptions = [
+      candidate.pack_weight_g,
+      estimate.label_serving_grams,
+      estimate.serving_grams,
+      candidate.serving_size_g,
+      100,
+    ].filter(grams => Number.isFinite(grams) && grams > 0)
+      .filter((grams, index, list) => list.findIndex(other =>
+        Math.abs(other - grams) <= Math.max(0.11, grams * 0.01)) === index);
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const grams of basisOptions) {
+      const expected = wholeCalories * grams / candidate.pack_weight_g;
+      if (!close(estimate.estimated_calories, expected)) continue;
+      const diff = Math.abs(estimate.estimated_calories - expected) / Math.max(expected, 1);
+      if (diff < bestDiff - 0.001) {
+        bestDiff = diff;
+        printedBasisGrams = grams;
+      }
+    }
+    if (printedBasisGrams === null && kind === 'packet') {
+      // The packet flow reads the whole pack, so printed
+      // values that match no searched basis still stand as
+      // whole pack values and search fills on that basis.
+      printedBasisGrams = candidate.pack_weight_g;
+    }
+    if (printedBasisGrams === null && kind === 'label') {
+      // The label flow reads one serving. The estimate
+      // serving grams are that basis, before any searched
+      // serving size.
+      printedBasisGrams = estimate.serving_grams || estimate.label_serving_grams
+        || candidate.serving_size_g || null;
+    }
+  }
+  const printedWhole = printedCore && printedBasisGrams !== null
+    && Math.abs(printedBasisGrams - candidate.pack_weight_g)
+      <= Math.max(0.11, candidate.pack_weight_g * 0.01);
   const keepPrinted = printedCore;
   // Scale for filling a missing printed value from searched whole
   // pack nutrition. Null means the printed basis is unproven, so
   // missing values stay unknown instead of mixing bases.
   const fillScale = !keepPrinted ? 1
-    : printedWhole || (printedPerServe && kind === 'packet') ? 1
-    : printedPerServe || kind === 'label'
-      ? (serveGrams ? serveGrams / candidate.pack_weight_g : null)
-      : null;
-  if (printedPerServe && kind === 'packet' && serveGrams) {
-    const ratio = candidate.pack_weight_g / serveGrams;
+    : kind === 'packet' && printedBasisGrams !== null ? 1
+    : printedBasisGrams !== null ? printedBasisGrams / candidate.pack_weight_g
+    : null;
+  if (kind === 'packet' && printedCore && printedBasisGrams !== null && !printedWhole) {
+    const ratio = candidate.pack_weight_g / printedBasisGrams;
     for (const [, field, , round] of NUTRIENTS) {
       if (typeof fields[field] === 'number') fields[field] = round(fields[field] * ratio);
     }
@@ -1303,13 +1575,13 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     }
   }
   merged.pack_weight_grams = estimate.pack_weight_grams ?? candidate.pack_weight_g;
-  if ((printedPerServe || kind === 'label') && keepPrinted && serveGrams && kind !== 'packet') {
-    merged.serving_grams = serveGrams;
-    if (kind === 'label') {
-      merged.serving_description = `${serveGrams} g`;
-      merged.quantity = `${merged.pack_weight_grams} g`;
-    }
-  } else if (!keepPrinted || printedWhole || (printedPerServe && kind === 'packet')) {
+  if (keepPrinted && printedBasisGrams !== null && kind === 'label') {
+    merged.serving_grams = printedBasisGrams;
+    merged.serving_description = `${printedBasisGrams} g`;
+    merged.quantity = `${merged.pack_weight_grams} g`;
+  } else if (keepPrinted && printedBasisGrams !== null && kind !== 'packet' && !printedWhole) {
+    merged.serving_grams = printedBasisGrams;
+  } else if (!keepPrinted || printedWhole || (keepPrinted && kind === 'packet' && printedBasisGrams !== null)) {
     merged.serving_grams = merged.pack_weight_grams;
     merged.quantity = `${merged.pack_weight_grams} g`;
     merged.serving_description = `1 pack (${merged.pack_weight_grams} g)`;

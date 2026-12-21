@@ -280,7 +280,7 @@ export default function SettingsScreen() {
   };
 
   const sections = useMemo(() => [
-    'Personal Info', 'App Settings', 'Chat Media', 'App Updates', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
+    'Personal Info', 'App Settings', 'Chat Media', 'App Updates', 'Body Fat Precision', 'AI Scanner and Provider', 'Reset Password',
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = useMemo(() => {
@@ -291,7 +291,7 @@ export default function SettingsScreen() {
       'Chat Media': 'chat media cache storage photos videos phone offline clear cloud video download',
       'App Updates': 'app updates update version ota download new',
       'Body Fat Precision': 'body fat precision percent lean mass',
-      'Gemini API Key': 'gemini api key scanner ai intelligence openai provider model',
+      'AI Scanner and Provider': 'gemini google ai studio api key scanner ai intelligence openai compatible provider model vision image photo json byok own key base url endpoint server scanner test connection remove key quota',
       'Reset Password': 'reset change password sign in email code login forgot',
       'Manage Subscription': 'manage subscription plan free trial cancel premium pay',
       'Help and Support': 'help support stuck sync problem contact',
@@ -664,10 +664,10 @@ export default function SettingsScreen() {
         </Card>
       )}
 
-      {visibleSections.includes('Gemini API Key') && (
+      {visibleSections.includes('AI Scanner and Provider') && (
         <>
-          <Card>{sectionHeader('Gemini API Key')}</Card>
-          {openSection === 'Gemini API Key' && <IntelligenceSettings />}
+          <Card>{sectionHeader('AI Scanner and Provider')}</Card>
+          {openSection === 'AI Scanner and Provider' && <IntelligenceSettings />}
         </>
       )}
 

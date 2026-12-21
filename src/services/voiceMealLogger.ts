@@ -7,6 +7,7 @@ import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, ref
 import { isBrandedPacketEstimate, isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 import { geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
+import { openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
@@ -275,13 +276,12 @@ async function openAiJson(prompt: string, config: OpenAiVoiceConfig, signal: Abo
   const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
   const first: unknown = choices[0];
   const message = isRecord(first) && isRecord(first.message) ? first.message : null;
-  const content = typeof message?.content === 'string'
-    ? message.content
-    : Array.isArray(message?.content)
-      ? message.content.map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('')
-      : '';
+  const content = openAiContentText(message?.content);
   const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  try { return JSON.parse(jsonText); } catch { throw new Error('No meal was understood. Try describing the foods and quantities again.'); }
+  try { return JSON.parse(jsonText); } catch {
+    if (openAiRanOutOfTokens(first)) throw new Error('Your AI provider ran out of room before finishing this meal. Try again or pick a model with more output room.');
+    throw new Error('No meal was understood. Try describing the foods and quantities again.');
+  }
 }
 
 /**
@@ -336,6 +336,13 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     if (reference) return reference;
   }
   let lastError: unknown;
+  // Packet search runs once for this meal, even when the parse is
+  // retried. A second search would bill the user key again for the
+  // same pack. The first search result is reused for the same pack
+  // and a different pack on retry stays gated without a new search.
+  let packetSearchDone = false;
+  let packetSearchKey = '';
+  let packetSearchResult: ScannerEstimate | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
@@ -349,7 +356,18 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
       }
       const branded = isBrandedPacketEstimate(matched);
       if (!branded && !isMixedPacketEstimate(matched, 'voice')) { assertFiberSugarKnownOrHonestlyUnknown(matched); return matched; }
-      const enriched = await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
+      const searchKey = `${matched.brand ?? ''} ${matched.food_name} ${matched.product_variant ?? ''}`.toLowerCase().replace(/\s+/g, ' ').trim();
+      let enriched: ScannerEstimate;
+      if (!packetSearchDone) {
+        packetSearchDone = true;
+        packetSearchKey = searchKey;
+        enriched = await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
+        packetSearchResult = enriched;
+      } else if (packetSearchResult && packetSearchKey === searchKey) {
+        enriched = packetSearchResult;
+      } else {
+        enriched = gateUnsearchedPacket(matched, 'voice');
+      }
       let gated = gateUnsearchedPacket(enriched, 'voice');
       // A mixed component merge already accounts for the amount eaten.
       // Scaling here would multiply the home food by the pack count as well.

@@ -63,8 +63,8 @@ describe('Gemini Transcribe Live voice logging', () => {
     expect(voice).toContain('interimInputTranscription');
     expect(server).toContain("'/scanner/voice/live/socket'");
     expect(server).toContain('geminiTranscribeRecorded');
-    expect(server).toContain('vercelTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })');
-    expect(server).toContain('pollinationsTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript })');
+    expect(server).toContain('vercelTextEstimate(voiceParsePrompt(transcript, false), { kind: \'voice\', userText: transcript })');
+    expect(server).toContain('pollinationsTextEstimate(voiceParsePrompt(transcript, false), { kind: \'voice\', userText: transcript })');
     expect(server).toContain('enrichVoiceEstimate');
     expect(server).toContain('geminiEstimate([{ text: voiceParsePrompt(transcript, false) }]');
     const health = readFileSync('server/calorie-api/server-round21.mjs', 'utf8');

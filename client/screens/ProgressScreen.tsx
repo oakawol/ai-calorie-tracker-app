@@ -537,7 +537,7 @@ export default function ProgressScreen() {
         <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticStrongSelection(); setWrappedOpen(true); }} />
       </Card>
 
-      <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} waterIsFloor={todayWaterFloor} mealsLogged={todayLogs.length} />
+      <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} waterIsFloor={todayWaterFloor} waterUnit={waterUnit} mealsLogged={todayLogs.length} />
       </Deferred>
       <WeeklyWrappedModal
         visible={wrappedOpen}

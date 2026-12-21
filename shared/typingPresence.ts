@@ -74,7 +74,20 @@ export function typersVisibleEqual(a: readonly TyperPresence[], b: readonly Type
 }
 
 export function typingLabel(typers: TyperPresence[]): string {
-  const names = [...new Set(typers.map(typer => typer.displayName.trim()).filter(Boolean))];
+  // Count people by user id, not by name: two members who share
+  // a display name are two typers, and one member listed twice
+  // is still one.
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const typer of typers) {
+    const name = typer.displayName.trim();
+    if (!name) continue;
+    if (typer.userId) {
+      if (seen.has(typer.userId)) continue;
+      seen.add(typer.userId);
+    }
+    names.push(name);
+  }
   if (!names.length) return '';
   if (names.length === 1) return `${names[0]} typing…`;
   if (names.length === 2) return `${names[0]} and ${names[1]} typing…`;

@@ -266,7 +266,12 @@ test('round30 server nutrition basis proof and grams of protein', () => {
   };
   assert.equal(r30Evidence(`No palm oil. Nutrition per 100 g: ${r30Nutrition}`, perPack), null);
   assert.ok(r30Evidence(`No palm oil. Nutrition per pack: ${r30Nutrition}`, perPack));
-  assert.ok(r30Evidence(`No palm oil. Nutrition per serving: ${r30Nutrition}`, perPack));
+  // Round31: per serving proof needs the serving grams tied
+  // in a source, not only the candidate serving field.
+  assert.equal(r30Evidence(`No palm oil. Nutrition per serving: ${r30Nutrition}`, perPack), null);
+  assert.ok(r30Evidence(
+    `No palm oil. Serving size 56.2 g. Nutrition per serving: ${r30Nutrition}`, perPack,
+  ));
   assert.ok(r30Evidence(
     'No palm oil. Per serving: Energy 104 kcal protein 1.3 g carbs 11.8 g fat 5.7 g. '
     + `Per 100 g: ${r30Nutrition}.`,

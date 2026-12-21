@@ -13,17 +13,31 @@ export interface ChatLinkPreview {
 
 const PRIVATE_HOST = /^(localhost|.*\.(local|internal|home|lan))$/i;
 
+// Balanced bracket trimmer, same rule as the client rich text
+// parser and the server: sentence punctuation goes one character
+// at a time, a closing bracket balanced inside the link stays,
+// and an unbalanced closing bracket goes even when punctuation
+// follows it.
+export function trimChatLinkTail(candidate: string): string {
+  let end = candidate.length;
+  while (end > 0) {
+    const tail = candidate[end - 1]!;
+    if ('.,!?;:\'"”’'.includes(tail)) { end -= 1; continue; }
+    const open = tail === ')' ? '(' : tail === ']' ? '[' : tail === '}' ? '{' : null;
+    if (!open) break;
+    const slice = candidate.slice(0, end);
+    const opens = slice.split(open).length - 1;
+    const closes = slice.split(tail).length - 1;
+    if (closes <= opens) break;
+    end -= 1;
+  }
+  return candidate.slice(0, end);
+}
+
 export function firstChatLinkUrl(text: string): string | null {
   const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
   if (!match) return null;
-  let candidate = match[0];
-  for (;;) {
-    const trimmed = candidate.replace(/[)\].,!?;:'"”’]+$/g, '');
-    if (trimmed === candidate) break;
-    if (candidate.endsWith(')') &&
-        (candidate.match(/\(/g) || []).length >= (candidate.match(/\)/g) || []).length) break;
-    candidate = trimmed;
-  }
+  const candidate = trimChatLinkTail(match[0]);
   try {
     const parsed = new URL(candidate);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;

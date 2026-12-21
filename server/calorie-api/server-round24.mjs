@@ -45,7 +45,32 @@ const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
 // A fraction pack is a fraction, never its denominator: 1/2
 // pack is half a pack, not two packs. Half a pack, a half
 // pack, quarter pack and one and a half packs read the same.
+// Two and a half packs is two and a half, never the half
+// alone, and 2 1/2 packs and 2½ packs read the same way.
 function packCountFromText(text) {
+  const wholeWord = '(\\d+|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten)';
+  const mixedHalf = text.match(new RegExp(
+    `\\b${wholeWord}[\\s-]+and[\\s-]+(?:a[\\s-]+)?half\\s+(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+  ));
+  if (mixedHalf) {
+    const count = (PACK_COUNT_WORDS[mixedHalf[1]] ?? Number(mixedHalf[1])) + 0.5;
+    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  }
+  const mixedFraction = text.match(new RegExp(
+    `\\b(\\d+)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+  ));
+  if (mixedFraction) {
+    const count = Number(mixedFraction[1])
+      + Number(mixedFraction[2]) / Number(mixedFraction[3]);
+    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  }
+  const mixedUnicode = text.match(new RegExp(
+    `\\b(\\d+)\\s*([½¼¾])\\s*(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+  ));
+  if (mixedUnicode) {
+    return Number(mixedUnicode[1])
+      + { '½': 0.5, '¼': 0.25, '¾': 0.75 }[mixedUnicode[2]];
+  }
   const fraction = text.match(new RegExp(
     `\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:of\\s+(?:a\\s+|the\\s+)?)?(?:whole\\s+)?${PACK_CONTAINER}\\b`,
   ));
@@ -57,9 +82,6 @@ function packCountFromText(text) {
     `([½¼¾])\\s*(?:of\\s+(?:a\\s+|the\\s+)?)?${PACK_CONTAINER}\\b`,
   ));
   if (unicode) return { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicode[1]];
-  if (new RegExp(`\\b(?:one|ek|1)\\s+and\\s+(?:a\\s+)?half\\s+${PACK_CONTAINER}\\b`).test(text)) {
-    return 1.5;
-  }
   // Pack ka aadha is half of the pack, fraction after the pack.
   const packFraction = text.match(new RegExp(
     `\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai)\\b`,
@@ -200,8 +222,11 @@ export function gramsProvenByUser(grams, statedGrams = []) {
 export function provenEstimateGrams(estimate = {}, { kind = '', userText = '', searchedProof = false } = {}) {
   const packGrams = Number(estimate.pack_weight_grams) || 0;
   const servingGrams = Number(estimate.serving_grams) || 0;
+  // A back_label food type proves printed grams only from a
+  // photo. Typed and voice words claiming a back label never
+  // raise the caps, and neither does a missing kind.
   const printed = kind === 'packet' || kind === 'label'
-    || estimate.food_type === 'back_label';
+    || (kind === 'photo' && estimate.food_type === 'back_label');
   // Pack weight wins over serving grams: a serving larger than
   // its own pack is a model error, never extra proof.
   if (printed) return packGrams || servingGrams;
@@ -211,7 +236,7 @@ export function provenEstimateGrams(estimate = {}, { kind = '', userText = '', s
   const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
     .every(field => Number.isFinite(Number(estimate[field])) && estimate[field] !== undefined
       && estimate[field] !== null && Number(estimate[field]) >= 0);
-  const frontPrinted = estimate.food_type === 'packet'
+  const frontPrinted = kind === 'photo' && estimate.food_type === 'packet'
     && estimate.needs_pack_weight !== true && packGrams > 0
     && optionalComplete && estimate.confidence !== 'low';
   if (frontPrinted) return packGrams;

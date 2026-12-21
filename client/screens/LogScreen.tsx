@@ -708,6 +708,8 @@ export default function LogScreen() {
   const [baseMacros, setBaseMacros] = useState<Macros>({ calories: 0, protein: 0, carbs: 0, fat: 0 });
   const [unit, setUnit] = useState<Unit>('gram');
   const [qty, setQty] = useState(1);
+  const [qtyText, setQtyText] = useState('1');
+  const [saturatedTyped, setSaturatedTyped] = useState(false);
   const [macroInputs, setMacroInputs] = useState({ calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturated: '', trans: '', added: '' });
   type PreviewExtras = { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number; transFat?: number; addedSugar?: number };
   const [baseExtras, setBaseExtras] = useState<PreviewExtras>({});
@@ -889,13 +891,13 @@ export default function LogScreen() {
   const knownBaseGrams = baseQuantity.grams;
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
-  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle, Math.max(0.01, multiplier)) : null;
+  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.000001, multiplier)), effectiveCookingStyle, Math.max(0.000001, multiplier)) : null;
 
   const syncInputs = (base: Macros, mult: number, style: CookingStyle, extras: PreviewExtras = baseExtras, packaged = isPackagedFood(food)) => {
-    const values = applyCookingStyle(scaleMacros(base, Math.max(0.01, mult)), packaged ? 'normal' : style, Math.max(0.01, mult));
+    const values = applyCookingStyle(scaleMacros(base, Math.max(0.000001, mult)), packaged ? 'normal' : style, Math.max(0.000001, mult));
     const extraText = (value: number | undefined) => value === undefined
       ? ''
-      : String(Math.round(value * Math.max(0.01, mult) * 1000) / 1000);
+      : String(Math.round(value * Math.max(0.000001, mult) * 1000) / 1000);
     setMacroInputs({
       calories: String(Math.round(values.calories)),
       protein: String(Math.round(values.protein * 10) / 10),
@@ -937,6 +939,7 @@ export default function LogScreen() {
     multiplier: number;
     unit: Unit;
     cookingStyle: CookingStyle;
+    saturatedTyped?: boolean;
     editName?: string;
     favorite: boolean;
   };
@@ -944,6 +947,7 @@ export default function LogScreen() {
     multiplier,
     unit,
     cookingStyle: effectiveCookingStyle,
+    saturatedTyped,
     editName: food && editName.trim() && editName.trim() !== food.name ? editName : undefined,
     favorite,
   });
@@ -972,7 +976,10 @@ export default function LogScreen() {
       : null;
     const nextUnit = preserveUnit ?? (itemBaseQuantity.grams ? 'gram' : 'plate');
     setUnit(nextUnit);
-    setQty(quantityForMultiplier(nextUnit, preserveMultiplier, itemBaseQuantity));
+    const nextQty = quantityForMultiplier(nextUnit, preserveMultiplier, itemBaseQuantity);
+    setQty(nextQty);
+    setQtyText(String(Math.round(nextQty * 10000) / 10000));
+    setSaturatedTyped(Boolean(preserve?.saturatedTyped));
     const nextStyle: CookingStyle = preserve && !isPackagedFood(item) ? preserve.cookingStyle : 'normal';
     setCookingStyle(nextStyle);
     const originalRoutine = findOriginalRoutine(item);
@@ -999,8 +1006,35 @@ export default function LogScreen() {
     syncInputs(item.macros, preserveMultiplier, nextStyle, extras, isPackagedFood(item));
   };
   const changeQty = (next: number) => {
+    if (!Number.isFinite(next) || next <= 0) return;
     setQty(next);
+    setQtyText(String(Math.round(next * 10000) / 10000));
     if (food) syncInputs(baseMacros, quantityMultiplier(unit, next, baseQuantity), effectiveCookingStyle);
+  };
+  // Typed quantity uses the same preview box. Small amounts and a
+  // half piece are exact. An invalid or huge typed amount is
+  // rejected with a plain message and the old quantity stays.
+  const editQtyText = (text: string) => {
+    setQtyText(text);
+    const value = Number(text.replace(',', '.'));
+    if (!text.trim() || !Number.isFinite(value) || value <= 0) return;
+    const cap = unit === 'gram' ? 5000 : unit === 'piece' ? 200 : 20;
+    if (value > cap) {
+      setMessage(`Quantity must be up to ${cap} ${unit === 'gram' ? 'gram' : unit === 'piece' ? 'pieces' : 'plates'}.`, 'error');
+      return;
+    }
+    setQty(value);
+    if (food) syncInputs(baseMacros, quantityMultiplier(unit, value, baseQuantity), effectiveCookingStyle);
+  };
+  const finishQtyText = () => {
+    const value = Number(qtyText.replace(',', '.'));
+    const cap = unit === 'gram' ? 5000 : unit === 'piece' ? 200 : 20;
+    if (!qtyText.trim() || !Number.isFinite(value) || value <= 0 || value > cap) {
+      setQtyText(String(Math.round(qty * 10000) / 10000));
+      setMessage('Enter a valid quantity above zero. The old quantity stays.', 'error');
+      return;
+    }
+    setQtyText(String(Math.round(value * 10000) / 10000));
   };
   const changeUnit = (next: Unit) => {
     if (!food || next === unit) return;
@@ -1009,6 +1043,7 @@ export default function LogScreen() {
     const nextQty = quantityForMultiplier(next, multiplier, baseQuantity);
     setUnit(next);
     setQty(nextQty);
+    setQtyText(String(Math.round(nextQty * 10000) / 10000));
     syncInputs(baseMacros, quantityMultiplier(next, nextQty, baseQuantity), effectiveCookingStyle);
   };
   const changeStyle = (next: CookingStyle) => {
@@ -1024,7 +1059,7 @@ export default function LogScreen() {
     // instead of clamping the base food to zero and losing the number.
     const nextStyle = cookingStyleForTypedMacro(effectiveCookingStyle, key, value, multiplier);
     if (nextStyle !== effectiveCookingStyle) {
-      const nextBase = { ...baseMacros, [key]: value / Math.max(0.01, multiplier) };
+      const nextBase = { ...baseMacros, [key]: value / Math.max(0.000001, multiplier) };
       setCookingStyle('normal');
       setBaseMacros(nextBase);
       syncInputs(nextBase, multiplier, 'normal');
@@ -1035,11 +1070,11 @@ export default function LogScreen() {
     const option = COOKING_STYLE_OPTIONS.find(o => o.id === effectiveCookingStyle);
     // Less Oil is capped at the fat in the food, so a typed calorie
     // total backs out only the capped cut and stays exact.
-    const fatDelta = cookingStyleFatDeltaG(effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier));
+    const fatDelta = cookingStyleFatDeltaG(effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier));
     const delta = key === 'fat' ? fatDelta
       : key === 'calories' && option?.fatDeltaG ? option.calorieDelta * (fatDelta / option.fatDeltaG)
       : 0;
-    setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.01, multiplier)) }));
+    setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.000001, multiplier)) }));
   };
   const editExtra = (key: 'fiber' | 'sugar' | 'sodium' | 'saturated' | 'trans' | 'added', text: string) => {
     setMacroInputs(prev => ({ ...prev, [key]: text }));
@@ -1049,12 +1084,16 @@ export default function LogScreen() {
     }[key] as keyof PreviewExtras;
     if (!text.trim()) {
       // Blank means unknown. It never becomes zero.
+      if (key === 'saturated') setSaturatedTyped(false);
       setBaseExtras(prev => ({ ...prev, [extraKey]: undefined }));
       return;
     }
     const value = Number(text);
     if (!Number.isFinite(value) || value < 0) return;
-    setBaseExtras(prev => ({ ...prev, [extraKey]: value / Math.max(0.01, multiplier) }));
+    // Typed saturated fat is the total as cooked. It wins over the
+    // cooking style in preview, validation and the saved meal.
+    if (key === 'saturated') setSaturatedTyped(true);
+    setBaseExtras(prev => ({ ...prev, [extraKey]: value / Math.max(0.000001, multiplier) }));
   };
 
   const resolvePhoto = async (item: Food): Promise<Food> => {
@@ -1180,7 +1219,7 @@ export default function LogScreen() {
       macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
   const extraCapsError = (): string | null => {
     const finalGrams = baseQuantity.grams
-      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier))
+      ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier))
       : null;
     // The old 3000 g cap stays for unknown weight and only grows
     // with a known serving weight, so fiber or sugar in an honest
@@ -1240,9 +1279,10 @@ export default function LogScreen() {
       fiber: fiberValue,
       sugar: sugarValue,
       saturatedFat: saturatedFatForCookingStyle(
-        saturatedEdited ? rawSaturatedFat
+        (saturatedTyped || saturatedEdited) ? rawSaturatedFat
           : saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat),
         effectiveCookingStyle,
+        saturatedTyped,
       ),
       sodiumMg: sodiumValue,
       servingGrams: finalGrams ?? undefined,
@@ -1270,7 +1310,7 @@ export default function LogScreen() {
     const finalGrams = baseGrams
       ? exactUntouched && food.servingGrams !== undefined
         ? food.servingGrams
-        : cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier))
+        : cookingStyleServingGrams(baseGrams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier))
       : undefined;
     const scaledExtra = (value: number | undefined, original: number | undefined) => value === undefined
       ? undefined
@@ -1281,9 +1321,10 @@ export default function LogScreen() {
     const rawSaturatedFat = scaledExtra(baseExtras.saturatedFat, food.saturatedFat);
     const saturatedEdited = baseExtras.saturatedFat !== food.saturatedFat;
     const saturatedFat = saturatedFatForCookingStyle(
-      saturatedEdited ? rawSaturatedFat
+      (saturatedTyped || saturatedEdited) ? rawSaturatedFat
         : saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat),
       effectiveCookingStyle,
+      saturatedTyped,
     );
     if (saturatedFat === undefined) delete micronutrients.saturated_fat_g;
     else micronutrients.saturated_fat_g = saturatedFat;
@@ -1334,7 +1375,7 @@ export default function LogScreen() {
       name: editName.trim(),
       serving: multiplier === 1
         ? food.serving
-        : Math.round(multiplier * 100) / 100 + ' × ' + food.serving.replace(/^\s*[\d.]+\s*×\s*/, '').replace(/\s*\([^)]*\)\s*$/, '') + ' (' + unitText + ')',
+        : Math.round(multiplier * 10000) / 10000 + ' × ' + food.serving.replace(/^\s*[\d.]+\s*×\s*/, '').replace(/\s*\([^)]*\)\s*$/, '') + ' (' + unitText + ')',
       ...(baseGrams ? { servingGrams: finalGrams } : { servingGrams: undefined }),
       macros: exactMacros,
       ingredients: exactUntouched ? food.ingredients : scaleIngredientEstimates(food.ingredients, multiplier),
@@ -2181,19 +2222,19 @@ export default function LogScreen() {
   </>;
 
   const sliderRange = unit === 'gram'
-    ? { min: Math.min(10, knownBaseGrams ?? 10), max: Math.max(500, Math.ceil((knownBaseGrams ?? 250) * 2 / 50) * 50), step: (knownBaseGrams ?? 250) < 20 ? 1 : 5 }
+    ? { min: Math.min(1, knownBaseGrams ?? 1), max: Math.max(500, Math.ceil((knownBaseGrams ?? 250) * 2 / 50) * 50), step: 1 }
     : unit === 'piece'
-      ? { min: Math.min(1, baseQuantity.pieces ?? 1), max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
-      : { min: 0.25, max: Math.max(4, baseQuantity.plates * 2), step: 0.25 };
+      ? { min: 0.5, max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 0.5 }
+      : { min: 0.1, max: Math.max(4, baseQuantity.plates * 2), step: 0.1 };
   const approxBaseGrams = approxQuantityGrams(multiplier, baseQuantity);
   const approxGrams = approxBaseGrams === null ? null
-    : cookingStyleServingGrams(approxBaseGrams, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier));
+    : cookingStyleServingGrams(approxBaseGrams, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier));
   const lockedScanTarget = food && scanTarget?.foodId === food.id ? scanTarget : null;
   const confirmMeal = lockedScanTarget?.meal ?? meal;
   const confirmDate = lockedScanTarget?.date ?? n.selectedDate;
   const previewSaturatedFat = food && scaled
     ? saturatedFatForCookingStyle(
-      baseExtras.saturatedFat !== food.saturatedFat
+      (saturatedTyped || baseExtras.saturatedFat !== food.saturatedFat)
         ? baseExtras.saturatedFat === undefined ? undefined : Math.round(baseExtras.saturatedFat * multiplier * 1000) / 1000
         : saturatedFatAfterFatEdit(
           baseExtras.saturatedFat === undefined ? undefined : Math.round(baseExtras.saturatedFat * multiplier * 1000) / 1000,
@@ -2201,6 +2242,7 @@ export default function LogScreen() {
           baseMacros.fat !== food.macros.fat,
         ),
       effectiveCookingStyle,
+      saturatedTyped,
     )
     : undefined;
   // Preview unknown list must use the typed trans fat and added
@@ -2231,7 +2273,7 @@ export default function LogScreen() {
         saturatedFat: previewSaturatedFat,
         transFat: previewTransFat,
         addedSugar: previewAddedSugar,
-      }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.01, multiplier)))
+      }, cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier)))
       : baseMacros.calories === food.macros.calories && baseMacros.protein === food.macros.protein
           && baseMacros.carbs === food.macros.carbs && baseMacros.fat === food.macros.fat
           && baseExtras.fiber === food.fiber && baseExtras.sugar === food.sugar
@@ -2484,7 +2526,10 @@ export default function LogScreen() {
                   <Minus color={C.text} size={18} />
                 </FeedbackPressable>
                 <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{String(Math.round(qty * 10000) / 10000)} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'piece' ? (qty === 1 ? 'piece' : 'pieces') : baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's')}</Text></Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                    <TextInput accessibilityLabel="Type quantity" keyboardType="decimal-pad" selectTextOnFocus value={qtyText} onChangeText={editQtyText} onBlur={finishQtyText} onEndEditing={finishQtyText} style={{ minWidth: 72, textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true, paddingVertical: 0 }} />
+                    <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'piece' ? (qty === 1 ? 'piece' : 'pieces') : baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's')}</Text>
+                  </View>
                   <Text style={[s.sub, { fontSize: 12 }]}>
                     {unit === 'gram'
                       ? `${Math.round(multiplier * 100) / 100} ${baseQuantity.plateLabel.toLowerCase()}${multiplier === 1 ? '' : 's'}${effectiveCookingStyle !== 'normal' && approxGrams ? ` · ${approxGrams} g with cooking style` : ''}`

@@ -53,7 +53,7 @@ import {
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
   canonicalPacketClaim, cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText,
-  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes,
+  packetCandidateWithSourceEvidence, openFoodFactsCandidate, packetIdentityMatches, packetManufacturerDomains, packetSearchPrompt, packetTextIncludes,
   pickOpenFoodFactsCandidate, preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
 import {
@@ -1335,7 +1335,7 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
         knownGrams = knownServingGrams;
       }
     }
-  } else if (value.food_type === 'back_label' && knownServingGrams) {
+  } else if (value.food_type === 'back_label' && options.kind !== 'voice' && knownServingGrams) {
     knownGrams = knownServingGrams;
   }
   const physical = physicalCapsForKnownGrams(knownGrams);
@@ -1637,6 +1637,13 @@ function rankPacketSearchItems(items, estimate) {
     let score = identityTokens.filter(token => text.includes(token)).length * 10;
     if (/nutrition|protein|carbohydrate|carbs|sodium|calories|saturated|trans fat|added sugar/.test(text)) score += 30;
     if (estimate.price_inr !== undefined && new RegExp(`(^| )${estimate.price_inr}( |$)`).test(text)) score += 10;
+    // Manufacturer pages rank first for the same identity,
+    // then retailers and databases, Open Food Facts last.
+    try {
+      const host = new URL(item.link).hostname.toLowerCase().replace(/^www\./, '');
+      if (packetManufacturerDomains(estimate.brand)
+        .some(domain => host === domain || host.endsWith(`.${domain}`))) score += 25;
+    } catch { /* an unparseable link ranks on text alone */ }
     if (item.link.includes('openfoodfacts.org')) score -= 20;
     return { item, index, score };
   }).sort((a, b) => b.score - a.score || a.index - b.index).map(row => row.item);
@@ -1755,7 +1762,14 @@ async function exaPacketSearch(estimate, kind) {
         query: `${identity} nutrition facts per 100g protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar exact pack weight price India`,
         type: 'lite',
         numResults: 10,
-        includeDomains: PACKET_SEARCH_DOMAINS,
+        // One Exa search, manufacturer domains first: a known
+        // maker domain for this brand and the brand label
+        // domain itself, then retailers and databases. No
+        // second search is spent on the manufacturer.
+        includeDomains: [...new Set([
+          ...packetManufacturerDomains(estimate.brand),
+          ...PACKET_SEARCH_DOMAINS,
+        ])],
         userLocation: 'IN',
         contents: { highlights: { query: 'pack weight price nutrition facts energy calories protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar serving size', maxCharacters: 2000 }, text: { maxCharacters: 4000 } },
       }),
@@ -1827,10 +1841,15 @@ function gateUnsearchedPacket(estimate, kind) {
     if (estimate.food_type === 'home_meal') return preserveHomeMealEstimate(estimate);
     if (isMixedPacketEstimate(estimate, kind)) return preserveMixedPacketEstimate(estimate, kind);
   }
-  const searched = estimate.source_badges?.some(badge => ['google_search', 'web_search', 'open_food_facts', 'back_label'].includes(badge));
+  // Typed and voice words never print a label: a back_label
+  // badge or food type there is a packaged claim that still
+  // gates to unknown when search finds no exact pack.
+  const searched = estimate.source_badges?.some(badge =>
+    ['google_search', 'web_search', 'open_food_facts'].includes(badge)
+    || (badge === 'back_label' && kind !== 'voice'));
   const packaged = Boolean(estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
     estimate.claims?.length || estimate.needs_pack_weight === true || estimate.pack_weight_grams ||
-    estimate.food_type === 'packet' ||
+    estimate.food_type === 'packet' || estimate.food_type === 'back_label' ||
     /\bpack\b/i.test(estimate.serving_description || ''));
   if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
   const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g, source_name, source_url, source_confidence, ingredients, ...clean } = estimate;
@@ -1891,7 +1910,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // values win, so searching could only risk replacing them. When
   // something optional is missing, search still runs but the merge
   // only fills the missing values.
-  const printedLabel = estimate.needs_pack_weight !== true && (
+  const printedLabel = kind !== 'voice' && estimate.needs_pack_weight !== true && (
     kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
   );
   if (!mixed && printedLabel && estimate.pack_weight_grams && !missingOptional) {
@@ -1911,7 +1930,7 @@ async function enrichPacketEstimate(estimate, parts, kind) {
   // pack. Only a true printed label can finish without search.
   const needsSearch = packaged && (
     mixed
-      ? estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional
+      ? kind === 'voice' || estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional
       : kind === 'photo' || kind === 'voice' || estimate.needs_pack_weight === true ||
         !estimate.pack_weight_grams || missingOptional
   );
@@ -2185,14 +2204,15 @@ async function voiceTextEstimate(transcript, correction = false) {
   const geminiAttempt = { provider: 'gemini', model: GEMINI_MODEL, run: null };
   geminiAttempt.run = () => geminiEstimate([{ text: voiceParsePrompt(transcript, false) }], true, VOICE_SCHEMA, {
     requireIngredients: true,
+    kind: 'voice',
     userText: transcript,
     onAttemptModel: model => { geminiAttempt.model = model; },
   });
   const attempts = [
-    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript }) }] : []),
-    ...(AI_GATEWAY_API_KEY ? [{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelTextEstimate(voiceParsePrompt(transcript, false), { userText: transcript }) }] : []),
+    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsTextEstimate(voiceParsePrompt(transcript, false), { kind: 'voice', userText: transcript }) }] : []),
+    ...(AI_GATEWAY_API_KEY ? [{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelTextEstimate(voiceParsePrompt(transcript, false), { kind: 'voice', userText: transcript }) }] : []),
     ...(GEMINI_API_KEY ? [geminiAttempt] : []),
-    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsTextEstimate(voiceParsePrompt(transcript, true), { userText: transcript }) }] : []),
+    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsTextEstimate(voiceParsePrompt(transcript, true), { kind: 'voice', userText: transcript }) }] : []),
   ];
   if (!attempts.length) {
     throw new ScannerError(503, 'Meal parsing is not available right now. Please try again.', 'scanner_not_configured');
@@ -11561,7 +11581,9 @@ const server = http.createServer(async (req, res) => {
           const durationByQueueId = Object.fromEntries(queueRows.map(row => [row.id, row.duration_ms || 0]));
           const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds, durationByQueueId);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
-          if (!state.hostUserId && type !== 'duration') result.state.hostUserId = user.id;
+          // A no op control, like a late ended on a paused or idle
+          // room, must not claim host either.
+          if (!state.hostUserId && type !== 'duration' && result.changed) result.state.hostUserId = user.id;
           if (result.changed || result.state.hostUserId !== state.hostUserId) {
             if (result.state.currentQueueId !== state.currentQueueId) {
               db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);

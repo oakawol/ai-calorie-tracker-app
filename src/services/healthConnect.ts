@@ -13,9 +13,10 @@ import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { isImportedHealthWeight } from '../../shared/healthExport';
 import { healthConnectMealExtras, healthConnectMealType } from '../../shared/healthConnectMeal';
 import { mergedSleepMinutes } from '../../shared/sleepIntervals';
+import { healthConnectPermissionState } from '../../shared/healthStatus';
 
 type HealthConnect = typeof import('react-native-health-connect');
-export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
+export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string; partial?: boolean; missing?: string[] }
 export interface HealthConnectSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null }
 const READ_PERMISSIONS = [
   { accessType: 'read', recordType: 'Steps' },
@@ -110,8 +111,8 @@ export function clearHealthConnectSyncCaches(accountId?: string): void {
     if (cacheKey.startsWith(`${key}:`)) summaryCache.delete(cacheKey);
   }
 }
-async function grantedPermissions(module: HealthConnect, force = false): Promise<GrantedPermissions> {
-  if (!force && grantedCache && Date.now() - grantedCache.at < OPT_IN_CACHE_MS) return grantedCache.value;
+async function grantedPermissions(module: HealthConnect, force = false, maxAgeMs = 0): Promise<GrantedPermissions> {
+  if (grantedCache && Date.now() - grantedCache.at < (force ? maxAgeMs : OPT_IN_CACHE_MS)) return grantedCache.value;
   if (!force && grantedInFlight) return grantedInFlight;
   const job = module.getGrantedPermissions().then(value => {
     grantedCache = { value, at: Date.now() };
@@ -131,11 +132,17 @@ export function getHealthConnectStatus(accountId?: string): Promise<HealthConnec
 async function getHealthConnectStatusOnce(accountId?: string): Promise<HealthConnectStatus> {
   const module = await load();
   if (!module) return { available: false, enabled: false, requiresDevelopmentBuild: Platform.OS === 'android', message: 'Health Connect is not available on this Android phone yet. Install or update Health Connect, then try again. Google Fit data can arrive through Health Connect.' };
-  const granted = await grantedPermissions(module).catch(() => []);
+  // Fresh permission read for status. A cached grant hid a
+  // permission change made in Health Connect settings.
+  const granted = await grantedPermissions(module, true).catch(() => []);
   const enabled = await optedIn(accountId) && hasPermission(granted, 'read', 'Steps');
-  return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
-    ? 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and recovery sync automatically when the app opens or returns to the foreground.'
-    : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
+  const permission = healthConnectPermissionState(granted);
+  return { available: true, enabled, requiresDevelopmentBuild: false,
+    partial: enabled && permission.partial,
+    missing: enabled ? permission.missing : [],
+    message: enabled
+      ? permission.message
+      : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
 export async function requestHealthConnectAccess(accountId?: string): Promise<HealthConnectStatus> {
   invalidateHealthConnectCaches(accountId);
@@ -401,7 +408,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   }
 
   let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
-  const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
+  const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.DISTANCE?.inMeters, g.result.dataOrigins) })));
   const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories, g.result.dataOrigins) })));
   const buckets = skeleton.map((bucket, index) => ({
     start: bucket.start.toISOString(), end: bucket.end.toISOString(),
@@ -446,7 +453,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
       canDistance ? module.aggregateRecord({ recordType: 'Distance', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
       canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
     ]);
-    const distanceMeters = nonnegative(distanceAgg?.DISTANCE?.inMeters)
+    const distanceMeters = knownAggregateValue(distanceAgg?.DISTANCE?.inMeters, distanceAgg?.dataOrigins)
       ?? intervalValueForWindow(distanceInputs, start, end, record.metadata?.dataOrigin ?? null);
     return {
       id: `exercise-${record.metadata?.id ?? `${start}-${end}`}`,
@@ -454,7 +461,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
       label: record.title?.trim() || labels.get(record.exerciseType) || 'Exercise',
       start: new Date(start).toISOString(), end: new Date(end).toISOString(),
       durationMinutes,
-      steps: nonnegative(stepsAgg?.COUNT_TOTAL),
+      steps: knownAggregateValue(stepsAgg?.COUNT_TOTAL, stepsAgg?.dataOrigins),
       distanceMeters,
       activeCalories: knownAggregateValue(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energyAgg?.dataOrigins)
         ?? intervalValueForWindow(energyInputs, start, end, record.metadata?.dataOrigin ?? null),
@@ -489,8 +496,10 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
 }
 
 async function ensureWrite(module: HealthConnect, recordType: 'Nutrition' | 'Weight'): Promise<void> {
-  let granted = await grantedPermissions(module);
-  if (!hasPermission(granted, 'write', recordType)) granted = await grantedPermissions(module, true);
+  // Fresh check on every write batch. A cached grant missed a
+  // permission removed in Health Connect and failed later with a
+  // unclear native error instead of this plain message.
+  const granted = await grantedPermissions(module, true, 10000);
   if (!hasPermission(granted, 'write', recordType)) throw new Error(`Allow Oakawol Calorie Tracker to write ${recordType === 'Nutrition' ? 'nutrition' : 'weight'} in Health Connect to finish syncing.`);
 }
 // Pending deletes load once per account and stay in memory. A ninety

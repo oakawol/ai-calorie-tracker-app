@@ -1,3 +1,5 @@
+import { formatWaterPairMl, type WaterUnit } from '../../shared/appSettingsLogic';
+
 export type CropStage = 0 | 1 | 2 | 3; // 0: seed, 1: sprout, 2: bloom, 3: golden harvest
 
 export interface DailyQuest {
@@ -22,6 +24,8 @@ export interface DailyQuestsInput {
   waterGoalMl?: number;
   /** True when some food water is unknown, so the total is a floor. */
   waterIsFloor?: boolean;
+  /** Shown water unit. The quest follows the same choice as Home. */
+  waterUnit?: WaterUnit;
   mealsLogged: number;
 }
 
@@ -92,7 +96,9 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progressIsFloor: Boolean(input.waterIsFloor) && !waterDone,
       stage: progressToStage(waterProg, waterDone),
       completed: waterDone,
-      detail: `${input.waterIsFloor ? '≥' : ''}${Math.round(waterMl)} / ${Math.round(waterGoal)} ml water${input.waterIsFloor ? ' known so far' : ''}`,
+      detail: input.waterUnit === 'floz'
+        ? `${input.waterIsFloor ? '≥' : ''}${formatWaterPairMl(waterMl, waterGoal, 'floz')} water${input.waterIsFloor ? ' known so far' : ''}`
+        : `${input.waterIsFloor ? '≥' : ''}${Math.round(waterMl)} / ${Math.round(waterGoal)} ml water${input.waterIsFloor ? ' known so far' : ''}`,
     },
     {
       id: 'balance',

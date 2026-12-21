@@ -1,5 +1,6 @@
 import { localDate, shiftDate } from './dates';
 import type { FoodLog } from './types';
+import { isTrueZeroDrink } from './ingredientEstimate';
 
 /**
  * A meal only counts for the fasting clock when it was logged on the day
@@ -19,6 +20,27 @@ export function isFastingEligible(
     ? Math.max(0, Math.min(6, Math.round(cutoffHour)))
     : 6;
   return createdDate === shiftDate(log.date, 1) && created.getHours() < cutoff;
+}
+
+/**
+ * A true zero drink does not break a fast. Water, black coffee,
+ * unsweetened tea and clearly named zero sugar drinks with zero
+ * calories and zero macros never reset the clock and never end a
+ * fasting gap. Any other zero entry still counts, because unknown
+ * nutrition must never be treated as a proven zero drink.
+ */
+export function isZeroDrinkLog(
+  log: Pick<FoodLog, 'name' | 'macros' | 'waterMl' | 'category' | 'serving' | 'quantity'>,
+): boolean {
+  const macros = log.macros;
+  if (!macros || macros.calories !== 0 || macros.protein !== 0
+    || macros.carbs !== 0 || macros.fat !== 0) return false;
+  if (isTrueZeroDrink(log.name)) return true;
+  const category = (log.category ?? '').toLowerCase();
+  const serving = `${log.serving ?? ''} ${log.quantity ?? ''}`.toLowerCase();
+  return (log.waterMl !== undefined && log.waterMl > 0)
+    && (category.includes('beverage') || category.includes('drink')
+      || /\b(ml|litre|liter|glass|cup|bottle)\b/.test(serving));
 }
 
 export interface FastingResult {
@@ -50,7 +72,7 @@ export function fastingHoursToday(
     if (log.date > today || log.date < earliest) continue;
     const at = Date.parse(log.createdAt);
     if (!Number.isFinite(at) || at > now || at <= lastAt) continue;
-    if (!isFastingEligible(log, cutoffHour)) continue;
+    if (!isFastingEligible(log, cutoffHour) || isZeroDrinkLog(log)) continue;
     last = log;
     lastAt = at;
   }
@@ -72,7 +94,7 @@ export function fastingGapForDate(
     if (log.date !== date) continue;
     const at = Date.parse(log.createdAt);
     if (!Number.isFinite(at) || at >= firstAt) continue;
-    if (!isFastingEligible(log, cutoffHour)) continue;
+    if (!isFastingEligible(log, cutoffHour) || isZeroDrinkLog(log)) continue;
     firstAt = at;
   }
   if (!Number.isFinite(firstAt)) return null;
@@ -81,7 +103,7 @@ export function fastingGapForDate(
     if (log.date >= date || log.date < earliest) continue;
     const at = Date.parse(log.createdAt);
     if (!Number.isFinite(at) || at <= prevAt || at >= firstAt) continue;
-    if (!isFastingEligible(log, cutoffHour)) continue;
+    if (!isFastingEligible(log, cutoffHour) || isZeroDrinkLog(log)) continue;
     prevAt = at;
   }
   if (!Number.isFinite(prevAt)) return null;

@@ -78,8 +78,9 @@ describe('round 4 Home Nutrition Profile Settings', () => {
   it('profile shows the actual protein goal and validates steps and age', () => {
     expect(profile).toContain('proteinGoal: String(n.goals.protein)');
     expect(profile).not.toContain('proteinGoal: String(n.profile.proteinGoalG');
-    expect(profile).toContain('return !Number.isInteger(parsed) || parsed < 1;');
-    expect(profile).toContain('patch.dailyStepsGoal = Math.max(1,');
+    expect(profile).toContain('journeyTargetError({');
+    expect(read('shared/profileTargets.ts')).toContain('steps < 1');
+    expect(profile).toContain('patch.dailyStepsGoal = Number(stepsGoal)');
     expect(profile).toContain('!Number.isInteger(merged.age)');
     expect(profile).toContain('merged.dailyStepsGoal < 1');
   });

@@ -32,7 +32,7 @@ export function cookingStyleForTypedMacro(
 ): CookingStyle {
   const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
   const delta = (key === 'calories' ? option.calorieDelta : key === 'fat' ? option.fatDeltaG : 0)
-    * Math.max(0.01, multiplier);
+    * Math.max(0.000001, multiplier);
   return delta > 0 && Number.isFinite(typedValue) && typedValue < delta - 0.001 ? 'normal' : style;
 }
 
@@ -47,7 +47,7 @@ export function cookingStyleFatDeltaG(
   scaledBaseFatG?: number,
 ): number {
   const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
-  const delta = option.fatDeltaG * Math.max(0.01, multiplier);
+  const delta = option.fatDeltaG * Math.max(0.000001, multiplier);
   if (delta >= 0 || scaledBaseFatG === undefined || !Number.isFinite(scaledBaseFatG)) return delta;
   return -Math.min(-delta, Math.max(0, scaledBaseFatG));
 }
@@ -67,12 +67,18 @@ export function cookingStyleServingGrams(
  * Saturated fat after a cooking style changed total fat. Added or removed
  * oil and ghee carry their own saturated share, so the old saturated
  * value is no longer the total. It becomes unknown, never clamped to the
- * new fat and never kept as a fake exact number.
+ * new fat and never kept as a fake exact number. A typed saturated
+ * fat total wins and stays exact.
  */
 export function saturatedFatForCookingStyle(
   saturatedFat: number | undefined,
   style: CookingStyle,
+  typedByUser = false,
 ): number | undefined {
+  // A saturated fat number typed by the user is the total for the
+  // food as cooked, so it wins over the cooking style. Only an
+  // untouched catalogue value becomes unknown after a style change.
+  if (typedByUser) return saturatedFat;
   return style === 'normal' ? saturatedFat : undefined;
 }
 

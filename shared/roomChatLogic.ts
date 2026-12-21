@@ -219,10 +219,32 @@ export function isHdRoomImage(message: { bytes?: number; width?: number; height?
 
 export interface RichTextSegment { text: string; mention?: boolean; url?: string }
 
+// Trim sentence punctuation from a link tail one character at a
+// time. A closing bracket that is balanced by an opening bracket
+// inside the link belongs to the link and stays. An unbalanced
+// closing bracket is sentence wrapping and goes, even when
+// punctuation follows it. Same rule in the link preview library
+// and on the server.
+export function trimChatUrlTail(candidate: string): string {
+  let end = candidate.length;
+  while (end > 0) {
+    const tail = candidate[end - 1]!;
+    if ('.,!?;:\'"”’'.includes(tail)) { end -= 1; continue; }
+    const open = tail === ')' ? '(' : tail === ']' ? '[' : tail === '}' ? '{' : null;
+    if (!open) break;
+    const slice = candidate.slice(0, end);
+    const opens = slice.split(open).length - 1;
+    const closes = slice.split(tail).length - 1;
+    if (closes <= opens) break;
+    end -= 1;
+  }
+  return candidate.slice(0, end);
+}
+
 export function extractFirstUrl(text: string): string | null {
   const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
   if (!match) return null;
-  return match[0].replace(/[)\].,!?;:]+$/, '');
+  return trimChatUrlTail(match[0]);
 }
 
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {
@@ -239,12 +261,20 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
     urlPattern.lastIndex = offset;
     const urlMatch = urlPattern.exec(source);
     const urlIndex = urlMatch ? urlMatch.index : -1;
-    const urlText = urlMatch ? urlMatch[0].replace(/[)\].,!?;:]+$/, '') : '';
+    const urlText = urlMatch ? trimChatUrlTail(urlMatch[0]) : '';
     let mentionIndex = -1;
     let mentionLength = 0;
     const mentionSearchEnd = urlIndex >= 0 ? urlIndex : source.length;
     let atIndex = lower.indexOf('@', offset);
     while (atIndex >= 0 && atIndex < mentionSearchEnd && mentionIndex < 0) {
+      // Server parity: an email address or glued word is not a
+      // mention. An at sign after a letter, digit, underscore or
+      // dot never highlights, exactly like the server ping scan.
+      const before = atIndex > 0 ? source[atIndex - 1]! : '';
+      if (/[\p{L}\p{N}_.]/u.test(before)) {
+        atIndex = lower.indexOf('@', atIndex + 1);
+        continue;
+      }
       for (const needle of needles) {
         if (!lower.startsWith(needle, atIndex)) continue;
         const after = source[atIndex + needle.length];
