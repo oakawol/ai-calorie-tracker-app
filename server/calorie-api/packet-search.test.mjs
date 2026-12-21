@@ -655,6 +655,12 @@ function portionCandidate(serving_size, fields = {}) {
 test('Open Food Facts distinguishes piece weights from serving weights', () => {
   for (const [label, grams] of [
     ['2 eggs, 50 g each', 100],
+    ['1/2 egg, 50 g each', 25],
+    ['1 1/2 eggs, 50 g each', 75],
+    ['1½ eggs, 50 g each', 75],
+    ['½ egg, 50 g each', 25],
+    ['.5 egg, 50 g each', 25],
+    ['1/0 egg, 50 g each', undefined],
     ['2 slices, 25 g per slice', 50],
     ['2 slices, per slice 25 g', 50],
     ['2 eggs, 50 g/egg', 100],
@@ -669,6 +675,9 @@ test('Open Food Facts distinguishes piece weights from serving weights', () => {
   assert.equal(portionCandidate('30 g per serving', {
     serving_quantity: 2, serving_quantity_unit: 'cookies',
   }).serving_size_g, 30);
+  assert.equal(portionCandidate('2 eggs, 100 g per serving', {
+    serving_quantity: 2,
+  }).serving_size_g, 100);
 });
 
 test('Open Food Facts never uses a range endpoint as the serving weight', () => {

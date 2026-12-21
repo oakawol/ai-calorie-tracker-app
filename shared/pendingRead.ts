@@ -312,10 +312,9 @@ export function createPendingReadBatch(options: {
     queue(mark) {
       // A fresh queued mark is gated by the caller: contiguous
       // viewed messages, or a socket arrival with no hole. It
-      // lifts any hole block left by an in flight send.
+      // can start a fresh chain after a hole invalidated old sends.
       const queuedChain = unconfirmed.get(mark.roomId);
-      if (queuedChain) {
-        queuedChain.holeBlocked = false;
+      if (queuedChain && !queuedChain.holeBlocked) {
         queuedChain.rollbackConsumed = false;
         if (queuedChain.retryAt !== undefined
           && !markAfter(queuedChain.retryAt, queuedChain.retrySeq, mark.at, mark.seq)) {
@@ -366,6 +365,9 @@ export function createPendingReadBatch(options: {
         floor = { at: mark.prevReadAt, seq: mark.prevReadSeq };
       }
       if (externalPrev) floor = laterPoint(floor, externalPrev);
+      // Preserve the rollback floor while detaching the invalidated sends.
+      // A late result must not confirm or retry a mark across the hole.
+      if (chain?.holeBlocked) unconfirmed.delete(mark.roomId);
       pending = { ...mark, prevReadAt: floor.at, prevReadSeq: floor.seq };
       clearTimer();
       timer = setTimeout(flush, delayMs);

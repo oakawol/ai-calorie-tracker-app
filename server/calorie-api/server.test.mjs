@@ -19,6 +19,18 @@ const TOKEN3 = 'test-session-token-three';
 // header no longer reaches the mocked upstream.
 const REAL_SCANNER_JPEG_BASE64 =
   '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgGBgcGBwgICAgICAkJCQoKCgkJCQkKCgoKCgoMDAwKCgoKCgoKDAwMDA0ODQ0NDA0ODg8PDxISEREVFRUZGR//xABYAAEBAQEBAQEAAAAAAAAAAAAABAEDBwIFAQEBAQEBAQAAAAAAAAAAAAAAAQIFBAYQAQEBAAAAAAAAAAAAAAAAAAACAREBAQAAAAAAAAAAAAAAAAAAAAH/wAARCABgAIADARIAAhIAAxIA/9oADAMBAAIRAxEAPwD8mCHzlWu4O8shilUUQQzSgolkMUqiiGSzSqKIZDFKookhmlB3khilUUQyGaVRRLIYpVFEslmlB0EFAAAAAAAAHmckO1SvOO8EMVao7wQxSgohkMVao7wQxSqKIZDNKqKIIYpVHeWQzSqKIIYpVFEMhmlUUQyWKUHUQUAAAAAAAAeZSyHapXnFEMhmlBRBDFWqKIZLFKoohkMVaoohkMUoKIIYq1R3ghilUd4IYq1RRDIYpVRRDIZpVHYxkUAAAAAAAAeYwyHbpXnRRLJYpVFEEM0qjvBDFKo7wSzSqKIZDFKCiGQzSqKJIYq1R3hkMUqimGQxVoKIZLFKo7YYyKNAAAAAAAB5hDJduledFEslmlUUSyGKVRRBDNKo7ySxSqjvBLNKoohkMUqiiWSzSqKJZDFKCiCGaVRRLJYq1R3lksCj6AAAAAAAB5fLJduleYUSyWaVRRDIYq1RRBDFKo7ySxVoO8EMUqiiGQzSqKJZLFKoolkM0oKIIYpVHeSWaVR3klhao+hAAAAAAAH/2Q==';
+// The server coalesces presence updates and cleans up cloud objects in
+// background tasks. Await the observable result, not an arbitrary sleep.
+async function waitForState(predicate, description, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const result = predicate();
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  } while (Date.now() < deadline);
+  assert.fail(`Timed out waiting for ${description}`);
+}
+
 let cachedVoiceBase64 = '';
 async function realVoiceBase64() {
   if (cachedVoiceBase64) return cachedVoiceBase64;
@@ -2064,27 +2076,27 @@ test('chat presence last seen updates on heartbeat and disconnect', async t => {
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     ws.onmessage = event => events.push(JSON.parse(event.data));
     ws.send(JSON.stringify({ type: 'auth', token }));
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await waitForState(() => events.some(event => event.type === 'ready'), 'socket authentication');
     ws.send(JSON.stringify({ type: 'presence_state', foreground: true, activeRoomId: null }));
-    await new Promise(resolve => setTimeout(resolve, 250));
     return { ws, events };
   };
   const one = await connect(TOKEN);
   const two = await connect(TOKEN2);
-  const onlineEvent = [...one.events].reverse().find(event => event.type === 'presence');
-  assert.ok(onlineEvent.members.find(member => member.userId === 'user-2').online);
+  const latestPresence = () => [...one.events].reverse().find(event => event.type === 'presence');
+  await waitForState(() => latestPresence()?.members.find(member => member.userId === 'user-2')?.online,
+    'the second member to appear online');
   // Pretend the stored value is old. A heartbeat must move it forward.
   const db = new DatabaseSync(dbPath);
   db.prepare('UPDATE room_members SET last_seen_at = 1000 WHERE user_id = ?').run('user-2');
   db.close();
   two.ws.send(JSON.stringify({ type: 'ping' }));
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.ok(two.events.some(event => event.type === 'pong'));
+  await waitForState(() => two.events.some(event => event.type === 'pong'), 'heartbeat pong');
   const beforeClose = Date.now();
   two.ws.close();
-  await new Promise(resolve => setTimeout(resolve, 400));
-  const offlineEvent = [...one.events].reverse().find(event => event.type === 'presence');
-  const cutie = offlineEvent.members.find(member => member.userId === 'user-2');
+  const cutie = await waitForState(() => {
+    const member = latestPresence()?.members.find(item => item.userId === 'user-2');
+    return member?.online === false && member.lastSeenAt >= beforeClose - 1000 ? member : null;
+  }, 'the disconnected member and updated last seen');
   assert.equal(cutie.online, false);
   assert.ok(cutie.lastSeenAt >= beforeClose - 1000);
   assert.ok(cutie.lastSeenAt <= Date.now());
@@ -4083,7 +4095,7 @@ test('cloud video signed range forward and delete reference checks', async t => 
     headers: memberHeaders,
   });
   assert.equal(deletedForward.status, 200);
-  await new Promise(resolve => setTimeout(resolve, 150));
+  await waitForState(() => !objects.has(key), 'the unreferenced cloud video to be deleted');
   assert.equal(objects.has(key), false);
 });
 
@@ -4164,7 +4176,7 @@ test('cloud image signed variants forward and delete reference checks', async t 
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(objects.size, 3);
   assert.equal((await fetch(`${base}/rooms/${targetRoomId}/messages/${forwarded.id}`, { method: 'DELETE', headers })).status, 200);
-  await new Promise(resolve => setTimeout(resolve, 150));
+  await waitForState(() => objects.size === 0, 'all unreferenced cloud image variants to be deleted');
   assert.equal(objects.size, 0);
 });
 

@@ -56,6 +56,8 @@ describe('label quantities in the diary preview', () => {
     expect(servingBase('2–3 cookies (15 g each)')).toMatchObject({ grams: null, pieces: null });
     expect(servingBase('2–3 cookies (40 g)')).toMatchObject({ grams: 40, pieces: null });
     expect(servingBase('2–3 × 15 g').grams).toBeNull();
+    expect(servingBase('15 g × 2–3').grams).toBeNull();
+    expect(servingBase('2–3-pack (15 g each)')).toMatchObject({ grams: null, pieces: null });
     expect(servingBase('2–3 packs (6 pieces each)').pieces).toBeNull();
   });
 

@@ -4268,10 +4268,26 @@ export function openFoodFactsCandidate(product) {
       || servingText.match(new RegExp(`\\b(?:each|per\\s+${pieceUnit})\\b[^0-9]{0,16}${weight}`, 'i'));
   const perPieceGrams = perPieceMatch
     ? Number(perPieceMatch[1]) * unitGrams(perPieceMatch[2]) : null;
-  const pieceCountMatch = servingText.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceUnit}\\b`, 'i'))
-    || servingText.match(/\b(?:pack|box|set) of\s*(\d+(?:\.\d+)?)\b/i)
-    || servingText.match(/(\d+(?:\.\d+)?)\s*[- ]pack\b/i);
-  const pieceCount = pieceCountMatch ? Number(pieceCountMatch[1]) : null;
+  const vulgarCounts = {
+    '¼': 1 / 4, '½': 1 / 2, '¾': 3 / 4, '⅐': 1 / 7, '⅑': 1 / 9, '⅒': 1 / 10,
+    '⅓': 1 / 3, '⅔': 2 / 3, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
+    '⅙': 1 / 6, '⅚': 5 / 6, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8,
+  };
+  const vulgar = Object.keys(vulgarCounts).join('');
+  const countToken = `(?:\\d+\\s+\\d+\\s*/\\s*\\d+|\\d+\\s*[${vulgar}]|\\d+\\s*/\\s*\\d+|[${vulgar}]|\\d+(?:\\.\\d+)?|\\.\\d+)`;
+  const pieceCountMatch = servingText.match(new RegExp(`(${countToken})\\s*${pieceUnit}\\b`, 'i'))
+    || servingText.match(new RegExp(`\\b(?:pack|box|set) of\\s*(${countToken})(?=\\s|$|[,;)])`, 'i'))
+    || servingText.match(new RegExp(`(${countToken})\\s*[- ]pack\\b`, 'i'));
+  const pieceCount = (() => {
+    const token = pieceCountMatch?.[1]?.trim();
+    if (!token) return null;
+    const fractionChar = vulgarCounts[token.at(-1)];
+    if (fractionChar !== undefined) return Number(token.slice(0, -1).trim() || 0) + fractionChar;
+    const fraction = token.match(/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/);
+    if (fraction) return Number(fraction[3]) > 0
+      ? Number(fraction[1] || 0) + Number(fraction[2]) / Number(fraction[3]) : null;
+    return Number(token);
+  })();
   const splitServingGrams = (() => {
     if (servingAmbiguous || !(packWeight > 0)) return undefined;
     const fraction = servingText.match(/(\d+)\s*\/\s*(\d+)\s*(?:of\s+(?:a\s+|the\s+)?)?(?:pack|packet|container|bottle|can|box)\b/i);
@@ -4305,7 +4321,8 @@ export function openFoodFactsCandidate(product) {
           : ['floz', 'fluidounce', 'fluidounces'].includes(servingUnitKey) ? servingQuantity * 29.5735295625
           : ['oz', 'ounce', 'ounces'].includes(servingUnitKey) ? servingQuantity * 28.349523125
             : ['lb', 'lbs', 'pound', 'pounds'].includes(servingUnitKey) ? servingQuantity * 453.59237
-            : !servingUnitKey && !(perPieceGrams !== null && textServingGrams !== undefined
+            : !servingUnitKey && !(perServingGrams > 0 && servingQuantity === pieceCount)
+              && !(perPieceGrams !== null && textServingGrams !== undefined
               && (servingQuantity === perPieceGrams
                 || Math.abs(servingQuantity * perPieceGrams - textServingGrams) < 0.01))
               ? servingQuantity : undefined;

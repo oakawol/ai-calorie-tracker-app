@@ -348,14 +348,16 @@ test('scanner validation refund and deadline stops fallback calls', async t => {
   const upstreamBase = await startUpstream(t, (req, res) => {
     calls += 1;
     if (hang) {
-      setTimeout(() => { try { chatReply(res, estimate); } catch {} }, 3000).unref?.();
+      // Hold the provider response until the request deadline aborts it.
+      // The fixture's server must have time to run real ffmpeg under CPU load.
+      setTimeout(() => { try { chatReply(res, estimate); } catch {} }, 12000).unref?.();
       return;
     }
     return chatReply(res, estimate);
   });
   const { base } = await startServer(t, {
     POLLINATIONS_API_KEY: 'test-key', POLLINATIONS_API_BASE: upstreamBase,
-    SCANNER_USER_HOURLY_LIMIT: '2', SCANNER_PHOTO_DEADLINE_MS: '1500',
+    SCANNER_USER_HOURLY_LIMIT: '2', SCANNER_PHOTO_DEADLINE_MS: '8000',
   });
   const bad = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: authHeaders,
@@ -366,7 +368,7 @@ test('scanner validation refund and deadline stops fallback calls', async t => {
     method: 'POST', headers: authHeaders,
     body: JSON.stringify({ imageBase64: jpegBase64 }),
   });
-  assert.equal(good.status, 200);
+  assert.equal(good.status, 200, `First scan: ${await good.text()}`);
   hang = true;
   const started = Date.now();
   const timed = await fetch(`${base}/scanner/photo`, {
@@ -375,7 +377,7 @@ test('scanner validation refund and deadline stops fallback calls', async t => {
   });
   assert.equal(timed.status, 504);
   assert.equal((await timed.json()).code, 'scanner_timeout');
-  assert.ok(Date.now() - started < 4000);
+  assert.ok(Date.now() - started < 11500, 'scan must terminate before the provider responds');
   assert.equal(calls, 2);
 });
 

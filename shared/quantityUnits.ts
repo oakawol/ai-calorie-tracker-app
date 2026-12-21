@@ -70,7 +70,8 @@ function gramValue(text: string): number | null {
 const PIECE_WORDS = '(?:pieces?|pcs?|units?|items?|bars?|sachets?|pouches|pouch|cans?|bottles?|packs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
 
 const RANGE = '(?:-|–|—|to|se)';
-const COUNT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:(?:${PIECE_WORDS}|servings?)\\s*)?${RANGE}\\s*${QUANTITY}\\s*(?:(?:${PIECE_WORDS}|servings?)\\b|[x×*])`, 'i');
+const COUNT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:(?:${PIECE_WORDS}|servings?)\\s*)?${RANGE}\\s*${QUANTITY}\\s*(?:(?:${PIECE_WORDS}|servings?|[- ]pack)\\b|[x×*])`, 'i');
+const REVERSE_MULTIPLIER_RANGE = new RegExp(`${WEIGHT_UNIT}\\b\\s*[x×*]\\s*${QUANTITY}\\s*${RANGE}\\s*${QUANTITY}`);
 const WEIGHT_RANGE = new RegExp(`[\\d${VULGAR}]\\s*(?:${WEIGHT_UNIT}\\s*)?${RANGE}\\s*${QUANTITY}\\s*${WEIGHT_UNIT}\\b`);
 
 function groupedPieces(text: string): number | null {
@@ -187,7 +188,7 @@ export function multipackGrams(text: string): MultipackGrams | null {
 
 function ambiguousWeight(lower: string): boolean {
   if (/(?:~|\u2248|\u00b1|\bapprox\.?\b|\bapproximately\b|\babout\b|\baround\b|\broughly\b|\bdrained\b|\bat least\b|\bat most\b|\bmore than\b|\bless than\b|\bup to\b|\bkam se kam\b|\bzyada se zyada\b|\bse zyada\b|\bse kam\b|\blagbhag\b|\baas\s*paas\b)/.test(lower)) return true;
-  if (WEIGHT_RANGE.test(lower)) return true;
+  if (WEIGHT_RANGE.test(lower) || REVERSE_MULTIPLIER_RANGE.test(lower)) return true;
   if (new RegExp(`\\d+(?:\\.\\d+)?\\s*${WEIGHT_UNIT}\\s+(?:tak|or more|or less)\\b`).test(lower)) return true;
   return false;
 }
