@@ -10,6 +10,7 @@ import {
   Modal,
   PanResponder,
   Platform,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -507,10 +508,11 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   };
 
   const darkPreview = C.bg !== '#FFFFFF';
+  // Live viewfinder stays black regardless of the app's theme; the
+  // preview title inherits the light/dark screen behind it.
   const chip = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1, maxWidth: '66%', minWidth: 0, backgroundColor: darkPreview ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.92)', borderColor: darkPreview ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.14)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
-      <View style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: '#FF8A3D' }} />
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 13, fontWeight: '700' }}>{chipLabel}</Text>
+    <View style={{ flexShrink: 1, maxWidth: '66%', minWidth: 0, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 8 }}>
+      <Text numberOfLines={1} style={{ color: captured && !darkPreview ? '#000000' : '#FFFFFF', fontSize: 15, fontWeight: '600', textAlign: 'center' }}>{chipLabel}</Text>
     </View>
   );
 
@@ -521,8 +523,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         <X size={24} color={C.text} />
       </FeedbackPressable>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-        <View style={{ width: 88, height: 88, borderRadius: 24, backgroundColor: C.bg === '#FFFFFF' ? '#FFE8D6' : '#2A1A0E', alignItems: 'center', justifyContent: 'center' }}>
-          <Camera size={43} color="#FF8A3D" strokeWidth={1.8} />
+        <View style={{ width: 88, height: 88, borderRadius: 24, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+          <Camera size={43} color={C.text} strokeWidth={1.8} />
         </View>
         <Text style={{ color: C.text, fontSize: 25, fontWeight: '700', letterSpacing: -0.55, textAlign: 'center' }}>Camera access is off</Text>
         <Text style={{ color: C.muted, fontSize: 15, lineHeight: 22, fontWeight: '600', textAlign: 'center', maxWidth: 280 }}>
@@ -556,8 +558,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         <X size={24} color={C.text} />
       </FeedbackPressable>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-        <View style={{ width: 88, height: 88, borderRadius: 24, backgroundColor: C.bg === '#FFFFFF' ? '#FFE8D6' : '#2A1A0E', alignItems: 'center', justifyContent: 'center' }}>
-          <Images size={43} color="#FF8A3D" strokeWidth={1.8} />
+        <View style={{ width: 88, height: 88, borderRadius: 24, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+          <Images size={43} color={C.text} strokeWidth={1.8} />
         </View>
         <Text style={{ color: C.text, fontSize: 25, fontWeight: '700', letterSpacing: -0.55, textAlign: 'center' }}>Choose a food photo</Text>
         {busy && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><ActivityIndicator color={C.text} /><Text accessibilityLiveRegion="polite" style={{ color: C.muted, fontSize: 13 }}>{preparing ? 'Preparing photo…' : 'Opening gallery…'}</Text></View>}
@@ -580,11 +582,9 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const previewPhotoHeight = previewPhotoWidth ? previewPhotoWidth / previewAspect : undefined;
   const capturePreview = captured && (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: darkPreview ? '#000000' : '#FFFFFF' }} behavior={chatKeyboardBehavior(Platform.OS)}>
-      {Platform.OS === 'ios' && !reducedMotion && <>
-        <Image fadeDuration={0} source={{ uri: captured.uri }} resizeMode="cover" blurRadius={28}
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000000', opacity: darkPreview ? 0.48 : 0.30 }} />
-      </>}
+      {/* One contained photo is sufficient. A second full-screen
+          blurred bitmap consumed memory/compositing work without helping
+          inspect the food or improving the actual scanner input. */}
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="Retake photo"
           disabled={busy} onPress={retake}
@@ -615,14 +615,9 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           aspectRatio: previewAspect,
           borderRadius: 18,
           borderColor: darkPreview ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)',
-          borderWidth: 1,
+          borderWidth: StyleSheet.hairlineWidth,
           overflow: 'hidden',
           backgroundColor: '#000000',
-          shadowColor: '#000000',
-          shadowOffset: { width: 0, height: 8 },
-          shadowOpacity: 0.16,
-          shadowRadius: 10,
-          elevation: 0,
           transform: [
             { translateX: previewTranslateX },
             { translateY: previewTranslateY },
@@ -659,8 +654,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         </>}
         {!!error && <Text accessibilityRole="alert" style={{ color: darkPreview ? '#FF8A8A' : '#C62828', fontSize: 13, fontWeight: '700' }}>{error}</Text>}
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={actionLabel} disabled={busy} onPress={analyze}
-          style={{ minHeight: 50, borderRadius: 18, backgroundColor: '#FF8A3D', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
-          <Text style={{ color: '#1A0E02', fontSize: 16, fontWeight: '700' }}>{actionLabel}</Text>
+          style={{ minHeight: 50, borderRadius: 18, backgroundColor: darkPreview ? '#FFFFFF' : '#000000', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
+          <Text style={{ color: darkPreview ? '#000000' : '#FFFFFF', fontSize: 16, fontWeight: '700' }}>{actionLabel}</Text>
         </FeedbackPressable>
       </View>
     </KeyboardAvoidingView>
@@ -669,14 +664,14 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <View style={{ paddingTop: insets.top + 10, paddingBottom: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#000000', zIndex: 3 }}>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
-          style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+          style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
           <X size={25} color="#FFFFFF" />
         </FeedbackPressable>
         {chip}
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={flash === 'off' ? 'Flash off' : 'Flash on'} accessibilityState={{ selected: flash !== 'off' }}
           disabled={busy} onPress={() => { if (session.busy()) return; void hapticTabSelect(); setFlash(current => current === 'off' ? 'on' : 'off'); }}
-          style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: flash === 'off' ? 'rgba(255,255,255,0.12)' : 'rgba(255,138,61,0.30)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
-          {flash === 'off' ? <ZapOff size={23} color="#FFFFFF" /> : <Zap size={23} color="#FFB37A" fill="#FFB37A" />}
+          style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: flash === 'off' ? 'rgba(255,255,255,0.12)' : '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+          {flash === 'off' ? <ZapOff size={23} color="#FFFFFF" /> : <Zap size={23} color="#000000" fill="#000000" />}
         </FeedbackPressable>
       </View>
       <View style={{ flex: 1, overflow: 'hidden' }} {...viewfinderResponder.panHandlers}>
@@ -722,7 +717,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       </View>
       <View style={{ backgroundColor: '#000000', paddingTop: 12, paddingBottom: insets.bottom + 12, paddingHorizontal: 24, gap: 12 }}>
         {!!error && <Text accessibilityRole="alert" style={{ color: '#FF8A8A', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>{error}</Text>}
-        <View style={{ alignSelf: 'center', flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999, padding: 4 }}>
+        <View style={{ alignSelf: 'center', flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 18, padding: 3 }}>
           {([['1x', 0], ['2x', 0.35]] as const).map(([label, value]) => {
             const selected = value === 0 ? zoom < 0.18 : zoom >= 0.18;
             return (
@@ -735,7 +730,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
                   void hapticTabSelect();
                   setZoom(value);
                 }}
-                style={{ minWidth: 52, minHeight: 38, borderRadius: 999, backgroundColor: selected ? '#FFFFFF' : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                style={{ minWidth: 52, minHeight: 44, borderRadius: 15, backgroundColor: selected ? '#FFFFFF' : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: selected ? '#000000' : '#FFFFFF', fontSize: 14, fontWeight: '900' }}>{label}</Text>
               </FeedbackPressable>
             );
@@ -743,7 +738,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose from gallery" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={() => void pickGallery()}
-            style={{ width: 54, height: 54, borderRadius: 14, overflow: 'hidden', borderColor: '#FFFFFF', borderWidth: 2, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }}>
+            style={{ width: 54, height: 54, borderRadius: 14, overflow: 'hidden', borderColor: 'rgba(255,255,255,0.30)', borderWidth: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }}>
             {lastThumb
               ? <Image fadeDuration={0} source={{ uri: lastThumb }} resizeMode="cover" resizeMethod="resize" style={{ width: '100%', height: '100%' }} />
               : <Images size={26} color="#FFFFFF" />}
@@ -768,7 +763,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
               void hapticTabSelect();
               setFacing(current => current === 'back' ? 'front' : 'back');
             }}
-            style={{ width: 54, height: 54, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+            style={{ width: 54, height: 54, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }}>
             <SwitchCamera size={27} color="#FFFFFF" />
           </FeedbackPressable>
         </View>

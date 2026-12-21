@@ -59,7 +59,10 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('renderItem={renderSocialItem}');
     expect(roomChat).toContain('typers={typersByRoom[room.id]}');
     expect(roomChat).toContain('recorders={voiceRecorders[room.id]}');
-    expect(roomChat).toContain('socialRowRenderRef.current = (room, index) => {');
+    expect(roomChat).toContain('socialRowRenderRef.current = (room, _index) => {');
+    expect(roomChat).not.toContain('<StaggeredGlassRoom');
+    expect(roomChat).not.toContain('<SocialBreathingAura');
+    expect(roomChat).not.toContain('<AmbientGlowBackdrop');
   });
 
   it('keeps heavy chat limits and swipe behaviour unchanged', () => {

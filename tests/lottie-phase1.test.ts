@@ -70,7 +70,7 @@ describe('Phase 1 animations', () => {
     const today = read('client/screens/TodayScreen.tsx');
     expect(today).toContain('kind="goalCelebration"');
     // Steps card uses the glass Footprints icon tile, not the footprints Lottie.
-    expect(today).toContain('<Footprints color={C.coral}');
+    expect(today).toContain('<Footprints color={C.text}');
     expect(today).not.toContain('kind="footprints"');
     expect(today).toContain('kind="streakFlame"');
     expect(today).toContain('oakawol.phase1.goalCelebrations.');

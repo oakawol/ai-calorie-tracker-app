@@ -74,8 +74,8 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
       <Text style={s.sub}>{label}</Text>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {options.map((option) => (
-          <FeedbackPressable key={option} accessibilityRole="radio" accessibilityState={{ checked: value === option }} accessibilityLabel={`${label} ${option}`} onPress={() => { if (value === option) return; void hapticTabSelect(); onChange(option); }} style={[s.pill, { minHeight: 44, justifyContent: 'center' }, value === option && { backgroundColor: C.coral, borderColor: C.coral }]}>
-            <Text style={[s.pillText, value === option && { color: C.onAccent }]}>{option}</Text>
+          <FeedbackPressable key={option} accessibilityRole="radio" accessibilityState={{ checked: value === option }} accessibilityLabel={`${label} ${option}`} onPress={() => { if (value === option) return; void hapticTabSelect(); onChange(option); }} style={[s.pill, { minHeight: 44, justifyContent: 'center' }, value === option && { backgroundColor: C.text, borderColor: C.text }]}>
+            <Text style={[s.pillText, value === option && { color: C.bg }]}>{option}</Text>
           </FeedbackPressable>
         ))}
       </View>
@@ -138,7 +138,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
     <View style={{ gap: 8 }}>
       <View style={s.row}>
         <Text style={s.sub}>{label}</Text>
-        <Text style={{ color: C.coral, fontWeight: '800' }}>{unset ? 'Not set' : format(safeValue)}</Text>
+        <Text style={{ color: C.text, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{unset ? 'Not set' : format(safeValue)}</Text>
       </View>
       <View
         {...pan.panHandlers}
@@ -163,7 +163,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
           {Array.from({ length: steps + 1 }, (_, index) => {
             const segmentValue = min + index * step;
             const active = !unset && segmentValue <= safeValue;
-            return <View key={segmentValue} style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }} />;
+            return <View key={segmentValue} style={{ flex: 1, height: 18, borderRadius: 4, backgroundColor: active ? C.text : C.cardInner }} />;
           })}
         </View>
       </View>
@@ -372,12 +372,21 @@ export default function SettingsScreen() {
       accessibilityLabel={`Toggle ${title}`}
       accessibilityState={{ expanded: openSection === title }}
       onPress={() => { void hapticTabSelect(); setOpenSection(openSection === title ? '' : title); }}
-      style={[s.row, { minHeight: 44 }]}
+      style={[s.row, { minHeight: 48 }]}
     >
       <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{title}</Text>
       {openSection === title ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </FeedbackPressable>
   );
+
+  const sectionRowStyle = (title: string) => ({
+    paddingHorizontal: 16,
+    paddingVertical: 3,
+    paddingBottom: openSection === title ? 16 : 3,
+    gap: 12,
+    borderBottomColor: C.line,
+    borderBottomWidth: visibleSections.at(-1) === title ? 0 : StyleSheet.hairlineWidth,
+  });
 
   const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
   const selectedHomeNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
@@ -391,8 +400,8 @@ export default function SettingsScreen() {
           <FeedbackBanner kind={messageKind} message={message} />
         </FeedbackPressable>
       ) : undefined}>
-      <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: StyleSheet.hairlineWidth, borderColor: C.line, borderRadius: 16, paddingHorizontal: 12, minHeight: 48 }}>
+      <Heading eyebrow="PREFERENCES" title="Settings" subtitle="Make Oakawol yours. Manage privacy, account and app preferences." />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.cardInner, borderRadius: 16, paddingHorizontal: 12, minHeight: 48 }}>
         <Search color={C.muted} size={18} />
         <TextInput
           accessibilityLabel="Search settings"
@@ -413,8 +422,10 @@ export default function SettingsScreen() {
       </View>
       {visibleSections.length === 0 && <Card style={{ alignItems: 'center', paddingVertical: 24 }}><Search color={C.muted} size={24} /><Text style={s.label}>No settings match that search.</Text><Text style={[s.sub, { textAlign: 'center' }]}>Try a different word or clear your search.</Text></Card>}
 
+      {visibleSections.length > 0 && (
+      <View style={{ backgroundColor: C.card, borderRadius: 18 }}>
       {visibleSections.includes('Personal Info') && (
-        <Card>
+        <View style={sectionRowStyle('Personal Info')}>
           {sectionHeader('Personal Info')}
           {openSection === 'Personal Info' && (
             <>
@@ -506,15 +517,15 @@ export default function SettingsScreen() {
               }} />
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('App Settings') && (
-        <Card>
+        <View style={sectionRowStyle('App Settings')}>
           {sectionHeader('App Settings')}
           {openSection === 'App Settings' && (
             <>
-              <Text style={[s.label, { color: C.coral }]}>System</Text>
+              <Text style={s.label}>System</Text>
               <Text style={s.sub}>Appearance follows your phone. Pure Black in dark mode and Pure White in light mode.</Text>
               <AppIconPicker />
               <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
@@ -522,11 +533,11 @@ export default function SettingsScreen() {
               <ToggleRow label="Sound effects" detail="Gentle sounds for saved meals, water and wins." value={settings.soundEffects} onChange={(soundEffects) => { setSoundSettings(soundEffects, settings.soundVolume); void n.updateAppSettings({ soundEffects }); if (soundEffects) void playPopSound(); }} />
               <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => { setSoundSettings(settings.soundEffects, value / 10); void n.updateAppSettings({ soundVolume: value / 10 }); void playPopSound(); }} />
 
-              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Features</Text>
+              <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Features</Text>
               <SegmentSlider label="Day cutoff hour" value={settings.dayCutoffHour} min={0} max={6} step={1} format={(value) => `${String(value).padStart(2, '0')}:00`} onChange={(dayCutoffHour) => void n.updateAppSettings({ dayCutoffHour })} />
               <Text style={s.sub}>Meals and water logged before this hour count toward the previous diary day.</Text>
 
-              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Nutrition</Text>
+              <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Nutrition</Text>
               <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber, carbs, fats, sugar and water.</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {HOME_NUTRIENTS.map((nutrient) => {
@@ -535,6 +546,8 @@ export default function SettingsScreen() {
                   return (
                     <FeedbackPressable
                       key={nutrient}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: active }}
                       accessibilityLabel={`Home nutrient ${nutrient}`}
                       onPress={() => {
                         void hapticTabSelect();
@@ -545,10 +558,10 @@ export default function SettingsScreen() {
                             : [...selectedNutrients, nutrient];
                         void n.updateAppSettings({ homeNutrients: next });
                       }}
-                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.coral, borderColor: C.coral }]}
+                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.text, borderColor: C.text }]}
                     >
-                      {active && <Check color={C.onAccent} size={13} />}
-                      <Text style={[s.pillText, active && { color: C.onAccent }]}>{nutrient}</Text>
+                      {active && <Check color={C.bg} size={13} />}
+                      <Text style={[s.pillText, active && { color: C.bg }]}>{nutrient}</Text>
                     </FeedbackPressable>
                   );
                 })}
@@ -571,13 +584,13 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Glass size</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {[100, 150, 200, 250, 300].map((ml) => (
-                  <FeedbackPressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral, borderColor: C.coral }]}>
-                    <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.onAccent }]}>{glassLabel(ml)}</Text>
+                  <FeedbackPressable key={ml} accessibilityRole="radio" accessibilityState={{ checked: settings.glassSizeMl === ml }} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { if (settings.glassSizeMl === ml) return; void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.text, borderColor: C.text }]}>
+                    <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.bg }]}>{glassLabel(ml)}</Text>
                   </FeedbackPressable>
                 ))}
               </View>
 
-              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
+              <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Notifications and Reminders</Text>
               <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
                 const wakingTime = wakingTimeInput.trim();
                 if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;
@@ -615,16 +628,16 @@ export default function SettingsScreen() {
               />
               <Text style={s.sub}>Reminder times start after your waking time and spread through the day by your chosen frequency.</Text>
 
-              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
+              <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Integrations</Text>
               <Text style={s.sub}>Health, notifications and phone tracking are below.</Text>
             </>
           )}
-        </Card>
+        </View>
       )}
       {visibleSections.includes('App Settings') && openSection === 'App Settings' && <NativeIntegrationsCard />}
 
       {visibleSections.includes('Chat Media') && (
-        <Card>
+        <View style={sectionRowStyle('Chat Media')}>
           {sectionHeader('Chat Media')}
           {openSection === 'Chat Media' && (
             <>
@@ -681,18 +694,18 @@ export default function SettingsScreen() {
               )}
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('App Updates') && (
         <>
-          <Card>{sectionHeader('App Updates')}</Card>
+          <View style={sectionRowStyle('App Updates')}>{sectionHeader('App Updates')}</View>
           {openSection === 'App Updates' && <AppUpdateCard />}
         </>
       )}
 
       {visibleSections.includes('Body Fat Precision') && (
-        <Card>
+        <View style={sectionRowStyle('Body Fat Precision')}>
           {sectionHeader('Body Fat Precision')}
           {openSection === 'Body Fat Precision' && (
             <>
@@ -703,18 +716,18 @@ export default function SettingsScreen() {
               <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => { if (savingBodyFatRef.current) return; const ownerAtTap = n.user?.id; savingBodyFatRef.current = true; void n.updateProfile({ bodyFatPct: undefined }).then(() => { if (latestAccountRef.current !== ownerAtTap) return; setBodyFat(null); setBodyFatTouched(false); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'); }).finally(() => { savingBodyFatRef.current = false; }); }} />
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('AI Scanner and Provider') && (
         <>
-          <Card>{sectionHeader('AI Scanner and Provider')}</Card>
+          <View style={sectionRowStyle('AI Scanner and Provider')}>{sectionHeader('AI Scanner and Provider')}</View>
           {openSection === 'AI Scanner and Provider' && <IntelligenceSettings />}
         </>
       )}
 
       {visibleSections.includes('Reset Password') && (
-        <Card>
+        <View style={sectionRowStyle('Reset Password')}>
           {sectionHeader('Reset Password')}
           {openSection === 'Reset Password' && (
             <>
@@ -724,11 +737,11 @@ export default function SettingsScreen() {
                 : <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />}
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('Manage Subscription') && (
-        <Card>
+        <View style={sectionRowStyle('Manage Subscription')}>
           {sectionHeader('Manage Subscription')}
           {openSection === 'Manage Subscription' && (
             <>
@@ -739,11 +752,11 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Oakawol Calorie Tracker is free for you and your friends right now. There is no paid plan, no trial clock and nothing to cancel. If a paid plan ever arrives, it will be explained here before any charge.</Text>
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('Help and Support') && (
-        <Card>
+        <View style={sectionRowStyle('Help and Support')}>
           {sectionHeader('Help and Support')}
           {openSection === 'Help and Support' && (
             <>
@@ -752,11 +765,11 @@ export default function SettingsScreen() {
               <SupportSummaryButton mode={mode} />
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('Refer a Friend') && (
-        <Card>
+        <View style={sectionRowStyle('Refer a Friend')}>
           {sectionHeader('Refer a Friend')}
           {openSection === 'Refer a Friend' && (
             <>
@@ -768,11 +781,11 @@ export default function SettingsScreen() {
               </View>
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('Sources') && (
-        <Card>
+        <View style={sectionRowStyle('Sources')}>
           {sectionHeader('Sources')}
           {openSection === 'Sources' && (
             <>
@@ -813,11 +826,11 @@ export default function SettingsScreen() {
               </View>
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('About') && (
-        <Card>
+        <View style={sectionRowStyle('About')}>
           {sectionHeader('About')}
           {openSection === 'About' && (
             <>
@@ -832,11 +845,11 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on your private server. Recent chat photos and videos also stay in private app storage on this phone for offline opening. Scanner keys you save stay in secure device storage and are never built into the app. Meal photos go to the scanner saved in AI and scanner settings. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
             </>
           )}
-        </Card>
+        </View>
       )}
 
       {visibleSections.includes('Log Out') && (
-        <Card>
+        <View style={sectionRowStyle('Log Out')}>
           {sectionHeader('Log Out')}
           {openSection === 'Log Out' && (
             n.user ? (
@@ -851,7 +864,9 @@ export default function SettingsScreen() {
               </>
             )
           )}
-        </Card>
+        </View>
+      )}
+      </View>
       )}
     </Page>
     </KeyboardAvoidingView>

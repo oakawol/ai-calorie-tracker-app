@@ -29,9 +29,11 @@ describe('floating chat header', () => {
     expect(roomChat).toContain('<MoreHorizontal');
   });
 
-  it('uses translucent glass in pure black and pure white', () => {
-    expect(floatingChatGlass(true, false).circle).toBe('rgba(255,255,255,0.08)');
-    expect(floatingChatGlass(false, false).circle).toBe('rgba(255,255,255,0.68)');
+  it('uses solid neutral default chrome and preserves explicit wallpaper glass', () => {
+    expect(floatingChatGlass(true, false).circle).toBe('#1B1B1B');
+    expect(floatingChatGlass(true, false, true).circle).toBe('rgba(255,255,255,0.08)');
+    expect(floatingChatGlass(false, false).circle).toBe('#F4F4F6');
+    expect(floatingChatGlass(false, false, true).circle).toBe('rgba(255,255,255,0.68)');
     expect(floatingChatGlass(false, true).text).toBe('#FFFFFF');
     expect(roomChat).toContain("backgroundColor: 'transparent'");
     expect(roomChat).toContain('styles.floatingNamePill');

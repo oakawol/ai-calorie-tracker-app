@@ -5,7 +5,7 @@ describe('Android home layout guards', () => {
   it('does not clip Android page content while scrolling', () => {
     const ui = readFileSync('client/ui.tsx', 'utf8');
     expect(ui).toContain('removeClippedSubviews={false}');
-    expect(ui).toContain("elevation: Platform.OS === 'android' ? 0");
+    expect(ui).toContain('elevation: 0');
   });
 
   it('does not force every pressable child to full height', () => {
@@ -56,7 +56,8 @@ describe('AI Coach quick options', () => {
 describe('Android effect tone down', () => {
   it('keeps Android glow and loops lighter', () => {
     expect(readFileSync('client/AmbientGlowBackdrop.tsx', 'utf8')).toContain("Platform.OS === 'android' ? (isOled ? 0.13");
-    expect(readFileSync('client/screens/RoomChatScreen.tsx', 'utf8')).toContain("reduced || Platform.OS === 'android'");
+    expect(readFileSync('client/screens/RoomChatScreen.tsx', 'utf8')).not.toContain("function SocialBreathingAura");
+    expect(readFileSync('client/screens/RoomChatScreen.tsx', 'utf8')).not.toContain("function StaggeredGlassRoom");
     expect(readFileSync('client/screens/TodayScreen.tsx', 'utf8')).toContain("focused && appActive && fill > 0 && !reduced && Platform.OS !== 'android'");
   });
 });

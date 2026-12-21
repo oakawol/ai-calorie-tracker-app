@@ -117,10 +117,11 @@ describe('round 15 weather, motion and glass', () => {
     expect(count(ui, 'Object.freeze({')).toBe(4);
     expect(ui).toContain("if (Platform.OS === 'android') return dark ? GLASS_TOKENS.darkAndroid : GLASS_TOKENS.lightAndroid;");
     expect(ui).toContain('return dark ? GLASS_TOKENS.darkOther : GLASS_TOKENS.lightOther;');
-    // Same tones as before for every variant.
-    for (const tone of ['#10121A', '#161824', '#1F2129', 'rgba(16, 18, 26, 0.46)', '#F2F3F5', 'rgba(255, 255, 255, 0.78)']) {
+    // Neutral opaque tones replace the blue-tinted translucent card surfaces.
+    for (const tone of ['#111111', '#1B1B1B', '#FFFFFF', '#F4F4F6']) {
       expect(ui).toContain(tone);
     }
+    expect(ui).not.toContain("surface: 'rgba(");
   });
 });
 

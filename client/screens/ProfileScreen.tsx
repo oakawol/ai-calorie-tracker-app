@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useIsFocused, router } from 'expo-router';
 import Bell from 'lucide-react-native/icons/bell';
 import CalendarRange from 'lucide-react-native/icons/calendar-range';
@@ -101,6 +101,7 @@ export default function ProfileScreen() {
   const profileScrollOffset = useRef(0);
   const profileViewportHeight = useRef(0);
   const sectionOffsets = useRef<Record<string, number>>({});
+  const sectionGroupOffset = useRef(0);
   const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
   const accountRef = useRef<string | undefined>(n.user?.id);
@@ -305,8 +306,10 @@ export default function ProfileScreen() {
     [goalWeight, n.profile.goal, n.todayDate, sortedWeights],
   );
   const scrollSectionIntoView = useCallback((id: string) => {
-    const y = sectionOffsets.current[id];
-    if (y === undefined) return;
+    const sectionY = sectionOffsets.current[id];
+    if (sectionY === undefined) return;
+    // Sections now share a single surface; their layout is relative to its top.
+    const y = sectionGroupOffset.current + sectionY;
     const viewport = profileViewportHeight.current;
     const offset = profileScrollOffset.current;
     const headerBottom = y + 96;
@@ -328,7 +331,7 @@ export default function ProfileScreen() {
     setEditJourneyExpanded(true);
     requestAnimationFrame(() => {
       const y = sectionOffsets.current['edit-journey'];
-      if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+      if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, sectionGroupOffset.current + y - 12), animated: true });
     });
   };
   const weekStart = shiftDate(n.todayDate, -6);
@@ -478,14 +481,14 @@ export default function ProfileScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your photo, journey and targets in one place." />
+          <Heading eyebrow="YOUR ACCOUNT" title="Profile" subtitle="Your progress, goals and preferences." />
         </View>
       </View>
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 27, lineHeight: 34 }]}>{n.profile.displayName}</Text>
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 25, lineHeight: 32 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
             <Text style={s.sub}>{n.user ? 'Private account' : 'On this device'}</Text>
           </View>
@@ -497,7 +500,7 @@ export default function ProfileScreen() {
             ['BMI', bmiValue !== null ? bmiValue.toFixed(1) : 'Unknown'],
             ['Resting burn (BMR)', bmr !== null ? `${bmr.toLocaleString()} kcal` : 'Unknown'],
           ].map(([label, value]) => (
-            <View key={label} style={{ flexGrow: 1, flexBasis: '45%', minWidth: 112, backgroundColor: C.cardInner, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, gap: 2 }}>
+            <View key={label} style={{ flexGrow: 1, flexBasis: '45%', minWidth: 112, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, paddingHorizontal: 3, paddingVertical: 9, gap: 2 }}>
               <Text style={[s.sub, { fontSize: 12, lineHeight: 16 }]}>{label}</Text>
               <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{value}</Text>
             </View>
@@ -516,10 +519,12 @@ export default function ProfileScreen() {
       </Card>
 
       {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
-      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />} {...sectionProps('profile-photo')}>
+      {/* One grouped list; each accordion retains its own lazy body and scroll offset. */}
+      <View onLayout={event => { sectionGroupOffset.current = event.nativeEvent.layout.y; }} style={{ backgroundColor: C.card, borderRadius: 18, overflow: 'hidden' }}>
+      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.text} size={22} />} {...sectionProps('profile-photo')}>
         <ProfilePhotoEditor embedded />
       </ProfileSection>
-      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${friendlyJourneyDate(weekStart)} to ${friendlyJourneyDate(n.todayDate)}`} icon={<CalendarRange color={C.orange} size={22} />} {...sectionProps('weekly-report')}>
+      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${friendlyJourneyDate(weekStart)} to ${friendlyJourneyDate(n.todayDate)}`} icon={<CalendarRange color={C.text} size={22} />} {...sectionProps('weekly-report')}>
         <Text style={s.sub}>Nutrition, activity, progress and clear actions for next week.</Text>
         <Button title="Open weekly report" onPress={() => router.push('/weekly-report' as never)} />
       </ProfileSection>
@@ -555,11 +560,11 @@ export default function ProfileScreen() {
 
       <YourStatsSection onExpand={expandStatsSection} onLayout={layoutStatsSection} />
 
-      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.yellow} size={22} />} {...sectionProps('reminders-health')}>
+      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.text} size={22} />} {...sectionProps('reminders-health')}>
         <NativeIntegrationsCard embedded />
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${journeySource.stepsGoal} · water ${journeySource.waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${journeySource.proteinGoal} g · steps ${journeySource.stepsGoal} · water ${journeySource.waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.text} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
         <Button title="Start a new journey" secondary onPress={() => router.push({ pathname: '/onboarding', params: { mode: 'new' } })} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -594,7 +599,7 @@ export default function ProfileScreen() {
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
 
-      <ProfileSection id="daily-target" title="Your daily target" summary={displayTargets ? `${goalDirty ? 'Preview ' : 'Saved '}${displayTargets.calories.toLocaleString()} kcal · protein ${displayTargets.protein} g · carbs ${displayTargets.carbs} g · fat ${displayTargets.fat} g${!goalDirty && n.dynamicExtraCalories > 0 ? ` · dynamic plus ${n.dynamicExtraCalories.toLocaleString()} kcal today` : ''}` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
+      <ProfileSection id="daily-target" title="Your daily target" summary={displayTargets ? `${goalDirty ? 'Preview ' : 'Saved '}${displayTargets.calories.toLocaleString()} kcal · protein ${displayTargets.protein} g · carbs ${displayTargets.carbs} g · fat ${displayTargets.fat} g${!goalDirty && n.dynamicExtraCalories > 0 ? ` · dynamic plus ${n.dynamicExtraCalories.toLocaleString()} kcal today` : ''}` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.text} size={22} />} {...sectionProps('daily-target')}>
         {displayTargets ? <View style={{ gap: 4 }}><Text style={s.sub}>{manualPreview ? 'Manual target stays. Save your profile changes to use them.' : goalDirty ? 'Formula preview only. Save to use this target.' : n.dynamicExtraCalories > 0 ? `Saved base target. Dynamic Calories adds ${n.dynamicExtraCalories.toLocaleString()} kcal today for a today target of ${n.goals.calories.toLocaleString()} kcal.` : 'Saved base target.'}</Text><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{displayTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {displayTargets.protein} g · Carbs {displayTargets.carbs} g · Fat {displayTargets.fat} g · Fiber {displayTargets.fiber ?? resolveFiberGoalG(n.profile, n.baseGoals)} g · Water {formatWaterMl(displayTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {((goalDirty ? p.dailyStepsGoal : n.profile.dailyStepsGoal) ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         {p.goal === 'gain'
           ? <Text style={s.sub}>{previewPace.bulkTier} · About +{previewPace.surplusKcal.toLocaleString()} kcal surplus · Effective pace {previewPace.effectiveRateKg.toFixed(2)} kg a week · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>
@@ -622,7 +627,7 @@ export default function ProfileScreen() {
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running'], [1.8, 'Dynamic movement', 'Moving all day with hard training', 'running']] as const).map(([activity, label, note, pose]) => (
             <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: 2, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? '#2A1D12' : '#FDEEE3') : C.cardInner }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.activity === activity ? C.text : C.line, backgroundColor: C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} animated={focused && p.activity === activity} bare interactive={false} />
               </View>
@@ -631,8 +636,8 @@ export default function ProfileScreen() {
                 <Text style={{ color: C.muted, fontSize: 12 }}>{note}</Text>
               </View>
               {p.activity === activity && (
-                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.onAccent, borderWidth: 1, borderColor: C.onAccent, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0, elevation: 0 }}>
-                  <Text style={{ color: C.coral, fontSize: 19, fontWeight: '900' }}>✓</Text>
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.text, borderWidth: 1, borderColor: C.text, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0, elevation: 0 }}>
+                  <Text style={{ color: C.bg, fontSize: 19, fontWeight: '800' }}>✓</Text>
                 </View>
               )}
             </FeedbackPressable>
@@ -641,8 +646,8 @@ export default function ProfileScreen() {
         <Text style={s.sub}>Your focus</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(['lose', 'maintain', 'gain'] as const).map((goal) => (
-            <FeedbackPressable key={goal} accessibilityRole="radio" accessibilityState={{ checked: p.goal === goal }} accessibilityLabel={goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
-              <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
+            <FeedbackPressable key={goal} accessibilityRole="radio" accessibilityState={{ checked: p.goal === goal }} accessibilityLabel={goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.text, borderColor: C.text }]}>
+              <Text style={[s.pillText, p.goal === goal && { color: C.bg }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
             </FeedbackPressable>
           ))}
         </View>
@@ -691,15 +696,15 @@ export default function ProfileScreen() {
         )}
       </ProfileSection>
 
-      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.lavender} size={22} />} {...sectionProps('ai-scanner')}>
+      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.text} size={22} />} {...sectionProps('ai-scanner')}>
         <IntelligenceSettings embedded />
       </ProfileSection>
-      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.blue} size={22} />} {...sectionProps('settings')}>
+      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.text} size={22} />} {...sectionProps('settings')}>
         <Text style={s.sub}>Open the full Settings page for account, sources, app icon and more.</Text>
         <Button title="Open Settings" onPress={() => router.push('/settings' as never)} />
       </ProfileSection>
 
-      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />} {...sectionProps('account')}>
+      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.text} size={22} />} {...sectionProps('account')}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with your private server.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary disabled={busy} onPress={() => void act(n.signOut, 'Signed out.')} />
@@ -720,7 +725,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       {n.authKind === 'oracle' && (<>
-        <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.periwinkle} size={22} />} {...sectionProps('privacy-reports')}>
+        <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.text} size={22} />} {...sectionProps('privacy-reports')}>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on your private server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
@@ -759,6 +764,7 @@ export default function ProfileScreen() {
           )}
         </ProfileSection>
       </>)}
+      </View>
       {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
     </Page>
   );
@@ -772,7 +778,7 @@ const YourStatsSection = React.memo(function YourStatsSection({ onExpand, onLayo
   useAppTheme();
   const d = useNutritionPick(['logs', 'streak']);
   return (
-    <ProfileSection id="your-stats" title="Your stats" summary={`${d.streak.current} day streak · ${d.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} onExpand={onExpand} onLayout={onLayout}>
+    <ProfileSection id="your-stats" title="Your stats" summary={`${d.streak.current} day streak · ${d.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.text} size={22} />} onExpand={onExpand} onLayout={onLayout}>
       <YourStatsContent />
     </ProfileSection>
   );

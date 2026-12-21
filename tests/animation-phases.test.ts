@@ -24,7 +24,9 @@ describe('animation phases', () => {
     expect(read('client/ui.tsx')).toContain('RefreshControl');
     // Top header bell was removed. Floating pill is logo, name, streak, profile only.
     expect(read('app/(tabs)/_layout.tsx')).not.toContain('<AnimatedBell');
-    expect(read('app/(tabs)/_layout.tsx')).toContain('<PopValue');
+    // The sliding selected pill is the single tab-selection animation.
+    expect(read('app/(tabs)/_layout.tsx')).not.toContain('<PopValue');
+    expect(read('app/(tabs)/_layout.tsx')).toContain('movePillTo');
   });
 
   it('keeps Rive and captions removed', () => {

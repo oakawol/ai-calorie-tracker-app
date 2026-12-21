@@ -29,9 +29,10 @@ describe('full screen food camera', () => {
     expect(log).toContain('Add back label');
   });
 
-  it('fits the whole original photo with blurred fill and inspect gestures', () => {
+  it('fits the whole original photo with a single lightweight preview and inspect gestures', () => {
     expect(camera).toContain('resizeMode="contain"');
-    expect(camera).toContain('blurRadius={28}');
+    expect(camera).not.toContain('blurRadius={28}');
+    expect(camera.match(/source=\{\{ uri: captured\.uri \}\}/g)).toHaveLength(1);
     expect(camera).toContain('Whole photo · No crop');
     expect(camera).toContain('Pinch to inspect');
     expect(camera).toContain('Double tap to reset');

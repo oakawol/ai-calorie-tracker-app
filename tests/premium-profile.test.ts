@@ -90,3 +90,36 @@ describe('premium Profile and Settings', () => {
     expect(settings).toContain("if (!n.user?.id) return;\n    let alive = true;");
   });
 });
+
+describe('grouped minimalist Profile and Settings', () => {
+  it('uses grouped divider rows without remounting visited profile forms', () => {
+    const profile = read('client/screens/ProfileScreen.tsx');
+    const section = read('client/ProfileSection.tsx');
+    expect(profile).toContain('sectionGroupOffset.current = event.nativeEvent.layout.y');
+    expect(profile).toContain('const y = sectionGroupOffset.current + sectionY');
+    expect(profile).toContain('sectionGroupOffset.current + y - 12');
+    expect(section).toContain('borderBottomWidth: StyleSheet.hairlineWidth');
+    expect(section).toContain('(expanded || hasOpened) && children');
+    expect(section).not.toContain('<Card');
+  });
+
+  it('keeps every settings section in one searchable group, separated by hairlines', () => {
+    const settings = read('client/screens/SettingsScreen.tsx');
+    expect(settings).toContain('borderBottomWidth: visibleSections.at(-1) === title ? 0 : StyleSheet.hairlineWidth');
+    expect(settings).toContain('visibleSections.length > 0 && (');
+    const rows = [...settings.matchAll(/sectionRowStyle\('([^']+)'\)/g)].map(match => match[1]);
+    expect(rows).toEqual(['Personal Info', 'App Settings', 'Chat Media', 'App Updates', 'Body Fat Precision', 'AI Scanner and Provider', 'Reset Password', 'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out']);
+  });
+
+  it('keeps journey goal states and nutrient semantics without decorative gradients', () => {
+    const journey = read('client/CurrentJourneyCard.tsx');
+    expect(journey).not.toContain('LinearGradient');
+    expect(journey).toContain('backgroundColor: colors.cardInner');
+    for (const marker of ['Goal reached', 'No weight yet', 'Stay in your healthy range', 'Your path', 'to go', 'Goal by', 'LOST SO FAR', 'GAINED SO FAR']) {
+      expect(journey).toContain(marker);
+    }
+    for (const color of ['colors.orange', 'colors.pink', 'colors.blue', 'colors.yellow']) expect(journey).toContain(color);
+    expect(journey).toContain('duration: reducedMotion ? 0 : 320');
+    expect(journey).toContain('return () => cancelAnimation(animated)');
+  });
+});

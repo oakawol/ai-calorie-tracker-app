@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import React, { createContext, useContext, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { Appearance, useColorScheme } from 'react-native';
 
 export type ThemeId = 'pure_dark' | 'light';
@@ -42,7 +42,7 @@ export const PURE_BLACK_PALETTE: AppPalette = {
   bg: '#000000',
   card: '#111111',
   cardInner: '#1B1B1B',
-  line: '#222226',
+  line: '#292929',
   text: '#FFFFFF',
   muted: '#9A9AA0',
   coral: '#FF8A3D',
@@ -67,7 +67,7 @@ export const PURE_WHITE_PALETTE: AppPalette = {
   bg: '#FFFFFF',
   card: '#FFFFFF',
   cardInner: '#F4F4F6',
-  line: '#E4E4E8',
+  line: '#E5E5EA',
   text: '#000000',
   muted: '#595959',
   coral: '#E85D04',
@@ -92,14 +92,14 @@ export const SYSTEM_THEMES: ThemeOption[] = [
   {
     id: 'pure_dark',
     label: 'Pure Black',
-    subtitle: 'True black with premium colour detail',
+    subtitle: 'True black with quiet, high-contrast detail',
     isDark: true,
     colors: PURE_BLACK_PALETTE,
   },
   {
     id: 'light',
     label: 'Pure White',
-    subtitle: 'Clean white with premium colour detail',
+    subtitle: 'Clean white with quiet, high-contrast detail',
     isDark: false,
     colors: PURE_WHITE_PALETTE,
   },
@@ -159,6 +159,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const mode = themeForSystemScheme(systemScheme);
   const current = SYSTEM_THEMES.find((theme) => theme.id === mode) ?? SYSTEM_THEMES[0]!;
   setCurrentPalette(current.colors);
+  // A parent render does not change the theme. Keep the context snapshot
+  // stable until the actual system scheme changes.
+  const themeValue = useMemo(() => ({ mode, isDark: current.isDark, colors: current.colors }), [mode, current]);
 
   useEffect(() => {
     try { Appearance.setColorScheme('unspecified'); } catch { /* Native automatic style still applies on new builds. */ }
@@ -166,7 +169,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ mode, isDark: current.isDark, colors: current.colors }}>
+    <ThemeContext.Provider value={themeValue}>
       {children}
     </ThemeContext.Provider>
   );

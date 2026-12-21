@@ -61,11 +61,12 @@ describe('round 4 Home Nutrition Profile Settings', () => {
   });
 
   it('Android cards are opaque and macro tiles use minHeight', () => {
-    expect(today).toContain("Platform.OS === 'android' ? (isDarkTheme ? '#14141C' : '#FFFFFF')");
-    expect(log).toContain("Platform.OS === 'android' ? (isOled ? '#161822' : '#FFFFFF')");
+    expect(today).toContain('const cardSurface = C.card;');
+    expect(log).toContain('const nutritionSurface = C.card;');
     expect(today).toContain('minHeight: 68');
     expect(today).not.toContain('height: 68');
-    expect(log).toContain('minHeight: hero ? undefined : 108');
+    expect(log).toContain("flexBasis: '47%'");
+    expect(log).toContain('borderTopWidth: StyleSheet.hairlineWidth');
   });
 
   it('message kind is explicit, never guessed from text', () => {

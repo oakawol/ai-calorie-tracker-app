@@ -96,7 +96,8 @@ describe('scanner presentation wiring', () => {
   it('keeps photo controls compact, whole-image inspection and the exact scanner payload', () => {
     expect(camera).toContain('maxHeight: 84');
     expect(camera).toContain('resizeMode="contain" resizeMethod="scale"');
-    expect(camera).toContain("Platform.OS === 'ios' && !reducedMotion");
+    expect(camera).not.toContain('blurRadius={28}');
+    expect(camera.match(/source=\{\{ uri: captured\.uri \}\}/g)).toHaveLength(1);
     expect(camera).toContain("animationType={reducedMotion ? 'none' : 'slide'}");
     expect(camera).toContain('onAnalyze(captured.base64, captured.dataUri)');
     expect(camera).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, undefined, asset.exif)');

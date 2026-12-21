@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AccessibilityInfo, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, { cancelAnimation, Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import PencilLine from 'lucide-react-native/icons/pencil-line';
 import Plus from 'lucide-react-native/icons/plus';
@@ -15,6 +14,7 @@ import { bulkPlan } from '../shared/pace';
 import { journeyProgress, maintainWeightRange } from '../shared/journeyProgress';
 import { formatWeightKg, weeklyRateValueKg } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
+import { useReducedMotion } from './motionEnvironment';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -65,7 +65,7 @@ type CurrentJourneyCardProps = {
 function JourneyPath({ progress, color }: { progress: number; color: string }) {
   const { colors } = useAppTheme();
   const [width, setWidth] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useReducedMotion();
   const animated = useSharedValue(0);
   const height = 58;
   const inset = 16;
@@ -83,18 +83,11 @@ function JourneyPath({ progress, color }: { progress: number; color: string }) {
   const now = pointAt(progress);
 
   useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => { if (active) setReducedMotion(value); })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
     animated.value = withTiming(progress, {
-      duration: reducedMotion ? 120 : 950,
+      duration: reducedMotion ? 0 : 320,
       easing: Easing.out(Easing.cubic),
     });
+    return () => cancelAnimation(animated);
   }, [animated, progress, reducedMotion]);
 
   const animatedProps = useAnimatedProps(() => ({
@@ -174,9 +167,9 @@ function JourneyPath({ progress, color }: { progress: number; color: string }) {
   );
 }
 
-function TargetChip({ value, label, color, background }: { value: string; label: string; color: string; background: string }) {
+function TargetChip({ value, label, color }: { value: string; label: string; color: string }) {
   return (
-    <View style={{ flex: 1, minWidth: 0, borderRadius: 15, borderWidth: 1, borderColor: color, backgroundColor: background, paddingHorizontal: 6, paddingVertical: 11, alignItems: 'center', gap: 1 }}>
+    <View style={{ flex: 1, minWidth: 0, borderRadius: 12, backgroundColor: C.cardInner, paddingHorizontal: 6, paddingVertical: 11, alignItems: 'center', gap: 1 }}>
       <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.12} style={{ color, fontSize: 15, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
       <Text numberOfLines={1} style={{ color: C.muted, fontSize: 10.5, lineHeight: 14, fontWeight: '700', includeFontPadding: true }}>{label}</Text>
     </View>
@@ -203,18 +196,13 @@ export default function CurrentJourneyCard({
   unitSystem = 'metric',
   dynamicExtraCalories = 0,
 }: CurrentJourneyCardProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const progress = journeyProgress(startWeight, latestWeight, goalWeight, goal);
   const remaining = Math.abs(latestWeight - goalWeight);
   const reached = hasWeight && journeyGoalReached(goal, latestWeight, goalWeight);
   const changed = goal === 'gain' ? latestWeight - startWeight : startWeight - latestWeight;
   const friendlyDate = friendlyJourneyDate(expectedGoalDate);
   const accent = goal === 'gain' ? colors.green : goal === 'maintain' ? colors.blue : colors.orange;
-  const heroColors: [string, string] = goal === 'gain'
-    ? ['#059669', '#22C55E']
-    : goal === 'maintain'
-      ? ['#2563EB', '#7C3AED']
-      : ['#F97316', '#EC4899'];
 
   if (!hasWeight) {
     return (
@@ -239,9 +227,9 @@ export default function CurrentJourneyCard({
             onPress={() => { void hapticStrongSelection(); onStart(); }}
             style={({ pressed }) => ({ borderRadius: 999, overflow: 'hidden', opacity: pressed ? 0.86 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
           >
-            <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ minHeight: 48, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Start journey</Text>
-            </LinearGradient>
+            <View style={{ minHeight: 48, paddingHorizontal: 20, backgroundColor: colors.text, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: colors.bg, fontSize: 14, fontWeight: '700' }}>Start journey</Text>
+            </View>
           </FeedbackPressable>
         </View>
       </View>
@@ -278,9 +266,9 @@ export default function CurrentJourneyCard({
             accessibilityRole="button"
             accessibilityLabel="Set new goal"
             onPress={() => { void hapticStrongSelection(); onEdit(); }}
-            style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, paddingHorizontal: 17, backgroundColor: isDark ? '#3A2410' : '#FFF1E6', borderWidth: 1, borderColor: colors.orange, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
+            style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, paddingHorizontal: 17, backgroundColor: colors.text, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.text, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
           >
-            <Text style={{ color: colors.orange, fontSize: 13.5, fontWeight: '900' }}>Set new goal</Text>
+            <Text style={{ color: colors.bg, fontSize: 13.5, fontWeight: '700' }}>Set new goal</Text>
           </FeedbackPressable>
         </View>
       </View>
@@ -339,24 +327,24 @@ export default function CurrentJourneyCard({
 
   return (
     <View style={{ gap: 15 }}>
-      <LinearGradient colors={heroColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 20, padding: 17, gap: 5, overflow: 'hidden' }}>
+      <View style={{ borderRadius: 16, padding: 16, gap: 9, backgroundColor: colors.cardInner }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={{ color: 'rgba(255,255,255,0.82)', fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 1.1 }}>{heroLabel}</Text>
-            <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: '#FFFFFF', fontSize: 34, lineHeight: 40, fontWeight: '900' }}>{heroValue}</Text>
+            <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15, fontWeight: '700', letterSpacing: 0.8 }}>{heroLabel}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: colors.text, fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{heroValue}</Text>
           </View>
-          <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.94)' }}>
-            <Text style={{ color: goal === 'gain' ? '#047857' : '#DB2777', fontSize: 12, fontWeight: '900' }}>{formatWeightKg(remaining, unitSystem)} to go</Text>
+          <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6, backgroundColor: colors.card }}>
+            <Text style={{ color: accent, fontSize: 12, fontWeight: '700' }}>{formatWeightKg(remaining, unitSystem)} to go</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
-          <Text style={{ flex: 1, minWidth: 0, color: 'rgba(255,255,255,0.9)', fontSize: 12.5, lineHeight: 17, fontWeight: '700' }}>{heroNote}</Text>
+          <Text style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '600' }}>{heroNote}</Text>
           <View style={{ flexShrink: 0, alignItems: 'flex-end', gap: 1 }}>
-            <Text style={{ color: 'rgba(255,255,255,0.78)', fontSize: 10.5, fontWeight: '800' }}>Goal by</Text>
-            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '900' }}>{friendlyDate}</Text>
+            <Text style={{ color: colors.muted, fontSize: 10.5, fontWeight: '600' }}>Goal by</Text>
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: '700' }}>{friendlyDate}</Text>
           </View>
         </View>
-      </LinearGradient>
+      </View>
 
       <View style={{ gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -388,7 +376,7 @@ export default function CurrentJourneyCard({
           ['REMAINING', `${formatWeightKg(remaining, unitSystem)}`, 'to goal', colors.blue],
           ['EXPECTED', expectedMain, expectedYear || 'goal date', colors.purple],
         ].map(([label, value, note, color]) => (
-          <View key={label} style={{ flex: 1, minWidth: 0, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cardInner, padding: 11, gap: 3 }}>
+          <View key={label} style={{ flex: 1, minWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingHorizontal: 3, paddingVertical: 10, gap: 3 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
               <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
               <Text numberOfLines={1} adjustsFontSizeToFit style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.5 }}>{label}</Text>
@@ -411,7 +399,7 @@ export default function CurrentJourneyCard({
 }
 
 function DailyTargets({ calories, protein, carbs, fat, dynamicExtraCalories = 0 }: { calories: number; protein: number; carbs: number; fat: number; dynamicExtraCalories?: number }) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   return (
     <View style={{ gap: 9 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -419,16 +407,17 @@ function DailyTargets({ calories, protein, carbs, fat, dynamicExtraCalories = 0 
         <Text style={[s.sub, { fontSize: 11 }]}>{dynamicExtraCalories > 0 ? `Includes ${JOURNEY_NUMBER_FORMAT.format(dynamicExtraCalories)} dynamic kcal today` : 'Based on your journey'}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <TargetChip value={JOURNEY_NUMBER_FORMAT.format(calories)} label="kcal" color={colors.orange} background={isDark ? '#2A1A10' : '#FFF1E6'} />
-        <TargetChip value={`${protein} g`} label="Protein" color={colors.pink} background={isDark ? '#2A1420' : '#FFF0F6'} />
-        <TargetChip value={`${carbs} g`} label="Carbs" color={colors.blue} background={isDark ? '#101E33' : '#EFF6FF'} />
-        <TargetChip value={`${fat} g`} label="Fat" color={colors.yellow} background={isDark ? '#2A2110' : '#FFFBEB'} />
+        <TargetChip value={JOURNEY_NUMBER_FORMAT.format(calories)} label="kcal" color={colors.orange} />
+        <TargetChip value={`${protein} g`} label="Protein" color={colors.pink} />
+        <TargetChip value={`${carbs} g`} label="Carbs" color={colors.blue} />
+        <TargetChip value={`${fat} g`} label="Fat" color={colors.yellow} />
       </View>
     </View>
   );
 }
 
 function EditJourneyButton({ onEdit }: { onEdit: () => void }) {
+  const { colors } = useAppTheme();
   return (
     <FeedbackPressable
       accessibilityRole="button"
@@ -436,10 +425,10 @@ function EditJourneyButton({ onEdit }: { onEdit: () => void }) {
       onPress={() => { void hapticStrongSelection(); onEdit(); }}
       style={({ pressed }) => ({ borderRadius: 17, overflow: 'hidden', opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.99 : 1 }] })}
     >
-      <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
-        <PencilLine color="#FFFFFF" size={18} />
-        <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '900' }}>Edit journey</Text>
-      </LinearGradient>
+      <View style={{ minHeight: 50, backgroundColor: colors.text, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
+        <PencilLine color={colors.bg} size={18} />
+        <Text style={{ color: colors.bg, fontSize: 15, fontWeight: '700' }}>Edit journey</Text>
+      </View>
     </FeedbackPressable>
   );
 }

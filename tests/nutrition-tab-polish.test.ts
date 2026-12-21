@@ -11,11 +11,13 @@ describe('nutrition tab polish',()=>{
   expect(mealForHour(20)).toBe('dinner');
   expect(mealForHour(23)).toBe('snack');
  });
- it('equal cards collapsible sections exact percent less info',()=>{
+ it('grouped summary evenly sized rows collapsible sections exact percent less info',()=>{
   const log=read('client/screens/LogScreen.tsx');
   const micro=read('client/MicronutrientsCard.tsx');
   const summary=read('shared/microSummary.ts');
-  expect(log).toContain("minHeight: hero ? undefined : 108");
+  expect(log).toContain("flexBasis: '47%'");
+  expect(log).toContain("alignItems: 'stretch'");
+  expect(log).toContain("borderTopWidth: StyleSheet.hairlineWidth");
   expect(log).toContain("mealSectionOpen[sectionKey] ?? foods.length > 0");
   expect(log).toContain('ChevronDown');
   expect(log).not.toContain('Fiber, sugar and micronutrients use entered values');

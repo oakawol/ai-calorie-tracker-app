@@ -87,7 +87,8 @@ describe('instant meal add', () => {
   it('shows the approved status pill highlight and Add one action in Nutrition', () => {
     const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
     expect(screen).toContain('MealAddStatusPill');
-    expect(screen).toContain("'+ Add'");
+    expect(screen).toContain('>Add</Text>');
+    expect(screen).toContain("accessibilityLabel={'Add ' + m.label}");
     expect(screen).toContain("title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(confirmMeal)}");
     expect(screen).toContain('n.mealAddStatus?.logId === entry.id');
     expect(screen).toContain('Could not save');

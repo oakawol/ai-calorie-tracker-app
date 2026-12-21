@@ -27,7 +27,7 @@ export function contrastRatio(foreground: string, background: string): number {
 export const DM_CHAT_DARK = {
   bg: '#000000', surface: '#0A0A0A', surfaceStrong: '#111111', line: '#2A2A2A',
   text: '#FFFFFF', muted: '#A8A8A8', accent: '#6C4CF1', accentText: '#FFFFFF',
-  own: '#6C4CF1', ownText: '#FFFFFF', ownMeta: '#E7E1FF',
+  own: '#383838', ownText: '#FFFFFF', ownMeta: '#DEDEDE',
   other: '#111111', otherText: '#FFFFFF', otherMeta: '#C7C7C7',
   input: '#111111', inputText: '#FFFFFF', placeholder: '#A8A8A8', icon: '#FFFFFF',
   system: '#0A0A0A', systemText: '#D6D6D6', online: '#22C55E', danger: '#FF453A',
@@ -36,7 +36,7 @@ export const DM_CHAT_DARK = {
 export const DM_CHAT_LIGHT = {
   bg: '#FFFFFF', surface: '#FFFFFF', surfaceStrong: '#F5F5F5', line: '#D9D9D9',
   text: '#000000', muted: '#737373', accent: '#6C4CF1', accentText: '#FFFFFF',
-  own: '#6C4CF1', ownText: '#FFFFFF', ownMeta: '#E7E1FF',
+  own: '#111111', ownText: '#FFFFFF', ownMeta: '#D4D4D4',
   other: '#F5F5F5', otherText: '#000000', otherMeta: '#595959',
   input: '#F5F5F5', inputText: '#000000', placeholder: '#737373', icon: '#000000',
   system: '#F5F5F5', systemText: '#404040', online: '#16A34A', danger: '#D92D20',

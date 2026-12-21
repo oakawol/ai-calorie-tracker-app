@@ -4,7 +4,6 @@ import Animated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSh
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
-import { Card } from './ui';
 import { FeedbackPressable } from './Motion';
 import { useReducedMotion } from './motionEnvironment';
 
@@ -55,8 +54,7 @@ export default function ProfileSection({
   const progress = useSharedValue(expanded ? 1 : 0);
   const animatedHeight = useSharedValue(0);
   const previousExpanded = useRef(expanded);
-  const sectionAccents = [colors.orange, colors.blue, colors.purple, colors.green, colors.pink, colors.periwinkle, colors.peach, colors.lavender];
-  const accent = danger ? colors.danger : sectionAccents[[...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % sectionAccents.length]!;
+  const accent = danger ? colors.danger : colors.text;
   const horizontalPadding = width < 350 ? 14 : 17;
 
   useEffect(() => () => {
@@ -113,14 +111,14 @@ export default function ProfileSection({
   }));
 
   return (
-    <View onLayout={(event) => onLayout?.(event.nativeEvent.layout.y)}>
-    <Card
+    <View
+      onLayout={(event) => onLayout?.(event.nativeEvent.layout.y)}
       style={{
         gap: 0,
-        padding: 0,
         overflow: 'hidden',
-        borderRadius: 22,
-        ...(danger ? { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: colors.dangerSurface } : null),
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: colors.line,
+        ...(danger ? { backgroundColor: colors.dangerSurface } : null),
       }}
     >
       <FeedbackPressable
@@ -142,15 +140,13 @@ export default function ProfileSection({
       >
         <View
           style={{
-            width: 42,
-            height: 42,
+            width: 36,
+            height: 36,
             flexShrink: 0,
-            borderRadius: 13,
+            borderRadius: 10,
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: danger ? colors.dangerSurfaceInner : `${accent}22`,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: danger ? colors.danger : `${accent}55`,
+            backgroundColor: danger ? colors.dangerSurfaceInner : colors.cardInner,
           }}
         >
           {icon}
@@ -166,7 +162,7 @@ export default function ProfileSection({
             </Text>
             {!!badge && (
               <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: accent }}>
-                <Text maxFontSizeMultiplier={1.1} style={{ color: colors.onAccent, fontSize: 10, lineHeight: 14, fontWeight: '900', includeFontPadding: true }}>{badge}</Text>
+                <Text maxFontSizeMultiplier={1.1} style={{ color: danger ? colors.onDanger : colors.bg, fontSize: 10, lineHeight: 14, fontWeight: '900', includeFontPadding: true }}>{badge}</Text>
               </View>
             )}
           </View>
@@ -187,7 +183,7 @@ export default function ProfileSection({
               borderRadius: 15,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: expanded ? `${accent}18` : 'transparent',
+              backgroundColor: expanded ? colors.cardInner : 'transparent',
             },
             chevronStyle,
           ]}
@@ -230,7 +226,7 @@ export default function ProfileSection({
               paddingTop: 15,
               paddingBottom: 17,
               gap: 14,
-              borderTopWidth: 1,
+              borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: danger ? colors.danger : colors.line,
             },
             contentStyle,
@@ -239,7 +235,6 @@ export default function ProfileSection({
           {(expanded || hasOpened) && children}
         </Animated.View>
       </Animated.View>
-    </Card>
     </View>
   );
 }

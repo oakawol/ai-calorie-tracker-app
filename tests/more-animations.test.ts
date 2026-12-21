@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('more animations', () => {
-  it('keeps water liquid fill with wave and bubbles', () => {
+  it('animates the compact water level only when the value changes', () => {
     const liquid = read('client/HydrationLiquid.tsx');
-    expect(liquid).toContain('wavePath');
-    expect(liquid).toContain('Bubble');
+    expect(liquid).toContain('withTiming(safe');
+    expect(liquid).not.toContain('withRepeat');
+    expect(liquid).not.toContain('react-native-svg');
+    expect(liquid).toContain('accessibilityRole="progressbar"');
+    expect(liquid).toContain('cancelAnimation(level)');
+    expect(read('client/HydrationCard.tsx')).toContain('kind="waterDrop" size={28} active={focused} loop={false}');
     expect(read('client/HydrationCard.tsx')).toContain('<HydrationLiquid');
   });
 

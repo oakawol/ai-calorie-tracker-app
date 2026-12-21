@@ -28,7 +28,8 @@ describe('nutrition and home list rendering', () => {
 describe('blur budget', () => {
   it('keeps real blur for chrome only and tints cards and rows', () => {
     expect(blur).toContain("tier === 'card' || Platform.OS === 'android'");
-    expect(ui).toContain('tier="card"');
+    // The shared Card now paints one opaque layer, with no redundant tint or blur child.
+    expect(ui.slice(ui.indexOf('export function Card'), ui.indexOf('export function Button'))).not.toContain('GuardedBlurView');
     expect(today).not.toContain('<GuardedBlurView intensity={45}');
   });
 });

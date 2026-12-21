@@ -27,8 +27,7 @@ import { ChatCamera, type ChatCameraPhotoResult } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
 import { hasKnownWater, waterIsFloor, waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import Deferred from '../Deferred';
-import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
-import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
+import { C, s, Page, Card, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
 import { useMotionAppState } from '../motionEnvironment';
 import Reanimated, { cancelAnimation, Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -356,38 +355,35 @@ export default function ProgressScreen() {
     }
   };
 
-  const isOled = C.bg === '#000000';
-  const progressBackdrop = (
-    <AmbientGlowBackdrop
-      topLeftColor="#FF6B4A"
-      midRightColor="#38BDF8"
-      bottomLeftColor="#22C55E"
-      isOled={isOled}
-    />
-  );
-
   return (
-    <Page backdrop={progressBackdrop} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => {
+    <Page backdrop={false} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => {
       if (refreshingRef.current) return;
       refreshingRef.current = true;
       setRefreshing(true);
       void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => { refreshingRef.current = false; setRefreshing(false); });
     }}>
-      <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => { setError(''); setOpen(true); }} />} />
-      <View style={[s.row, { flexWrap: 'wrap' }]}>
-        {[
-          ['Current weight', weightValueKg(current, unitSystem).toFixed(1), weightUnit],
-          ['Your goal', weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1), weightUnit],
-          ['Days nourished', String(week.loggedDays), 'this week'],
-        ].map(([label, value, unit], index) => (
-          <View key={label} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0 }}>
-            <Card style={{ gap: 6 }}>
-              <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.5, includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
-            </Card>
-          </View>
-        ))}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 145, gap: 4 }}>
+          <Text accessibilityRole="header" style={[s.title, { color: C.text, fontSize: width < 350 ? 32 : 36, lineHeight: width < 350 ? 39 : 44, letterSpacing: -1.4 }]}>Progress</Text>
+          <Text style={[s.sub, { fontSize: 14, lineHeight: 20 }]}>Small steps. Real progress.</Text>
+        </View>
+        <Button title="＋ Log weight" onPress={() => { setError(''); setOpen(true); }} />
       </View>
+      <Card style={{ gap: 12 }}>
+        <Text accessibilityRole="header" style={s.label}>Overview</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {[
+            ['Current weight', weightValueKg(current, unitSystem).toFixed(1), weightUnit],
+            ['Your goal', weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1), weightUnit],
+            ['Days nourished', String(week.loggedDays), 'this week'],
+          ].map(([label, value, unit], index) => (
+            <View key={label} style={{ flexGrow: 1, flexBasis: compact ? (index === 0 ? '100%' : '47%') : '30%', minWidth: 0, gap: 4, paddingVertical: 8, paddingHorizontal: 2, borderTopWidth: compact && index > 0 ? StyleSheet.hairlineWidth : 0, borderLeftWidth: !compact && index > 0 ? StyleSheet.hairlineWidth : 0, borderColor: C.line }}>
+              <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 16, fontWeight: '600' }]}>{label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: index === 0 ? 36 : 24, lineHeight: index === 0 ? 43 : 31, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 12 }]}>{unit}</Text></Text>
+            </View>
+          ))}
+        </View>
+      </Card>
 
       <Deferred cacheKey="progress-chart" minHeight={540}>
       <Card style={{ borderColor: C.line, padding: compact ? 17 : 24, gap: compact ? 14 : 16 }}>
@@ -411,9 +407,9 @@ export default function ProgressScreen() {
             ['Change in range', chart.change === null ? (chart.data.length ? 'One entry in range' : 'Unknown') : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
             ['To target', goalReached ? `0 ${weightUnit}` : chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
           ].map(([label, value, color]) => (
-            <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
-              <Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 17, lineHeight: 21, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{value}</Text>
+            <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 4, paddingVertical: 10, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} /><Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '600' }]}>{label}</Text></View>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: C.text, fontSize: 17, lineHeight: 21, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{value}</Text>
             </View>
           ))}
         </View>
@@ -450,43 +446,44 @@ export default function ProgressScreen() {
             {chart.data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry in this range. Add another weight to see your trend line.</Text>}
           </View>
         ) : (
-          <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
-            <EmptyState title="No weight entries in this range" message="Add your weight and your clear orange trend will appear here." />
-          </View>
+          <EmptyState title="No weight entries in this range" message="Add a weight to start seeing your trend here." />
         )}
         <Button title="Add weight" secondary onPress={() => { setError(''); setOpen(true); }} />
       </Card>
       </Deferred>
 
       <Deferred cacheKey="progress-below-fold" minHeight={1500} delayMs={120}>
-      <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
+      <Card style={{ gap: 14 }}>
+        <Text accessibilityRole="header" style={s.label}>Activity</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+        <View style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{steps === null ? 'Unknown' : NUMBER_FORMAT.format(steps)}</Text>
           <Text style={s.sub}>Goal {NUMBER_FORMAT.format(stepsGoal)} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={stepsGoal > 0 ? steps / stepsGoal : steps > 0 ? 1 : 0} color={C.red} />}
-        </Card>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
+        </View>
+        <View style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{todayWaterFloor ? '≥' : ''}{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
           <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from logged water and known food water.{todayWaterFloor ? ' Some food water is unknown.' : ''}</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
-        </Card>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
+        </View>
+        <View style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 8, borderTopWidth: compact ? StyleSheet.hairlineWidth : 0, borderColor: C.line, paddingTop: compact ? 10 : 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} active={focused} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
-        </Card>
-      </View>
+        </View>
+        </View>
+      </Card>
 
       <Card>
         <View style={s.row}><Text style={s.label}>Badges</Text><Text style={s.sub}>{badges.filter(badge => badge.unlocked).length} of {badges.length} unlocked</Text></View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {badges.map((badge, index) => (
             <EnterMotion key={badge.label} delay={index * 55} style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0 }}>
-              <View style={{ alignItems: 'center', gap: 5, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: badge.unlocked ? badge.color : C.line, backgroundColor: badge.unlocked ? `${badge.color}16` : (isOled ? 'rgba(255,255,255,0.035)' : C.cardInner), flex: 1 }}>
+              <View style={{ alignItems: 'center', gap: 5, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line, flex: 1 }}>
                 <PopValue trigger={badge.unlocked ? 1 : 0}>{badge.unlocked ? <PhaseOneAnimation kind="goalCelebration" size={44} loop={false} fallback={<Sparkles color={badge.color} size={28} />} /> : <Sparkles color={C.muted} size={28} />}</PopValue>
-                <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{badge.label}</Text>
+                <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>{badge.label}</Text>
                 <Text style={[s.sub, { fontSize: 11, lineHeight: 15, textAlign: 'center' }]}>{badge.unlocked ? 'Unlocked' : badge.detail}</Text>
               </View>
             </EnterMotion>
@@ -510,7 +507,7 @@ export default function ProgressScreen() {
           </View>
         ))}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Sparkles color={C.coral} size={19} />
+          <Sparkles color={C.muted} size={19} />
           <Text style={s.sub}>Weekly Wrapped is ready from your real last seven days.</Text>
         </View>
         <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticStrongSelection(); setWrappedOpen(true); }} />
@@ -616,7 +613,7 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
   const validMeasure = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value > 0;
   return (
   <Card>
-    <Text style={s.label}>Body</Text>
+    <Text accessibilityRole="header" style={s.label}>Body</Text>
     <Text style={s.sub}>
       {latestBody
         ? `Latest values${validMeasure(latestBody.bodyFatPct) ? ` · body fat ${latestBody.bodyFatPct}% on ${latestBody.dates.bodyFatPct}` : ''}${validMeasure(latestBody.waistCm) ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)} on ${latestBody.dates.waistCm}` : ''}${validMeasure(latestBody.chestCm) ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)} on ${latestBody.dates.chestCm}` : ''}${validMeasure(latestBody.armCm) ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)} on ${latestBody.dates.armCm}` : ''}${validMeasure(latestBody.thighCm) ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)} on ${latestBody.dates.thighCm}` : ''}`
@@ -670,10 +667,10 @@ const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAd
   <Card>
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={s.label}>Photos</Text>
+        <Text accessibilityRole="header" style={s.label}>Photos</Text>
         <Text style={s.sub}>{d.progressPhotos.length} progress photos{latestPhoto ? ` · latest ${latestPhoto.date}` : ' · add your first photo to see change clearly'}.</Text>
       </View>
-      <ImagePlus color={C.coral} size={24} />
+      <ImagePlus color={C.muted} size={24} />
     </View>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
       {recentPhotos.map((photo) => (

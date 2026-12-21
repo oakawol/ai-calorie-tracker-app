@@ -6,35 +6,27 @@ import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/Th
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
 import { hapticButtonPress } from '../src/utils/haptics';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH } from '../shared/tabletLayout';
-import AmbientGlowBackdrop from './AmbientGlowBackdrop';
-import GuardedBlurView from './GuardedBlurView';
 import { MotionPressable, useReducedMotion } from './Motion';
 
-// Only four token sets exist: dark or light, Android or not. They are
-// built and frozen once, so every card render reuses the same object
-// instead of allocating a fresh token set at each call site. Android
-// scroll: fully opaque card surfaces (precomposited solids, same
-// tones). A translucent card over the ambient glow forces the GPU to
-// blend every card pixel with the backdrop on every scroll frame and
-// blocks occlusion culling, which reads as judder on cheap phones.
-// Inner tiles stacked inside cards are solid on Android for the same
-// reason. iOS keeps the lighter frosted surface with real blur chrome.
+// Neutral, opaque surfaces keep the content legible and reduce scroll
+// compositing on every device. Frozen variants retain stable identities
+// for callers, including the optional native chrome blur outside cards.
 const GLASS_TOKENS = {
   darkAndroid: Object.freeze({
     dark: true,
-    surface: '#10121A',
-    surfaceStrong: '#161824',
-    inner: '#1F2129',
-    border: 'rgba(255, 255, 255, 0.18)',
+    surface: '#111111',
+    surfaceStrong: '#1B1B1B',
+    inner: '#1B1B1B',
+    border: '#292929',
     blur: 72,
     chromeBlur: 65,
   }),
   darkOther: Object.freeze({
     dark: true,
-    surface: 'rgba(16, 18, 26, 0.46)',
-    surfaceStrong: 'rgba(16, 18, 26, 0.68)',
-    inner: 'rgba(255, 255, 255, 0.065)',
-    border: 'rgba(255, 255, 255, 0.18)',
+    surface: '#111111',
+    surfaceStrong: '#1B1B1B',
+    inner: '#1B1B1B',
+    border: '#292929',
     blur: 72,
     chromeBlur: 65,
   }),
@@ -42,17 +34,17 @@ const GLASS_TOKENS = {
     dark: false,
     surface: '#FFFFFF',
     surfaceStrong: '#FFFFFF',
-    inner: '#F2F3F5',
-    border: 'rgba(15, 23, 42, 0.09)',
+    inner: '#F4F4F6',
+    border: '#E5E5EA',
     blur: 72,
     chromeBlur: 65,
   }),
   lightOther: Object.freeze({
     dark: false,
-    surface: 'rgba(255, 255, 255, 0.58)',
-    surfaceStrong: 'rgba(255, 255, 255, 0.78)',
-    inner: 'rgba(15, 23, 42, 0.045)',
-    border: 'rgba(15, 23, 42, 0.09)',
+    surface: '#FFFFFF',
+    surfaceStrong: '#FFFFFF',
+    inner: '#F4F4F6',
+    border: '#E5E5EA',
     blur: 72,
     chromeBlur: 65,
   }),
@@ -99,8 +91,8 @@ function sharedStyles(): SharedStyles {
   const glass = glassTokens(colors);
   cachedStyles = {
     page: { padding: 32, paddingTop: 28, gap: 20, paddingBottom: 148, width: '100%', maxWidth: '100%' },
-    eyebrow: { fontSize: 10, lineHeight: 16, fontWeight: '700', letterSpacing: 2, color: colors.muted, includeFontPadding: true },
-    title: { fontSize: 34, lineHeight: 43, fontWeight: '700', letterSpacing: -1.3, color: colors.text, includeFontPadding: true },
+    eyebrow: { fontSize: 10, lineHeight: 16, fontWeight: '700', letterSpacing: 1.2, color: colors.muted, includeFontPadding: true },
+    title: { fontSize: 34, lineHeight: 43, fontWeight: '700', letterSpacing: -1, color: colors.text, includeFontPadding: true },
     sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1, minWidth: 0, includeFontPadding: true },
     card: {
       backgroundColor: glass.surface,
@@ -109,18 +101,15 @@ function sharedStyles(): SharedStyles {
       borderRadius: 22,
       padding: 24,
       gap: 16,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: Platform.OS === 'android' ? 0 : glass.dark ? 0.24 : 0.06,
-      shadowRadius: 16,
-      elevation: Platform.OS === 'android' ? 0 : glass.dark ? 4 : 2,
+      shadowOpacity: 0,
+      elevation: 0,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.text, includeFontPadding: true },
     input: { backgroundColor: glass.inner, color: colors.text, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, fontSize: 15, lineHeight: 21, includeFontPadding: true },
-    button: { backgroundColor: colors.coral, borderRadius: 14, minHeight: 50, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minWidth: 0, flexShrink: 1 },
-    buttonText: { color: colors.onAccent, fontWeight: '800', fontSize: 14, lineHeight: 20, includeFontPadding: true },
-    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: glass.inner, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border },
+    button: { backgroundColor: colors.text, borderRadius: 14, minHeight: 50, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minWidth: 0, flexShrink: 1 },
+    buttonText: { color: colors.bg, fontWeight: '700', fontSize: 14, lineHeight: 20, includeFontPadding: true },
+    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 12, backgroundColor: glass.inner, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border },
     pillText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
     error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
   };
@@ -143,18 +132,11 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const glass = glassTokens(colors);
-  const resolvedBackdrop = backdrop ?? (
-    <AmbientGlowBackdrop
-      topLeftColor={colors.coral}
-      midRightColor={colors.blue}
-      bottomLeftColor={colors.green}
-      isOled={glass.dark}
-    />
-  );
+  // A plain system surface is the default. Feature-specific callers
+  // can still supply a custom backdrop; no extra SVG layers otherwise.
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
-      {resolvedBackdrop}
+      {backdrop}
       <ScrollView
         ref={scrollRef}
         onLayout={(event) => onViewportHeight?.(event.nativeEvent.layout.height)}
@@ -201,7 +183,6 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
         style,
       ]}
     >
-      <GuardedBlurView tier="card" intensity={glass.blur} tint={glass.dark ? 'dark' : 'light'} fallbackColor={glass.surface} />
       {children}
     </View>
   );
@@ -216,9 +197,9 @@ export function Button({ title, onPress, secondary = false, disabled = false, st
       accessibilityState={selected === undefined ? { disabled } : { disabled, checked: selected }}
       disabled={disabled}
       onPress={() => { void hapticButtonPress(); onPress(); }}
-      style={[s.button, { backgroundColor: disabled ? colors.cardInner : secondary ? colors.cardInner : colors.coral, borderWidth: 1, borderColor: disabled ? colors.line : secondary ? colors.line : colors.coral }, style] as ViewStyle[]}
+      style={[s.button, { backgroundColor: disabled ? colors.cardInner : secondary ? colors.cardInner : colors.text, borderWidth: StyleSheet.hairlineWidth, borderColor: disabled ? colors.line : secondary ? colors.line : colors.text }, style] as ViewStyle[]}
     >
-      <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
+      <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.bg, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
     </MotionPressable>
   );
 }
@@ -277,7 +258,7 @@ export function Progress({ value, color, accessibilityLabel, accessibilityValueT
   React.useEffect(() => {
     const target = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
     if (reduced) { animated.setValue(target); return; }
-    const animation = Animated.timing(animated, { toValue: target, duration: 620, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(animated, { toValue: target, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [animated, reduced, value]);

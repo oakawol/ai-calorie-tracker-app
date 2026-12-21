@@ -67,7 +67,7 @@ export function floatingChatHeaderClearance(width: number, safeTop: number): num
   return safeTop + 8 + layout.pillHeight + 12;
 }
 
-export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
+export function floatingChatGlass(dark: boolean, wallpaper: boolean, customTheme = false) {
   if (wallpaper) {
     return {
       circle: 'rgba(255,255,255,0.10)',
@@ -81,9 +81,9 @@ export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
   }
   if (dark) {
     return {
-      circle: 'rgba(255,255,255,0.08)',
-      pill: 'rgba(255,255,255,0.07)',
-      composer: 'rgba(255,255,255,0.08)',
+      circle: customTheme ? 'rgba(255,255,255,0.08)' : '#1B1B1B',
+      pill: customTheme ? 'rgba(255,255,255,0.07)' : '#111111',
+      composer: customTheme ? 'rgba(255,255,255,0.08)' : '#1B1B1B',
       border: 'rgba(255,255,255,0.18)',
       text: '#FFFFFF',
       muted: 'rgba(224,224,236,1)',
@@ -91,9 +91,9 @@ export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
     };
   }
   return {
-    circle: 'rgba(255,255,255,0.68)',
-    pill: 'rgba(255,255,255,0.64)',
-    composer: 'rgba(255,255,255,0.72)',
+    circle: customTheme ? 'rgba(255,255,255,0.68)' : '#F4F4F6',
+    pill: customTheme ? 'rgba(255,255,255,0.64)' : '#FFFFFF',
+    composer: customTheme ? 'rgba(255,255,255,0.72)' : '#F4F4F6',
     border: 'rgba(15,15,25,0.11)',
     text: '#0C0C12',
     muted: '#454556',

@@ -45,7 +45,7 @@ describe('tablet landscape layout', () => {
     expect(log).toContain('>Meals</Text>');
     expect(log).toContain('flex: 1.08');
     expect(log).toContain('flex: 0.92');
-    expect(log).toContain("flexBasis: '100%'");
+    expect(log).toContain("{ width: '100%', minWidth: 0, gap: 8, paddingBottom: 8 }");
     expect(log).toContain("flexBasis: '47%'");
     expect(log).toContain('alignItems: \'flex-start\'');
     expect(floatingAdd).toContain('right: tabletLandscape ? 24');

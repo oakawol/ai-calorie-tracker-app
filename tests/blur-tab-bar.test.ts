@@ -7,8 +7,8 @@ describe('guarded tab bar blur', () => {
   it('never imports expo blur at module load time', () => {
     const layout = read('app/(tabs)/_layout.tsx');
     expect(layout).not.toContain("from 'expo-blur'");
-    expect(layout).toContain('GuardedBlurView');
-    expect(layout).toContain('fallbackColor={colors.card}');
+    expect(layout).not.toContain('GuardedBlurView');
+    expect(layout).toContain('backgroundColor: colors.card, borderColor: colors.line');
   });
 
   it('probes the native view before requiring expo blur', () => {

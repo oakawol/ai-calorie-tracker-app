@@ -6,16 +6,17 @@ const read = (file: string) => readFileSync(file, 'utf8');
 describe('android scroll smoothness', () => {
   it('uses opaque card and inner surfaces on Android to cut scroll overdraw', () => {
     const ui = read('client/ui.tsx');
-    expect(ui).toContain("surface: '#10121A'");
-    expect(ui).toContain("surface: '#FFFFFF'");
-    expect(ui).toContain("inner: '#1F2129'");
-    expect(ui).toContain("inner: '#F2F3F5'");
-    // iOS frosted surfaces stay translucent.
-    expect(ui).toContain("'rgba(16, 18, 26, 0.46)'");
-    expect(ui).toContain("shadowOpacity: Platform.OS === 'android' ? 0");
-    expect(read('client/screens/TodayScreen.tsx')).toContain("Platform.OS === 'android'");
-    expect(read('client/screens/LogScreen.tsx')).toContain("Platform.OS === 'android' ? (isOled ? '#161822' : '#FFFFFF')");
-    expect(read('client/screens/RoomChatScreen.tsx')).toContain('rgba(22,24,34,0.94)');
+    expect(ui.match(/surface: '#111111'/g)).toHaveLength(2);
+    expect(ui.match(/surface: '#FFFFFF'/g)).toHaveLength(2);
+    expect(ui.match(/inner: '#1B1B1B'/g)).toHaveLength(2);
+    expect(ui.match(/inner: '#F4F4F6'/g)).toHaveLength(2);
+    // Both platforms now use neutral opaque body cards without shadows.
+    expect(ui).not.toContain("surface: 'rgba(");
+    expect(ui).toContain("shadowOpacity: 0");
+    expect(ui).toContain("elevation: 0");
+    expect(read('client/screens/TodayScreen.tsx')).toContain('const cardSurface = C.card;');
+    expect(read('client/screens/LogScreen.tsx')).toContain('const nutritionSurface = C.card;');
+    expect(read('client/screens/RoomChatScreen.tsx')).toContain('const glassCardBg = dm.surfaceStrong;');
   });
 
   it('renders no per card tint layer on Android', () => {
@@ -32,8 +33,8 @@ describe('android scroll smoothness', () => {
     expect(guard).toContain(
       "if (androidParentSurface && Platform.OS === 'android') return null;",
     );
+    expect(read('client/FloatingAdd.tsx')).not.toContain('GuardedBlurView');
     for (const file of [
-      'client/FloatingAdd.tsx',
       'client/IndoreWeather.tsx',
       'client/ReminderPrompt.tsx',
       'client/WeeklyWrappedModal.tsx',
@@ -51,7 +52,7 @@ describe('android scroll smoothness', () => {
     expect(game).toContain("{Platform.OS !== 'android' && <LinearGradient");
     const steps = read('client/StepsChatCard.tsx');
     expect(steps).toContain("elevation: Platform.OS === 'android' ? 0 : 5");
-    expect(read('client/screens/LogScreen.tsx')).toContain("'#1B2A3D', '#1D1F29', '#342428'");
+    expect(read('client/screens/LogScreen.tsx')).not.toContain('<LinearGradient');
   });
 
   it('keeps one ambient glow gradient on Android', () => {

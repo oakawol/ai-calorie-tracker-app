@@ -16,6 +16,35 @@ describe('nutrition premium polish and search responsiveness', () => {
     expect(screen).toContain("accessibilityValueText={value + ', ' + target}");
   });
 
+  it('uses quiet opaque surfaces and inverse controls without losing semantic nutrient colors', () => {
+    expect(screen).toContain('const nutritionSurface = C.card;');
+    expect(screen).toContain('const nutritionBorder = C.line;');
+    expect(screen).not.toContain('<LinearGradient');
+    expect(screen).not.toContain('<AmbientGlowBackdrop');
+    expect(screen).not.toContain('<GuardedBlurView');
+    expect(screen).toContain('backgroundColor: mode === id ? C.text : C.cardInner');
+    expect(screen).toContain('borderBottomColor: selected ? C.text : nutritionBorder');
+    expect(screen).toContain("badge === 'unknown' ? C.coral : C.green");
+    expect(screen).toContain('selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach)');
+    expect(screen).toContain('selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)');
+    expect(screen).toContain('selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)');
+  });
+
+  it('groups nutrient data and meal entries with thin dividers instead of repeated nested cards', () => {
+    const summary = screen.slice(screen.indexOf('const nutrientCard ='), screen.indexOf('const fastingData ='));
+    expect(summary).not.toContain('backgroundColor: nutritionSurface');
+    expect(summary).toContain("flexBasis: '47%'");
+    expect(summary).toContain('borderTopWidth: StyleSheet.hairlineWidth');
+    expect(screen).toContain('const nutritionSummaryCards = mode === null ? <View style={{ backgroundColor: nutritionSurface');
+    const meals = screen.slice(screen.indexOf('const nutritionMealCards'), screen.indexOf('const nutritionView'));
+    expect(meals).not.toContain('<Card');
+    expect(meals).toContain('borderBottomWidth: StyleSheet.hairlineWidth');
+    expect(meals).toContain('borderTopWidth: StyleSheet.hairlineWidth');
+    expect(meals).toContain("accessibilityLabel={'Add ' + m.label}");
+    expect(meals).toContain("onPress={() => openPreview(entry, entry)}");
+    expect(meals).toContain("accessibilityLabel={'Delete ' + entry.name}");
+  });
+
   it('keeps clear and save controls accessible and lets memoized rows update on theme changes', () => {
     expect(panel).toContain('accessibilityLabel="Clear food search"');
     expect(panel).toContain("onPress={() => changeQuery('')}");
