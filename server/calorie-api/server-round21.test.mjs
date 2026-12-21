@@ -173,8 +173,8 @@ test('scanner priority lane reserves short slots globally and per user', () => {
 
   // Identity route runs in the short lane on the 14 second deadline.
   assert.match(serverSource, /runScannerWork\(req, res, user, SCANNER_IDENTITY_DEADLINE_MS,[\s\S]{0,160}'short'\)/);
-  assert.match(serverSource, /SCANNER_IDENTITY_DEADLINE_MS \|\| 14000/);
-  assert.match(serverSource, /SCANNER_PHOTO_DEADLINE_MS \|\| 85000/);
+  assert.match(serverSource, /SCANNER_IDENTITY_DEADLINE_MS, 14000/);
+  assert.match(serverSource, /SCANNER_PHOTO_DEADLINE_MS, 85000/);
 });
 
 test('badge reads only for visible recipients holding a token', () => {
