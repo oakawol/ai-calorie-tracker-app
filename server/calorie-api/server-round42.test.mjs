@@ -120,7 +120,7 @@ test('round42 Exa dedupe keeps distinct sizes and drops true duplicates', () => 
   assert.equal(ranked.length, 2);
   assert.ok(ranked.some(item => item.snippet.includes('112.4')));
   const prompt = packetSearchPrompt(estimate, 'photo');
-  assert.match(prompt, /Distinct source pack sizes stay ambiguous/);
+  assert.match(prompt, /Distinct source pack sizes use the multi size rule/);
   assert.equal((serverSource.match(/await exaPacketSearch\(/g) || []).length, 1);
   assert.ok(serverSource.indexOf('await exaPacketSearch(searchEstimate, kind)')
     < serverSource.indexOf('await openFoodFactsPacketSearch(searchEstimate)'));
