@@ -23,6 +23,97 @@ const DIARY_ARRAY_SECTIONS = [
 ];
 const DIARY_OBJECT_SECTIONS = ['goals', 'profile', 'appSettings'];
 
+// Nested diary values are validated by known field name, at any
+// depth inside foods, ingredients and routines. Unknown fields
+// stay allowed for forward compatibility, and a stored null
+// stays allowed where the app itself writes unknown as null.
+// A string or object where a number belongs would poison the
+// phone merge and the weekly report, so it is refused here.
+const DIARY_NUMBER_FIELDS = new Set([
+  'calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodiumMg',
+  'saturatedFat', 'transFat', 'addedSugar', 'waterMl', 'servingGrams',
+  'quantity', 'weight', 'height', 'age', 'amountMl', 'hours', 'score',
+  'rating', 'version', 'steps', 'likes', 'logCount', 'adjustment',
+  'goal', 'distanceKm', 'burnKcal', 'price', 'priceInr', 'completeness',
+  'bodyFatPct', 'waistCm', 'chestCm', 'armCm', 'thighCm', 'activity', 'targetWeight',
+  'startWeight', 'waterGoalMl', 'dailyStepsGoal', 'proteinGoalG',
+  'fiberGoalG', 'sleepGoalHours', 'weeklyRateKg', 'profilePhotoUpdatedAt',
+  'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g',
+  'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g',
+]);
+const DIARY_STRING_FIELDS = new Set([
+  'id', 'name', 'serving', 'source', 'category', 'barcode', 'brand',
+  'foodId', 'image', 'photoId', 'generatedSpriteKey', 'sourceName',
+  'sourceUrl', 'transcript', 'scanFoodType', 'note', 'displayName',
+  'sex', 'calculationBasis', 'goal', 'status', 'time', 'meal',
+  'scanSourceConfidence', 'avatarId', 'title', 'detail', 'explanation',
+]);
+const DIARY_BOOLEAN_FIELDS = new Set([
+  'favorite', 'generatedImagePending', 'needsPackWeight', 'completed',
+  'done', 'enabled', 'muted',
+]);
+const DIARY_NUMBER_OBJECTS = new Set(['macros', 'micronutrients', 'nutritionPer100g']);
+const DIARY_STRING_ARRAYS = new Set([
+  'missingNutrients', 'nutritionWarnings', 'scanSourceBadges', 'claims',
+  'comments', 'homeNutrients', 'healthSourcePriority',
+]);
+
+function validateDiaryNested(value, field, depth = 0) {
+  if (depth > 12) return field;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const bad = validateDiaryNested(item, field, depth + 1);
+      if (bad) return bad;
+    }
+    return null;
+  }
+  if (!isObject(value)) return null;
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry === undefined || entry === null) continue;
+    const path = `${field}.${key}`;
+    if (DIARY_NUMBER_OBJECTS.has(key)) {
+      if (!isObject(entry)) return path;
+      for (const [nutrient, amount] of Object.entries(entry)) {
+        if (amount === undefined || amount === null) continue;
+        if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+          return `${path}.${nutrient}`;
+        }
+      }
+      continue;
+    }
+    if (DIARY_STRING_ARRAYS.has(key)) {
+      if (!Array.isArray(entry) || entry.some(item => typeof item !== 'string')) return path;
+      continue;
+    }
+    // quantity is a number on some rows and printed text on
+    // ingredients, so it is checked only as a scalar.
+    if (key === 'quantity') {
+      if (typeof entry !== 'number' && typeof entry !== 'string') return path;
+      if (typeof entry === 'number' && !Number.isFinite(entry)) return path;
+      continue;
+    }
+    if (key === 'goal' && typeof entry === 'string') continue;
+    if (DIARY_NUMBER_FIELDS.has(key)
+      && (typeof entry !== 'number' || !Number.isFinite(entry))) return path;
+    if (DIARY_STRING_FIELDS.has(key) && key !== 'photoId' && key !== 'goal'
+      && typeof entry !== 'string') return path;
+    if (DIARY_BOOLEAN_FIELDS.has(key) && typeof entry !== 'boolean') return path;
+    if (key === 'date' || key === 'weekStart') {
+      if (!isValidDateString(entry)) return path;
+      continue;
+    }
+    if (key === 'doneDates' || key === 'completedDays') {
+      if (!Array.isArray(entry) || entry.some(day => !isValidDateString(day))) return path;
+      continue;
+    }
+    if ((key === 'foods' || key === 'ingredients')
+      && (!Array.isArray(entry) || entry.some(food => !isObject(food)))) return path;
+    const bad = validateDiaryNested(entry, path, depth + 1);
+    if (bad) return bad;
+  }
+  return null;
+}
+
 // Sections are optional so older app builds and partial diaries keep
 // syncing, but a section that is present must have the right shape.
 // A malformed section stored today crashes the merge on the phone and
@@ -33,6 +124,10 @@ export function validateDiaryData(data) {
   for (const section of DIARY_OBJECT_SECTIONS) {
     if (data[section] !== undefined && !isObject(data[section])) {
       return { ok: false, field: section };
+    }
+    if (isObject(data[section])) {
+      const bad = validateDiaryNested(data[section], section);
+      if (bad) return { ok: false, field: bad };
     }
   }
   if (data.completedDays !== undefined) {
@@ -85,6 +180,8 @@ export function validateDiaryData(data) {
         && (!Array.isArray(item.comments) || item.comments.some(comment => typeof comment !== 'string'))) {
         return { ok: false, field: `${section}.comments` };
       }
+      const bad = validateDiaryNested(item, section);
+      if (bad) return { ok: false, field: bad };
     }
   }
   const settings = data.appSettings;

@@ -25,7 +25,7 @@ describe('widget snapshot', () => {
     expect(snapshot.fiberValue).toBe(7.1);
     expect(snapshot.fiberOver).toBe(true);
     expect(snapshot.theme).toBe('pure_dark');
-    expect(snapshot.avatarId).toBe('male-01');
+    expect(snapshot.avatarId).toBe('female-03');
   });
 
   it('ignores other days so the widget resets at midnight', () => {

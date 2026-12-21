@@ -22,7 +22,7 @@ export interface ReplyCardMessage {
   durationMs?: number;
   deleted?: boolean;
   linkPreview?: { host: string; title?: string } | null;
-  steps?: { steps: number; goal: number; distanceKm: number } | null;
+  steps?: { steps: number; goal: number; distanceKm: number | null } | null;
 }
 
 export interface ReplyCardSummary {
@@ -76,7 +76,7 @@ export function replyCardSummary(message: ReplyCardMessage, editing = false): Re
       if (message.steps) {
         const { steps, goal, distanceKm } = message.steps;
         const left = Math.max(0, goal - steps);
-        const distance = Number.isFinite(distanceKm) ? ` · ${distanceKm.toFixed(2)} km` : '';
+        const distance = distanceKm !== null && Number.isFinite(distanceKm) ? ` · estimated ${distanceKm.toFixed(2)} km` : ' · estimated distance unknown';
         return {
           ...base,
           text: `${steps.toLocaleString('en-IN')} of ${goal.toLocaleString('en-IN')} steps · ${left.toLocaleString('en-IN')} left${distance}`,

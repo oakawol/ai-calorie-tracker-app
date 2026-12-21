@@ -84,3 +84,11 @@ export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[]
     return [];
   }
 }
+
+// A 401 is not permanent: the session expired, not the video. The
+// record stays retryable and resumes after signing in again,
+// exactly like a queued message send.
+export function isPermanentVideoUploadStatus(status: number | undefined): boolean {
+  return status === 400 || status === 403 || status === 404 || status === 409
+    || status === 410 || status === 413 || status === 422;
+}

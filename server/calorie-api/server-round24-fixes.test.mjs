@@ -99,7 +99,7 @@ test('model claimed weight never raises its own caps without proof', () => {
     pack_weight_grams: 56,
     needs_pack_weight: false,
     confidence: 'high',
-    fiber_g: 2, sugar_g: 1, sodium_mg: 300, saturated_fat_g: 3,
+    fiber_g: 2, sugar_g: 1, sodium_mg: 300, saturated_fat_g: 3, trans_fat_g: 0, added_sugar_g: 1,
   }, { kind: 'photo' }), 56);
   // Searched proof comes from the server, never model JSON.
   assert.equal(provenEstimateGrams(claimed, { kind: 'photo', searchedProof: true }), 5000);

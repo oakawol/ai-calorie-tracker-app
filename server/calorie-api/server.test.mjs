@@ -1463,6 +1463,7 @@ test('packet search once per scan: fallback exact pack from photo still works', 
           pack_weight_grams: 50, needs_pack_weight: false,
           estimated_calories: 250, protein_g: 5, carbs_g: 30, fat_g: 12,
           fiber_g: 3, sugar_g: 2, sodium_mg: 200, saturated_fat_g: 4,
+          trans_fat_g: 0, added_sugar_g: 1,
           confidence: 'high',
         };
       return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
@@ -1513,7 +1514,7 @@ test('packet search once per scan: fallback reuses first candidate on identity m
         return res.end(JSON.stringify({ results: [{
           title: 'Alpha Salted Chips 50 g',
           url: 'https://blinkit.com/prn/alpha-salted-chips/prid/123',
-          highlights: ['Rs 20. 50 g pack. Per 100 g: 500 kcal, protein 10 g, carbs 60 g, fat 24 g, fiber 6 g, sugar 4 g, sodium 400 mg, saturated fat 8 g.'],
+          highlights: ['Rs 20. 50 g pack. Per 100 g: 500 kcal, protein 10 g, carbs 60 g, fat 24 g, fiber 6 g, sugar 4 g, sodium 400 mg, saturated fat 8 g, trans fat 0 g, added sugar 4 g.'],
         }] }));
       }
       if (!body) { offCalls += 1; return res.end(JSON.stringify({ hits: [], products: [] })); }
@@ -1527,7 +1528,7 @@ test('packet search once per scan: fallback reuses first candidate on identity m
           exact_match: true, brand: 'Alpha', product_name: 'Salted Chips', variant: 'Salted',
           price_inr: 20, claims: [], pack_weight_g: 50, serving_size_g: 50,
           candidate_weights_g: [50],
-          nutrition_per_100g: { calories_kcal: 500, protein_g: 10, carbs_g: 60, fat_g: 24, fiber_g: 6, sugar_g: 4, sodium_mg: 400, saturated_fat_g: 8 },
+          nutrition_per_100g: { calories_kcal: 500, protein_g: 10, carbs_g: 60, fat_g: 24, fiber_g: 6, sugar_g: 4, sodium_mg: 400, saturated_fat_g: 8, trans_fat_g: 0, added_sugar_g: 4 },
           source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/alpha-salted-chips/prid/123',
           confidence: 'high',
         }) } }] }));
@@ -1752,6 +1753,8 @@ test('packet scan sends front and back label together to Gemini 3.5 Flash Lite',
         sugar_g: 0.5,
         sodium_mg: 200,
         saturated_fat_g: 2,
+        trans_fat_g: 0,
+        added_sugar_g: 0,
         source_badges: ['front', 'back_label'],
         confidence: 'high',
       }) }] } }] }));
@@ -4640,6 +4643,7 @@ test('round4 printed complete label skips packet search', async t => {
     serving_description: '1 pack', pack_weight_grams: 56.2,
     estimated_calories: 292, protein_g: 3.8, carbs_g: 33.3, fat_g: 16,
     fiber_g: 2, sugar_g: 1.9, saturated_fat_g: 3.5, sodium_mg: 362,
+    trans_fat_g: 0.2, added_sugar_g: 1.1,
     source_badges: ['front', 'back_label'], confidence: 'high',
   };
   const upstream = http.createServer((req, res) => {

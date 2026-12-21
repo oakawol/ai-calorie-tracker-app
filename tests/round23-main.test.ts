@@ -92,8 +92,8 @@ describe('round 23 main fixes', () => {
     expect(widgetSync).toContain("coveragePct ?? 0) >= 100");
     // Android ditto: unknown stays unknown on the native widget too.
     const android = read('plugins/widget/android/OakawolWidgetProvider.kt');
-    expect(android).toContain('if (!fiberKnown) "UNKNOWN"');
-    expect(android).toContain('if (fiberKnown) trim(value("fiberValue", fiberGoal)) + "g" else "?"');
+    expect(android).toContain('!fiberKnown -> "UNKNOWN"');
+    expect(android).toContain('if (hasSnapshot && fiberKnown) trim(value("fiberValue", fiberGoal)) + "g" else "?"');
   });
 
   it('limit nutrients are yellow under the limit and coral at or over it, never green', () => {

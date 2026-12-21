@@ -10,7 +10,7 @@ import { audioUriToPayload, estimateVoiceMeal, OPENAI_VOICE_RECORDING_ERROR, tra
 import { CALORIE_API_URL, oracleSessionToken } from '../src/lib/oracleAuth';
 import { getScannerSettings } from '../src/lib/scannerSettings';
 import {
-  appendFinalTranscript, bytesToBase64, formatVoiceTimer, liveTranscriptText,
+  appendFinalTranscript, bytesToBase64, formatVoiceTimer, liveSendBufferAction, liveTranscriptText,
   pcm16ChunksToWavBase64, pcm16WaveformLevel,
 } from '../shared/transcribeLive';
 import { meteringToLevel } from '../shared/roomChatLogic';
@@ -333,13 +333,25 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const flushMic = useCallback(() => {
     const socket = socketRef.current;
     if (!readyRef.current || !socket || socket.readyState !== WebSocket.OPEN || !sendBytesRef.current) return;
+    if (liveSendBufferAction({
+      bufferedBytes: 0, chunkBytes: 0, socketBufferedBytes: socket.bufferedAmount,
+    }) === 'fallback') {
+      // Socket is behind. Stop live words and keep the full recording
+      // for recorded transcription instead of dropping the middle.
+      liveFailedRef.current = true;
+      readyRef.current = false;
+      sendBufferRef.current = [];
+      sendBytesRef.current = 0;
+      closeSocket();
+      return;
+    }
     const joined = new Uint8Array(sendBytesRef.current);
     let offset = 0;
     for (const chunk of sendBufferRef.current) { joined.set(chunk, offset); offset += chunk.length; }
     sendBufferRef.current = [];
     sendBytesRef.current = 0;
     socket.send(JSON.stringify({ type: 'audio', data: bytesToBase64(joined) }));
-  }, []);
+  }, [closeSocket]);
 
   const markLiveUnavailable = useCallback((generation: number) => {
     if (generation !== generationRef.current || stoppingRef.current || liveFailedRef.current) return;
@@ -385,9 +397,22 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         pcmChunksRef.current.push(copy);
         pcmBytesRef.current += copy.length;
       }
-      if (!liveFailedRef.current && sendBytesRef.current < 16000 * 2 * 30) {
-        sendBufferRef.current.push(copy);
-        sendBytesRef.current += copy.length;
+      if (!liveFailedRef.current) {
+        const action = liveSendBufferAction({
+          bufferedBytes: sendBytesRef.current,
+          chunkBytes: copy.length,
+          socketBufferedBytes: socketRef.current?.bufferedAmount ?? 0,
+        });
+        if (action === 'fallback') {
+          // Never drop middle audio and resume later. Live words stop.
+          // The full PCM recording stays for recorded transcription.
+          markLiveUnavailable(generation);
+          sendBufferRef.current = [];
+          sendBytesRef.current = 0;
+        } else {
+          sendBufferRef.current.push(copy);
+          sendBytesRef.current += copy.length;
+        }
       }
       pushLevel(pcm16WaveformLevel(copy));
       if (sendBytesRef.current >= 3200) flushMic();

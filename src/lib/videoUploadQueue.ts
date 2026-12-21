@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import {
   VIDEO_UPLOAD_SOURCE_MAX_BYTES,
+  isPermanentVideoUploadStatus,
   parseVideoUploadRecords,
   videoUploadPartCount,
   type VideoUploadRecord,
@@ -17,9 +18,7 @@ export type StoredVideoUploadRecord = VideoUploadRecord & { permanentFailure?: b
 export function isPermanentVideoUploadFailure(record: VideoUploadRecord): boolean {
   return (record as StoredVideoUploadRecord).permanentFailure === true;
 }
-export function isPermanentVideoUploadStatus(status: number | undefined): boolean {
-  return status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 410 || status === 413 || status === 422;
-}
+export { isPermanentVideoUploadStatus } from '../../shared/videoUpload';
 function errorStatus(error: unknown): number | undefined {
   const status = (error as { status?: unknown } | null)?.status;
   return typeof status === 'number' ? status : undefined;
@@ -119,6 +118,18 @@ async function removeRecord(accountId: string, clientMessageId: string): Promise
   await persist(accountId);
 }
 
+// The live record, not the copy a caller captured before an await.
+// A cancel during session creation removes or cancels the record
+// while the captured copy still looks uploadable.
+async function currentRecord(accountId: string, clientMessageId: string): Promise<VideoUploadRecord | null> {
+  const records = recordsByAccount.get(accountId) ?? await loadVideoUploads(accountId);
+  return records.find(record => record.clientMessageId === clientMessageId) ?? null;
+}
+
+function isCancelledRecord(record: VideoUploadRecord | null): boolean {
+  return !record || record.state === 'cancelled';
+}
+
 async function nativeModule(): Promise<NativeModule> {
   if (!hasBackgroundVideoUploadNative()) {
     throw new Error('Install the fresh Oakawol Tracker app to send videos with background upload.');
@@ -215,6 +226,15 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
   };
 }
 
+// Best effort server session cleanup for an upload the user
+// cancelled while its session was still being created. The cancel
+// could not delete the session because no upload id existed yet.
+async function deleteUploadSession(record: VideoUploadRecord, uploadId: string): Promise<void> {
+  if (!isCurrentAccount(record.accountId)) return;
+  await api(`/rooms/${record.roomId}/video-uploads/${uploadId}`, { method: 'DELETE' })
+    .catch(() => undefined);
+}
+
 async function finishRecord(record: VideoUploadRecord, messageId?: string): Promise<void> {
   const retry = retryTimers.get(record.clientMessageId);
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
@@ -231,6 +251,12 @@ async function finishRecord(record: VideoUploadRecord, messageId?: string): Prom
 async function completeOnServer(record: VideoUploadRecord): Promise<void> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   if (!record.uploadId) throw new Error('Video upload session is missing.');
+  // A cancel that landed while parts were uploading must not be
+  // overwritten back to processing or completed on the server.
+  if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+    await deleteUploadSession(record, record.uploadId);
+    throw new Error('cancelled');
+  }
   await updateRecord(record.accountId, record.clientMessageId, {
     state: 'processing',
     bytesUploaded: record.sourceBytes,
@@ -279,8 +305,11 @@ function scheduleRetry(record: VideoUploadRecord): void {
 // failed state and no timer. Account changes leave the record as
 // it was so the owning account can resume it later.
 async function failRecord(record: VideoUploadRecord, error: unknown): Promise<void> {
-  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed')) return;
+  if (error instanceof Error && (error.message === 'already_complete' || error.message === 'account_changed' || error.message === 'cancelled')) return;
   if (!isCurrentAccount(record.accountId)) return;
+  // A cancelled or removed record must not come back as failed
+  // with a retry timer behind it.
+  if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) return;
   const permanent = isPermanentVideoUploadStatus(errorStatus(error));
   const next = await updateRecord(record.accountId, record.clientMessageId, {
     state: 'failed',
@@ -308,6 +337,9 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
   task
     .begin(() => {
       if (!isBoundTask()) return;
+      const current = recordsByAccount.get(record.accountId)
+        ?.find(item => item.clientMessageId === record.clientMessageId);
+      if (!current || current.state === 'cancelled' || current.pausedByUser) return;
       void updateRecord(record.accountId, record.clientMessageId, { state: 'uploading', error: undefined });
     })
     .progress(event => {
@@ -318,7 +350,7 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
       const index = list.findIndex(item => item.clientMessageId === record.clientMessageId);
       if (index < 0) return;
       const current = list[index];
-      if (!current || current.pausedByUser) return;
+      if (!current || current.pausedByUser || current.state === 'cancelled') return;
       const updated: VideoUploadRecord = {
         ...current,
         bytesUploaded: Math.max(current.bytesUploaded, bytesUploaded),
@@ -366,17 +398,39 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
 async function startNativeTask(record: VideoUploadRecord): Promise<void> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   if (isPermanentVideoUploadFailure(record)) return;
+  if (isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+    throw new Error('cancelled');
+  }
   const native = await nativeModule();
   const session = await createSession(record);
+  // A cancel during session creation had no upload id to delete
+  // and no task to stop. It must not start the upload now: delete
+  // the fresh session and stop here.
+  const live = await currentRecord(record.accountId, record.clientMessageId);
+  if (isCancelledRecord(live)) {
+    await deleteUploadSession(record, session.uploadId);
+    throw new Error('cancelled');
+  }
   const current = await updateRecord(record.accountId, record.clientMessageId, {
     uploadId: session.uploadId,
     receivedParts: session.receivedParts,
-    state: record.pausedByUser ? 'paused' : 'uploading',
+    state: live!.pausedByUser ? 'paused' : 'uploading',
     error: undefined,
-  }) ?? { ...record, uploadId: session.uploadId, receivedParts: session.receivedParts };
+  });
+  if (!current || current.state === 'cancelled') {
+    await deleteUploadSession(record, session.uploadId);
+    throw new Error('cancelled');
+  }
   if (session.receivedParts.length >= current.partCount) {
     await completeOnServer(current);
     return;
+  }
+  // Final check after the last await. No await runs between this
+  // check and task.start, so a cancel cannot slip in between.
+  const ready = await currentRecord(record.accountId, record.clientMessageId);
+  if (isCancelledRecord(ready)) {
+    await deleteUploadSession(record, session.uploadId);
+    throw new Error('cancelled');
   }
   const task = native.createUploadTask({
     id: current.clientMessageId,
@@ -394,7 +448,7 @@ async function startNativeTask(record: VideoUploadRecord): Promise<void> {
     },
   });
   bindTask(current, task);
-  if (!current.pausedByUser) task.start();
+  if (!ready!.pausedByUser) task.start();
 }
 
 export interface StartVideoUploadInput {
@@ -469,7 +523,7 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
   try {
     await startNativeTask(record);
   } catch (error) {
-    if (error instanceof Error && error.message === 'already_complete') return record;
+    if (error instanceof Error && (error.message === 'already_complete' || error.message === 'cancelled')) return record;
     await failRecord(record, error);
   }
   return recordsByAccount.get(input.accountId)?.find(item => item.clientMessageId === record.clientMessageId) ?? record;
@@ -501,14 +555,19 @@ export async function resumeVideoUpload(record: VideoUploadRecord): Promise<void
 export async function cancelVideoUpload(record: VideoUploadRecord): Promise<void> {
   const retry = retryTimers.get(record.clientMessageId);
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
+  // The passed record can be stale. The live copy carries the
+  // upload id and source file if a session landed after the
+  // caller captured its copy. If session creation is still in
+  // flight, startNativeTask sees the cancelled record when it
+  // returns and deletes that session itself.
+  const live = await currentRecord(record.accountId, record.clientMessageId);
   await updateRecord(record.accountId, record.clientMessageId, { state: 'cancelled', pausedByUser: true });
   await tasks.get(record.clientMessageId)?.stop().catch(() => undefined);
   tasks.delete(record.clientMessageId);
   boundTasks.delete(record.clientMessageId);
-  if (record.uploadId && isCurrentAccount(record.accountId)) {
-    await api(`/rooms/${record.roomId}/video-uploads/${record.uploadId}`, { method: 'DELETE' }).catch(() => undefined);
-  }
-  await removeQueuedFile(record.sourceUri);
+  const uploadId = live?.uploadId ?? record.uploadId;
+  if (uploadId) await deleteUploadSession(record, uploadId);
+  await removeQueuedFile(live?.sourceUri ?? record.sourceUri);
   await removeRecord(record.accountId, record.clientMessageId);
 }
 

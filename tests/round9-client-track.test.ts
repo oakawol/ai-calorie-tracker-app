@@ -37,7 +37,7 @@ describe('round nine client track', () => {
     expect(source).toContain('await syncFavoriteRoutine(item, editingMeal, favoriteAtTap, originalRoutine);');
     expect(source).toContain('void syncFavoriteRoutine(foodToAdd, mealAtTap, favoriteAtTap, originalRoutine)');
     expect(source).toContain('await syncFavoriteRoutine(resolved, mealAtTap, true, originalRoutine, true);');
-    expect(source).toContain('setFavorite(keepEditing ? favorite : Boolean(item.favorite || originalRoutine));');
+    expect(source).toContain('setFavorite(preserve ? preserve.favorite : keepEditing ? favorite : Boolean(item.favorite || originalRoutine));');
   });
 
   it('clears stale coach health on scope change and health failure', () => {

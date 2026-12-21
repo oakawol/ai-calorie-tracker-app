@@ -190,6 +190,34 @@ export function applyVoicePlaybackRate(player: VoiceRatePlayer | null | undefine
   }
 }
 
+// Only one voice note plays at a time across every bubble and the
+// recording preview. Claiming playback pauses the previous note.
+// Releasing only clears the claim when it still belongs to the
+// caller, so a stale bubble cleanup cannot free a newer note.
+export interface ActiveVoiceNote {
+  id: string;
+  pause: () => void;
+}
+
+let activeVoiceNote: ActiveVoiceNote | null = null;
+
+export function claimActiveVoiceNote(id: string, pause: () => void): void {
+  if (activeVoiceNote && activeVoiceNote.id !== id) {
+    try { activeVoiceNote.pause(); } catch { /* previous note already gone */ }
+  }
+  activeVoiceNote = { id, pause };
+}
+
+export function releaseActiveVoiceNote(id: string, pause?: () => void): void {
+  if (activeVoiceNote?.id === id && (!pause || activeVoiceNote.pause === pause)) {
+    activeVoiceNote = null;
+  }
+}
+
+export function resetActiveVoiceNote(): void {
+  activeVoiceNote = null;
+}
+
 export function voicePlaybackProgress(currentTime: unknown, duration: unknown, fallbackDurationMs: unknown): number {
   const position = typeof currentTime === 'number' && Number.isFinite(currentTime) ? currentTime : 0;
   const total = typeof duration === 'number' && Number.isFinite(duration) && duration > 0

@@ -16,7 +16,7 @@ Thoda sa or some means a small portion. Keep that wording in serving_description
 For example char roti aur thoda sa chawal means exactly 4 rotis and a small portion of rice. It does not contain dal.
 Do roti ek katori dal means exactly 2 rotis and 1 katori dal.
 Return one ingredient object for every distinct food. Never drop an ingredient and never combine two foods into one ingredient object.
-Each ingredient quantity must repeat the exact stated quantity and unit. If no quantity is stated, use one standard serving and state its amount in quantity and serving_description, including grams when the standard serving is known by weight.
+Each ingredient quantity must repeat the exact stated quantity and unit. Keep stated size words such as small, medium and large. A small banana is about 101 g peeled, a medium banana is 118 g and a large banana is about 136 g. Never turn a stated size into medium. For paneer, a size word without grams does not prove 100 g, so keep the size wording and estimate the piece honestly. If no quantity is stated, use one standard serving and state its amount in quantity and serving_description, including grams when the standard serving is known by weight.
 Also return serving_grams as the approximate total edible gram weight for the exact stated quantity. For a plate of countable food, serving_description must state plate and piece count when known, for example 1 plate (8 pieces), never only 1 serving.
 Each ingredient source must be a short honest source such as USDA, typical recipe estimate, printed label, or label unknown. Never claim a printed label when no label was provided.
 Estimate calories, protein, carbs and fat for the exact quantity of every ingredient.
@@ -238,6 +238,13 @@ export function voiceEstimateMismatch(transcript: string, estimate: ScannerEstim
     if (!heardQuantities.every(quantity => quantityMatches(quantity, returnedQuantities))) {
       return `quantity ${food}`;
     }
+    if (food === 'banana') {
+      const heardWords = words(transcript);
+      const returnedWords = words(returnedText);
+      for (const size of ['small', 'large', 'big']) {
+        if (heardWords.includes(size) && !returnedWords.includes(size)) return 'size banana';
+      }
+    }
   }
   return null;
 }
@@ -267,18 +274,40 @@ function paneerIngredient(grams: number): IngredientEstimate {
   };
 }
 
-function bananaCountIngredient(count: number): IngredientEstimate {
+export const BANANA_SIZE_GRAMS = { small: 101, medium: 118, large: 136 } as const;
+export type BananaSize = keyof typeof BANANA_SIZE_GRAMS;
+
+function bananaCountIngredient(count: number, size: BananaSize = 'medium'): IngredientEstimate {
+  const gramsEach = BANANA_SIZE_GRAMS[size];
+  const scale = count * gramsEach / 118;
   return {
     name: 'Banana',
-    quantity: `${formatQuantity(count)} medium`,
-    source: `${formatQuantity(count * 118)} g peeled · USDA`,
-    estimated_calories: Math.round(105 * count),
-    protein_g: round1(1.3 * count),
-    carbs_g: round1(26.9 * count),
-    fat_g: round1(0.4 * count),
-    fiber_g: round1(3.1 * count),
-    sugar_g: round1(14.4 * count),
+    quantity: `${formatQuantity(count)} ${size}`,
+    source: `${formatQuantity(count * gramsEach)} g peeled · USDA`,
+    estimated_calories: Math.round(105 * scale),
+    protein_g: round1(1.3 * scale),
+    carbs_g: round1(26.9 * scale),
+    fat_g: round1(0.4 * scale),
+    fiber_g: round1(3.1 * scale),
+    sugar_g: round1(14.4 * scale),
   };
+}
+
+/** Size words stated near one food. Mixed sizes return more than one. */
+function sizesNearFood(transcript: string, food: string): Set<string> {
+  const list = words(transcript);
+  const aliases = FOOD_ALIASES[food] ?? [food];
+  const sizes = new Set<string>();
+  list.forEach((word, index) => {
+    if (!aliases.includes(word)) return;
+    for (let i = Math.max(0, index - 4); i <= Math.min(list.length - 1, index + 2); i += 1) {
+      const near = list[i]!;
+      if (near === 'small' || near === 'medium' || near === 'large' || near === 'big') {
+        sizes.add(near === 'big' ? 'large' : near);
+      }
+    }
+  });
+  return sizes;
 }
 
 function bananaGramIngredient(grams: number): IngredientEstimate {
@@ -327,6 +356,9 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
     const quantities = quantitiesForFood(transcript, 'paneer');
     if (quantities.some(item => item.unit === 'ml')) return null;
     if (quantities.some(item => item.unit === 'count')) return null;
+    // A stated paneer size with no grams is not proof of 100 g.
+    // Send it to the model instead of inventing the piece weight.
+    if (!quantities.length && sizesNearFood(transcript, 'paneer').size) return null;
     const grams = quantities.length
       ? quantities.reduce((sum, item) => sum + item.value, 0)
       : 100;
@@ -351,8 +383,12 @@ export function referenceVoiceMeal(transcript: string): ScannerEstimate | null {
         ? countQuantities.reduce((sum, item) => sum + item.value, 0)
         : 1;
       if (!(count > 0) || count > 50) return null;
-      ingredients.push(bananaCountIngredient(count));
-      servingParts.push(`${formatQuantity(count)} medium banana`);
+      const sizes = sizesNearFood(transcript, 'banana');
+      // Mixed stated sizes need the model. One size scales the grams.
+      if (sizes.size > 1) return null;
+      const size = ([...sizes][0] as BananaSize | undefined) ?? 'medium';
+      ingredients.push(bananaCountIngredient(count, size));
+      servingParts.push(`${formatQuantity(count)} ${size} banana`);
     }
   }
 

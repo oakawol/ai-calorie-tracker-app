@@ -17,16 +17,25 @@ struct OakawolSnapshot: Codable {
   var fiberEaten: Double
   var fiberOver: Bool
   var fiberKnown: Bool?
+  var dayCutoffHour: Int?
+  var caloriesState: String?
+  var proteinState: String?
+  var fiberState: String?
   var theme: String
   var avatarId: String
   var updatedAt: String
 
+  // No fake nutrition numbers. Empty means open the app first.
   static let placeholder = OakawolSnapshot(
-    date: "", caloriesLeft: 714, caloriesGoal: 1873, caloriesEaten: 1159,
-    proteinLeft: 62.6, proteinGoal: 110, proteinEaten: 47.4,
-    fiberValue: 7.1, fiberGoal: 30, fiberEaten: 37.1, fiberOver: true, fiberKnown: true,
+    date: "", caloriesLeft: 0, caloriesGoal: 0, caloriesEaten: 0,
+    proteinLeft: 0, proteinGoal: 0, proteinEaten: 0,
+    fiberValue: 0, fiberGoal: 0, fiberEaten: 0, fiberOver: false, fiberKnown: false,
+    dayCutoffHour: 0, caloriesState: "OPEN", proteinState: "OPEN", fiberState: "OPEN",
     theme: "pure_dark", avatarId: "male-01", updatedAt: ""
   )
+
+  var hasData: Bool { !date.isEmpty }
+  var cutoffHour: Int { max(0, min(6, dayCutoffHour ?? 0)) }
 
   func resetForNewDay() -> OakawolSnapshot {
     var copy = self
@@ -38,6 +47,9 @@ struct OakawolSnapshot: Codable {
     copy.fiberValue = copy.fiberGoal
     copy.fiberOver = false
     copy.fiberKnown = true
+    copy.caloriesState = "LEFT"
+    copy.proteinState = "LEFT"
+    copy.fiberState = "LEFT"
     return copy
   }
 }
@@ -59,24 +71,31 @@ struct OakawolProvider: TimelineProvider {
   func getTimeline(in context: Context, completion: @escaping (Timeline<OakawolEntry>) -> Void) {
     let now = Date()
     let calendar = Calendar.current
-    let midnight = calendar.nextDate(after: now, matching: DateComponents(hour: 0, minute: 0, second: 5), matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600)
+    let cutoff = rawSnapshot()?.cutoffHour ?? 0
+    let resetAt = calendar.nextDate(after: now, matching: DateComponents(hour: cutoff, minute: 0, second: 5), matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600)
     let current = OakawolEntry(date: now, snapshot: loadSnapshot(for: now))
-    let reset = OakawolEntry(date: midnight, snapshot: loadSnapshot(for: midnight))
-    completion(Timeline(entries: [current, reset], policy: .after(midnight)))
+    let reset = OakawolEntry(date: resetAt, snapshot: loadSnapshot(for: resetAt))
+    completion(Timeline(entries: [current, reset], policy: .after(resetAt)))
   }
 
-  private func loadSnapshot(for date: Date) -> OakawolSnapshot {
+  private func rawSnapshot() -> OakawolSnapshot? {
     guard
       let defaults = UserDefaults(suiteName: appGroup),
       let json = defaults.string(forKey: snapshotKey),
       let data = json.data(using: .utf8),
       let snapshot = try? JSONDecoder().decode(OakawolSnapshot.self, from: data)
-    else { return .placeholder }
+    else { return nil }
+    return snapshot
+  }
+
+  private func loadSnapshot(for date: Date) -> OakawolSnapshot {
+    guard let snapshot = rawSnapshot() else { return .placeholder }
+    let diaryDate = Calendar.current.date(byAdding: .hour, value: -snapshot.cutoffHour, to: date) ?? date
     let formatter = DateFormatter()
     formatter.calendar = Calendar.current
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd"
-    return snapshot.date == formatter.string(from: date) ? snapshot : snapshot.resetForNewDay()
+    return snapshot.date == formatter.string(from: diaryDate) ? snapshot : snapshot.resetForNewDay()
   }
 }
 
@@ -229,7 +248,7 @@ struct OakawolWidgetView: View {
         Gauge(value: fraction(snap.caloriesEaten, snap.caloriesGoal)) {
           Image(systemName: "flame.fill")
         } currentValueLabel: {
-          Text(String(Int(snap.caloriesLeft.rounded())))
+          Text(snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?")
             .font(.system(size: 15, weight: .bold, design: .rounded))
             .minimumScaleFactor(0.6)
         }
@@ -242,9 +261,9 @@ struct OakawolWidgetView: View {
         VStack(alignment: .leading, spacing: 2) {
           Label("Oakawol", systemImage: "flame.fill")
             .font(.system(size: 13, weight: .bold))
-          Text("\(Int(snap.caloriesLeft.rounded())) kcal left")
+          Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \((snap.caloriesState ?? "LEFT").lowercased())" : "Open Oakawol")
             .font(.system(size: 15, weight: .semibold, design: .rounded))
-          Text("Protein \(oneDecimal(snap.proteinLeft))g left")
+          Text(snap.hasData ? "Protein \(oneDecimal(snap.proteinLeft))g \((snap.proteinState ?? "LEFT").lowercased())" : "Calories unknown")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
         }
@@ -253,7 +272,7 @@ struct OakawolWidgetView: View {
     }
     if family == .accessoryInline {
       return AnyView(
-        Text("\(Int(snap.caloriesLeft.rounded())) kcal left today")
+        Text(snap.hasData ? "\(Int(snap.caloriesLeft.rounded())) kcal \((snap.caloriesState ?? "LEFT").lowercased()) today" : "Open Oakawol")
           .widgetURL(URL(string: "reshape://log"))
       )
     }
@@ -261,12 +280,12 @@ struct OakawolWidgetView: View {
     let compact = family == .systemSmall
     return AnyView(VStack(spacing: compact ? 6 : 9) {
       if compact {
-        NutrientRing(label: "Calories", value: String(Int(snap.caloriesLeft.rounded())), state: snap.caloriesEaten > snap.caloriesGoal ? "OVER" : "LEFT", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: true)
+        NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? (snap.caloriesState ?? (snap.caloriesEaten > snap.caloriesGoal ? "OVER" : snap.caloriesEaten == snap.caloriesGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: true)
       } else {
         HStack(spacing: 12) {
-          NutrientRing(label: "Calories", value: String(Int(snap.caloriesLeft.rounded())), state: snap.caloriesEaten > snap.caloriesGoal ? "OVER" : "LEFT", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: false)
-          NutrientRing(label: "Protein", value: oneDecimal(snap.proteinLeft) + "g", state: snap.proteinEaten > snap.proteinGoal ? "OVER" : "LEFT", fraction: fraction(snap.proteinEaten, snap.proteinGoal), color: Color(red: 0.98, green: 0.72, blue: 0.42), theme: theme, compact: false)
-          NutrientRing(label: "Fiber", value: snap.fiberKnown == false ? "?" : oneDecimal(snap.fiberValue) + "g", state: snap.fiberKnown == false ? "UNKNOWN" : snap.fiberOver ? "OVER" : "LEFT", fraction: snap.fiberKnown == false ? 0 : fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
+          NutrientRing(label: "Calories", value: snap.hasData ? String(Int(snap.caloriesLeft.rounded())) : "?", state: snap.hasData ? (snap.caloriesState ?? (snap.caloriesEaten > snap.caloriesGoal ? "OVER" : snap.caloriesEaten == snap.caloriesGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: false)
+          NutrientRing(label: "Protein", value: snap.hasData ? oneDecimal(snap.proteinLeft) + "g" : "?", state: snap.hasData ? (snap.proteinState ?? (snap.proteinEaten > snap.proteinGoal ? "EXTRA" : snap.proteinEaten == snap.proteinGoal ? "DONE" : "LEFT")) : "OPEN", fraction: fraction(snap.proteinEaten, snap.proteinGoal), color: Color(red: 0.98, green: 0.72, blue: 0.42), theme: theme, compact: false)
+          NutrientRing(label: "Fiber", value: !snap.hasData || snap.fiberKnown == false ? "?" : oneDecimal(snap.fiberValue) + "g", state: !snap.hasData ? "OPEN" : snap.fiberKnown == false ? "UNKNOWN" : (snap.fiberState ?? (snap.fiberOver ? "EXTRA" : snap.fiberEaten == snap.fiberGoal ? "DONE" : "LEFT")), fraction: snap.fiberKnown == false ? 0 : fraction(snap.fiberEaten, snap.fiberGoal), color: Color(red: 0.55, green: 0.92, blue: 0.58), theme: theme, compact: false)
         }
       }
       HStack(spacing: 7) {

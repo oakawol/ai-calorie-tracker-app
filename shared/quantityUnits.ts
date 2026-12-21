@@ -114,14 +114,19 @@ export function quantityMultiplier(unit: QuantityUnit, qty: number, base: Quanti
   return qty / base.plates;
 }
 
-/** Unit switches preserve the multiplier; step rounding changed macros. */
+/**
+ * Unit switches preserve the exact multiplier. Rounding the shown
+ * quantity to a step changed macros and a switch back did not return
+ * the typed amount, so only floating point noise is cleaned here.
+ */
 export function quantityForMultiplier(unit: QuantityUnit, multiplier: number, base: QuantityBase): number {
+  const exact = (value: number) => Math.max(0.000001, Math.round(value * 1000000000000) / 1000000000000);
   if (unit === 'gram' && base.grams) {
     if (multiplier === 1) return base.grams;
-    return Math.max(0.1, Math.round(base.grams * multiplier * 10) / 10);
+    return exact(base.grams * multiplier);
   }
-  if (unit === 'piece' && base.pieces) return Math.max(0.01, Math.round(base.pieces * multiplier * 100) / 100);
-  return Math.max(0.01, Math.round(base.plates * multiplier * 100) / 100);
+  if (unit === 'piece' && base.pieces) return exact(base.pieces * multiplier);
+  return exact(base.plates * multiplier);
 }
 
 export function approxQuantityGrams(multiplier: number, base: QuantityBase): number | null {

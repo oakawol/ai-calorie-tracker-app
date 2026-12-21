@@ -122,7 +122,7 @@ export function provenEstimateGrams(estimate = {}, { kind = '', userText = '', s
   // Searched proof is a server side flag from the merge, never a
   // field the model can claim in its own JSON.
   if (searchedProof === true) return packGrams || servingGrams;
-  const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+  const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
     .every(field => Number.isFinite(Number(estimate[field])) && estimate[field] !== undefined
       && estimate[field] !== null && Number(estimate[field]) >= 0);
   const frontPrinted = estimate.food_type === 'packet'

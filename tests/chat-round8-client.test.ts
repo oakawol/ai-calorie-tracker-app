@@ -76,7 +76,7 @@ describe('round eight music game bridge cache and busy guards', () => {
     expect(game).toContain('isChatGameInviteExpired(game, now)');
     expect(game).toContain('namesByUserId');
     expect(game).toContain('Reopen invite');
-    expect(game).toContain('Accept invite');
+    expect(game).not.toContain('Accept invite');
     expect(screen).toContain('namesByUserId={Object.fromEntries(room.members.map');
   });
 

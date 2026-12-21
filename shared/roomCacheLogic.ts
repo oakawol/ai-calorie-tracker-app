@@ -149,6 +149,58 @@ export function mergeMissingMessages<T extends CacheMessageLike>(current: T[], i
   return merged.sort(compareMessageOrder);
 }
 
+// A jump to an old message loads a window around it. When that
+// window does not overlap the loaded list and the server says
+// newer rows exist past the window, merging leaves a history gap:
+// rows between the window and the loaded list are missing, yet the
+// list looks contiguous. The gap boundary is the newest window row
+// and the oldest loaded server row.
+export interface HistoryGap {
+  afterId: string;
+  beforeId: string;
+}
+
+export function aroundHistoryGap<T extends CacheMessageLike>(
+  current: T[],
+  around: T[],
+  hasMoreAfter: boolean,
+): HistoryGap | null {
+  if (!hasMoreAfter || !current.length || !around.length) return null;
+  const currentIds = new Set(current.map(message => message.id));
+  // An overlapping window unions into one contiguous segment.
+  if (around.some(message => currentIds.has(message.id))) return null;
+  const serverCurrent = current.filter(message => !message.queued && !message.id.startsWith('local-'));
+  if (!serverCurrent.length) return null;
+  const oldestCurrent = serverCurrent.reduce((oldest, message) => (
+    compareMessageOrder(message, oldest) < 0 ? message : oldest
+  ));
+  const newestAround = around.reduce((newest, message) => (
+    compareMessageOrder(message, newest) > 0 ? message : newest
+  ));
+  if (compareMessageOrder(newestAround, oldestCurrent) >= 0) return null;
+  return { afterId: newestAround.id, beforeId: oldestCurrent.id };
+}
+
+// The cache must only ever hold a contiguous segment. While a gap
+// boundary is still adjacent in the list, the cacheable part is
+// the tail starting at the newest gap. Once rows land between a
+// boundary pair the gap is filled and the full list is safe again.
+export function contiguousTailAfterGaps<T extends CacheMessageLike>(
+  messages: T[],
+  gaps: HistoryGap[],
+): { messages: T[]; gapActive: boolean } {
+  let tailStart = 0;
+  for (const gap of gaps) {
+    const afterIndex = messages.findIndex(message => message.id === gap.afterId);
+    if (afterIndex < 0) continue;
+    if (messages[afterIndex + 1]?.id === gap.beforeId) {
+      tailStart = Math.max(tailStart, afterIndex + 1);
+    }
+  }
+  if (!tailStart) return { messages, gapActive: false };
+  return { messages: messages.slice(tailStart), gapActive: true };
+}
+
 // A fresh first page holds the newest visible rows.
 // Any older cached row at or after its oldest row is inside the
 // window. A row inside the window but missing from the page was

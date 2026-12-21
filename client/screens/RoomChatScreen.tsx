@@ -61,7 +61,7 @@ import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
-import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
+import { applyVoicePlaybackRate, claimActiveVoiceNote, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
@@ -95,10 +95,10 @@ import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsl
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionQueryForDraft, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, shouldFollowAppendedMessage, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
-import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction } from '../../shared/chatGames';
+import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
@@ -118,7 +118,7 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, clearRoomTombstones, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, aroundHistoryGap, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { albumPhotoIsShown, arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
@@ -969,6 +969,11 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   const rateFixesRef = useRef(0);
   const rateTouchedRef = useRef(false);
   const creatingRef = useRef<Promise<VoicePlayerHandle> | null>(null);
+  // What the last tap asked for, flipped synchronously. The playing
+  // state lags behind player creation, so a double tap used to read
+  // the same stale false twice and both taps played.
+  const desiredPlayingRef = useRef(false);
+  const claimedVoiceIdRef = useRef<string | null>(null);
   const bars = useMemo(() => {
     if (message.waveform?.length) return normalizeWaveform(message.waveform, 24);
     return Array.from({ length: 24 }, (_, i) => 0.25 + (((message.id.charCodeAt(i % message.id.length) * (i + 3)) % 16) / 22));
@@ -978,7 +983,19 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   const messageIdRef = useRef(message.id);
   messageIdRef.current = message.id;
 
+  const pauseForOtherVoiceNote = useCallback(() => {
+    desiredPlayingRef.current = false;
+    claimedVoiceIdRef.current = null;
+    try { playerRef.current?.pause(); } catch { void 0; }
+    setPlaying(false);
+  }, []);
+
   const cleanup = useCallback(() => {
+    desiredPlayingRef.current = false;
+    if (claimedVoiceIdRef.current) {
+      releaseActiveVoiceNote(claimedVoiceIdRef.current, pauseForOtherVoiceNote);
+      claimedVoiceIdRef.current = null;
+    }
     try { subRef.current?.remove(); } catch { void 0; }
     subRef.current = null;
     try { playerRef.current?.pause(); } catch { void 0; }
@@ -986,7 +1003,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
     playerRef.current = null;
     creatingRef.current = null;
     setPlaying(false);
-  }, []);
+  }, [pauseForOtherVoiceNote]);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -1028,6 +1045,11 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
       const created = await createVoicePlayer(uri, status => {
         setProgress(voicePlaybackProgress(status.currentTime, status.duration, message.durationMs));
         if (status.didJustFinish) { setProgress(0); cleanup(); return; }
+        if (status.playing && !desiredPlayingRef.current) {
+          try { playerRef.current?.pause(); } catch { void 0; }
+          setPlaying(false);
+          return;
+        }
         if (typeof status.playing === 'boolean') setPlaying(status.playing);
         if (status.playing && (status.duration ?? 0) > 0 && typeof status.playbackRate === 'number' && status.playbackRate > 0
           && Math.abs(status.playbackRate - speedRef.current) > 0.01 && rateFixesRef.current < 3) {
@@ -1052,18 +1074,39 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
 
   const toggle = async () => {
     if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) { cleanup(); return; }
+    const desired = !desiredPlayingRef.current;
+    desiredPlayingRef.current = desired;
+    setPlaying(desired);
+    if (!desired) {
+      // Pause now if a player exists. If creation is still in
+      // flight, the first tap continuation sees desired false and
+      // never starts playback.
+      try { playerRef.current?.pause(); } catch { void 0; }
+      if (claimedVoiceIdRef.current) {
+        releaseActiveVoiceNote(claimedVoiceIdRef.current, pauseForOtherVoiceNote);
+        claimedVoiceIdRef.current = null;
+      }
+      return;
+    }
+    // One voice note at a time: claiming pauses the previous one.
+    claimedVoiceIdRef.current = message.id;
+    claimActiveVoiceNote(message.id, pauseForOtherVoiceNote);
     try {
       setError('');
       const player = await ensurePlayer();
-      if (playing) { player.pause(); setPlaying(false); }
-      else {
-        rateFixesRef.current = 0;
-        player.play();
-        applyVoicePlaybackRate(player, speedRef.current);
-        setPlaying(true);
+      if (!desiredPlayingRef.current || messageIdRef.current !== message.id) {
+        try { player.pause(); } catch { void 0; }
+        setPlaying(false);
+        return;
       }
+      rateFixesRef.current = 0;
+      player.play();
+      applyVoicePlaybackRate(player, speedRef.current);
+      setPlaying(true);
     } catch (e) {
+      const wanted = desiredPlayingRef.current;
       cleanup();
+      if (!wanted) return;
       const reason = e instanceof Error ? e.message : '';
       setError(reason === 'unavailable'
         ? 'You need the latest app update to listen to voice notes 🐣'
@@ -1166,14 +1209,27 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
   const subRef = useRef<{ remove: () => void } | null>(null);
   const bars = useMemo(() => normalizeWaveform(waveform, 28), [waveform]);
   const mountedRef = useRef(true);
+  // Same desired tap state as voice bubbles: a double tap during
+  // player creation must end paused, and only one note plays.
+  const desiredPlayingRef = useRef(false);
+  const creatingRef = useRef<Promise<VoicePlayerHandle> | null>(null);
+  const voiceNoteId = `preview:${uri}`;
+  const pauseForOtherVoiceNote = useCallback(() => {
+    desiredPlayingRef.current = false;
+    try { playerRef.current?.pause(); } catch { /* ignore */ }
+    setPlaying(false);
+  }, []);
   const cleanup = useCallback(() => {
+    desiredPlayingRef.current = false;
+    releaseActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
     try { subRef.current?.remove(); } catch { /* ignore */ }
     subRef.current = null;
     try { playerRef.current?.pause(); } catch { /* ignore */ }
     try { playerRef.current?.remove?.(); } catch { /* ignore */ }
     playerRef.current = null;
+    creatingRef.current = null;
     setPlaying(false);
-  }, []);
+  }, [pauseForOtherVoiceNote, voiceNoteId]);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -1183,20 +1239,28 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
   }, [cleanup]);
   const ensurePlayer = async (): Promise<VoicePlayerHandle> => {
     if (playerRef.current) return playerRef.current;
-    const created = await createVoicePlayer(uri, status => {
-      if (status.duration && status.duration > 0) setProgress(Math.min(1, (status.currentTime ?? 0) / status.duration));
-      if (status.didJustFinish) { setProgress(0); cleanup(); }
-      else if (typeof status.playing === 'boolean') setPlaying(status.playing);
-    });
-    if (!mountedRef.current) {
-      try { created.sub?.remove(); } catch { /* ignore */ }
-      try { created.player.pause(); } catch { /* ignore */ }
-      try { created.player.remove?.(); } catch { /* ignore */ }
-      throw new Error('unmounted');
-    }
-    playerRef.current = created.player;
-    subRef.current = created.sub;
-    return created.player;
+    if (creatingRef.current) return creatingRef.current;
+    creatingRef.current = (async () => {
+      const created = await createVoicePlayer(uri, status => {
+        if (status.duration && status.duration > 0) setProgress(Math.min(1, (status.currentTime ?? 0) / status.duration));
+        if (status.didJustFinish) { setProgress(0); cleanup(); }
+        else if (status.playing && !desiredPlayingRef.current) {
+          try { playerRef.current?.pause(); } catch { /* ignore */ }
+          setPlaying(false);
+        }
+        else if (typeof status.playing === 'boolean') setPlaying(status.playing);
+      });
+      if (!mountedRef.current) {
+        try { created.sub?.remove(); } catch { /* ignore */ }
+        try { created.player.pause(); } catch { /* ignore */ }
+        try { created.player.remove?.(); } catch { /* ignore */ }
+        throw new Error('unmounted');
+      }
+      playerRef.current = created.player;
+      subRef.current = created.sub;
+      return created.player;
+    })();
+    try { return await creatingRef.current; } finally { creatingRef.current = null; }
   };
   const dm = dmChatTheme(useColorScheme());
   return (
@@ -1205,11 +1269,25 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
         <FeedbackPressable
           accessibilityLabel={playing ? 'Pause voice preview' : 'Play voice preview'}
           onPress={() => void (async () => {
+            const desired = !desiredPlayingRef.current;
+            desiredPlayingRef.current = desired;
+            setPlaying(desired);
+            if (!desired) {
+              try { playerRef.current?.pause(); } catch { /* ignore */ }
+              releaseActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
+              return;
+            }
+            claimActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
             try {
               const player = await ensurePlayer();
-              if (playing) { player.pause(); setPlaying(false); }
-              else { player.play(); setPlaying(true); }
-            } catch { setPlaying(false); }
+              if (!desiredPlayingRef.current) {
+                try { player.pause(); } catch { /* ignore */ }
+                setPlaying(false);
+                return;
+              }
+              player.play();
+              setPlaying(true);
+            } catch { cleanup(); }
           })()}
           style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
         >
@@ -2292,6 +2370,10 @@ export default function RoomChatScreen() {
   const chatCoveredRef = useRef(false);
   const applyViewedChangeRef = useRef<(roomId: string, messagesOverride?: RoomMessage[]) => void>(() => undefined);
   const [hasMore, setHasMore] = useState(false);
+  // History gaps left by a jump to an old message. The merged list
+  // may hold two segments with missing rows between them, so the
+  // cache save below only stores the contiguous tail segment.
+  const historyGapsRef = useRef<{ roomId: string; gaps: HistoryGap[] } | null>(null);
   const draftRef = useRef('');
   const draftsByRoomRef = useRef(new Map<string, string>());
   const composerRef = useRef<RoomComposerHandle | null>(null);
@@ -2562,6 +2644,10 @@ export default function RoomChatScreen() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const reactionSeqRef = useRef(new Map<string, number>());
+  // Reaction requests serialize per target. Rapid taps used to race
+  // on the server, so an earlier emoji could land last and flip the
+  // chip back on the next refresh.
+  const reactionChainRef = useRef(new Map<string, Promise<unknown>>());
   const pinSeqRef = useRef(0);
   const pinPendingRef = useRef(0);
   const deletePendingRef = useRef<Set<string>>(new Set());
@@ -2968,13 +3054,19 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (!recording || !activeRoomId) return;
     const roomId = activeRoomId;
+    // A paused recording is not recording. Presence goes false and
+    // the heartbeat stops until resume sends true again.
+    if (recordPaused) {
+      socketRef.current?.sendRecording(roomId, false);
+      return undefined;
+    }
     socketRef.current?.sendRecording(roomId, true);
     const heartbeat = setInterval(() => socketRef.current?.sendRecording(roomId, true), VOICE_RECORDING_HEARTBEAT_MS);
     return () => {
       clearInterval(heartbeat);
       socketRef.current?.sendRecording(roomId, false);
     };
-  }, [recording, activeRoomId, live]);
+  }, [recording, recordPaused, activeRoomId, live]);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
   const activeTyperSlice = activeRoomId ? typersByRoom[activeRoomId] : undefined;
@@ -3448,6 +3540,7 @@ export default function RoomChatScreen() {
     setEditing(null);
     setPinnedIds(room.pinnedMessageIds ?? []);
     setHasMore(false);
+    historyGapsRef.current = null;
     setSearchResults(null);
     setShowRoomSearch(false);
     setShowAttach(false);
@@ -4366,7 +4459,24 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     cacheSaveTimerRef.current = setTimeout(() => {
       if (!isCapturedAccountCurrent(captured)) return;
-      void saveCachedRoomMessages(captured.accountId, roomId, messages, hasMore, pinnedIds);
+      // Never cache a holed list. While a jump gap is still open,
+      // only the contiguous newest segment is saved, with hasMore
+      // true because older rows exist past the gap. A tail with no
+      // server rows saves nothing instead of wiping the cache.
+      const gaps = historyGapsRef.current?.roomId === roomId
+        ? historyGapsRef.current.gaps
+        : [];
+      const tail = contiguousTailAfterGaps(messages, gaps);
+      if (!tail.gapActive && gaps.length) historyGapsRef.current = null;
+      if (tail.gapActive
+        && !tail.messages.some(item => !item.queued && !item.id.startsWith('local-'))) return;
+      void saveCachedRoomMessages(
+        captured.accountId,
+        roomId,
+        tail.messages,
+        tail.gapActive ? true : hasMore,
+        pinnedIds,
+      );
     }, 600);
     return () => { if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current); };
   }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, isCapturedAccountCurrent]);
@@ -5437,7 +5547,11 @@ export default function RoomChatScreen() {
       const updated = await editRoomMessage(sentRoomId, sentEditingId, sentDraft.trim());
       if (!isCapturedAccountCurrent(captured)) return;
       if (activeRoomRef.current === sentRoomId) {
-        setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+        // Merge, never blind replace: a delete, reaction or receipt
+        // that landed while the edit was in flight stays.
+        setMessages(current => current.map(item => item.id === updated.id
+          ? mergeEditedRoomMessage(item, updated)
+          : item));
       }
       setEditing(current => current?.id === sentEditingId ? null : current);
     } else {
@@ -5476,7 +5590,10 @@ export default function RoomChatScreen() {
     const optimistic = optimisticChatGameAction(message.game, me, action);
     gameInFlightRef.current.add(message.id);
     if (optimistic) {
-      setMessages(current => current.map(item => item.id === message.id ? { ...item, game: optimistic } : item));
+      setMessages(current => current.map(item => item.id === message.id
+        && item.game?.version === expectedVersion
+        ? { ...item, game: optimistic }
+        : item));
     } else {
       setGameBusyId(message.id);
     }
@@ -5484,14 +5601,26 @@ export default function RoomChatScreen() {
     try {
       const updated = await actOnRoomGame(roomId, message.id, action, expectedVersion);
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-      setMessages(current => current.map(item => item.id === updated.id ? mergeRoomMessageReceiptState(item, updated) : item));
+      // Version guard: a socket update with a newer version that
+      // landed during this request wins over the HTTP snapshot.
+      setMessages(current => current.map(item => item.id === updated.id
+        && shouldApplyGameHttpUpdate(item.game?.version, updated.game?.version)
+        ? mergeRoomMessageReceiptState(item, updated)
+        : item));
     } catch (e) {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
       const fresh = (e as Error & { gameMessage?: RoomMessage }).gameMessage;
       setMessages(current => current.map(item => {
         if (item.id !== message.id) return item;
-        if (fresh) return mergeRoomMessageReceiptState(item, fresh);
-        return optimistic ? { ...item, game: message.game } : item;
+        if (fresh && shouldApplyGameHttpUpdate(item.game?.version, fresh.game?.version)) {
+          return mergeRoomMessageReceiptState(item, fresh);
+        }
+        if (fresh) return item;
+        // Roll back only while the exact optimistic game is still
+        // on screen. A newer socket state must not be erased.
+        return shouldRollbackGameAction(item.game, optimistic)
+          ? { ...item, game: message.game }
+          : item;
       }));
       setError(e instanceof Error ? e.message : 'That move did not work. Please try again.');
     } finally {
@@ -5934,7 +6063,12 @@ export default function RoomChatScreen() {
       return item;
     }));
     close();
-    void reactToMessage(roomId, targetId, mine ? '' : emoji, burst)
+    const previousReaction = reactionChainRef.current.get(targetId) ?? Promise.resolve();
+    const reactionJob = previousReaction
+      .catch(() => undefined)
+      .then(() => reactToMessage(roomId, targetId, mine ? '' : emoji, burst));
+    reactionChainRef.current.set(targetId, reactionJob);
+    void reactionJob
       .then(updated => {
         if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
         setMessages(current => {
@@ -5984,6 +6118,11 @@ export default function RoomChatScreen() {
           return item;
         }));
         setError(e instanceof Error ? e.message : 'Reaction could not be updated.');
+      })
+      .finally(() => {
+        if (reactionChainRef.current.get(targetId) === reactionJob) {
+          reactionChainRef.current.delete(targetId);
+        }
       });
   };
 
@@ -6266,6 +6405,39 @@ export default function RoomChatScreen() {
     }
   });
 
+  // One merge path for every around window: jump, album widen and
+  // reply target. A disjoint old window records its history gap so
+  // the cache stays contiguous, and hasMore only moves when the
+  // window actually extends past the oldest loaded server row.
+  const applyAroundMessages = useCallback((
+    roomId: string,
+    result: { messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean },
+  ): RoomMessage[] => {
+    const current = messagesRef.current;
+    const gap = aroundHistoryGap(current, result.messages, result.hasMoreAfter);
+    if (gap) {
+      const existing = historyGapsRef.current?.roomId === roomId
+        ? historyGapsRef.current.gaps
+        : [];
+      if (!existing.some(item => item.afterId === gap.afterId && item.beforeId === gap.beforeId)) {
+        historyGapsRef.current = { roomId, gaps: [...existing, gap] };
+      }
+    }
+    const serverCurrent = current.filter(item => !item.queued && !item.id.startsWith('local-'));
+    const oldestCurrent = serverCurrent.length
+      ? serverCurrent.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
+      : null;
+    const oldestAround = result.messages.length
+      ? result.messages.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
+      : null;
+    if (!oldestCurrent || (oldestAround && compareMessageOrder(oldestAround, oldestCurrent) < 0)) {
+      setHasMore(result.hasMore);
+    }
+    const merged = mergeMissingMessages(current, result.messages);
+    setMessages(merged);
+    return merged;
+  }, []);
+
   const jumpToMessage = useCallback((messageId: string) => {
     scrollToIndexRetryRef.current = 0;
     const scrollTo = (list: RoomMessage[]) => {
@@ -6354,9 +6526,7 @@ export default function RoomChatScreen() {
         setUnreadAnchor(anchorRef.current);
       }
       if (pinPendingRef.current === 0 && result.pinnedMessageIds) setPinnedIds(result.pinnedMessageIds);
-      const merged = mergeMissingMessages(messagesRef.current, result.messages);
-      setMessages(merged);
-      setHasMore(result.hasMore);
+      const merged = applyAroundMessages(roomId, result);
       const mergedIndex = merged.findIndex(item => item.id === messageId);
       if (mergedIndex >= 0) {
         setHeavyAnchorKey(null);
@@ -6364,7 +6534,7 @@ export default function RoomChatScreen() {
       }
       setTimeout(() => scrollTo(merged), 120);
     }).catch(() => setError('That message has not loaded yet.'));
-  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent]);
+  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages]);
 
   const takeCameraContext = () => {
     const context = cameraContextRef.current;
@@ -6649,8 +6819,7 @@ export default function RoomChatScreen() {
       const albumId = message.albumId;
       void roomMessagesAround(roomId, message.id).then(result => {
         if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-        const merged = mergeMissingMessages(messagesRef.current, result.messages);
-        setMessages(merged);
+        const merged = applyAroundMessages(roomId, result);
         const fullAlbum = merged
           .filter(item => sameAlbum(item, message) && item.kind === 'image' && !item.deleted)
           .sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
@@ -6679,8 +6848,7 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     void roomMessagesAround(roomId, target.id).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
-      const merged = mergeMissingMessages(messagesRef.current, result.messages);
-      setMessages(merged);
+      const merged = applyAroundMessages(roomId, result);
       if (!openFrom(merged)) setError('That photo could not be opened.');
     }).catch(() => setError('That photo could not be opened.'));
   };

@@ -20,8 +20,13 @@ export function activityBurnBreakdown(profile: Profile): ActivityBurn {
   };
 }
 
-export function stepsDistanceKm(steps: number, heightCm: number): number {
-  if (!Number.isFinite(steps) || steps <= 0 || !Number.isFinite(heightCm) || heightCm <= 0) return 0;
+/**
+ * Estimated distance from steps and height. Unknown height stays
+ * unknown. It is never shown as a measured zero.
+ */
+export function stepsDistanceKm(steps: number, heightCm: number): number | null {
+  if (!Number.isFinite(steps) || steps < 0 || !Number.isFinite(heightCm) || heightCm <= 0) return null;
+  if (steps === 0) return 0;
   const strideMeters = heightCm * 0.415 / 100;
   return Math.round(steps * strideMeters / 10) / 100;
 }

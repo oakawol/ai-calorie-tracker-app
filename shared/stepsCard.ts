@@ -1,7 +1,8 @@
 export interface StepsSnapshot {
   steps: number;
   goal: number;
-  distanceKm: number;
+  /** Estimated from steps and height. Null when height is unknown. */
+  distanceKm: number | null;
   burnKcal: number;
   date: string;
   capturedAt: number;
@@ -17,12 +18,13 @@ export function cleanStepsSnapshot(value: unknown): StepsSnapshot | null {
   const input = value as Partial<StepsSnapshot>;
   const steps = finiteNumber(input.steps);
   const goal = finiteNumber(input.goal);
-  const distanceKm = finiteNumber(input.distanceKm);
+  const distanceKm = input.distanceKm === null ? null : finiteNumber(input.distanceKm);
+  const distanceKnown = input.distanceKm === null || distanceKm !== null;
   const burnKcal = finiteNumber(input.burnKcal);
   const capturedAt = finiteNumber(input.capturedAt);
-  if (steps === null || goal === null || distanceKm === null || burnKcal === null || capturedAt === null) return null;
+  if (steps === null || goal === null || !distanceKnown || burnKcal === null || capturedAt === null) return null;
   if (steps < 0 || steps > 250000 || goal < 100 || goal > 100000) return null;
-  if (distanceKm < 0 || distanceKm > 500 || burnKcal < 0 || burnKcal > 10000) return null;
+  if ((distanceKm !== null && (distanceKm < 0 || distanceKm > 500)) || burnKcal < 0 || burnKcal > 10000) return null;
   if (capturedAt < 946684800000 || capturedAt > Date.now() + 86400000) return null;
   const date = typeof input.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : '';
   if (!date) return null;
@@ -32,7 +34,7 @@ export function cleanStepsSnapshot(value: unknown): StepsSnapshot | null {
   return {
     steps: Math.round(steps),
     goal: Math.round(goal),
-    distanceKm: Math.round(distanceKm * 100) / 100,
+    distanceKm: distanceKm === null ? null : Math.round(distanceKm * 100) / 100,
     burnKcal: Math.round(burnKcal),
     date,
     capturedAt: Math.round(capturedAt),

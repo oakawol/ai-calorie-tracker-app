@@ -313,14 +313,22 @@ function ingredientText(entry: FoodLog): string {
   return serving;
 }
 function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | null {
-  const breakdownClauses = entry.ingredients?.length
-    ? entry.ingredients.map(item => parseClause(`${item.quantity} ${item.name}`)).filter((clause): clause is IngredientClause => Boolean(clause))
+  // Raw count comes first. An unparsed ingredient must stay in the
+  // denominator, or coverage wrongly reaches one hundred percent.
+  const breakdownRaw = entry.ingredients?.length
+    ? entry.ingredients.map(item => `${item.quantity} ${item.name}`)
     : [];
+  const breakdownClauses = breakdownRaw
+    .map(parseClause)
+    .filter((clause): clause is IngredientClause => Boolean(clause));
   const text = ingredientText(entry);
-  const clauses = breakdownClauses.length
+  const textRaw = text.split(/\s*(?:,|;|\+)\s*/).filter(part => part.trim().length > 0);
+  const useBreakdown = breakdownRaw.length > 0;
+  const rawCount = useBreakdown ? breakdownRaw.length : textRaw.length;
+  const clauses = useBreakdown
     ? breakdownClauses
-    : text.split(/\s*(?:,|;|\+)\s*/).map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
-  const multiplier = breakdownClauses.length ? 1 : servingMultiplier(entry);
+    : textRaw.map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
+  const multiplier = useBreakdown ? 1 : servingMultiplier(entry);
   const parsed: { food: IndianFood; grams: number }[] = [];
   let totalGrams = 0;
   let unknownGrams = false;
@@ -347,7 +355,10 @@ function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | n
   }
   const values: Estimate['values'] = {};
   const coverage: Estimate['coverage'] = {};
-  const allClausesMatched = clauses.length > 0 && parsed.length === clauses.length;
+  const allClausesMatched = rawCount > 0
+    && clauses.length === rawCount
+    && parsed.length === clauses.length
+    && !unknownGrams;
   for (const target of MICRO_TARGETS) {
     let value = 0;
     let knownGrams = 0;
@@ -414,6 +425,19 @@ function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
   const estimate = ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index);
   const values: Estimate['values'] = { ...(estimate?.values ?? {}) };
   const coverage: Estimate['coverage'] = { ...(estimate?.coverage ?? {}) };
+  if (entry.scanFoodType === 'home_meal' || entry.scanFoodType === 'mixed') {
+    // Salt, oil and ghee amounts in a home meal are unknown. Catalogue
+    // ingredient values must not create an exact sodium or saturated
+    // fat total. Direct stored values below still count.
+    if (!valid(entry.sodiumMg) && !valid(entry.micronutrients?.sodium_mg)) {
+      delete values.sodium_mg;
+      delete coverage.sodium_mg;
+    }
+    if (!valid(entry.saturatedFat) && !valid(entry.micronutrients?.saturated_fat_g)) {
+      delete values.saturated_fat_g;
+      delete coverage.saturated_fat_g;
+    }
+  }
   for (const target of MICRO_TARGETS) {
     const stored = entry.micronutrients?.[target.key];
     if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
@@ -434,8 +458,10 @@ function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
   const direct: [NutrientKey, number | undefined][] = [
     ['fiber_g', valid(entry.fiber) ? entry.fiber : per100Value(entry, 'fiber')],
     ['sugar_g', valid(entry.sugar) ? entry.sugar : per100Value(entry, 'sugar')],
-    ['sodium_mg', valid(entry.sodiumMg) ? entry.sodiumMg : per100Value(entry, 'sodiumMg')],
-    ['saturated_fat_g', valid(entry.saturatedFat) ? entry.saturatedFat : per100Value(entry, 'saturatedFat')],
+    ['sodium_mg', valid(entry.sodiumMg) ? entry.sodiumMg
+      : entry.scanFoodType === 'home_meal' || entry.scanFoodType === 'mixed' ? undefined : per100Value(entry, 'sodiumMg')],
+    ['saturated_fat_g', valid(entry.saturatedFat) ? entry.saturatedFat
+      : entry.scanFoodType === 'home_meal' || entry.scanFoodType === 'mixed' ? undefined : per100Value(entry, 'saturatedFat')],
   ];
   for (const [key, value] of direct) {
     if (!valid(value) || missingKeys.has(key)) continue;

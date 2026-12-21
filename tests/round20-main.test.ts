@@ -137,11 +137,11 @@ describe('round 20 main fixes', () => {
     expect(saturatedFatAfterFatEdit(4, 3, false)).toBe(4);
     expect(saturatedFatAfterFatEdit(undefined, 0, true)).toBeUndefined();
     const log = read('client/screens/LogScreen.tsx');
-    expect(log).toContain('const saturatedFat = saturatedFatAfterFatEdit(rawSaturatedFat, baseMacros.fat, baseMacros.fat !== food.macros.fat);');
-    expect(log).toContain('const saturatedFat = saturatedFatForCookingStyle(saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat), effectiveCookingStyle);');
+    expect(log).toContain('saturatedFatAfterFatEdit(baseExtras.saturatedFat, baseMacros.fat, baseMacros.fat !== food.macros.fat)');
+    expect(log).toContain('saturatedFatAfterFatEdit(rawSaturatedFat, scaled.fat, baseMacros.fat !== food.macros.fat)');
     expect(log).toContain('delete micronutrients.saturated_fat_g;');
-    expect(log).toContain('missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat)');
-    expect(log).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat)');
+    expect(log).toContain('missingNutrientsAfterEdit(food, baseExtras.fiber, baseExtras.sugar, saturatedFat, baseExtras.sodiumMg, transFat, addedSugar)');
+    expect(log).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat, sodiumMg, transFat, addedSugar)');
     expect(log).toContain('saturatedFat: previewSaturatedFat');
     expect(log).not.toContain('saturatedFat: Math.max(0');
   });

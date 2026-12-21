@@ -106,7 +106,7 @@ test('printed back label values win and search fills missing sodium only', () =>
   assert.equal(merged.estimated_calories, 290);
   assert.equal(merged.fiber_g, 1.2);
   assert.equal(merged.sodium_mg, 362);
-  assert.deepEqual(merged.source_badges, ['front', 'back_label', 'google_search']);
+  assert.deepEqual(merged.source_badges, ['front', 'back_label', 'google_search', 'unknown']);
 });
 
 test('Noice Open Food Facts candidate keeps exact nutrition and salt conversion', () => {

@@ -98,7 +98,7 @@ describe('round 16 chat layout', () => {
     expect(stepsCard).toContain('flexShrink: 1, minWidth: 0, color: CREAM,');
     expect(stepsCard).toContain('flexShrink: 1, minWidth: 0, color: AMBER,');
     expect(stepsCard).toContain('>BURN</Text>');
-    expect(stepsCard).toContain('>DISTANCE</Text>');
+    expect(stepsCard).toContain('>EST. DISTANCE</Text>');
   });
 
   it('preserves the Warm Amber steps design', () => {

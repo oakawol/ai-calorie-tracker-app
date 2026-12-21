@@ -18,6 +18,8 @@ export interface DailyQuestsInput {
   proteinGoal: number;
   waterMl: number;
   waterGoalMl?: number;
+  /** True when some food water is unknown, so the total is a floor. */
+  waterIsFloor?: boolean;
   mealsLogged: number;
 }
 
@@ -87,7 +89,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progress: waterProg,
       stage: progressToStage(waterProg, waterDone),
       completed: waterDone,
-      detail: `${waterMl} / ${waterGoal} ml water`,
+      detail: `${input.waterIsFloor ? '≥' : ''}${Math.round(waterMl)} / ${Math.round(waterGoal)} ml water${input.waterIsFloor ? ' known so far' : ''}`,
     },
     {
       id: 'balance',

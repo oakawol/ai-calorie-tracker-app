@@ -168,7 +168,7 @@ describe('round 5 main screens', () => {
     expect(settings).toContain('min={5} max={60}');
     expect(settings).not.toContain('min={5} max={50}');
     expect(settings).toContain('ageFromDateOfBirth(cleanDob)');
-    expect(settings).toContain('updateProfile({ age: dobAge })');
+    expect(settings).toContain('patch.age = dobAge');
     expect(settings).toContain('lose weight 1.6 g per kg');
     expect(settings).toContain('maintain weight 1.4 g per kg');
     expect(settings).toContain('capped at 40 percent of daily calories');

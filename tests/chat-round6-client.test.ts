@@ -51,7 +51,7 @@ describe('video retry account and permanent errors', () => {
   });
 
   it('permanent errors stop with a failed state and no timer', () => {
-    expect(videoQueue).toContain('export function isPermanentVideoUploadStatus');
+    expect(videoQueue).toContain('export { isPermanentVideoUploadStatus }');
     expect(videoQueue).toContain('permanentFailure: permanent || undefined,');
     expect(videoQueue).toContain('if (isPermanentVideoUploadFailure(record)) continue;');
     expect(videoQueue).toContain('if (isPermanentVideoUploadFailure(record)) return;');

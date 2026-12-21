@@ -182,6 +182,34 @@ export function mergeRoomMessageReceiptState<T extends { queued?: boolean; deliv
   return { ...incoming, delivered, read };
 }
 
+// An edit answer is a snapshot from when the edit landed. Socket
+// updates that arrived while it was in flight are newer: a delete
+// must stay deleted, reactions must not rewind, and delivered or
+// read receipts must not drop back to single tick.
+export function mergeEditedRoomMessage<T extends {
+  queued?: boolean;
+  delivered: boolean;
+  read: boolean;
+  deleted?: boolean;
+  reactions?: unknown;
+  albumMyReaction?: unknown;
+}>(
+  current: T | undefined,
+  incoming: T,
+): T {
+  if (!current) return incoming;
+  if (current.deleted) return current;
+  const merged = mergeRoomMessageReceiptState(current, incoming);
+  return {
+    ...merged,
+    deleted: current.deleted ?? merged.deleted,
+    reactions: current.reactions ?? merged.reactions,
+    ...('albumMyReaction' in current
+      ? { albumMyReaction: current.albumMyReaction }
+      : {}),
+  };
+}
+
 export function isHdRoomImage(message: { bytes?: number; width?: number; height?: number; original?: boolean }): boolean {
   if (message.original) return true;
   const longest = Math.max(message.width ?? 0, message.height ?? 0);

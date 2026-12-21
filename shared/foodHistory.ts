@@ -208,7 +208,7 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     : undefined;
   const caps = estimateCapsForGrams(servingGrams);
   if (macros.calories > caps.calories || Math.max(macros.protein, macros.carbs, macros.fat) > caps.macro) throw new RangeError('This routine exceeds the supported meal size.');
-  const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'waterMl') => {
+  const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'transFat' | 'addedSugar' | 'waterMl') => {
     const values = foods.map(food => food[key]);
     if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) return undefined;
     return Math.round((values as number[]).reduce((sum, value) => sum + value, 0) * 10) / 10;
@@ -217,6 +217,8 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const sugar = optionalTotal('sugar');
   const sodiumMg = optionalTotal('sodiumMg');
   const saturatedFat = optionalTotal('saturatedFat');
+  const transFat = optionalTotal('transFat');
+  const addedSugar = optionalTotal('addedSugar');
   const waterMl = optionalTotal('waterMl');
   // A combined micronutrient is only known when every food reports it.
   // Summing the foods that happen to report a value would present a partial
@@ -238,6 +240,8 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     ...(sugar === undefined ? ['sugar'] : []),
     ...(sodiumMg === undefined ? ['sodium'] : []),
     ...(saturatedFat === undefined ? ['saturated fat'] : []),
+    ...(transFat === undefined ? ['trans fat'] : []),
+    ...(addedSugar === undefined ? ['added sugar'] : []),
   ];
   const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`,
     source: foods.length === 1 ? foods[0]!.source : 'manual', macros,
@@ -247,7 +251,7 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     ...(missingNutrients.length ? { missingNutrients } : {}),
     ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
     ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
-    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
+    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(transFat !== undefined ? { transFat } : {}), ...(addedSugar !== undefined ? { addedSugar } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
     // One saved food keeps its identity, so a packaged favourite still
     // previews with gram quantity, per 100 g values and label rules.
     ...(foods.length === 1 ? {

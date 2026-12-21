@@ -214,14 +214,23 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     return rawPack !== undefined && rawPer100 !== undefined && Math.abs(rawPack - rawPer100) <= 0.001;
   }) && coreKeys.some(key => cleanNumber(perPack[key], Number.POSITIVE_INFINITY) > perPackCap(key));
   if (perPackCopiesPer100) return null;
+  const optionalKeys = NUTRIENTS.map(([key]) => key).filter(key => !coreKeys.includes(key));
+  const optionalPerPack = optionalKeys
+    .map(key => cleanNumber(perPack[key], perPackCap(key)))
+    .filter(number => number !== undefined);
+  // An all zero optional per pack block is a placeholder and
+  // never erases known per 100 g values. A printed zero beside
+  // other exact optional values, 0 g trans fat on the pack, is
+  // exact nutrition and stays known, over a rounded per 100 g
+  // database value too.
+  const optionalPlaceholderBlock = optionalPerPack.length > 1
+    && optionalPerPack.every(number => number === 0);
   for (const [key] of NUTRIENTS) {
     const number = cleanNumber(perPack[key], perPackCap(key));
     if (number === undefined) continue;
-    // A zero per pack value is an unknown placeholder unless the
-    // printed per 100 g value is also zero. It must never erase a
-    // known per 100 g value or dress unknown fiber, sugar or
-    // sodium up as an exact zero.
-    if (number === 0 && cleanNumber(per100[key], Number.POSITIVE_INFINITY) !== 0) continue;
+    if (number === 0
+      && cleanNumber(per100[key], Number.POSITIVE_INFINITY) !== 0
+      && (coreKeys.includes(key) || optionalPlaceholderBlock)) continue;
     exactPack[key] = number;
   }
   let hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
@@ -234,9 +243,17 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     hasExactPackCore = false;
     for (const key of Object.keys(exactPack)) delete exactPack[key];
   }
-  if (hasExactPackCore && packWeight > 0) {
+  // Exact per pack optional values keep their printed basis even
+  // when the core came from per 100 g. Core exact values without
+  // a proven whole pack basis never ride along.
+  if (!hasExactPackCore && hasPer100Core) {
+    for (const key of coreKeys) delete exactPack[key];
+  }
+  if (packWeight > 0) {
     for (const [key] of NUTRIENTS) {
-      if (exactPack[key] !== undefined) nutrition[key] = exactPack[key] * 100 / packWeight;
+      if (exactPack[key] !== undefined && (hasExactPackCore || !coreKeys.includes(key))) {
+        nutrition[key] = exactPack[key] * 100 / packWeight;
+      }
     }
   }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
@@ -294,6 +311,16 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     delete nutrition.sugar_g;
     delete exactPack.sugar_g;
   }
+  // Saturated and trans are both parts of total fat. Together
+  // past total fat, at least one is wrong and neither can be
+  // trusted, so both stay unknown.
+  if (nutrition.saturated_fat_g !== undefined && nutrition.trans_fat_g !== undefined
+    && nutrition.saturated_fat_g + nutrition.trans_fat_g > nutrition.fat_g + 0.2) {
+    delete nutrition.saturated_fat_g;
+    delete exactPack.saturated_fat_g;
+    delete nutrition.trans_fat_g;
+    delete exactPack.trans_fat_g;
+  }
   const candidate = {
     exact_match: true,
     brand,
@@ -304,7 +331,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     pack_weight_g: round1(packWeight),
     ...(servingSize ? { serving_size_g: round1(servingSize) } : {}),
     nutrition_per_100g: nutrition,
-    ...(hasExactPackCore ? { nutrition_per_pack: exactPack } : {}),
+    ...(Object.keys(exactPack).length ? { nutrition_per_pack: exactPack } : {}),
     source_name: sourceName,
     source_url: sourceUrl,
     source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : sourceKind,
@@ -331,6 +358,44 @@ function hasEvidenceNumber(numbers, value, tolerance) {
     numbers.some(number => Math.abs(number - value) <= tolerance);
 }
 
+const OPTIONAL_EVIDENCE_LABELS = {
+  fiber_g: ['dietary fiber', 'dietary fibre', 'fiber', 'fibre'],
+  sugar_g: ['total sugars', 'total sugar', 'sugars', 'sugar'],
+  sodium_mg: ['sodium'],
+  saturated_fat_g: ['saturated fat', 'saturated fatty acids', 'saturates'],
+  trans_fat_g: ['trans fat', 'trans fatty acids', 'transfat'],
+  added_sugar_g: ['added sugars', 'added sugar'],
+};
+// An optional value is proven only beside its own printed label.
+// The same number elsewhere, a price, a weight or another
+// nutrient, is a coincidence and proves nothing.
+function labeledOptionalEvidence(item, key, value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  const text = ` ${String(item?.title || '')} ${String(item?.snippet || '')} `
+    .toLowerCase().replace(/,/g, '');
+  const tolerance = nutrientEvidenceTolerance(key, value);
+  for (const label of OPTIONAL_EVIDENCE_LABELS[key] || []) {
+    let index = text.indexOf(label);
+    while (index >= 0) {
+      // Total sugar never proves added sugar and added sugar
+      // never proves total sugar.
+      const beforeLabel = text.slice(Math.max(0, index - 12), index);
+      const wrongSugar = key === 'sugar_g' && /added\s*$/.test(beforeLabel);
+      if (!wrongSugar) {
+        const after = text.slice(index + label.length, index + label.length + 28);
+        const before = text.slice(Math.max(0, index - 24), index);
+        const numbers = [
+          ...[...after.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])/g)].slice(0, 1).map(match => Number(match[0])),
+          ...[...before.matchAll(/(?<![\d.])\d+(?:\.\d+)?\s*(?:g|mg)?\s*$/g)].map(match => Number.parseFloat(match[0])),
+        ];
+        if (numbers.some(number => Math.abs(number - value) <= tolerance)) return true;
+      }
+      index = text.indexOf(label, index + label.length);
+    }
+  }
+  return false;
+}
+
 function nutrientEvidenceTolerance(key, value) {
   if (key === 'calories_kcal') return Math.max(1, value * 0.01);
   if (key === 'sodium_mg') return Math.max(2, value * 0.02);
@@ -351,14 +416,19 @@ function nutrientEvidenceTolerance(key, value) {
 // Subjects are in normalized form, so trans fat is tran
 // fat after the plural fold in normalizePacketText.
 const CLAIM_FREE_SUBJECTS = [
-  'added sugar', 'added salt', 'palm oil', 'tran fat',
+  'added sugar', 'added salt', 'added flavoring', 'added coloring',
+  'palm oil', 'tran fat',
+  'artificial flavoring', 'artificial coloring',
   'artificial flavor', 'artificial color', 'artificial preservative',
+  'flavoring', 'coloring',
   'sugar', 'gluten', 'preservative', 'cholesterol', 'lactose',
   'dairy', 'caffeine', 'salt', 'sodium', 'msg', 'nut', 'soy', 'egg',
 ];
 export function canonicalPacketClaim(claim) {
   let text = normalizePacketText(claim)
     .replace(/^made with /, '')
+    .replace(/\bflavouring\b/g, 'flavoring')
+    .replace(/\bcolouring\b/g, 'coloring')
     .replace(/\bflavours?\b/g, 'flavor')
     .replace(/\bcolours?\b/g, 'color')
     .replace(/\bfibres?\b/g, 'fiber')
@@ -378,7 +448,10 @@ export function canonicalPacketClaim(claim) {
     const escaped = subject.replace(/ /g, '\\s+');
     text = text
       .replace(new RegExp(`\\b${escaped} free\\b`, 'g'), `no ${subject}`)
-      .replace(new RegExp(`\\b(?:free from|without|zero|0|contains no|with no) ${escaped}\\b`, 'g'), `no ${subject}`);
+      // 0 g trans fat, without any added sugar and made without
+      // artificial flavouring are the same no claim.
+      .replace(new RegExp(`\\b(?:made )?(?:free from|without|zero|0|contains no|with no)(?: any)?(?: g| gram| mg)? ${escaped}\\b`, 'g'), `no ${subject}`)
+      .replace(new RegExp(`\\b0(?:g|mg) ${escaped}\\b`, 'g'), `no ${subject}`);
   }
   // No sugar added is the no added sugar claim. The same word
   // order for any subject is no added that subject, never the
@@ -470,8 +543,7 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
     const supported = structuredClone(value);
     for (const key of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
       const source = basis === 'per100' ? per100 : perPack;
-      const optionalSupported =
-        hasEvidenceNumber(numbers, source[key], nutrientEvidenceTolerance(key, source[key] || 0));
+      const optionalSupported = labeledOptionalEvidence(item, key, source[key]);
       if (!optionalSupported) {
         if (supported.nutrition_per_100g) delete supported.nutrition_per_100g[key];
         if (supported.nutrition_per_pack) delete supported.nutrition_per_pack[key];
@@ -657,7 +729,7 @@ export function preserveMixedPacketEstimate(estimate, kind = 'photo') {
   const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown' && (kind !== 'voice' || (badge !== 'front' && badge !== 'back_label'))));
   if (kind === 'photo') badges.add('front');
   if (proven) {
-    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+    const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
       .some(field => estimate[field] === undefined);
     if (missingOptional || estimate.unknown_nutrients?.length) badges.add('unknown');
     return { ...estimate, food_type: 'mixed', ingredients, source_badges: orderedBadges(badges) };
@@ -805,7 +877,8 @@ export function mergeMixedPacketComponentEstimate(estimate, candidate, kind = 'p
   delete base.added_sugar_g;
   const merged = withMixedIngredientTotals(base, ingredients);
   if (merged.fiber_g === undefined || merged.sugar_g === undefined ||
-      merged.sodium_mg === undefined || merged.saturated_fat_g === undefined) badges.add('unknown');
+      merged.sodium_mg === undefined || merged.saturated_fat_g === undefined ||
+      merged.trans_fat_g === undefined || merged.added_sugar_g === undefined) badges.add('unknown');
   merged.source_badges = orderedBadges(badges);
   return merged;
 }
@@ -915,7 +988,7 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     badges.add('back_label');
   }
   if (kind === 'label') badges.add('back_label');
-  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => merged[field] === undefined);
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g'].some(field => merged[field] === undefined);
   if (missingOptional) badges.add('unknown');
   else badges.delete('unknown');
   merged.source_badges = ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'].filter(badge => badges.has(badge));
@@ -1020,12 +1093,19 @@ export function openFoodFactsCandidate(product) {
   if (!product || typeof product !== 'object') return null;
   const nutriments = product.nutriments || {};
   const quantityText = String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : ''));
-  if (/\d\s*x\s*\d/i.test(quantityText)) return null; // multipack: single vs total weight is ambiguous
-  const quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|g)\b/i);
+  // Every multipack form is ambiguous, single against total:
+  // 6 x 50 g, 50 g x 6, 6*50g, pack of 6, 6 pack, 6 pcs.
+  if (/\d\s*(?:kg|g|ml|l)?\s*[x×*]\s*\d/i.test(quantityText)
+    || /\b(?:pack|box|set) of \d+\b/i.test(quantityText)
+    || /\b\d+\s*[- ]?pack\b/i.test(quantityText)
+    || /\bmulti\s*-?\s*pack\b/i.test(quantityText)
+    || /\b\d+\s*(?:pcs|pieces|bars|bottles|cans|pouches|sachets)\b/i.test(quantityText)) return null;
+  const unitGrams = unit => ({ kg: 1000, g: 1, l: 1000, litre: 1000, litres: 1000, liter: 1000, liters: 1000, ml: 1, cl: 10 })[unit.toLowerCase()];
+  const quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|cl|litres?|liters?|l)\b/i);
   const packWeight = quantityMatch
-    ? Number(quantityMatch[1]) * (quantityMatch[2].toLowerCase() === 'kg' ? 1000 : 1)
+    ? Number(quantityMatch[1]) * unitGrams(quantityMatch[2])
     : undefined;
-  const servingMatch = String(product.serving_size || '').match(/(\d+(?:\.\d+)?)\s*g\b/i);
+  const servingMatch = String(product.serving_size || '').match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|cl|litres?|liters?|l)\b/i);
   const sodium = typeof nutriments.sodium_100g === 'number'
     ? nutriments.sodium_100g * 1000
     : typeof nutriments.salt_100g === 'number' ? nutriments.salt_100g * 400 : undefined;
@@ -1040,7 +1120,7 @@ export function openFoodFactsCandidate(product) {
     claims: openFoodFactsClaims(product),
     pack_weight_g: packWeight,
     candidate_weights_g: packWeight ? [packWeight] : [],
-    serving_size_g: servingMatch ? Number(servingMatch[1]) : undefined,
+    serving_size_g: servingMatch ? Number(servingMatch[1]) * unitGrams(servingMatch[2]) : undefined,
     nutrition_per_100g: {
       calories_kcal: nutriments['energy-kcal_100g'],
       protein_g: nutriments.proteins_100g,

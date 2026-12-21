@@ -78,7 +78,7 @@ describe('round seven missing nutrients', () => {
       macros: { calories: 400, protein: 10, carbs: 50, fat: 15 },
     };
     const combined = combineFoods('Test Pack', [food]);
-    expect(combined.missingNutrients).toEqual(['fiber', 'sugar', 'sodium', 'saturated fat']);
+    expect(combined.missingNutrients).toEqual(['fiber', 'sugar', 'sodium', 'saturated fat', 'trans fat', 'added sugar']);
     expect(combined.scanFoodType).toBe('packet');
     const history = recordFoodHistory([], food, '2026-12-21T10:00:00.000Z');
     expect(history[0]?.scanFoodType).toBe('packet');
@@ -102,7 +102,7 @@ describe('round seven missing nutrients', () => {
       unknown_nutrients: ['fiber'],
     });
     expect(dropped.fiber).toBeUndefined();
-    expect(dropped.missingNutrients).toEqual(['fiber', 'sugar', 'sodium', 'saturated fat']);
+    expect(dropped.missingNutrients).toEqual(['fiber', 'sugar', 'sodium', 'saturated fat', 'trans fat', 'added sugar']);
 
     const known = foodFromScannerEstimate({
       food_type: 'home_meal',
@@ -153,7 +153,7 @@ describe('round seven scanner owner and confirm wiring', () => {
     const logScreen = read('client/screens/LogScreen.tsx');
     expect(logScreen).toContain('recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat, transFat, addedSugar }, finalGrams)');
     expect(logScreen).toContain('nutritionChanged ? undefined : food.nutritionPer100g');
-    expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat)');
+    expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar, saturatedFat, sodiumMg, transFat, addedSugar)');
     expect(logScreen).toContain('cannot be more than the food weight');
     expect(logScreen).toContain('must be up to 3000 g');
     expect(logScreen).toContain('Sugar cannot be more than total carbs');

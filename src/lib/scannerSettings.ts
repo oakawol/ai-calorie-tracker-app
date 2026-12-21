@@ -33,6 +33,9 @@ export function validOpenAiBaseUrl(value: string): string | null {
     const local = ['localhost', '127.0.0.1'].includes(url.hostname);
     if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return null;
     if (url.username || url.password) return null;
+    // A query or hash can carry a secret and breaks the path join for
+    // chat completions. Reject it instead of storing or sending it.
+    if (url.search || url.hash) return null;
     return url.toString().replace(/\/+$/, '');
   } catch { return null; }
 }
@@ -201,7 +204,7 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
     const nextBase = mode === 'openai' && openAi?.baseUrl !== undefined
       ? validOpenAiBaseUrl(openAi.baseUrl)
       : previous.openAiBaseUrl;
-    if (mode === 'openai' && !nextBase) throw new Error('Enter an https OpenAI compatible base URL.');
+    if (mode === 'openai' && !nextBase) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
     const nextModel = mode === 'openai'
       ? (openAi?.model ?? previous.openAiModel).trim().slice(0, 120)
       : previous.openAiModel;
@@ -319,7 +322,7 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   const base = input?.baseUrl ? validOpenAiBaseUrl(input.baseUrl) : config.openAiBaseUrl;
   const model = (input?.model ?? config.openAiModel).trim();
   if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
-  if (!base) throw new Error('Enter an https OpenAI compatible base URL.');
+  if (!base) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
   if (!model) throw new Error('Enter a vision model name.');
   const response = await fetchKeyTest(`${base}/chat/completions`, {
     method: 'POST',

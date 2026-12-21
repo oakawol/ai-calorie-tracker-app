@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import Check from 'lucide-react-native/icons/check';
@@ -11,7 +11,7 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, ageToSyncFromDob, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -187,11 +187,9 @@ export default function SettingsScreen() {
   const [heightInput, setHeightInput] = useState(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
   const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
   const [bodyFatTouched, setBodyFatTouched] = useState(false);
-  const [ageCheckTick, setAgeCheckTick] = useState(0);
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
-  const ageSyncRef = useRef('');
   const dobOwnerRef = useRef<string | null>(null);
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
@@ -222,28 +220,8 @@ export default function SettingsScreen() {
     return () => { active = false; };
   }, [n.user?.id]);
 
-  useEffect(() => {
-    let day = new Date().toDateString();
-    const bump = () => setAgeCheckTick(tick => tick + 1);
-    const sub = AppState.addEventListener('change', state => { if (state === 'active') bump(); });
-    const timer = setInterval(() => {
-      const nextDay = new Date().toDateString();
-      if (nextDay !== day) { day = nextDay; bump(); }
-    }, 30000);
-    return () => { sub.remove(); clearInterval(timer); };
-  }, []);
-  useEffect(() => {
-    if (dobOwnerRef.current !== (n.user?.id ?? 'guest')) return;
-    const cleanDob = dob.trim();
-    if (!cleanDob) return;
-    const dobAge = ageToSyncFromDob(cleanDob, n.profile.age);
-    if (dobAge === null) return;
-    const syncKey = `${n.user?.id ?? 'guest'}:${cleanDob}:${dobAge}`;
-    if (ageSyncRef.current === syncKey) return;
-    ageSyncRef.current = syncKey;
-    void n.updateProfile({ age: dobAge }).catch(() => { ageSyncRef.current = ''; });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ageCheckTick, dob, n.profile.age, n.user?.id]);
+  // Age from date of birth changes only when Save is pressed below.
+  // Typing a date must never mutate the saved profile.
 
   useEffect(() => {
     if (formAccountRef.current === n.user?.id) return;

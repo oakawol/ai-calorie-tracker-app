@@ -447,10 +447,10 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
 
         {renderBoard()}
 
-        {status === 'invited' && !!me && side !== 'host' && (
+        {status === 'invited' && !!me && side !== 'host' && !game.declinedBy.includes(me) && (
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {!game.declinedBy.includes(me) && button('Decline', { type: 'decline' })}
-            {button(game.declinedBy.includes(me) ? 'Accept invite' : 'Accept', { type: 'accept' }, true)}
+            {button('Decline', { type: 'decline' })}
+            {button('Accept', { type: 'accept' }, true)}
           </View>
         )}
         {(status === 'declined' || status === 'expired' || status === 'abandoned') && !!me && !!onReopen && (

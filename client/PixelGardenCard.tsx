@@ -92,6 +92,7 @@ interface PixelGardenCardProps {
   proteinGoal: number;
   waterMl: number;
   waterGoalMl?: number;
+  waterIsFloor?: boolean;
   mealsLogged: number;
 }
 

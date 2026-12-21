@@ -25,7 +25,7 @@ describe('nutrition log audit fixes', () => {
 
   it('a cleared macro box cannot silently save the old value', () => {
     expect(logScreen).toContain('const macroInputsValid = () =>');
-    expect(logScreen).toContain('Fiber and sugar can stay blank if unknown.');
+    expect(logScreen).toContain('Optional numbers can stay blank if unknown.');
   });
 
   it('serving text does not compound a multiplier prefix', () => {

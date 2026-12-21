@@ -132,6 +132,10 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   }, []);
 
   const tapFocus = (x: number, y: number) => {
+    // Expo Camera has no focus point API. Autofocus is iOS only and
+    // refocuses once. Android keeps continuous autofocus, so no fake
+    // focus ring is shown there.
+    if (Platform.OS !== 'ios') return;
     setFocusPoint({ x, y });
     setAutofocus('on');
     focusScale.setValue(1.35);
@@ -547,7 +551,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         )}
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 16, alignItems: 'center' }}>
           <View style={{ backgroundColor: 'rgba(0,0,0,0.68)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Tap to focus · Pinch to zoom</Text>
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>{Platform.OS === 'ios' ? 'Tap to refocus · Pinch to zoom' : 'Pinch to zoom'}</Text>
           </View>
         </View>
       </View>

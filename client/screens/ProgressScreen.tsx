@@ -25,7 +25,7 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import { ChatCamera, type ChatCameraPhotoResult } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
-import { hasKnownWater, waterIsFloor, waterTotalMl } from '../HydrationCard';
+import { hasKnownWater, waterIsFloor, waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -433,8 +433,8 @@ export default function ProgressScreen() {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {[
-            ['Latest', formatWeightKg(current, unitSystem), C.orange],
-            ['Change', chart.change === null ? 'First entry' : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
+            ['Latest in range', chart.data.length ? formatWeightKg(chart.data.at(-1)!.weight, unitSystem) : 'Unknown', C.orange],
+            ['Change in range', chart.change === null ? (chart.data.length ? 'One entry in range' : 'Unknown') : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
             ['To target', goalReached ? `0 ${weightUnit}` : chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
           ].map(([label, value, color]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
@@ -445,7 +445,7 @@ export default function ProgressScreen() {
         </View>
 
         {chart.points.length ? (
-          <View accessible accessibilityLabel={`Weight chart. Latest ${formatWeightKg(current, unitSystem)}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
+          <View accessible accessibilityLabel={`Weight chart for the last ${range} days. Change is from the first entry in this range to the latest entry in this range. Latest in range ${chart.data.length ? formatWeightKg(chart.data.at(-1)!.weight, unitSystem) : 'unknown'}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
             <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={Math.round(Math.max(240, Math.min(width, 1180) - (width < 350 ? 28 : width < 400 ? 32 : width < 700 ? 36 : 68) - (compact ? 34 : 48)) * WEIGHT_CHART.height / WEIGHT_CHART.width)}>
               {chart.ticks.map((tick) => (
                 <React.Fragment key={tick.value}>
@@ -464,7 +464,7 @@ export default function ProgressScreen() {
               {!!middleDate && <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(middleDate)}</Text>}
               <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{chart.data.at(-1)!.date === today ? 'Today' : formatChartDate(chart.data.at(-1)!.date)}</Text>
             </View>
-            {chart.data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry so far. Add another weight to see your trend line.</Text>}
+            {chart.data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry in this range. Add another weight to see your trend line.</Text>}
           </View>
         ) : (
           <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
@@ -535,7 +535,7 @@ export default function ProgressScreen() {
         <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticStrongSelection(); setWrappedOpen(true); }} />
       </Card>
 
-      <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} mealsLogged={todayLogs.length} />
+      <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} waterIsFloor={todayWaterFloor} mealsLogged={todayLogs.length} />
       </Deferred>
       <WeeklyWrappedModal
         visible={wrappedOpen}
@@ -548,7 +548,15 @@ export default function ProgressScreen() {
         avgCalories={week.loggedDays ? week.average.calories : null}
         topFood={topFood}
         waterLitres={weekWaterLitres}
-        waterIsFloor={waterIsFloor(weekLogs)}
+        waterIsFloor={weeklyWaterIsFloor({
+          dates: Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6)),
+          today,
+          waterLogs: n.waterLogs,
+          entriesByDate: new Map(Array.from({ length: 7 }, (_, index) => {
+            const date = shiftDate(today, index - 6);
+            return [date, weekLogs.filter(log => log.date === date)] as const;
+          })),
+        })}
       />
 
       <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => { setOpen(false); setError(''); }}>

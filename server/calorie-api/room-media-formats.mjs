@@ -230,6 +230,22 @@ function svgSmilUnsafe(text) {
   return false;
 }
 
+// CSS image functions can carry a plain string address with no
+// url() around it, image-set("https://...") inside a style
+// element or attribute, so the url() check never saw it. The
+// whole function is refused, with CSS escapes and entities
+// decoded first so image\-set reads the same way.
+function svgCssImageFunctionUnsafe(text) {
+  const decoded = decodeSvgAttributeEntities(text)
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\\(.)/g, '$1')
+    .toLowerCase();
+  return /(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|cross-fade)\s*\(/.test(decoded);
+}
+
 export function isSafeSvg(buffer) {
   if (buffer.length > SVG_MAX_BYTES) return false;
   const text = buffer.toString('utf8');
@@ -249,7 +265,10 @@ export function isSafeSvg(buffer) {
   if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:[A-Za-z_][\w.-]*:)?svg(?:\s|>)/i.test(clean)) return false;
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;
   if (/<\s*(?:[A-Za-z_][\w.-]*:)?(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
-  if (/\s(?:[A-Za-z_][\w.-]*:)?on[a-z]+\s*=/i.test(text)) return false;
+  // An event handler after a slash, <svg/onload=...>, is the
+  // same attribute to a renderer as one after a space.
+  if (/(?:^|[\s/"'`])(?:[A-Za-z_][\w.-]*:)?on[a-z]+\s*=/i.test(text)) return false;
+  if (svgCssImageFunctionUnsafe(text)) return false;
   if (svgSmilUnsafe(text)) return false;
   const attributePattern = /(?:href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi;
   for (const match of text.matchAll(attributePattern)) {

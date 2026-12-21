@@ -9,18 +9,18 @@ import type { FoodLog } from '../shared/types';
 const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
 
 describe('food confirm fiber and sugar fields', () => {
-  it('shows all six editable numbers in the confirm grid', () => {
-    expect(screen).toContain("(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar'] as const)");
+  it('shows all editable numbers in the confirm grid', () => {
+    expect(screen).toContain("(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const)");
     expect(screen).toContain("fiber: 'Fiber (g)', sugar: 'Sugar (g)'");
     expect(screen).toContain('C.green, C.pink');
-    expect(screen).toContain('Every number is editable. Quantity changes recalculate instantly.');
+    expect(screen).toContain('Every shown number is editable. Blank optional numbers stay unknown, not zero.');
   });
 
   it('scales fiber and sugar with quantity and keeps unknown blank', () => {
-    expect(screen).toContain("fiber: extras.fiber === undefined ? '' : String(Math.round(extras.fiber * Math.max(0.01, mult) * 10) / 10)");
-    expect(screen).toContain("sugar: extras.sugar === undefined ? '' : String(Math.round(extras.sugar * Math.max(0.01, mult) * 10) / 10)");
-    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [key]: undefined }))");
-    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [key]: value / Math.max(0.01, multiplier) }))");
+    expect(screen).toContain("fiber: extraText(extras.fiber)");
+    expect(screen).toContain("sugar: extraText(extras.sugar)");
+    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [extraKey]: undefined }))");
+    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [extraKey]: value / Math.max(0.01, multiplier) }))");
   });
 
   it('saves edited fiber and sugar into diary totals without stale values', () => {

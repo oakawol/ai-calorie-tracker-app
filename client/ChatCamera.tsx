@@ -399,6 +399,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   }, [shutterFlash, shutterScale]);
 
   const showFocus = useCallback((x: number, y: number) => {
+    // Expo Camera has no focus point API. Autofocus is iOS only.
+    // Android keeps continuous autofocus with no fake focus ring.
+    if (Platform.OS !== 'ios') return;
     setFocusPoint({ x, y });
     setExposure(0);
     setAutofocus('on');

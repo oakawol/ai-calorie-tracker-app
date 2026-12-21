@@ -297,7 +297,7 @@ export function photoExactPackProof(estimate, kind = 'photo') {
     || estimate.food_type === 'back_label'
     || Boolean(estimate.source_badges?.includes('back_label'));
   if (printed) return 'printed';
-  const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+  const optionalComplete = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']
     .every(field => Number.isFinite(estimate[field]) && estimate[field] >= 0);
   if (kind === 'photo' && estimate.food_type === 'packet'
     && optionalComplete && estimate.confidence !== 'low') return 'front';

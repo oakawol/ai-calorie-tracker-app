@@ -35,6 +35,8 @@ export const MICRO_TARGETS = [
   { key: 'sugar_g', label: 'Sugar', unit: 'g', rda: 50, group: 'other' },
   { key: 'sodium_mg', label: 'Sodium', unit: 'mg', rda: 2300, group: 'other' },
   { key: 'saturated_fat_g', label: 'Saturated fat', unit: 'g', rda: 20, group: 'other' },
+  { key: 'trans_fat_g', label: 'Trans fat', unit: 'g', rda: 2, group: 'other' },
+  { key: 'added_sugar_g', label: 'Added sugar', unit: 'g', rda: 25, group: 'other' },
 ];
 
 export function weekRange(end = new Date()) {
@@ -150,23 +152,32 @@ function microFor(log) {
   const scale = servingMultiplier(log);
   const out = { ...(ingredient?.values || {}) };
   const coverage = { ...(ingredient?.coverage || {}) };
-  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; coverage[key] = 1; });
+  // Missing stays missing. A null, an empty string or an absent
+  // catalogue value is unknown, never a known zero.
+  const knownNumber = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+    || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0)
+    ? Number(value) : undefined;
+  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => {
+    const amount = knownNumber(values[i]);
+    if (amount !== undefined) { out[key] = amount * scale; coverage[key] = 1; }
+  });
   for (const [key, value] of Object.entries(isObject(log.micronutrients) ? log.micronutrients : {})) {
-    if (Number.isFinite(Number(value)) && Number(value) >= 0) { out[key] = Number(value); coverage[key] = 1; }
+    const amount = knownNumber(value);
+    if (amount !== undefined) { out[key] = amount; coverage[key] = 1; }
   }
   const per100 = (key) => {
-    const value = isObject(log.nutritionPer100g) ? log.nutritionPer100g[key] : undefined;
-    const grams = log.servingGrams;
-    return Number.isFinite(Number(value)) && Number(value) >= 0 && Number.isFinite(Number(grams)) && Number(grams) > 0
-      ? Number(value) * Number(grams) / 100 : undefined;
+    const value = knownNumber(isObject(log.nutritionPer100g) ? log.nutritionPer100g[key] : undefined);
+    const grams = knownNumber(log.servingGrams);
+    return value !== undefined && grams !== undefined && grams > 0
+      ? value * grams / 100 : undefined;
   };
   const direct = [
     ['fiber_g', log.fiber, 'fiber'], ['sugar_g', log.sugar, 'sugar'],
     ['sodium_mg', log.sodiumMg, 'sodiumMg'], ['saturated_fat_g', log.saturatedFat, 'saturatedFat'],
+    ['trans_fat_g', log.transFat, 'transFat'], ['added_sugar_g', log.addedSugar, 'addedSugar'],
   ];
   for (const [key, value, per100Key] of direct) {
-    const exact = Number.isFinite(Number(value)) && value !== undefined && value !== null && Number(value) >= 0
-      ? Number(value) : per100(per100Key);
+    const exact = knownNumber(value) ?? per100(per100Key);
     if (exact !== undefined) { out[key] = exact; coverage[key] = 1; }
   }
   return Object.keys(out).length ? { values: out, coverage } : null;
@@ -258,16 +269,16 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const totals = {
     calories: Math.round(sum('calories')), protein: Math.round(sum('protein')),
     carbs: Math.round(sum('carbs')), fat: Math.round(sum('fat')),
-    fiber: Math.round((micros.fiber_g || 0) * 10) / 10,
+    fiber: micros.fiber_g === undefined ? null : Math.round(micros.fiber_g * 10) / 10,
     waterMl: Math.round(sum('waterMl')), foodWaterMl: Math.round(sum('foodWaterMl')),
   };
   const deficitKcal = maintenance && logged.length ? Math.round(maintenance * logged.length - totals.calories) : null;
   const microRows = MICRO_TARGETS.map(t => {
-    const value = Math.round((micros[t.key] || 0) * 10) / 10;
+    const value = micros[t.key] === undefined ? null : Math.round(micros[t.key] * 10) / 10;
     const dailyTarget = t.key === 'fiber_g' ? goals.fiber : t.rda;
     const weeklyTarget = Math.round(dailyTarget * 7 * 10) / 10;
     const coveragePct = logs.length ? Math.round((microCoverageTotals[t.key] || 0) / logs.length * 100) : 0;
-    return { ...t, value, weeklyTarget, coveragePct, known: coveragePct > 0, pct: coveragePct > 0 ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0 };
+    return { ...t, value, weeklyTarget, coveragePct, known: coveragePct > 0 && value !== null, pct: coveragePct > 0 && value !== null ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0 };
   });
   const microCoveragePct = microRows.length ? Math.round(microRows.reduce((sum, row) => sum + row.coveragePct, 0) / microRows.length) : 0;
   const category = keys => {
@@ -283,7 +294,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     average: {
       calories: Math.round(avgLogged('calories')), protein: Math.round(avgLogged('protein')),
       carbs: Math.round(avgLogged('carbs')), fat: Math.round(avgLogged('fat')),
-      fiber: Math.round(avgLogged('fiber') * 10) / 10,
+      fiber: micros.fiber_g === undefined ? null : Math.round(avgLogged('fiber') * 10) / 10,
     },
     topFoods: [...foods.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => ({ name, count })),
     waterAverageMl: Math.round(totals.waterMl / 7),
@@ -322,7 +333,7 @@ export function reportLines(report) {
     `Calories: ${report.average.calories} kcal${report.goals.calories ? ` (goal ${report.goals.calories})` : ''}`,
     `Protein: ${report.average.protein} g${report.goals.protein ? ` (goal ${report.goals.protein} g)` : ''}`,
     `Carbs: ${report.average.carbs} g`, `Fat: ${report.average.fat} g`,
-    `Fiber estimate: ${report.average.fiber} g`,
+    `Fiber estimate: ${report.average.fiber === null ? 'unknown' : `${report.average.fiber} g`}`,
     `Water logged: ${report.totals.waterMl} ml this week`,
   ];
   if (report.weightChangeKg !== null) lines.push(`Weight change this week: ${report.weightChangeKg > 0 ? '+' : ''}${report.weightChangeKg} kg`);
@@ -566,7 +577,7 @@ function summaryPage(report, pageNo, total) {
   const cards = [
     ['Calories', `${fmt((report.goals.calories || 0) * 7)} kcal`, 'Weekly goal', `${fmt(report.totals.calories)} kcal`, 'Logged', C.coral],
     ['Protein', `${fmt((report.goals.protein || 0) * 7)} g`, 'Weekly goal', `${fmt(report.totals.protein)} g`, 'Logged', C.yellow],
-    ['Fiber', `${fmt(report.goals.fiber * 7)} g`, 'Weekly goal', `${fmt(report.totals.fiber, 1)} g`, 'Estimated', C.green],
+    ['Fiber', `${fmt(report.goals.fiber * 7)} g`, 'Weekly goal', report.totals.fiber === null ? 'Unknown' : `${fmt(report.totals.fiber, 1)} g`, 'Estimated', C.green],
   ];
   cards.forEach(([title, goalV, goalL, loggedV, loggedL, color], i) => {
     const x = 34 + i * 179;
@@ -604,7 +615,7 @@ function nutritionPage(report, pageNo, total) {
   const charts = [
     [34, 520, 'Calories', `Total: ${fmt(report.totals.calories)} kcal`, report.days.map(d => Math.round(d.calories)), report.goals.calories, C.coral, ''],
     [304, 520, 'Protein', `Total: ${fmt(report.totals.protein)} g`, report.days.map(d => Math.round(d.protein)), report.goals.protein, C.yellow, 'g'],
-    [34, 330, 'Fiber (est.)', `Total: ${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
+    [34, 330, 'Fiber (est.)', report.totals.fiber === null ? 'Total: Unknown' : `Total: ${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
     [304, 330, 'Water logged', `Total: ${fmt(report.totals.waterMl / 1000, 1)} L`, report.days.map(d => Math.round(d.waterMl / 100) / 10), waterGoalL, C.blue, 'L'],
   ];
   for (const [x, y, title, totalText, values, goal, color, unit] of charts) {

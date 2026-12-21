@@ -257,27 +257,43 @@ export type RoomSocketEvent =
   | { type: 'pong' }
   | { type: 'auth_error' };
 
+// Every chat JSON request gets a deadline. A hung request used to
+// spin forever and block the offline queue head behind it. Callers
+// may pass a longer deadline for large media payloads. Zero means
+// the default, never no timeout. The abort timer stays armed until
+// the response body has been read, so a body that stalls after the
+// headers also times out instead of hanging the caller.
+export const CHAT_REQUEST_TIMEOUT_MS = 30000;
+
 async function call(path: string, init: RequestInit = {}, timeoutMs = 0, knownToken?: string | null): Promise<Record<string, unknown>> {
   const token = knownToken === undefined ? await oracleSessionToken() : knownToken;
   if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
   let response: Response;
-  const controller = timeoutMs > 0 ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let body: Record<string, unknown> = {};
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    timeoutMs > 0 ? timeoutMs : CHAT_REQUEST_TIMEOUT_MS,
+  );
   try {
     response = await fetch(`${CALORIE_API_URL}${path}`, {
       ...init,
-      signal: controller?.signal,
+      signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     });
-  } catch {
-    throw new Error(timeoutMs > 0
-      ? 'The music server did not respond. Your room is safe. Please try again in a little while.'
-      : 'Your message could not reach the Oakawol server. Check your internet connection.');
+    try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
+    if (controller.signal.aborted) {
+      throw new Error('The server did not respond in time and the request timed out. Please try again.');
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('The server did not respond in time and the request timed out. Please try again.');
+    }
+    if (error instanceof Error && error.message.includes('timed out')) throw error;
+    throw new Error('Your message could not reach the Oakawol server. Check your internet connection.');
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
-  let body: Record<string, unknown> = {};
-  try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
     throw Object.assign(
       new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.'),
@@ -498,7 +514,14 @@ export async function sendRoomMessage(
   roomId: string,
   payload: { kind: 'text' | 'image' | 'voice' | 'steps'; steps?: StepsSnapshot; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean; fileName?: string },
 ): Promise<RoomMessage> {
-  const body = await post(`/rooms/${roomId}/messages`, payload);
+  // A base64 media payload can legitimately take longer than a
+  // small JSON request on a slow connection. It still gets a
+  // deadline, and the queue retries it as retryable on timeout.
+  const body = await post(
+    `/rooms/${roomId}/messages`,
+    payload,
+    payload.dataBase64 || payload.lensOverlayBase64 ? 120000 : 0,
+  );
   return body.message as RoomMessage;
 }
 
@@ -522,19 +545,34 @@ export async function actOnRoomGame(
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
   let response: Response;
+  let body: Record<string, unknown> = {};
+  // Same deadline and body abort as every other chat JSON request.
+  // A hung move used to lock the game card busy forever.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CHAT_REQUEST_TIMEOUT_MS);
   try {
     response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/game`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ ...action, expectedVersion }),
+      signal: controller.signal,
     });
-  } catch {
+    try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
+    if (controller.signal.aborted) {
+      throw new Error('Your move timed out because the server did not respond in time. Please try again.');
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Your move timed out because the server did not respond in time. Please try again.');
+    }
+    if (error instanceof Error && error.message.includes('timed out')) throw error;
     throw new Error('Your move could not reach the Oakawol server. Check your internet connection.');
+  } finally {
+    clearTimeout(timer);
   }
-  let body: Record<string, unknown> = {};
-  try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) {
-    const error = new Error(typeof body.error === 'string' ? body.error : 'That move did not work. Please try again.') as Error & { gameMessage?: RoomMessage };
+    const error = new Error(typeof body.error === 'string' ? body.error : 'That move did not work. Please try again.') as Error & { gameMessage?: RoomMessage; status?: number };
+    error.status = response.status;
     if (body.message) error.gameMessage = body.message as RoomMessage;
     throw error;
   }
@@ -2538,11 +2576,14 @@ export async function uploadRoomVideo(
   });
 }
 
-export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean; pinnedMessageIds: string[] }> {
   const body = await call(`/rooms/${roomId}/messages?around=${encodeURIComponent(messageId)}`);
   return {
     messages: (body.messages as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,
+    // True when newer rows exist past this window. The caller uses
+    // it to detect a history gap before merging and caching.
+    hasMoreAfter: body.hasMoreAfter === true,
     pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
   };
 }

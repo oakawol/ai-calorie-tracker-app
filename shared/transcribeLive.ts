@@ -109,3 +109,21 @@ export function pcm16ChunksToWavBase64(chunks: Uint8Array[], sampleRate = 16000)
   }
   return bytesToBase64(wav);
 }
+
+export const LIVE_SEND_BUFFER_CAP_BYTES = 16000 * 2 * 30;
+export const LIVE_SOCKET_BUFFER_CAP_BYTES = 262144;
+
+/**
+ * Live audio must never lose the middle. When the unsent buffer or the
+ * socket buffer grows too large, live transcription stops and the full
+ * recorded audio is transcribed instead.
+ */
+export function liveSendBufferAction(input: {
+  bufferedBytes: number;
+  chunkBytes: number;
+  socketBufferedBytes?: number;
+}): 'buffer' | 'fallback' {
+  if (input.bufferedBytes + input.chunkBytes > LIVE_SEND_BUFFER_CAP_BYTES) return 'fallback';
+  if ((input.socketBufferedBytes ?? 0) > LIVE_SOCKET_BUFFER_CAP_BYTES) return 'fallback';
+  return 'buffer';
+}

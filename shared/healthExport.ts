@@ -1,5 +1,6 @@
 import type { FoodLog, WeightLog } from './types';
 import { sha256 } from './sha256';
+import { healthConnectMealExtras, healthConnectMealType } from './healthConnectMeal';
 
 /**
  * Fingerprint of exactly what a health export writes. Automatic sync
@@ -12,6 +13,9 @@ export function mealExportFingerprint(log: FoodLog): string {
   return sha256(JSON.stringify([
     log.id, log.date, log.createdAt, log.name,
     log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat,
+    // Meal type and extra nutrients are part of the written record.
+    // Including them makes old meals re export once with the new fields.
+    healthConnectMealType(log.meal), healthConnectMealExtras(log),
   ])).slice(0, 24);
 }
 

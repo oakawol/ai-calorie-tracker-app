@@ -26,7 +26,7 @@ const JOURNEY_NUMBER_FORMAT = new Intl.NumberFormat();
 export function friendlyJourneyDate(value: string | null): string {
   if (!value) return 'Set your pace';
   const date = new Date(`${value}T12:00:00Z`);
-  if (Number.isNaN(date.getTime())) return value;
+  if (Number.isNaN(date.getTime())) return 'Set your pace';
   return JOURNEY_DATE_FORMAT.format(date);
 }
 
@@ -229,7 +229,7 @@ export default function CurrentJourneyCard({
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={{ color: colors.text, fontSize: 19, lineHeight: 24, fontWeight: '900' }}>No weight yet</Text>
-            <Text style={s.sub}>Empty state</Text>
+            <Text style={s.sub}>Your path starts here</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>

@@ -117,9 +117,9 @@ describe('quantity exactness', () => {
     const halfGrams = quantityForMultiplier('gram', 0.5, base);
     expect(halfGrams).toBe(28.1);
     const pieces = quantityForMultiplier('piece', quantityMultiplier('gram', 100, { ...base, grams: 240 }), { ...base, grams: 240 });
-    expect(pieces).toBe(3.33);
+    expect(pieces).toBeCloseTo(10 / 3, 9);
     expect(quantityMultiplier('piece', pieces, base)).toBeCloseTo(100 / 240, 3);
-    expect(quantityForMultiplier('plate', 1 / 3, base)).toBe(0.33);
+    expect(quantityForMultiplier('plate', 1 / 3, base)).toBeCloseTo(1 / 3, 9);
   });
 });
 

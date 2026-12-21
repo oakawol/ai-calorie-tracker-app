@@ -13,6 +13,8 @@ import PhaseOneAnimation from './PhaseOneAnimation';
 import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
+import { waterIsFloor } from '../shared/water';
+export { waterIsFloor, weeklyWaterIsFloor } from '../shared/water';
 
 const validWaterMl = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value) && value >= 0;
@@ -24,9 +26,6 @@ export function waterTotalMl(
   const logged = waterLogs.filter(l => l.date === date && validWaterMl(l.amountMl)).reduce((sum, l) => sum + l.amountMl, 0);
   const fromFood = entries.reduce((sum, entry) => sum + (validWaterMl(entry.waterMl) ? entry.waterMl : 0), 0);
   return Math.round(logged + fromFood);
-}
-export function waterIsFloor(entries: readonly { waterMl?: number }[]): boolean {
-  return entries.some(entry => !validWaterMl(entry.waterMl));
 }
 export function hasKnownWater(
   waterLogs: readonly { date: string; amountMl: number }[],

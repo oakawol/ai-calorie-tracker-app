@@ -170,6 +170,19 @@ function visiblePushData(message) {
   return seq !== undefined && data.seq === undefined ? { ...data, seq } : data;
 }
 
+// Music thumbnail for the native routes, same image the Expo
+// richContent carries. Only a plain https image address rides,
+// and a secret alert never carries it in any field.
+function visiblePushImage(message) {
+  if (isSecretPush(message)) return undefined;
+  const raw = message.richContent?.image || message.data?.thumbnailUrl || '';
+  if (typeof raw !== 'string' || raw.length > 2048) return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password ? raw : undefined;
+  } catch { return undefined; }
+}
+
 function visiblePushTitle(message) {
   return isSecretPush(message) ? SECRET_PUSH_TEXT : message.title;
 }
@@ -232,13 +245,19 @@ export function fcmDeliveredPayload(message) {
 }
 
 export function fcmPayload(message) {
-  const channelId = message.channelId || 'oakawol-chat';
   const secret = isSecretPush(message);
+  // Secret alerts ride the steps channel and health category
+  // even if a caller still passes the chat pair.
+  const channelId = secret ? 'oakawol-steps' : message.channelId || 'oakawol-chat';
+  const image = visiblePushImage(message);
   return {
     message: {
       token: message.to,
-      notification: { title: visiblePushTitle(message), body: visiblePushBody(message) },
-      data: stringData({ channelId, categoryId: message.categoryId || 'oakawol-chat', ...visiblePushData(message) }),
+      notification: {
+        title: visiblePushTitle(message), body: visiblePushBody(message),
+        ...(image ? { image } : {}),
+      },
+      data: stringData({ channelId, categoryId: secret ? 'oakawol-health' : message.categoryId || 'oakawol-chat', ...visiblePushData(message) }),
       android: {
         priority: 'HIGH',
         ttl: `${safeDurationMs(message.ttl, 2419200) || 86400}s`,
@@ -256,6 +275,7 @@ export function fcmPayload(message) {
           // No click_action: FCM_PLUGIN_ACTIVITY belongs to a Cordova
           // plugin this app does not ship. Expo forwards taps itself.
           tag: !secret && message.data?.messageId ? `message-${message.data.messageId}` : undefined,
+          ...(image ? { image } : {}),
         },
       },
     },
@@ -328,12 +348,17 @@ export function apnsDeliveredPayload(message) {
 }
 
 export function apnsPayload(message) {
+  const image = visiblePushImage(message);
   return {
+    // The notification service extension reads the same
+    // richContent image the Expo route carries, beside the
+    // mutable content flag below. Secret alerts get neither.
+    ...(image ? { richContent: { image } } : {}),
     aps: {
       alert: { title: visiblePushTitle(message), body: visiblePushBody(message) },
       sound: 'default',
       badge: message.ackOnly ? undefined : cappedPushBadge(message.badge),
-      category: message.categoryId || 'oakawol-chat',
+      category: isSecretPush(message) ? 'oakawol-health' : message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
       'content-available': 1,
       // Secret alerts group under one generic health thread,
@@ -483,7 +508,9 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
             title: visiblePushTitle(message),
             body: visiblePushBody(message),
             data: visiblePushData(message),
-            ...(isSecretPush(message) ? { richContent: undefined } : {}),
+            ...(isSecretPush(message)
+              ? { richContent: undefined, channelId: 'oakawol-steps', categoryId: 'oakawol-health' }
+              : {}),
           };
           const capped = visible.badge === undefined || message.ackOnly
             ? { ...visible, badge: undefined }

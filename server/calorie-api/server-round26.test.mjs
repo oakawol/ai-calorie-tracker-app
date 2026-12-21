@@ -179,7 +179,7 @@ test('round26 server printed merge with no search fill strips source origin', ()
     source_confidence: 'high',
     source_badges: ['front', 'back_label', 'web_search'],
   }, candidate(), 'packet');
-  assert.deepEqual(merged.source_badges, ['front', 'back_label']);
+  assert.deepEqual(merged.source_badges, ['front', 'back_label', 'unknown']);
   assert.equal(merged.source_name, undefined);
   assert.equal(merged.source_url, undefined);
   assert.equal(merged.source_confidence, undefined);

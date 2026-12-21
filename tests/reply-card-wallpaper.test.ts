@@ -12,7 +12,7 @@ describe('reply card summary', () => {
     });
     expect(summary.label).toBe('Replying to');
     expect(summary.sender).toBe('Aviral');
-    expect(summary.text).toBe('7,887 of 8,000 steps · 113 left · 5.90 km');
+    expect(summary.text).toBe('7,887 of 8,000 steps · 113 left · estimated 5.90 km');
   });
 
   it('formats every media variant', () => {

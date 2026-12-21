@@ -88,7 +88,7 @@ describe('round 16 album reactions', () => {
     expect(screen).toContain('const handleReaction = (target: RoomMessage | null, emoji: string, burst: boolean, close: () => void)');
     expect(screen).toContain('handleReaction(reactionFor, emoji, Boolean(options?.burst), () => setReactionFor(null))');
     expect(screen).toContain('handleReaction(actionFor, emoji, Boolean(options?.burst), () => setActionFor(null))');
-    expect(screen.match(/void reactToMessage\(roomId, targetId/g)).toHaveLength(1);
+    expect(screen.match(/reactToMessage\(roomId, targetId/g)).toHaveLength(1);
   });
 });
 

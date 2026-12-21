@@ -170,7 +170,7 @@ test('push badge rides visible alerts only and secret copy is preserved', () => 
   assert.equal(fcm.message.notification.body, 'Check your steps.');
   assert.equal(fcm.message.android.notification.notification_count, undefined);
   assert.deepEqual(fcm.message.data, {
-    channelId: 'oakawol-chat', categoryId: 'oakawol-chat',
+    channelId: 'oakawol-steps', categoryId: 'oakawol-health',
     url: '/', type: 'secret_steps', secret: 'true',
   });
   const apns = apnsPayload({ ...secret, platform: 'ios' });

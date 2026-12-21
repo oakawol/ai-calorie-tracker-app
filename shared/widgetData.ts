@@ -15,6 +15,11 @@ export interface WidgetSnapshot {
   fiberEaten: number;
   fiberOver: boolean;
   fiberKnown: boolean;
+  /** Diary day cutoff hour, zero to six. Native widgets use it for reset. */
+  dayCutoffHour: number;
+  caloriesState: 'LEFT' | 'OVER' | 'DONE';
+  proteinState: 'LEFT' | 'EXTRA' | 'DONE';
+  fiberState: 'LEFT' | 'EXTRA' | 'DONE' | 'UNKNOWN';
   theme: string;
   avatarId: string;
   updatedAt: string;
@@ -31,6 +36,7 @@ export function buildWidgetSnapshot(input: {
   now?: Date;
   fiberEaten?: number;
   fiberKnown?: boolean;
+  dayCutoffHour?: number;
 }): WidgetSnapshot {
   const date = input.date ?? localDate(input.now);
   const entries = input.logs.filter(log => log.date === date);
@@ -65,8 +71,18 @@ export function buildWidgetSnapshot(input: {
     fiberEaten,
     fiberOver: fiberKnown && fiberEaten > fiberGoal,
     fiberKnown,
+    dayCutoffHour: Number.isFinite(input.dayCutoffHour)
+      ? Math.max(0, Math.min(6, Math.round(input.dayCutoffHour!)))
+      : 0,
+    // Exact goal is done, not zero left. Protein and fiber above goal
+    // are extra, not over. Calories above goal stay over.
+    caloriesState: total.calories > caloriesGoal ? 'OVER' : total.calories === caloriesGoal ? 'DONE' : 'LEFT',
+    proteinState: round1(total.protein) > proteinGoal ? 'EXTRA' : round1(total.protein) === proteinGoal ? 'DONE' : 'LEFT',
+    fiberState: !fiberKnown ? 'UNKNOWN' : fiberEaten > fiberGoal ? 'EXTRA' : fiberEaten === fiberGoal ? 'DONE' : 'LEFT',
     theme: input.theme === 'light' ? 'light' : 'pure_dark',
-    avatarId: 'male-01',
+    avatarId: /^(male|female)-\d{2}$/.test(input.profile.avatarId ?? '')
+      ? input.profile.avatarId!
+      : 'male-01',
     updatedAt: (input.now ?? new Date()).toISOString(),
   };
 }

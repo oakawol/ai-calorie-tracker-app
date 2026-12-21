@@ -8,7 +8,7 @@ import { syncWidgetSnapshot } from '../src/services/widgetSync';
 import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';
 
 export default function WidgetSync() {
-  const n = useNutritionPick(['goals', 'logs', 'profile', 'ready', 'todayDate']);
+  const n = useNutritionPick(['goals', 'logs', 'profile', 'ready', 'todayDate', 'appSettings']);
   const { mode } = useAppTheme();
   const catalogueReady = useFoodCatalogueReady();
 
@@ -28,6 +28,7 @@ export default function WidgetSync() {
         date,
         fiberEaten: summary.fiberG,
         fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100,
+        dayCutoffHour: n.appSettings.dayCutoffHour,
       });
       syncWidgetSnapshot(snapshot);
     };
@@ -40,7 +41,7 @@ export default function WidgetSync() {
     return () => {
       listener.remove();
     };
-  }, [catalogueReady, mode, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
+  }, [catalogueReady, mode, n.appSettings.dayCutoffHour, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
 
   return null;
 }

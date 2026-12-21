@@ -11,6 +11,8 @@ import {
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { isImportedHealthWeight } from '../../shared/healthExport';
+import { healthConnectMealExtras, healthConnectMealType } from '../../shared/healthConnectMeal';
+import { mergedSleepMinutes } from '../../shared/sleepIntervals';
 
 type HealthConnect = typeof import('react-native-health-connect');
 export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
@@ -215,6 +217,18 @@ function range(date: string): { start: Date; end: Date } {
 }
 const between = (start: Date, end: Date) => ({ operator: 'between' as const, startTime: start.toISOString(), endTime: end.toISOString() });
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
+/**
+ * Health Connect aggregates return zero when no record exists.
+ * Active calories are known only when a real data origin contributed.
+ * A true recorded zero keeps its origin and stays zero.
+ */
+export function knownAggregateValue(
+  value: number | undefined,
+  dataOrigins: readonly string[] | undefined,
+): number | null {
+  if (!dataOrigins?.length) return null;
+  return nonnegative(value);
+}
 export function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
   const key = `${scope(accountId)}:${date}`;
   const cached = summaryCache.get(key);
@@ -244,20 +258,25 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => ({ records: [] })),
   ]);
   const asleepStages = new Set([2, 4, 5, 6]);
-  const stageIntervals = sleep.records.flatMap(record => (record.stages ?? [])
+  const clip = (from: string, to: string) => ({
+    start: Math.max(sleepStart.getTime(), Date.parse(from)),
+    end: Math.min(sleepEnd.getTime(), Date.parse(to)),
+  });
+  // Per record rule. A staged record contributes its asleep stages.
+  // An unstaged record, such as a nap from another app, contributes
+  // its whole interval. One staged night must not erase that nap.
+  const stagedIntervals = sleep.records.flatMap(record => (record.stages ?? [])
     .filter(stage => asleepStages.has(stage.stage))
-    .map(stage => [Math.max(sleepStart.getTime(), Date.parse(stage.startTime)), Math.min(sleepEnd.getTime(), Date.parse(stage.endTime))] as const));
-  const hasStages = sleep.records.some(record => (record.stages?.length ?? 0) > 0);
-  const intervals = (hasStages ? stageIntervals : sleep.records.map(record => [Math.max(sleepStart.getTime(), Date.parse(record.startTime)), Math.min(sleepEnd.getTime(), Date.parse(record.endTime))] as const))
-    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a).sort((a, b) => a[0] - b[0]);
-  let sleepMs = 0; let cursor = 0;
-  for (const [from, to] of intervals) { const begin = Math.max(from, cursor); if (to > begin) sleepMs += to - begin; cursor = Math.max(cursor, to); }
+    .map(stage => clip(stage.startTime, stage.endTime)));
+  const unstagedIntervals = sleep.records
+    .filter(record => !(record.stages?.length))
+    .map(record => clip(record.startTime, record.endTime));
   return {
     date,
     steps: stepRecords && stepRecords.records.length ? nonnegative(steps?.COUNT_TOTAL) : null,
-    activeCalories: nonnegative(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories),
+    activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories, energy?.dataOrigins),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
-    sleepMinutes: intervals.length ? Math.round(sleepMs / 60000) : null,
+    sleepMinutes: mergedSleepMinutes(stagedIntervals, unstagedIntervals),
   };
 }
 export async function readHealthConnectWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
@@ -379,7 +398,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
 
   let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
   const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
-  const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories) })));
+  const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories, g.result.dataOrigins) })));
   const buckets = skeleton.map((bucket, index) => ({
     start: bucket.start.toISOString(), end: bucket.end.toISOString(),
     steps: stepBuckets[index] ?? null,
@@ -433,7 +452,7 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
       durationMinutes,
       steps: nonnegative(stepsAgg?.COUNT_TOTAL),
       distanceMeters,
-      activeCalories: nonnegative(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories)
+      activeCalories: knownAggregateValue(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energyAgg?.dataOrigins)
         ?? intervalValueForWindow(energyInputs, start, end, record.metadata?.dataOrigin ?? null),
       paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
       source: originLabel(record.metadata?.dataOrigin),
@@ -521,11 +540,13 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
     await ensureWrite(module, 'Nutrition');
     const start = healthExportTimestamp(log); const end = new Date(start.getTime() + 60000);
     await module.insertRecords([{
-      recordType: 'Nutrition', startTime: start.toISOString(), endTime: end.toISOString(), name: log.name, mealType: 0,
+      recordType: 'Nutrition', startTime: start.toISOString(), endTime: end.toISOString(), name: log.name,
+      mealType: healthConnectMealType(log.meal),
       energy: { value: log.macros.calories, unit: 'kilocalories' },
       protein: { value: log.macros.protein, unit: 'grams' },
       totalCarbohydrate: { value: log.macros.carbs, unit: 'grams' },
       totalFat: { value: log.macros.fat, unit: 'grams' },
+      ...healthConnectMealExtras(log),
       metadata: { clientRecordId: clientId('meal', log.id, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
   });

@@ -49,12 +49,13 @@ describe('round eleven main screens track', () => {
     expect(store).toContain('void healthWrite(() => removeWeightFromHealth(date, deleted.weight, owner), owner);');
   });
 
-  it('settings age sync only uses date of birth owned by the current account', () => {
+  it('settings date of birth stays owned by the current account and age saves only on save', () => {
     const settings = read('client/screens/SettingsScreen.tsx');
     expect(settings).toContain('const dobOwnerRef = useRef<string | null>(null);');
     expect(settings).toContain('dobOwnerRef.current = null;');
     expect(settings).toContain('dobOwnerRef.current = ownerKey;');
-    expect(settings).toContain("if (dobOwnerRef.current !== (n.user?.id ?? 'guest')) return;");
+    expect(settings).toContain('Age from date of birth changes only when Save is pressed');
+    expect(settings).not.toContain('ageToSyncFromDob');
     expect(settings).toContain("dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value);");
   });
 

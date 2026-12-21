@@ -232,7 +232,7 @@ test('exact pack fallback keeps unknown until an exact model answers', () => {
   const exact = {
     food_type: 'packet', pack_weight_grams: 50, estimated_calories: 250,
     protein_g: 5, carbs_g: 30, fat_g: 12, fiber_g: 3, sugar_g: 2,
-    sodium_mg: 200, saturated_fat_g: 4, confidence: 'high',
+    sodium_mg: 200, saturated_fat_g: 4, trans_fat_g: 0, added_sugar_g: 1, confidence: 'high',
   };
   assert.equal(photoExactPackProof(exact, 'photo'), 'front');
   assert.equal(photoExactPackProof({ ...exact, sodium_mg: undefined }, 'photo'), null,

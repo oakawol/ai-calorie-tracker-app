@@ -9,7 +9,7 @@ describe('approved chat formatting', () => {
     expect(steps).toContain('maxWidthRatio = 0.82');
     expect(steps).toContain('const RING_SIZE = 112');
     expect(steps).toContain('const ringRadius = ringSize / 2 - 8');
-    expect(steps).toContain('>DISTANCE</Text>');
+    expect(steps).toContain('>EST. DISTANCE</Text>');
     expect(steps).not.toContain('FootprintStep');
     expect(steps).toContain('Real steps from {snapshot.source}');
   });

@@ -58,6 +58,8 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
         ...(!(carriedOptional && estimate.sugar_g !== undefined) ? ['sugar'] : []),
         ...(!(carriedOptional && estimate.sodium_mg !== undefined) ? ['sodium'] : []),
         ...(!(carriedOptional && estimate.saturated_fat_g !== undefined) ? ['saturated fat'] : []),
+        ...(!(carriedOptional && estimate.trans_fat_g !== undefined) ? ['trans fat'] : []),
+        ...(!(carriedOptional && estimate.added_sugar_g !== undefined) ? ['added sugar'] : []),
       ])]
     : [...new Set((estimate.unknown_nutrients ?? []).filter(key => key === 'fiber'
         ? estimate.fiber_g === undefined

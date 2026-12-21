@@ -23,7 +23,7 @@ import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl, formatWeightKg, isValidWeightKg } from '../../shared/appSettingsLogic';
-import { waterIsFloor, waterTotalMl } from '../HydrationCard';
+import { waterTotalMl, weeklyWaterIsFloor } from '../HydrationCard';
 import { FeedbackPressable } from '../Motion';
 import { sha256 } from '../../shared/sha256';
 
@@ -108,7 +108,9 @@ export default function WeeklyReportScreen() {
     ])) as Record<string, number>;
   }, [days, n.waterLogs, today, weekLogsByDate]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
-  const weekWaterFloor = waterIsFloor(weekLogs);
+  const weekWaterFloor = weeklyWaterIsFloor({
+    dates: days, today, waterLogs: n.waterLogs, entriesByDate: weekLogsByDate,
+  });
   const sortedWeights = useMemo(() => n.weights
     .filter((item) => item.date <= today && isValidWeightKg(item.weight))
     .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, today]);
@@ -369,7 +371,7 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>Average {avgCalories} kcal against {loggedGoalCalories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
             <Progress value={loggedGoalCalories ? avgCalories / loggedGoalCalories : 0} color={C.coral} />
             <Text style={s.label}>Fiber and water</Text>
-            <Text style={s.sub}>Fiber {dailyFiber === null ? 'unknown' : `${fiberFloor ? '≥' : ''}${dailyFiber.toFixed(1)} g a day`} against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water {weekWaterFloor ? '≥' : ''}{formatWaterMl(weekWater, waterUnit, 'compact')} this week from logged water and known food water against {formatWaterMl(waterGoal * 7, waterUnit, 'compact')} weekly goal.</Text>
+            <Text style={s.sub}>Fiber {dailyFiber === null ? 'unknown' : `${fiberFloor ? '≥' : ''}${dailyFiber.toFixed(1)} g a day`} against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water {weekWaterFloor ? '≥' : ''}{formatWaterMl(weekWater, waterUnit, 'compact')} known this week from logged water and known food water against {formatWaterMl(waterGoal * 7, waterUnit, 'compact')} weekly goal.{weekWaterFloor ? ' Unknown days and unknown food water can add more.' : ''}</Text>
             <Progress value={fiberGoal && dailyFiber !== null ? dailyFiber / fiberGoal : 0} color={C.yellow} />
             <Progress value={waterGoal ? weekWater / (waterGoal * 7) : 0} color={C.blue} />
           </Card>

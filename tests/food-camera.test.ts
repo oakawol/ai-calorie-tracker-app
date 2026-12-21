@@ -8,7 +8,7 @@ const layout = readFileSync('app/_layout.tsx', 'utf8');
 describe('full screen food camera', () => {
   it('opens edge to edge with iOS style controls', () => {
     expect(camera).toContain('presentationStyle="fullScreen"');
-    expect(camera).toContain('Tap to focus · Pinch to zoom');
+    expect(camera).toContain('Tap to refocus · Pinch to zoom');
     expect(camera).toContain('Zoom ');
     expect(camera).toContain('Flip camera');
     expect(camera).toContain('Choose from gallery');

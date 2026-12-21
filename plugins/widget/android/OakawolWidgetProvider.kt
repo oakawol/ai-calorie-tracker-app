@@ -9,7 +9,7 @@ import android.net.Uri
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 
 class OakawolWidgetProvider : AppWidgetProvider() {
@@ -22,19 +22,42 @@ class OakawolWidgetProvider : AppWidgetProvider() {
     val prefs = context.getSharedPreferences("oakawol_widget", Context.MODE_PRIVATE)
     val raw = prefs.getString("oakawol.widget.snapshot.v1", null)
     val json = try { if (raw == null) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-    val sameDay = json.optString("date") == today
+    val hasSnapshot = raw != null && json.optString("date").isNotEmpty()
+    val cutoff = json.optInt("dayCutoffHour", 0).coerceIn(0, 6)
+    val diaryNow = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, -cutoff) }
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(diaryNow.time)
+    val sameDay = hasSnapshot && json.optString("date") == today
     fun value(key: String, fallback: Double): Double = if (sameDay) json.optDouble(key, fallback) else fallback
     val caloriesGoal = json.optDouble("caloriesGoal", 1873.0)
     val proteinGoal = json.optDouble("proteinGoal", 110.0)
     val fiberGoal = json.optDouble("fiberGoal", 30.0)
-    views.setTextViewText(R.id.widget_calories, value("caloriesLeft", caloriesGoal).toInt().toString())
-    views.setTextViewText(R.id.widget_calories_state, if (sameDay && json.optDouble("caloriesEaten") > caloriesGoal) "OVER" else "LEFT")
-    views.setTextViewText(R.id.widget_protein, trim(value("proteinLeft", proteinGoal)) + "g")
-    views.setTextViewText(R.id.widget_protein_state, if (sameDay && json.optDouble("proteinEaten") > proteinGoal) "OVER" else "LEFT")
+    // No snapshot means unknown. Never show sample nutrition numbers.
+    views.setTextViewText(R.id.widget_calories, if (hasSnapshot) value("caloriesLeft", caloriesGoal).toInt().toString() else "?")
+    views.setTextViewText(R.id.widget_calories_state, when {
+      !hasSnapshot -> "OPEN"
+      sameDay && json.has("caloriesState") -> json.optString("caloriesState", "LEFT")
+      sameDay && json.optDouble("caloriesEaten") > caloriesGoal -> "OVER"
+      sameDay && json.optDouble("caloriesEaten") == caloriesGoal -> "DONE"
+      else -> "LEFT"
+    })
+    views.setTextViewText(R.id.widget_protein, if (hasSnapshot) trim(value("proteinLeft", proteinGoal)) + "g" else "?")
+    views.setTextViewText(R.id.widget_protein_state, when {
+      !hasSnapshot -> "OPEN"
+      sameDay && json.has("proteinState") -> json.optString("proteinState", "LEFT")
+      sameDay && json.optDouble("proteinEaten") > proteinGoal -> "EXTRA"
+      sameDay && json.optDouble("proteinEaten") == proteinGoal -> "DONE"
+      else -> "LEFT"
+    })
     val fiberKnown = !sameDay || !json.has("fiberKnown") || json.optBoolean("fiberKnown", true)
-    views.setTextViewText(R.id.widget_fiber, if (fiberKnown) trim(value("fiberValue", fiberGoal)) + "g" else "?")
-    views.setTextViewText(R.id.widget_fiber_state, if (!fiberKnown) "UNKNOWN" else if (sameDay && json.optBoolean("fiberOver")) "OVER" else "LEFT")
+    views.setTextViewText(R.id.widget_fiber, if (hasSnapshot && fiberKnown) trim(value("fiberValue", fiberGoal)) + "g" else "?")
+    views.setTextViewText(R.id.widget_fiber_state, when {
+      !hasSnapshot -> "OPEN"
+      !fiberKnown -> "UNKNOWN"
+      sameDay && json.has("fiberState") -> json.optString("fiberState", "LEFT")
+      sameDay && json.optBoolean("fiberOver") -> "EXTRA"
+      sameDay && json.optDouble("fiberEaten") == fiberGoal -> "DONE"
+      else -> "LEFT"
+    })
     views.setOnClickPendingIntent(R.id.widget_ai, linkIntent(context, "reshape://log?mode=Search", 1))
     views.setOnClickPendingIntent(R.id.widget_camera, linkIntent(context, "reshape://log?mode=Photo", 2))
     views.setOnClickPendingIntent(R.id.widget_voice, linkIntent(context, "reshape://log?mode=Voice", 3))

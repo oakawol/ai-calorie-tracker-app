@@ -713,6 +713,9 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   const days: WeeklySummary['days'] = [];
   let count = 0;
   let adherenceTotal = 0;
+  let proteinAdherenceTotal = 0;
+  let carbsAdherenceTotal = 0;
+  let fatAdherenceTotal = 0;
   const totals: Macros = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   for (const [date, day] of byDate) {
     const dayAdherence = day.logged ? adherence(day.macros.calories, goals.calories) : 0;
@@ -720,6 +723,11 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
     if (!day.logged) continue;
     count += 1;
     adherenceTotal += dayAdherence;
+    // Macro adherence is judged day by day, then averaged. Judging the
+    // weekly average hid one very low day and one very high day.
+    proteinAdherenceTotal += adherence(day.macros.protein, goals.protein);
+    carbsAdherenceTotal += adherence(day.macros.carbs, goals.carbs);
+    fatAdherenceTotal += adherence(day.macros.fat, goals.fat);
     totals.calories += day.macros.calories;
     totals.protein += day.macros.protein;
     totals.carbs += day.macros.carbs;
@@ -728,6 +736,7 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   const average: Macros = { calories: count ? Math.round(totals.calories / count) : 0, protein: count ? Math.round(totals.protein / count) : 0,
     carbs: count ? Math.round(totals.carbs / count) : 0, fat: count ? Math.round(totals.fat / count) : 0 };
   return { days, loggedDays: count, average, adherence: count ? Math.round(adherenceTotal / count) : 0,
-    proteinAdherence: count ? adherence(average.protein, goals.protein) : 0,
-    carbsAdherence: count ? adherence(average.carbs, goals.carbs) : 0, fatAdherence: count ? adherence(average.fat, goals.fat) : 0 };
+    proteinAdherence: count ? Math.round(proteinAdherenceTotal / count) : 0,
+    carbsAdherence: count ? Math.round(carbsAdherenceTotal / count) : 0,
+    fatAdherence: count ? Math.round(fatAdherenceTotal / count) : 0 };
 }

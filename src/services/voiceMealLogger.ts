@@ -241,7 +241,7 @@ interface OpenAiVoiceConfig { key: string; baseUrl: string; model: string }
 async function openAiJson(prompt: string, config: OpenAiVoiceConfig, signal: AbortSignal): Promise<unknown> {
   const baseUrl = validOpenAiBaseUrl(config.baseUrl);
   const model = config.model.trim().slice(0, 120);
-  if (!baseUrl) throw new Error('Check the OpenAI compatible base URL in Profile. It must use https.');
+  if (!baseUrl) throw new Error('Check the OpenAI compatible base URL in Profile. It must use https with no query or hash part.');
   if (!model) throw new Error('Enter a model name for your OpenAI compatible provider in Profile.');
   let response: Response;
   try {

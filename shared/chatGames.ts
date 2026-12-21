@@ -92,6 +92,31 @@ export function isChatGameInviteExpired(game: ChatGameState, now: number): boole
   return game.status === 'invited' && game.expiresAt > 0 && now > game.expiresAt;
 }
 
+// A game HTTP answer or error snapshot may only replace the card
+// when it is at least as new as the state already on screen. A
+// socket update that landed while the request was in flight can
+// carry a higher version, and the stale HTTP copy must not
+// overwrite it.
+export function shouldApplyGameHttpUpdate(
+  currentVersion: number | null | undefined,
+  incomingVersion: number | null | undefined,
+): boolean {
+  if (typeof incomingVersion !== 'number') return false;
+  if (typeof currentVersion !== 'number') return true;
+  return incomingVersion >= currentVersion;
+}
+
+// An optimistic rollback may only restore the pre move game while
+// the card still shows that exact optimistic object. If a socket
+// update replaced it during the request, rolling back would erase
+// the newer server state.
+export function shouldRollbackGameAction<T>(
+  currentGame: T | null | undefined,
+  optimisticGame: T | null | undefined,
+): boolean {
+  return !!optimisticGame && currentGame === optimisticGame;
+}
+
 const TTT_LINES: ReadonlyArray<readonly [number, number, number]> = [
   [0, 1, 2], [3, 4, 5], [6, 7, 8],
   [0, 3, 6], [1, 4, 7], [2, 5, 8],
