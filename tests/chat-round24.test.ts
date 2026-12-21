@@ -129,7 +129,7 @@ describe('round 24 finding 3 read delivered seq carry', () => {
     }
     expect(roomChat).toContain('export function queueRoomDelivered(roomId: string, at: number, seq?: number)');
     expect(roomChat).toContain("socket.send(JSON.stringify({ type: 'delivered', roomId, at: mark.at, seq: mark.seq }))");
-    expect(roomChat).toContain('markRoomDelivered(id, mark.at, mark.seq)');
+    expect(roomChat).toContain('markRoomDelivered(id, mark.at, mark.seq, isCurrent, token)');
     expect(bridge).toContain('queueRoomDelivered(event.roomId, event.message.createdAt, event.message.seq)');
     expect(screen).toContain('sendDelivered(event.roomId, event.message.createdAt, event.message.seq)');
     expect(screen).toContain('queueRoomDelivered(room.id, room.lastMessage!.createdAt, room.lastMessage!.seq)');
