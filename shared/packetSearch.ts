@@ -9,7 +9,10 @@ export interface PacketSearchCandidate {
   variant?: string;
   price_inr?: number;
   claims: string[];
-  pack_weight_g: number;
+  pack_weight_g?: number;
+  multi_size?: boolean;
+  candidate_weights_g?: number[];
+  ingredients?: string;
   serving_size_g?: number;
   nutrition_per_100g: Record<string, number>;
   nutrition_per_pack?: Record<string, number>;
@@ -304,12 +307,16 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // Exact match means exactly one candidate weight, same as
   // the server. Two weights, even a rounded 56 beside a
   // precise 56.2, or an empty list is ambiguous, never exact.
+  const multiSize = input.multi_size === true;
   if (input.candidate_weights_g !== undefined
-    && (!Array.isArray(input.candidate_weights_g) || input.candidate_weights_g.length !== 1)) return null;
-  const candidateWeights = Array.isArray(input.candidate_weights_g)
+    && (!Array.isArray(input.candidate_weights_g)
+      || (multiSize ? input.candidate_weights_g.length < 2 : input.candidate_weights_g.length !== 1))) return null;
+  const candidateWeights = [...new Set((Array.isArray(input.candidate_weights_g)
     ? input.candidate_weights_g.map(weight => cleanNumber(weight, 5000, 'gram')).filter((weight): weight is number => weight !== undefined && weight > 0)
-    : [];
-  if (input.candidate_weights_g !== undefined && candidateWeights.length !== 1) return null;
+    : []).map(weight => Math.round(weight * 10) / 10))].sort((a, b) => a - b);
+  if (input.candidate_weights_g !== undefined
+    && (multiSize ? candidateWeights.length < 2 : candidateWeights.length !== 1)) return null;
+  if (multiSize && input.price_inr !== undefined && input.price_inr !== null) return null;
   const brand = cleanText(input.brand, 120);
   const productName = cleanCandidateName(input.product_name, 200) || cleanCandidateName(input.food_name, 200);
   const variant = cleanText(input.variant, 160);
@@ -318,15 +325,16 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // A serving larger than the pack is impossible so that
   // serving stays unknown. It never rejects an otherwise
   // exact candidate and the exact core still stands.
-  const servingSize = rawServingSize !== undefined && packWeight !== undefined
-    && rawServingSize > packWeight + 0.5 ? undefined : rawServingSize;
+  const maxCandidateWeight = candidateWeights.length ? Math.max(...candidateWeights) : packWeight;
+  const servingSize = rawServingSize !== undefined && maxCandidateWeight !== undefined
+    && rawServingSize > maxCandidateWeight + 0.5 ? undefined : rawServingSize;
   // A zero price is a missing price, never a printed price.
   const rawPrice = cleanNumber(input.price_inr, 100000, 'rupee');
   const price = rawPrice !== undefined && rawPrice > 0 ? rawPrice : undefined;
   const sourceName = cleanText(input.source_name, 160);
   const sourceUrl = cleanText(input.source_url, 1000);
-  if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
-  const distinctCandidateWeights = candidateWeights.filter(weight => Math.abs(weight - packWeight) > 0.11);
+  if (!brand || !productName || (!multiSize && (!packWeight || packWeight <= 0)) || !sourceName || !sourceUrl) return null;
+  const distinctCandidateWeights = multiSize ? [] : candidateWeights.filter(weight => Math.abs(weight - (packWeight ?? 0)) > 0.11);
   if (distinctCandidateWeights.length) return null;
   const nutrition: Record<string, number> = {};
   const per100 = input.nutrition_per_100g && typeof input.nutrition_per_100g === 'object' ? input.nutrition_per_100g : {};
@@ -335,7 +343,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     if (number !== undefined) nutrition[key] = number;
   }
   const exactPack: Record<string, number> = {};
-  const perPack = input.nutrition_per_pack && typeof input.nutrition_per_pack === 'object' ? input.nutrition_per_pack : {};
+  const perPack = !multiSize && input.nutrition_per_pack && typeof input.nutrition_per_pack === 'object' ? input.nutrition_per_pack : {};
   // Per pack caps are separate from per 100 g caps. A one kilogram pack
   // can honestly hold more than one hundred grams of protein or two
   // thousand kilocalories. Each per pack value is capped by the pack
@@ -346,11 +354,12 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // at 400 mg per gram, the same 40000 mg per 100 g cap the
   // per 100 g block uses, so a converted sodium value can never
   // pass a cap the printed per 100 g value would have failed.
+  const capWeight = packWeight || maxCandidateWeight || 100;
   const perPackCap = (key: string) => key === 'calories_kcal'
-    ? packWeight * 9.5 + 10
+    ? capWeight * 9.5 + 10
     : key === 'sodium_mg'
-      ? packWeight * 400
-      : packWeight + Math.max(0.5, packWeight * 0.02);
+      ? capWeight * 400
+      : capWeight + Math.max(0.5, capWeight * 0.02);
   // Copy guard, same as the server: the same core numbers cannot
   // be both per 100 g and per pack when one of them cannot fit in
   // this pack. That copy proves the source mixed bases, so the
@@ -379,7 +388,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   // when printed per-100g values prove the same basis.
   let hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
   const hasPer100Core = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined);
-  const servingIsPack = servingSize !== undefined && Math.abs(servingSize - packWeight) <= Math.max(0.5, packWeight * 0.02);
+  const servingIsPack = !multiSize && servingSize !== undefined && packWeight !== undefined && Math.abs(servingSize - packWeight) <= Math.max(0.5, packWeight * 0.02);
   if (hasExactPackCore && !servingIsPack && !hasPer100Core) {
     hasExactPackCore = false;
     for (const key of Object.keys(exactPack)) delete exactPack[key];
@@ -392,14 +401,14 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   }
   for (const [key] of NUTRIENTS) {
     if (exactPack[key] !== undefined && (hasExactPackCore || !coreKeys.includes(key))) {
-      nutrition[key] = exactPack[key]! * 100 / packWeight;
+      nutrition[key] = exactPack[key]! * 100 / capWeight;
     }
   }
   if (hasExactPackCore) {
     for (const key of ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g']) {
       const printedPer100 = cleanNumber(per100[key], key === 'calories_kcal' ? 2000 : 100, nutrientUnit(key));
       if (printedPer100 === undefined) continue;
-      const convertedPer100 = exactPack[key]! * 100 / packWeight;
+      const convertedPer100 = exactPack[key]! * 100 / capWeight;
       const tolerance = key === 'calories_kcal' ? Math.max(25, convertedPer100 * 0.15) : Math.max(2, convertedPer100 * 0.2);
       if (Math.abs(printedPer100 - convertedPer100) > tolerance) return null;
     }
@@ -413,7 +422,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     if (exactPack[key] === undefined) continue;
     const printedPer100 = cleanNumber(per100[key], key === 'sodium_mg' ? 40000 : 100, nutrientUnit(key));
     if (printedPer100 === undefined) continue;
-    const convertedPer100 = exactPack[key]! * 100 / packWeight;
+    const convertedPer100 = exactPack[key]! * 100 / capWeight;
     const tolerance = key === 'sodium_mg'
       ? Math.max(30, Math.max(convertedPer100, printedPer100) * 0.2)
       : Math.max(0.6, Math.max(convertedPer100, printedPer100) * 0.2);
@@ -472,7 +481,8 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     ...(variant ? { variant } : {}),
     ...(price !== undefined ? { price_inr: price } : {}),
     claims: Array.isArray(input.claims) ? input.claims.map(claim => cleanText(claim, 120)).filter((claim): claim is string => Boolean(claim)).slice(0, 8) : [],
-    pack_weight_g: round1(packWeight),
+    ...(multiSize ? { multi_size: true, candidate_weights_g: candidateWeights } : { pack_weight_g: round1(packWeight!) }),
+    ...(typeof input.ingredients === 'string' && input.ingredients.trim() ? { ingredients: input.ingredients.replace(/\s+/g, ' ').trim().slice(0, 600) } : {}),
     ...(servingSize ? { serving_size_g: round1(servingSize) } : {}),
     nutrition_per_100g: nutrition,
     ...(Object.keys(exactPack).length ? { nutrition_per_pack: exactPack } : {}),
@@ -663,7 +673,7 @@ function printedPerServeMatches(estimate: ScannerEstimate, candidate: PacketSear
   const labelServing = Number(estimate?.label_serving_grams) || 0;
   const candidateServing = Number(candidate?.serving_size_g) || 0;
   const serving = labelServing > 0 ? labelServing
-    : candidateServing > 0 && packWeight > 0 && candidateServing < packWeight - 0.11
+    : candidateServing > 0 && (candidate?.multi_size === true || (packWeight > 0 && candidateServing < packWeight - 0.11))
       ? candidateServing : 0;
   if (serving > 0) {
     const expected = per100 * serving / 100;
@@ -753,9 +763,9 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
     const priceExact = estimate.price_inr !== undefined
       && candidate.price_inr !== undefined
       && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01;
-    const weightExact = Boolean(estimate.pack_weight_grams)
-      && Math.abs(Number(estimate.pack_weight_grams) - candidate.pack_weight_g)
-        <= Math.max(0.11, candidate.pack_weight_g * 0.01);
+    const weightExact = Boolean(estimate.pack_weight_grams) && Boolean(candidate.pack_weight_g)
+      && Math.abs(Number(estimate.pack_weight_grams) - (candidate.pack_weight_g || 0))
+        <= Math.max(0.11, (candidate.pack_weight_g || 0) * 0.01);
     return brandMatches && (priceExact
       || (candidate.source_kind === 'open_food_facts' && estimate.price_inr !== undefined
         && offPriceWaiverSizeProof(estimate, candidate)))
@@ -775,7 +785,7 @@ const BADGE_ORDER: ScanSourceBadge[] = ['front', 'back_label', 'google_search', 
 const orderedBadges = (badges: Set<ScanSourceBadge>) => BADGE_ORDER.filter(badge => badges.has(badge));
 
 function searchedPacketNutrition(candidate: PacketSearchCandidate, precise = false): Record<string, number> {
-  const scale = candidate.pack_weight_g / 100;
+  const scale = (candidate.multi_size ? (candidate.serving_size_g || 100) : (candidate.pack_weight_g || 100)) / 100;
   const searched: Record<string, number> = {};
   for (const [key, field, , round] of NUTRIENTS) {
     const exact = candidate.nutrition_per_pack?.[key];
@@ -1021,7 +1031,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
       if (Number(match[2]) > 0 && Number(match[1]) / Number(match[2]) > 1) return null;
     }
   }
-  const packWeight = candidate.pack_weight_g;
+  const packWeight = candidate.pack_weight_g || 0;
   const gramUnitFactor = (unit: string) => unit === 'kg' || unit.startsWith('kilogram')
     || unit === 'l' || unit.startsWith('lit') ? 1000
     : unit === 'cl' || unit.startsWith('centilit') ? 10
@@ -1275,14 +1285,14 @@ export function mergeMixedPacketComponentEstimate(
 ): ScannerEstimate | null {
   if (!isMixedPacketEstimate(estimate, kind) || (estimate.ingredients?.length ?? 0) < 2) return null;
   if (estimate.pack_weight_grams &&
-      Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
+      !candidate.multi_size && Math.abs(estimate.pack_weight_grams - (candidate.pack_weight_g || 0)) > Math.max(0.11, (candidate.pack_weight_g || 0) * 0.01)) return null;
   const index = packetComponentIndex(estimate, candidate);
   if (index < 0) return null;
   const ingredient = estimate.ingredients![index]!;
   const amount = packetComponentAmount(ingredient.quantity, candidate);
   if (!amount) return null;
   const searchedPack = searchedPacketNutrition(candidate, true);
-  const scale = amount.grams / candidate.pack_weight_g;
+  const scale = amount.grams / (candidate.multi_size ? (candidate.serving_size_g || 100) : (candidate.pack_weight_g || 100));
   const round2 = (value: number) => Math.round(value * 100) / 100;
   const searched: Record<string, number> = {};
   for (const [, field] of NUTRIENTS) {
@@ -1298,7 +1308,7 @@ export function mergeMixedPacketComponentEstimate(
   const exactName = [candidate.brand, candidate.product_name, candidate.variant].filter(Boolean).join(' ');
   const quantity = amount.servingCount !== undefined && amount.count === undefined
     ? `${amount.servingCount} ${amount.servingCount === 1 ? 'serving' : 'servings'} (${round1(amount.grams)} g)`
-    : amount.count === 1 && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
+    : amount.count === 1 && candidate.pack_weight_g !== undefined && Math.abs(amount.grams - candidate.pack_weight_g) <= 0.11
       ? `1 pack (${candidate.pack_weight_g} g)`
       : amount.count !== undefined && amount.count > 1
         ? `${amount.count} packs (${round1(amount.grams)} g)`
@@ -1329,7 +1339,7 @@ export function mergeMixedPacketComponentEstimate(
     || (!estimate.product_variant && Boolean(candidate.variant))
     || (estimate.price_inr === undefined && candidate.price_inr !== undefined)
     || (!(estimate.claims?.length) && Boolean(candidate.claims?.length))
-    || (!estimate.pack_weight_grams && candidate.pack_weight_g > 0);
+    || (!estimate.pack_weight_grams && (candidate.pack_weight_g || 0) > 0);
   const searchFilled = !printedWins || identityFilled
     || (ingredient.fiber_g === undefined && searched.fiber_g !== undefined)
     || (ingredient.sugar_g === undefined && searched.sugar_g !== undefined);
@@ -1346,7 +1356,9 @@ export function mergeMixedPacketComponentEstimate(
     product_variant: estimate.product_variant || candidate.variant,
     price_inr: estimate.price_inr ?? candidate.price_inr,
     claims: estimate.claims?.length ? estimate.claims : candidate.claims,
-    pack_weight_grams: estimate.pack_weight_grams ?? candidate.pack_weight_g,
+    ...(estimate.pack_weight_grams ?? candidate.pack_weight_g ? { pack_weight_grams: estimate.pack_weight_grams ?? candidate.pack_weight_g } : {}),
+    ...(candidate.multi_size ? { pack_sizes_g: candidate.candidate_weights_g } : {}),
+    ...(candidate.ingredients ? { ingredients_text: candidate.ingredients } : {}),
     ...(candidate.serving_size_g ? { label_serving_grams: candidate.serving_size_g } : {}),
     ...(searchFilled ? {
       source_name: candidate.source_name,
@@ -1395,10 +1407,16 @@ export function isIdentityRescuePlaceholder(estimate: ScannerEstimate) {
     && estimate.food_type !== 'back_label';
 }
 
-export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: PacketSearchCandidate, kind = 'photo'): ScannerEstimate | null {
+export function mergePacketSearchEstimate(estimate: ScannerEstimate, rawCandidate: PacketSearchCandidate, kind = 'photo'): ScannerEstimate | null {
   if (estimate.food_type === 'home_meal') return null;
-  if (isMixedPacketEstimate(estimate, kind)) return mergeMixedPacketComponentEstimate(estimate, candidate, kind);
-  if (!packetIdentityMatches(estimate, candidate)) return null;
+  if (isMixedPacketEstimate(estimate, kind)) return mergeMixedPacketComponentEstimate(estimate, rawCandidate, kind);
+  if (!packetIdentityMatches(estimate, rawCandidate)) return null;
+  const multiSize = rawCandidate.multi_size === true;
+  const multiBasisGrams = rawCandidate.serving_size_g || 100;
+  const candidate: PacketSearchCandidate & { pack_weight_g: number } = {
+    ...rawCandidate,
+    pack_weight_g: multiSize ? multiBasisGrams : (rawCandidate.pack_weight_g || multiBasisGrams),
+  };
   const searched = searchedPacketNutrition(candidate);
   const rescuePlaceholder = isIdentityRescuePlaceholder(estimate);
   // A needs flag beside printed values asks search to fill
@@ -1415,7 +1433,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   // the known weight must never be silently replaced. A
   // rounded front weight beside the precise searched weight
   // of the same SKU stays inside the one percent room.
-  if (estimate.pack_weight_grams &&
+  if (!multiSize && estimate.pack_weight_grams &&
       Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
   const merged: ScannerEstimate = { ...estimate };
   if (kind === 'voice' && merged.food_type === 'back_label') merged.food_type = 'packet';
@@ -1568,6 +1586,19 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
     merged.quantity = `${merged.pack_weight_grams} g`;
     merged.serving_description = `1 pack (${merged.pack_weight_grams} g)`;
   }
+  if (multiSize && !unprovenPrinted) {
+    if (estimate.pack_weight_grams) merged.pack_weight_grams = estimate.pack_weight_grams;
+    else delete merged.pack_weight_grams;
+    merged.pack_sizes_g = rawCandidate.candidate_weights_g;
+    if (rawCandidate.ingredients) merged.ingredients_text = rawCandidate.ingredients;
+    if (!keepPrinted) {
+      merged.serving_grams = multiBasisGrams;
+      merged.quantity = `${multiBasisGrams} g`;
+      merged.serving_description = `1 serving (${multiBasisGrams} g)`;
+    }
+  } else if (rawCandidate.ingredients && !unprovenPrinted) {
+    merged.ingredients_text = rawCandidate.ingredients;
+  }
   // Printed values with an unproven basis keep their own
   // serving text. Only the missing pack weight above may
   // be filled from search.
@@ -1639,8 +1670,8 @@ export function packetSearchPrompt(estimate: ScannerEstimate, kind = 'photo') {
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
 Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. If retailer pages confirm exact identity weight and price but do not print nutrition, use a reliable nutrition database page for the same exact brand product and variant. Open Food Facts is last choice only when no manufacturer retailer or nutrition database source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 For a mixed meal, food_name may also name unpackaged home food. Search only the packaged component identified by brand, product, variant, claims and printed price. Never search or return nutrition for the whole mixed meal.
-Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Distinct source pack sizes stay ambiguous unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
-Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
+Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Distinct source pack sizes use the multi size rule unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
+Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, multi_size, ingredients, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity. Copy ingredients exactly from the chosen source when printed. Multi size rule: same brand product variant and claims sold in several pack sizes with the same nutrition per 100 g, serving size and ingredients, and no printed price or weight selecting one size, return exact_match true with multi_size true, candidate_weights_g listing every real size, no pack_weight_g, no price_inr, serving_size_g when printed, full nutrition_per_100g and ingredients. Pack weight unknown must not block exact per 100 g nutrition. Use only sources matching printed claims when an older recipe differs.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen nutrition source. One source may prove exact identity weight and price while another source proves exact product nutrition. If no source prints core nutrition for the exact product and variant, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
 source_url must be copied from a grounded result. Never invent a product path or product id. If only the grounded domain is visible, return that retailer homepage URL and the app will keep the grounded source link. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.

@@ -695,3 +695,61 @@ test('Open Food Facts scales per-serving nutrition using the full portion', () =
   });
   assert.equal(candidate.nutrition_per_100g.calories_kcal, 400);
 });
+
+test('multi size Alpino oats exact per 100g nutrition without guessed pack weight', () => {
+  const raw = {
+    exact_match: true,
+    brand: 'Alpino',
+    product_name: 'High Protein Super Oats',
+    variant: 'Chocolate',
+    claims: ['Zero Added Sugar', 'High Protein'],
+    multi_size: true,
+    candidate_weights_g: [400, 1000, 2500],
+    serving_size_g: 40,
+    ingredients: 'Rolled Jumbo Oats (51.6%), Natural Peanut Butter (22%), Protein Blend (15.2%), Dry Fruits and Nuts (6.0%), Cocoa Powder (5.0%), Monk Fruit Powder, Stevia Powder, Rosemary Extract',
+    nutrition_per_100g: {
+      calories_kcal: 451, protein_g: 25, carbs_g: 56, fat_g: 16.5,
+      fiber_g: 11, sugar_g: 6.3, sodium_mg: 42.5,
+      saturated_fat_g: 3.8, trans_fat_g: 0, added_sugar_g: 0,
+    },
+    source_name: 'Zepto',
+    source_url: 'https://www.zeptonow.com/pn/alpino-peanut-butter-super-oats-chocolate/pvid/88abedbe-afb1-46cb-91cf-603816f2f4aa',
+    confidence: 'medium',
+  };
+  const items = [{
+    title: 'Alpino 25g High Protein Super Oats Chocolate Zero Added Sugar 400 g',
+    link: raw.source_url,
+    snippet: 'Net Qty 1 pack (400 g). Ingredients Rolled Jumbo Oats (51.6%), Natural Peanut Butter (22%), Protein Blend (15.2%), Dry Fruits and Nuts (6.0%), Cocoa Powder (5.0%), Monk Fruit Powder, Stevia Powder, Rosemary Extract. Nutrition per 100g Energy 451 kcal, Protein 25 g, Carbohydrates 56 g, Total Sugar 6.3 g, Added Sugar 0 g, Dietary Fibre 11 g, Total Fat 16.5 g, Saturated Fat 3.8 g, Trans Fat 0 g, Sodium 42.5 mg. Serving size 40 g.',
+  }];
+  const estimate = {
+    food_type: 'packet',
+    food_name: 'Alpino High Protein Super Oats Chocolate',
+    brand: 'Alpino',
+    product_variant: 'Chocolate',
+    claims: ['Zero Added Sugar', 'High Protein'],
+    needs_pack_weight: true,
+    serving_description: '1 pack',
+    estimated_calories: 200, protein_g: 25, carbs_g: 20, fat_g: 3,
+    confidence: 'medium',
+  };
+  const evidenced = packetCandidateWithSourceEvidence(raw, items, estimate);
+  assert.ok(evidenced);
+  const candidate = cleanPacketSearchCandidate(evidenced, [{ title: 'zeptonow.com', uri: raw.source_url }], 'web_search');
+  assert.ok(candidate);
+  assert.equal(candidate.pack_weight_g, undefined);
+  const merged = mergePacketSearchEstimate(estimate, candidate);
+  assert.ok(merged);
+  assert.equal(merged.needs_pack_weight, undefined);
+  assert.equal(merged.pack_weight_grams, undefined);
+  assert.deepEqual(merged.pack_sizes_g, [400, 1000, 2500]);
+  assert.equal(merged.serving_grams, 40);
+  assert.equal(merged.estimated_calories, 180);
+  assert.equal(merged.protein_g, 10);
+  assert.equal(merged.fiber_g, 4.4);
+  assert.equal(merged.sugar_g, 2.5);
+  assert.equal(merged.sodium_mg, 17);
+  assert.equal(merged.saturated_fat_g, 1.5);
+  assert.equal(merged.trans_fat_g, 0);
+  assert.equal(merged.added_sugar_g, 0);
+  assert.match(merged.ingredients_text, /Rolled Jumbo Oats/);
+});

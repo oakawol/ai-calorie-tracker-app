@@ -2752,6 +2752,8 @@ export default function LogScreen() {
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
               {!!displayMissingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {[...canonicalMissingNutrients(displayMissingNutrients)].join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
+              {!!food.packSizesG?.length && <Text style={[s.sub, { fontSize: 12 }]}>Pack sizes: {food.packSizesG.map(grams => grams >= 1000 ? `${grams / 1000} kg` : `${grams} g`).join(', ')}. Nutrition is per serving, change grams above for your portion.</Text>}
+              {!!food.ingredientsText && <Text style={[s.sub, { fontSize: 12 }]}>Ingredients: {food.ingredientsText}</Text>}
             </View>}
             {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Confirm pack weight</Text>

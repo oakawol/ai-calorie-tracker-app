@@ -113,6 +113,8 @@ export function foodFromScannerEstimate(estimate: ScannerEstimate, options: Scan
       ? { ingredients: estimate.ingredients.map(item => ({ ...item })) }
       : {}),
     ...(estimate.brand ? { brand: estimate.brand } : {}),
+    ...(estimate.ingredients_text ? { ingredientsText: estimate.ingredients_text } : {}),
+    ...(estimate.pack_sizes_g?.length ? { packSizesG: estimate.pack_sizes_g } : {}),
     ...(quantity ? { quantity } : {}),
     ...(servingGrams ? { servingGrams } : {}),
     ...(keepOptional && estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),

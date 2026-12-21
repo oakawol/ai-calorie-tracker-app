@@ -1913,6 +1913,8 @@ const PACKET_SEARCH_SCHEMA = {
     pack_weight_g: { type: 'number' },
     serving_size_g: { type: 'number' },
     candidate_weights_g: { type: 'array', items: { type: 'number' } },
+    multi_size: { type: 'boolean' },
+    ingredients: { type: 'string' },
     nutrition_per_100g: {
       type: 'object',
       properties: {
@@ -1964,7 +1966,7 @@ function packetSearchCacheKey(estimate) {
     estimate.label_serving_grams ? String(Math.round(estimate.label_serving_grams * 10) / 10) : '',
     ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(claim => packetCacheIdentityText(canonicalPacketClaim(claim))).filter(Boolean))].sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v7|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v8|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
@@ -2056,7 +2058,7 @@ async function extractPacketCandidate(estimate, kind, rawItems, provider, source
           const ambiguityText = typeof parsed.ambiguity === 'string'
             ? parsed.ambiguity.trim().toLowerCase() : '';
           if ((ambiguityText && !['none', 'no', 'not ambiguous', 'null'].includes(ambiguityText))
-            || (Array.isArray(parsed.candidate_weights_g)
+            || (parsed.multi_size !== true && Array.isArray(parsed.candidate_weights_g)
               && parsed.candidate_weights_g.length > 1)) {
             ambiguous = true;
           }
@@ -2102,7 +2104,7 @@ async function exaPacketSearch(estimate, kind) {
       signal: scannerSignal(15000),
       headers: { 'Content-Type': 'application/json', 'x-api-key': EXA_API_KEY },
       body: JSON.stringify({
-        query: `${identity} nutrition facts per 100g protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar exact pack weight price India`,
+        query: `${identity} ingredients nutrition facts per 100g serving size protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar pack sizes weight price India`,
         type: 'lite',
         numResults: 10,
         // One Exa search, manufacturer domains first: a known
@@ -2114,7 +2116,7 @@ async function exaPacketSearch(estimate, kind) {
           ...PACKET_SEARCH_DOMAINS,
         ])],
         userLocation: 'IN',
-        contents: { highlights: { query: `${identity} pack weight price claims nutrition facts energy calories protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar serving size`, maxCharacters: 2000 }, text: { maxCharacters: 4000 } },
+        contents: { highlights: { query: `${identity} ingredients pack sizes weight price claims nutrition facts energy calories protein carbohydrate fat fiber sugar sodium saturated fat trans fat added sugar serving size`, maxCharacters: 2000 }, text: { maxCharacters: 6000 } },
       }),
     });
     if (!response.ok) {

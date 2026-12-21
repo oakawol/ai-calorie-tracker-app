@@ -32,6 +32,7 @@ export interface Food {
   scanSourceBadges?: ScanSourceBadge[];
   scanSourceConfidence?: 'high' | 'medium' | 'low';
   ingredients?: IngredientEstimate[];
+  ingredientsText?: string; packSizesG?: number[];
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
@@ -90,6 +91,7 @@ export interface ScannerEstimate {
   quantity?: string; serving_grams?: number;
   fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; trans_fat_g?: number; added_sugar_g?: number; transcript?: string;
   needs_pack_weight?: boolean; pack_weight_grams?: number;
+  ingredients_text?: string; pack_sizes_g?: number[];
   source_badges?: ScanSourceBadge[];
   ingredients?: IngredientEstimate[];
   unknown_nutrients?: UnknownNutrient[];

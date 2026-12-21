@@ -644,7 +644,7 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
       const clean = cleanPacketSearchCandidate(parsed, sources);
       if (!clean || (sources.length === 0 && clean.confidence !== 'high')) continue;
       if (!mixed && !packetIdentityMatches(estimate, clean)) continue;
-      if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return gateUnsearchedPacket(estimate, kind);
+      if (!clean.multi_size && estimate.pack_weight_grams && clean.pack_weight_g && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return gateUnsearchedPacket(estimate, kind);
       const merged = mergePacketSearchEstimate(estimate, clean, kind);
       if (merged) return merged;
       if (!mixed) return gateUnsearchedPacket(estimate, kind);
