@@ -881,6 +881,9 @@ async function writeRoomFileAtomic(
     temp.rename(finalName);
   } catch (error) {
     try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
+    if (typeof bytes === 'string') {
+      try { new FileClass(bytes).delete(); } catch { /* temp cleanup only */ }
+    }
     throw error;
   }
   return file.uri;

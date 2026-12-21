@@ -495,6 +495,7 @@ async function loadCachedFile(options: {
         ? new Uint8Array(await new File(download.fileUri).arrayBuffer())
         : bytes);
       const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(whole)}`;
+      discardTemporary();
       setMemory(key, uri);
       misses.delete(key);
       return uri;
@@ -536,6 +537,7 @@ async function loadCachedFile(options: {
       tempFile.rename(finalName);
     } catch (error) {
       deleteFile(tempFile);
+      discardTemporary();
       throw error;
     }
     // Memory is set only after prune confirms the file survived.
