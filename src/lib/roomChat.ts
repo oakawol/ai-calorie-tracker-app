@@ -417,12 +417,17 @@ export function roomLinkPreviewImageUri(
     const token = await oracleSessionToken();
     if (!token) return null;
     const action = kind === 'favicon' ? 'link-favicon' : 'link-image';
-    const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${action}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => null);
-    if (!response?.ok) return null;
-    const mimeType = response.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    // Deadline through the body read. A hung preview fetch used
+    // to sit in the cache as a promise that never settled, so
+    // that card could never retry its image.
+    const { bytes, contentType } = await fetchBytesWithTimeout(
+      `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${action}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      15000,
+      'Link preview is not available.',
+    ).catch(() => ({ bytes: new Uint8Array(), contentType: null }));
+    if (!bytes.length) return null;
+    const mimeType = contentType?.split(';')[0] || 'image/jpeg';
     if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })().catch(() => null);
@@ -951,6 +956,13 @@ let deliveredBatchTimer: ReturnType<typeof setTimeout> | null = null;
 export function queueRoomDelivered(roomId: string, at: number, seq?: number): void {
   if (!Number.isFinite(at) || at <= 0) return;
   const value = Math.floor(at);
+  // During a token check the receipt waits with the held sends:
+  // the socket may still belong to the old account, and the HTTP
+  // fallback would read whichever token is current at flush time.
+  if (presenceHeld) {
+    heldDeliveredSends.set(roomId, mergeDeliveredMark(heldDeliveredSends.get(roomId), value, seq));
+    return;
+  }
   if (queueSocketDelivered(roomId, value, seq)) return;
   deliveredBatch.set(roomId, mergeDeliveredMark(deliveredBatch.get(roomId), value, seq));
   if (deliveredBatchTimer) return;
@@ -959,6 +971,15 @@ export function queueRoomDelivered(roomId: string, at: number, seq?: number): vo
     const entries = [...deliveredBatch.entries()]
       .filter(([id, mark]) => !socketDeliveredAlready(id, mark.at, mark.seq));
     deliveredBatch.clear();
+    // A token check started after these queued: hold them with
+    // the other held sends instead of posting under a token that
+    // may belong to the new account.
+    if (presenceHeld) {
+      for (const [id, mark] of entries) {
+        heldDeliveredSends.set(id, mergeDeliveredMark(heldDeliveredSends.get(id), mark.at, mark.seq));
+      }
+      return;
+    }
     void Promise.all(entries.map(([id, mark]) => markRoomDelivered(id, mark.at, mark.seq).catch(() => undefined)));
   }, 900);
 }
@@ -1260,21 +1281,25 @@ async function fetchRoomVideoSource(
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
-    let response: Response;
-    try {
-      response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/video-url`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!response.ok) return fallback;
-    const body = await response.json() as {
+    let body: {
       url?: unknown;
       storage?: unknown;
       expiresAt?: unknown;
     };
+    try {
+      const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/video-url`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      if (!response.ok) return fallback;
+      // The deadline stays armed through the body read: headers
+      // arriving used to disarm it, so a stalled body hung video
+      // playback instead of falling back to the media route.
+      body = await response.json() as typeof body;
+      if (controller.signal.aborted) return fallback;
+    } finally {
+      clearTimeout(timer);
+    }
     if (body.storage === 'cloud') {
       const uri = trustedVideoSourceUrl(body.url, CALORIE_API_URL);
       if (!uri) return fallback;
@@ -1318,13 +1343,26 @@ export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
     const token = await oracleSessionToken().catch(() => null);
     if (!token) return null;
     const headers = { Authorization: `Bearer ${token}` };
-    let response = await fetch(`${CALORIE_API_URL}/storage/status`, { headers });
-    if (response.status === 404) {
-      response = await fetch(`${CALORIE_API_URL}/health`, { headers });
+    // One deadline across the status fetch, the health fallback
+    // and the body read, so Settings never waits on a hung route.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      let response = await fetch(`${CALORIE_API_URL}/storage/status`, {
+        headers, signal: controller.signal,
+      });
+      if (response.status === 404) {
+        response = await fetch(`${CALORIE_API_URL}/health`, {
+          headers, signal: controller.signal,
+        });
+      }
+      if (!response.ok) return null;
+      const body = await response.json() as { videoStorage?: unknown };
+      if (controller.signal.aborted) return null;
+      return parseVideoStorageStatus(body.videoStorage);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.ok) return null;
-    const body = await response.json() as { videoStorage?: unknown };
-    return parseVideoStorageStatus(body.videoStorage);
   } catch {
     return null;
   }
@@ -1920,12 +1958,15 @@ export async function roomImageBase64(roomId: string, messageId: string, message
 async function roomPhotoBytes(path: string, errorText: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) throw new Error(errorText);
-  const mimeType = response.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Deadline through the body read: a hung wallpaper or icon
+  // fetch used to leave the room background loading forever.
+  const { bytes, contentType } = await fetchBytesWithTimeout(
+    `${CALORIE_API_URL}${path}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    30000,
+    errorText,
+  );
+  const mimeType = contentType?.split(';')[0] || 'image/jpeg';
   return { bytes, mimeType };
 }
 
@@ -2034,6 +2075,15 @@ let presenceFreshDuringHold = false;
 // account. They wait here and replay only when the token proves
 // unchanged. A changed token drops them with the old socket.
 let heldSocketEvents: RoomSocketEvent[] = [];
+// Typing, recording and delivered sends during the same token
+// check wait here too. Presence was held, but these went straight
+// out on the old account socket: a new account typing state or
+// delivered receipt could land as the old account. Held sends
+// replay only when the token proves unchanged and drop when the
+// socket restarted, where live and heartbeat resends repair them.
+const heldTypingSends = new Map<string, boolean>();
+const heldRecordingSends = new Map<string, boolean>();
+const heldDeliveredSends = new Map<string, DeliveredMark>();
 let lastSentPresence: { socket: WebSocket; foreground: boolean; activeRoomId: string | null } | null = null;
 
 function emitRoomSocketEvent(event: RoomSocketEvent): void {
@@ -2077,7 +2127,7 @@ const flushPresenceState = (): void => {
 };
 
 const flushDelivered = (): void => {
-  if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (presenceHeld || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
   for (const [roomId, mark] of [...pendingDelivered.entries()]) {
     try {
       socket.send(JSON.stringify({ type: 'delivered', roomId, at: mark.at, seq: mark.seq }));
@@ -2145,6 +2195,9 @@ function stopSharedSocket(): void {
   presenceHeld = false;
   presenceVerifyId += 1;
   heldSocketEvents = [];
+  heldTypingSends.clear();
+  heldRecordingSends.clear();
+  heldDeliveredSends.clear();
   lastSentPresence = null;
   if (retry) { clearTimeout(retry); retry = null; }
   if (authRetry) { clearTimeout(authRetry); authRetry = null; }
@@ -2216,7 +2269,30 @@ function holdForTokenCheck(after?: (changed: boolean) => void): void {
     presenceFreshDuringHold = false;
     const held = heldSocketEvents;
     heldSocketEvents = [];
-    if (!changed) held.forEach(event => emitRoomSocketEvent(event));
+    const heldTyping = [...heldTypingSends.entries()];
+    const heldRecording = [...heldRecordingSends.entries()];
+    const heldDelivered = [...heldDeliveredSends.entries()];
+    heldTypingSends.clear();
+    heldRecordingSends.clear();
+    heldDeliveredSends.clear();
+    if (!changed) {
+      held.forEach(event => emitRoomSocketEvent(event));
+      // Held sends replay only on the proven same account socket.
+      // A changed token dropped them in the restart, and live,
+      // heartbeat and room refresh resends repair the new account.
+      if (ready && socket && socket.readyState === WebSocket.OPEN) {
+        for (const [roomId, typing] of heldTyping) {
+          try { socket.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
+        }
+        for (const [roomId, recording] of heldRecording) {
+          try { socket.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
+        }
+      }
+      for (const [roomId, mark] of heldDelivered) {
+        queueRoomDelivered(roomId, mark.at, mark.seq);
+      }
+      flushDelivered();
+    }
     flushPresenceState();
     after?.(changed);
   });
@@ -2380,16 +2456,24 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       flushPresenceState();
     },
     sendTyping(roomId, typing) {
-      if (closed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      if (closed) return;
+      if (presenceHeld) { heldTypingSends.set(roomId, typing); return; }
+      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
       try { socket.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
     },
     sendRecording(roomId, recording) {
-      if (closed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      if (closed) return;
+      if (presenceHeld) { heldRecordingSends.set(roomId, recording); return; }
+      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
       try { socket.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
     sendDelivered(roomId, at, seq) {
       if (closed || !Number.isFinite(at) || at <= 0) return;
       const value = Math.floor(at);
+      if (presenceHeld) {
+        heldDeliveredSends.set(roomId, mergeDeliveredMark(heldDeliveredSends.get(roomId), value, seq));
+        return;
+      }
       if (queueSocketDelivered(roomId, value, seq)) return;
       pendingDelivered.set(roomId, mergeDeliveredMark(pendingDelivered.get(roomId), value, seq));
       // HTTP is the durable fallback only while the socket is reconnecting.

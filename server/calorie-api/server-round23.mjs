@@ -43,7 +43,10 @@ export function identityRescueKey(identity = {}) {
     .replace(/(?<=[a-z])[!|](?=[a-z])/g, 'i')
     .replace(/['’]s(?![a-z0-9])/g, '')
     .replace(/['’](?=[a-z0-9])/g, '')
-    .replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/([a-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-z])/g, '$1 $2')
+    .trim().split(' ')
     .filter(token => token && token !== 's')
     .map(token => token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')
       ? token.slice(0, -1)
@@ -57,7 +60,8 @@ export function identityRescueKey(identity = {}) {
   // Equivalent claim wordings are one identity: palm oil free
   // beside no palm oil must not rescue search a second time.
   const claims = [...new Set((Array.isArray(identity.claims) ? identity.claims : [])
-    .map(canonicalPacketClaim).filter(Boolean))].sort();
+    .flatMap(claim => canonicalPacketClaim(claim).split(' + '))
+    .map(claim => claim.trim()).filter(Boolean))].sort();
   return [
     text(identity.brand),
     text(identity.food_name),
@@ -85,5 +89,24 @@ export function estimateCapsForGrams(grams) {
     macro: Math.max(3000, weight + Math.max(0.5, weight * 0.02)),
     optional: Math.max(1000, weight + Math.max(0.5, weight * 0.02)),
     sodiumMg: Math.max(100000, weight * 400),
+  };
+}
+
+// Physical caps for a known pack weight. The flat caps above
+// only stop absurd numbers with no known weight. A known
+// 50 g pack cannot hold 3000 g of protein or 20000 kcal, and
+// its fiber, sugar and added sugar cannot pass the pack
+// weight either. Unknown weight returns null and no physical
+// cap applies.
+export function physicalCapsForKnownGrams(grams) {
+  const known = Number(grams);
+  if (!Number.isFinite(known) || known <= 0 || known > 20000) return null;
+  const mass = known + Math.max(0.5, known * 0.02);
+  return {
+    calories: known * 9.5 + 10,
+    macro: mass,
+    macroTotal: mass,
+    optional: mass,
+    sodiumMg: known * 400,
   };
 }

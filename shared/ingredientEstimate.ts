@@ -131,6 +131,28 @@ export function dropImpossibleOptionalNutrients<T extends {
   return next;
 }
 
+
+/**
+ * True zero drinks only. Water, black coffee, unsweetened tea and
+ * clearly named diet or zero sugar drinks can honestly be zero
+ * calories with zero macros. Any other all zero food stays
+ * incomplete, because unknown must never become a fake zero.
+ * Sweet, milk, juice and coconut water names never qualify.
+ */
+export function isTrueZeroDrink(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const name = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!name) return false;
+  if (/\b(coconut|milk|latte|cappuccino|mocha|juice|smoothie|shake|beer|wine|alcohol)\b/.test(name)) return false;
+  if (/\b(sweetened|sweet|sugar added|with sugar)\b/.test(name) && !/\b(zero sugar|sugar free|no sugar)\b/.test(name)) return false;
+  if (/^(plain |mineral |sparkling |still |soda |drinking )?water( bottle| glass)?$/.test(name)) return true;
+  if (/\bblack (coffee|tea)\b/.test(name)) return true;
+  if (/\b(unsweetened|no sugar|sugar free) (coffee|tea|green tea|black tea)\b/.test(name)) return true;
+  if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b/.test(name)) return true;
+  if (/\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/.test(name)) return true;
+  return false;
+}
+
 export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length < 1 || value.length > 30) {
@@ -174,7 +196,7 @@ export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] |
       calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
     }
     if (!name || calories === null || protein === null || carbs === null || fat === null ||
-        (calories === 0 && protein === 0 && carbs === 0 && fat === 0)) {
+        (calories === 0 && protein === 0 && carbs === 0 && fat === 0 && !isTrueZeroDrink(name))) {
       throw new Error('The ingredient breakdown was incomplete. Please try again.');
     }
     return {

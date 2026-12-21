@@ -259,10 +259,12 @@ export function mergeQueuedSnapshots(
       ? { ...entry, attempts: Math.max(previous.attempts, entry.attempts) }
       : entry);
   }
-  // Keep the oldest 500. The queue sends oldest first, so those
-  // are the entries a restart must not lose. Newer entries
-  // enter storage as the queue drains and each save merges.
-  return sortQueuedEntries([...byClientId.values()]).slice(0, 500);
+  // Keep every entry. The old oldest 500 cap silently dropped
+  // the newest queued messages from storage, so a restart lost
+  // messages the person had already seen queued. Entries are
+  // small metadata with media in files, so preserving them all
+  // is safe and no queued message is lost without a word.
+  return sortQueuedEntries([...byClientId.values()]);
 }
 
 let queueOperationChain: Promise<unknown> = Promise.resolve();
@@ -395,7 +397,9 @@ async function readPendingUnsends(userId: string): Promise<PendingMessageUnsend[
       seen.add(key);
       items.push({ roomId: row.roomId, messageId: row.messageId });
     }
-    return items.slice(-200);
+    // Keep every pending unsend. The old newest 200 cap silently
+    // dropped the oldest, leaving a cancelled message behind.
+    return items;
   } catch {
     return [];
   }
@@ -418,7 +422,7 @@ export function recordPendingMessageUnsends(
         const key = `${item.roomId}|${item.messageId}`;
         if (!seen.has(key)) { seen.add(key); merged.push(item); }
       }
-      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(merged.slice(-200)));
+      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(merged));
     } catch { /* best effort, the in memory retry still runs */ }
   });
 }

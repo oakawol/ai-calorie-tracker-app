@@ -50,6 +50,12 @@ export function createPendingChatRoomStore(ttlMs = PENDING_CHAT_ROOM_TTL_MS): Pe
 
   return {
     set(roomId, accountId, now = Date.now()) {
+      // An expired entry is gone before the same room check. A
+      // fresh tap for that room after the TTL used to match the
+      // stale entry, keep its old set time and never notify, so
+      // the tap opened nothing. Expired first means the tap below
+      // is a new entry with a fresh expiry and a notify.
+      live(now);
       // Same room again only stamps the account, with no expiry
       // restart. A stamp that changes the account notifies, so a
       // cold start hold becomes openable the moment the bridge

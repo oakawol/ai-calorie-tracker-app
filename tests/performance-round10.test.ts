@@ -52,7 +52,7 @@ describe('audit round 10 diary grouping', () => {
       date: '2026-12-15',
       macros: { calories: 0, protein: 0, carbs: 0, fat: 0 },
       logged: false,
-      adherence: 0,
+      adherence: null,
     });
     expect(result.days[2]?.logged).toBe(true);
     expect(result.days[2]?.adherence).toBe(0);

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -23,6 +24,40 @@ class OakawolWidgetProvider : AppWidgetProvider() {
     val raw = prefs.getString("oakawol.widget.snapshot.v1", null)
     val json = try { if (raw == null) JSONObject() else JSONObject(raw) } catch (_: Exception) { JSONObject() }
     val hasSnapshot = raw != null && json.optString("date").isNotEmpty()
+    // Android ditto iOS: same theme, same avatar, same diary day
+    // cutoff from the shared snapshot. Native widget code, so this
+    // ships in a new APK and IPA, never in an OTA update.
+    val lightTheme = json.optString("theme") == "light"
+    val avatarId = json.optString("avatarId", "male-01")
+    val femaleAvatar = avatarId.startsWith("female")
+    val textColor = Color.parseColor(if (lightTheme) "#000000" else "#FFFFFF")
+    val mutedColor = Color.parseColor(if (lightTheme) "#9E000000" else "#B8FFFFFF")
+    views.setInt(R.id.widget_root, "setBackgroundResource",
+      if (lightTheme) R.drawable.oakawol_widget_background_light else R.drawable.oakawol_widget_background)
+    views.setInt(R.id.widget_ring_calories, "setBackgroundResource",
+      if (lightTheme) R.drawable.oakawol_ring_blue_light else R.drawable.oakawol_ring_blue)
+    views.setInt(R.id.widget_ring_protein, "setBackgroundResource",
+      if (lightTheme) R.drawable.oakawol_ring_orange_light else R.drawable.oakawol_ring_orange)
+    views.setInt(R.id.widget_ring_fiber, "setBackgroundResource",
+      if (lightTheme) R.drawable.oakawol_ring_green_light else R.drawable.oakawol_ring_green)
+    for (id in listOf(R.id.widget_calories, R.id.widget_protein, R.id.widget_fiber, R.id.widget_brand)) {
+      views.setTextColor(id, textColor)
+    }
+    for (id in listOf(
+      R.id.widget_calories_label, R.id.widget_calories_state,
+      R.id.widget_protein_label, R.id.widget_protein_state,
+      R.id.widget_fiber_label, R.id.widget_fiber_state,
+    )) {
+      views.setTextColor(id, mutedColor)
+    }
+    val buttonBackground = if (lightTheme) R.drawable.oakawol_widget_button_light else R.drawable.oakawol_widget_button_dark
+    for (id in listOf(R.id.widget_ai, R.id.widget_camera, R.id.widget_voice)) {
+      views.setInt(id, "setBackgroundResource", buttonBackground)
+    }
+    views.setTextColor(R.id.widget_ai, Color.parseColor(if (lightTheme) "#FFFFFF" else "#3D2712"))
+    views.setInt(R.id.widget_avatar, "setBackgroundResource",
+      if (femaleAvatar) R.drawable.oakawol_avatar_female else R.drawable.oakawol_avatar_male)
+    views.setContentDescription(R.id.widget_avatar, "Your avatar")
     val cutoff = json.optInt("dayCutoffHour", 0).coerceIn(0, 6)
     val diaryNow = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, -cutoff) }
     val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(diaryNow.time)

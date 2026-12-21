@@ -15,7 +15,7 @@ import { Card, Button, C, s } from './ui';
 import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
 import { sendTestStepNotification } from '../src/services/chatNotifications';
 import NtfyAlertsCard from './NtfyAlertsCard';
-import { reminderPlan } from '../shared/appSettingsLogic';
+import { normalizedHealthPriority, reminderPlan } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
@@ -112,8 +112,10 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { busyRef.current = false; setBusy(false); }
   }
 
-  const savedPriority = (Array.isArray(n.appSettings.healthSourcePriority) ? n.appSettings.healthSourcePriority : []).filter(source => DEFAULT_PRIORITY.includes(source));
-  const priority = [...savedPriority, ...DEFAULT_PRIORITY.filter(source => !savedPriority.includes(source))];
+  // Map the saved provider name to this phone first. A priority saved
+  // on iOS as Apple Health must still mean the health source first on
+  // Android, not fall back to Phone first.
+  const priority = normalizedHealthPriority(n.appSettings.healthSourcePriority, Platform.OS);
   const move = (index: number, direction: -1 | 1) => {
     const next = [...priority];
     const target = index + direction;
@@ -266,7 +268,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       <View style={{ gap: 10 }}>
         <View style={{ gap: 3 }}>
           <Text style={s.label}>Health source priority</Text>
-          <Text style={s.sub}>The higher source wins for matching weight and sleep readings. Steps use the connected health source when phone steps are unavailable.</Text>
+          <Text style={s.sub}>The higher source wins for matching weight readings only. Steps, sleep and active energy come from the connected health source.</Text>
         </View>
         {priority.map((source, index) => {
           // Stored priority keeps the canonical provider name so it

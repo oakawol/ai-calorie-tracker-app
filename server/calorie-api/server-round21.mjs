@@ -292,7 +292,10 @@ export function photoExactPackProof(estimate, kind = 'photo') {
   if (!(estimate.pack_weight_grams > 0)) return null;
   const core = ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g']
     .every(field => Number.isFinite(estimate[field]) && estimate[field] >= 0);
-  if (!core || !(estimate.estimated_calories > 0)) return null;
+  const trueZeroDrink = estimate.estimated_calories === 0
+    && estimate.protein_g === 0 && estimate.carbs_g === 0 && estimate.fat_g === 0
+    && /\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b|\b(coke|pepsi|sprite|fanta|cola|soda) zero\b/i.test(String(estimate.food_name || ''));
+  if (!core || (!(estimate.estimated_calories > 0) && !trueZeroDrink)) return null;
   const printed = kind === 'packet' || kind === 'label'
     || estimate.food_type === 'back_label'
     || Boolean(estimate.source_badges?.includes('back_label'));

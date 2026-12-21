@@ -2084,6 +2084,8 @@ test('chat presence last seen updates on heartbeat and disconnect', async t => {
     ws.onmessage = event => events.push(JSON.parse(event.data));
     ws.send(JSON.stringify({ type: 'auth', token }));
     await new Promise(resolve => setTimeout(resolve, 250));
+    ws.send(JSON.stringify({ type: 'presence_state', foreground: true, activeRoomId: null }));
+    await new Promise(resolve => setTimeout(resolve, 250));
     return { ws, events };
   };
   const one = await connect(TOKEN);

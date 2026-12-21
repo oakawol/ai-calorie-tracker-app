@@ -163,9 +163,20 @@ const SECRET_PUSH_TEXT = 'Check your steps.';
 // visible alert carries its exact seq in data, beside room and
 // time, so the background ack task can mark that one message
 // delivered and no later same millisecond message.
+// Reserved payload keys never ride in caller data. An aps or
+// richContent key would replace the whole APNs alert or its
+// image, a channelId or categoryId key would override the
+// forced secret channel, and prototype keys have no place in
+// a push payload at all.
+const RESERVED_PUSH_DATA_KEYS = new Set([
+  'aps', 'richContent', 'channelId', 'categoryId',
+  '_contentAvailable', 'mutable-content', 'content-available',
+  'thread-id', '__proto__', 'constructor', 'prototype',
+]);
 function visiblePushData(message) {
   if (isSecretPush(message)) return { url: '/', type: SECRET_PUSH_TYPE, secret: true };
-  const data = message.data || {};
+  const data = Object.fromEntries(Object.entries(message.data || {})
+    .filter(([key]) => !RESERVED_PUSH_DATA_KEYS.has(key)));
   const seq = pushAckData(message).seq;
   return seq !== undefined && data.seq === undefined ? { ...data, seq } : data;
 }
@@ -257,7 +268,7 @@ export function fcmPayload(message) {
         title: visiblePushTitle(message), body: visiblePushBody(message),
         ...(image ? { image } : {}),
       },
-      data: stringData({ channelId, categoryId: secret ? 'oakawol-health' : message.categoryId || 'oakawol-chat', ...visiblePushData(message) }),
+      data: stringData({ ...visiblePushData(message), channelId, categoryId: secret ? 'oakawol-health' : message.categoryId || 'oakawol-chat' }),
       android: {
         priority: 'HIGH',
         ttl: `${safeDurationMs(message.ttl, 2419200) || 86400}s`,
@@ -496,7 +507,7 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ackRoomId, ackMessageId, ackCreatedAt, ackSeq, ...message }) => {
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ackRoomId, ackMessageId, ackCreatedAt, ackSeq, aps: _aps, _contentAvailable: _contentAvailable, ...message }) => {
           // Ack identifiers never leave in the Expo payload, and a
           // secret alert is reduced to Home plus the flag with the
           // steps copy, same as the direct routes. A normal alert

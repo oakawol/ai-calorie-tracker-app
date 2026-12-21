@@ -48,7 +48,7 @@ describe('calendar dates and adherence', () => {
     expect(result.average).toEqual(DEFAULT_GOALS);
     expect(result.adherence).toBe(100);
     expect(result.days.filter(day => !day.logged)).toHaveLength(6);
-    expect(calculateWeeklySummary([], DEFAULT_GOALS, '2026-12-13').adherence).toBe(0);
+    expect(calculateWeeklySummary([], DEFAULT_GOALS, '2026-12-13').adherence).toBeNull();
   });
   it('sums only the selected day and does not mutate seeded meals', () => {
     const logs = createDemoLogs('2026-12-13');

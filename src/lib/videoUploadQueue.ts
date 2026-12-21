@@ -8,7 +8,12 @@ import {
   type VideoUploadRecord,
 } from '../../shared/videoUpload';
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
-import { persistQueuedFile, removeQueuedFile } from './roomOfflineQueue';
+import {
+  clearPendingMessageUnsends,
+  persistQueuedFile,
+  recordPendingMessageUnsends,
+  removeQueuedFile,
+} from './roomOfflineQueue';
 import { hasBackgroundVideoUploadNative } from '../services/appVersion';
 import { activeChatMediaCacheAccount } from './chatMediaCache';
 
@@ -55,6 +60,12 @@ const recordsByAccount = new Map<string, VideoUploadRecord[]>();
 const tasks = new Map<string, NativeTask>();
 const boundTasks = new Map<string, NativeTask>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// Client ids the person cancelled in this process. Cancel removes
+// the record, and a complete or create that was already in flight
+// can still land a message after that removal. The tombstone lets
+// the finish guard tell a cancelled removal from a done removal,
+// so a landed cancelled video is unsent instead of kept.
+const cancelledVideoClientIds = new Set<string>();
 let nativeModulePromise: Promise<NativeModule> | null = null;
 let reconciling: Promise<void> | null = null;
 let reconcilingAccount = '';
@@ -74,7 +85,12 @@ async function persist(accountId: string): Promise<void> {
   const prev = persistChains.get(accountId) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(async () => {
     const records = recordsByAccount.get(accountId) ?? [];
-    await AsyncStorage.setItem(storageKey(accountId), JSON.stringify(records.slice(-20))).catch(() => undefined);
+    // Keep every record. The old newest 20 cap silently dropped
+    // the oldest uploads from storage, so a restart never resumed
+    // them and their queued bubble vanished. Records are small
+    // metadata with the video in a file, so preserving them all
+    // is safe.
+    await AsyncStorage.setItem(storageKey(accountId), JSON.stringify(records)).catch(() => undefined);
   });
   persistChains.set(accountId, next);
   emit(accountId);
@@ -163,23 +179,45 @@ async function nativeModule(): Promise<NativeModule> {
   return nativeModulePromise;
 }
 
-async function api(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+// Every video session request gets a deadline, held through the
+// body read. A hung create, status or delete used to block the
+// upload forever with no retry. Complete gets a long deadline
+// because the server assembles and processes the video inside
+// that request, and a short abort would only churn retries
+// against the same processing lock.
+export const VIDEO_API_TIMEOUT_MS = 30000;
+export const VIDEO_COMPLETE_TIMEOUT_MS = 20 * 60 * 1000;
+
+async function api(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = VIDEO_API_TIMEOUT_MS,
+): Promise<Record<string, unknown>> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   let response: Response;
+  let body: Record<string, unknown>;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     response = await fetch(`${CALORIE_API_URL}${path}`, {
       ...init,
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
         ...(init.headers as Record<string, string> | undefined),
       },
     });
+    body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    if (controller.signal.aborted) {
+      throw new Error('Your video upload will resume automatically when internet returns.');
+    }
   } catch {
     throw new Error('Your video upload will resume automatically when internet returns.');
+  } finally {
+    clearTimeout(timer);
   }
-  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
     const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
       status?: number;
@@ -212,7 +250,10 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
   });
   if (body.state === 'complete' && body.message) {
     const message = body.message as { id?: string };
-    await finishRecord(record, message.id);
+    // A cancel during session creation can meet an already
+    // complete message here. The finish guard unsends it and
+    // reports cancelled instead of keeping a cancelled video.
+    if (!await finishRecord(record, message.id)) throw new Error('cancelled');
     throw new Error('already_complete');
   }
   const partUrls = Array.isArray(body.partUrls) ? body.partUrls.filter((url): url is string => typeof url === 'string') : [];
@@ -235,7 +276,31 @@ async function deleteUploadSession(record: VideoUploadRecord, uploadId: string):
     .catch(() => undefined);
 }
 
-async function finishRecord(record: VideoUploadRecord, messageId?: string): Promise<void> {
+// Unsend a video message that landed after the person cancelled.
+// The pending unsend persists first and clears only on a server
+// confirmed delete, exactly like a cancelled landed album, so an
+// offline cancel cannot leave the video behind.
+async function unsendLandedVideo(record: VideoUploadRecord, messageId: string): Promise<void> {
+  const item = { roomId: record.roomId, messageId };
+  await recordPendingMessageUnsends(record.accountId, [item]);
+  if (!isCurrentAccount(record.accountId)) return;
+  try {
+    await api(`/rooms/${record.roomId}/messages/${messageId}`, { method: 'DELETE' });
+    await clearPendingMessageUnsends(record.accountId, [item]);
+  } catch { /* persisted unsend retries on the next flush */ }
+}
+
+// True only when the record finished as done. A cancel that
+// landed while create or complete was in flight wins here: the
+// record never flips back to done, and a message that already
+// landed on the server is unsent instead of kept.
+async function finishRecord(record: VideoUploadRecord, messageId?: string): Promise<boolean> {
+  const live = await currentRecord(record.accountId, record.clientMessageId);
+  if (cancelledVideoClientIds.has(record.clientMessageId) || live?.state === 'cancelled') {
+    if (messageId) await unsendLandedVideo(record, messageId);
+    await removeQueuedFile(live?.sourceUri ?? record.sourceUri);
+    return false;
+  }
   const retry = retryTimers.get(record.clientMessageId);
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, {
@@ -246,6 +311,7 @@ async function finishRecord(record: VideoUploadRecord, messageId?: string): Prom
   });
   await removeQueuedFile(record.sourceUri);
   setTimeout(() => { void removeRecord(record.accountId, record.clientMessageId); }, 1500);
+  return true;
 }
 
 async function completeOnServer(record: VideoUploadRecord): Promise<void> {
@@ -262,14 +328,32 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
     bytesUploaded: record.sourceBytes,
     error: undefined,
   });
+  // Recheck after the processing write: a cancel during that
+  // await must not start the server complete at all.
+  if (cancelledVideoClientIds.has(record.clientMessageId)
+    || isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+    await deleteUploadSession(record, record.uploadId);
+    throw new Error('cancelled');
+  }
   try {
     const body = await api(`/rooms/${record.roomId}/video-uploads/${record.uploadId}/complete`, {
       method: 'POST',
       body: '{}',
-    });
+    }, VIDEO_COMPLETE_TIMEOUT_MS);
     const message = body.message as { id?: string } | undefined;
-    await finishRecord(record, message?.id);
+    // A cancel during the complete request cannot stop the
+    // server finishing. The finish guard unsends the landed
+    // message instead of marking a cancelled video done.
+    if (!await finishRecord(record, message?.id)) throw new Error('cancelled');
   } catch (error) {
+    if (error instanceof Error && error.message === 'cancelled') throw error;
+    // A cancel during a failed complete must not resurrect the
+    // record back to uploading for another attempt.
+    if (cancelledVideoClientIds.has(record.clientMessageId)
+      || isCancelledRecord(await currentRecord(record.accountId, record.clientMessageId))) {
+      await deleteUploadSession(record, record.uploadId);
+      throw new Error('cancelled');
+    }
     const receivedParts = (error as { receivedParts?: number[] })?.receivedParts;
     if (receivedParts && record.attempts < 5) {
       const nextAttempts = record.attempts + 1;
@@ -553,6 +637,14 @@ export async function resumeVideoUpload(record: VideoUploadRecord): Promise<void
 }
 
 export async function cancelVideoUpload(record: VideoUploadRecord): Promise<void> {
+  // Stamp the tombstone before any await, so a create or
+  // complete settling in the same moment sees the cancel.
+  cancelledVideoClientIds.add(record.clientMessageId);
+  while (cancelledVideoClientIds.size > 200) {
+    const oldest = cancelledVideoClientIds.values().next().value;
+    if (oldest === undefined) break;
+    cancelledVideoClientIds.delete(oldest);
+  }
   const retry = retryTimers.get(record.clientMessageId);
   if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   // The passed record can be stale. The live copy carries the

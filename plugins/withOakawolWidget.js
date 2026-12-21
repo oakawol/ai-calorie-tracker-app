@@ -129,10 +129,18 @@ function withAndroidWidgetFiles(config) {
       );
       for (const file of [
         'oakawol_widget_background.xml',
+        'oakawol_widget_background_light.xml',
         'oakawol_widget_button.xml',
+        'oakawol_widget_button_light.xml',
+        'oakawol_widget_button_dark.xml',
         'oakawol_ring_blue.xml',
+        'oakawol_ring_blue_light.xml',
         'oakawol_ring_orange.xml',
+        'oakawol_ring_orange_light.xml',
         'oakawol_ring_green.xml',
+        'oakawol_ring_green_light.xml',
+        'oakawol_avatar_female.xml',
+        'oakawol_avatar_male.xml',
       ]) {
         copyFile(path.join(sourceDir, file), path.join(androidRoot, 'app/src/main/res/drawable', file));
       }

@@ -97,7 +97,7 @@ describe('round 16 chat layout', () => {
     expect(stepsCard).toContain("flexShrink: 1, minWidth: 0, color: '#22C55E'");
     expect(stepsCard).toContain('flexShrink: 1, minWidth: 0, color: CREAM,');
     expect(stepsCard).toContain('flexShrink: 1, minWidth: 0, color: AMBER,');
-    expect(stepsCard).toContain('>BURN</Text>');
+    expect(stepsCard).toContain('>EST. BURN</Text>');
     expect(stepsCard).toContain('>EST. DISTANCE</Text>');
   });
 

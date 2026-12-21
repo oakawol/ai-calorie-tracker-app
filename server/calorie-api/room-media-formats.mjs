@@ -234,7 +234,11 @@ function svgSmilUnsafe(text) {
 // url() around it, image-set("https://...") inside a style
 // element or attribute, so the url() check never saw it. The
 // whole function is refused, with CSS escapes and entities
-// decoded first so image\-set reads the same way.
+// decoded first so image\-set reads the same way. A plain
+// image() with a relative or external string address is the
+// same fetch: image("x.png"), image(x.png) and
+// image(url(x.png)) are refused, while an internal fragment
+// or a safe raster data image stays.
 function svgCssImageFunctionUnsafe(text) {
   const decoded = decodeSvgAttributeEntities(text)
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
@@ -243,7 +247,25 @@ function svgCssImageFunctionUnsafe(text) {
     })
     .replace(/\\(.)/g, '$1')
     .toLowerCase();
-  return /(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|cross-fade)\s*\(/.test(decoded);
+  if (/(?:^|[^a-z0-9_-])(?:-webkit-)?(?:image-set|cross-fade)\s*\(/.test(decoded)) return true;
+  for (const match of decoded.matchAll(/(?:^|[^a-z0-9_-])image\s*\(/g)) {
+    const rest = decoded.slice(match.index + match[0].length).trimStart();
+    const quoted = /^"([^"]*)"|^'([^']*)'/.exec(rest);
+    const urlArg = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/.exec(rest);
+    const bare = /^([^\s,)]+)/.exec(rest);
+    const address = quoted ? (quoted[1] ?? quoted[2] ?? '')
+      : urlArg ? (urlArg[1] ?? urlArg[2] ?? urlArg[3] ?? '').trim()
+        : bare ? bare[1] : '';
+    if (!address || address.startsWith('#')) continue;
+    if (/^data:image\//i.test(address)) {
+      if (svgDataImageUnsafe(address)) return true;
+      continue;
+    }
+    // A bare colour word is a CSS colour image, not an address.
+    if (!quoted && !urlArg && /^[a-z]+$/.test(address)) continue;
+    return true;
+  }
+  return false;
 }
 
 export function isSafeSvg(buffer) {

@@ -684,8 +684,9 @@ export function weeklyCompletedMessage(input: {
     ? ' No estimated weight gain yet from ' + daysText + ' because confirmed complete days average at or below maintenance.'
     : ' No estimated fat loss yet from ' + daysText + ' because confirmed complete days average at or above maintenance.';
 }
-function adherence(actual: number, goal: number): number {
-  return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : 0;
+function adherence(actual: number, goal: number): number | null {
+  // No goal means adherence is unknown, never zero percent.
+  return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : null;
 }
 /** Averages and adherence include logged days only; missing days stay visibly empty. */
 export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, endDate: string = localDate()): WeeklySummary {
@@ -713,21 +714,28 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   const days: WeeklySummary['days'] = [];
   let count = 0;
   let adherenceTotal = 0;
+  let adherenceCount = 0;
   let proteinAdherenceTotal = 0;
+  let proteinAdherenceCount = 0;
   let carbsAdherenceTotal = 0;
+  let carbsAdherenceCount = 0;
   let fatAdherenceTotal = 0;
+  let fatAdherenceCount = 0;
   const totals: Macros = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   for (const [date, day] of byDate) {
-    const dayAdherence = day.logged ? adherence(day.macros.calories, goals.calories) : 0;
+    const dayAdherence = day.logged ? adherence(day.macros.calories, goals.calories) : null;
     days.push({ date, macros: day.macros, logged: day.logged, adherence: dayAdherence });
     if (!day.logged) continue;
     count += 1;
-    adherenceTotal += dayAdherence;
+    if (dayAdherence !== null) { adherenceTotal += dayAdherence; adherenceCount += 1; }
     // Macro adherence is judged day by day, then averaged. Judging the
     // weekly average hid one very low day and one very high day.
-    proteinAdherenceTotal += adherence(day.macros.protein, goals.protein);
-    carbsAdherenceTotal += adherence(day.macros.carbs, goals.carbs);
-    fatAdherenceTotal += adherence(day.macros.fat, goals.fat);
+    const proteinAdherence = adherence(day.macros.protein, goals.protein);
+    if (proteinAdherence !== null) { proteinAdherenceTotal += proteinAdherence; proteinAdherenceCount += 1; }
+    const carbsAdherence = adherence(day.macros.carbs, goals.carbs);
+    if (carbsAdherence !== null) { carbsAdherenceTotal += carbsAdherence; carbsAdherenceCount += 1; }
+    const fatAdherence = adherence(day.macros.fat, goals.fat);
+    if (fatAdherence !== null) { fatAdherenceTotal += fatAdherence; fatAdherenceCount += 1; }
     totals.calories += day.macros.calories;
     totals.protein += day.macros.protein;
     totals.carbs += day.macros.carbs;
@@ -735,8 +743,10 @@ export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, e
   }
   const average: Macros = { calories: count ? Math.round(totals.calories / count) : 0, protein: count ? Math.round(totals.protein / count) : 0,
     carbs: count ? Math.round(totals.carbs / count) : 0, fat: count ? Math.round(totals.fat / count) : 0 };
-  return { days, loggedDays: count, average, adherence: count ? Math.round(adherenceTotal / count) : 0,
-    proteinAdherence: count ? Math.round(proteinAdherenceTotal / count) : 0,
-    carbsAdherence: count ? Math.round(carbsAdherenceTotal / count) : 0,
-    fatAdherence: count ? Math.round(fatAdherenceTotal / count) : 0 };
+  // No logged days means adherence is unknown, never zero percent.
+  return { days, loggedDays: count, average,
+    adherence: adherenceCount ? Math.round(adherenceTotal / adherenceCount) : null,
+    proteinAdherence: proteinAdherenceCount ? Math.round(proteinAdherenceTotal / proteinAdherenceCount) : null,
+    carbsAdherence: carbsAdherenceCount ? Math.round(carbsAdherenceTotal / carbsAdherenceCount) : null,
+    fatAdherence: fatAdherenceCount ? Math.round(fatAdherenceTotal / fatAdherenceCount) : null };
 }

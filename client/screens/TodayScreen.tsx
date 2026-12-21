@@ -51,7 +51,7 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 
-const TargetRing = React.memo(function TargetRing({ label, value, fraction, done, color }: { label: string; value: string; fraction: number; done: boolean; color: string }) {
+const TargetRing = React.memo(function TargetRing({ label, value, fraction, done, color, unknown = false }: { label: string; value: string; fraction: number; done: boolean; color: string; unknown?: boolean }) {
   useAppTheme();
   const { width } = useWindowDimensions();
   const size = width < 350 ? 54 : width < 430 ? 60 : 64;
@@ -60,25 +60,28 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
   return <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <AnimatedRing size={size} radius={radius} fraction={safe} color={color} trackColor={C.bg === '#000000' ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.14)'} strokeWidth={6} />
-      {done
-        ? <PopValue trigger={done ? 1 : 0}><View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
-            <Check color={C.onAccent} size={15} strokeWidth={3.4} />
-          </View></PopValue>
-        : <Text style={{ color: C.text, fontSize: 12, fontWeight: '900' }}>{Math.round(safe * 100)}%</Text>}
+      {unknown
+        ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.muted, fontSize: 10, fontWeight: '900', paddingHorizontal: 4 }}>Unknown</Text>
+        : done
+          ? <PopValue trigger={done ? 1 : 0}><View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
+              <Check color={C.onAccent} size={15} strokeWidth={3.4} />
+            </View></PopValue>
+          : <Text style={{ color: C.text, fontSize: 12, fontWeight: '900' }}>{Math.round(safe * 100)}%</Text>}
     </View>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 11, lineHeight: 15, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{label}</Text>
     <Text style={[s.sub, { fontSize: 10, lineHeight: 14, textAlign: 'center' }]}>{value}</Text>
   </View>;
 });
 
-const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, onPress, unitSystem }: {
-  steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; onPress: () => void; unitSystem: 'metric' | 'imperial';
+const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, burnEstimated = false, distanceKm, onPress, unitSystem }: {
+  steps: number | null; goal: number; burnKcal: number | null; burnEstimated?: boolean; distanceKm: number | null; onPress: () => void; unitSystem: 'metric' | 'imperial';
 }) {
   useAppTheme();
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
   const compact = width < 380;
-  const percent = steps === null ? 0 : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
+  // Unknown steps means unknown percent, never zero percent.
+  const percent = steps === null ? null : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
   const fillAnim = React.useRef(new Animated.Value(0)).current;
   const shimmerAnim = React.useRef(new Animated.Value(0)).current;
@@ -117,7 +120,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const glassCardBg = Platform.OS === 'android' ? (isDarkTheme ? '#14141C' : '#FFFFFF') : isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
   const glassInnerBg = Platform.OS === 'android' ? (isDarkTheme ? '#1F2129' : '#F2F3F5') : isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
   const glassBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)';
-  return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
+  return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={percent === null ? { text: 'Steps unknown. Percent of steps goal unknown.' } : { min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassCardBg, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
     <GuardedBlurView tier="card" intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
@@ -148,7 +151,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           </Text>
         </View>
         <View style={{ minWidth: compact ? 50 : 58, paddingHorizontal: compact ? 7 : 10, paddingVertical: 7, borderRadius: 16, backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.15)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.38)' : 'rgba(232,93,4,0.28)', alignItems: 'center' }}>
-          <Text style={{ color: C.coral, fontSize: compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '800' }}>{percent}%</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.coral, fontSize: percent === null ? (compact ? 12 : 13) : compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '800' }}>{percent === null ? 'Unknown' : percent + '%'}</Text>
           <Text style={{ color: C.coral, fontSize: 9, fontWeight: '800', letterSpacing: 1 }}>GOAL</Text>
         </View>
       </View>
@@ -161,13 +164,13 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
-          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent >= mark ? C.text : C.muted, fontSize: 9.5, fontWeight: '900' }}>{mark}%</Text>)}
+          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent !== null && percent >= mark ? C.text : C.muted, fontSize: 9.5, fontWeight: '900' }}>{mark}%</Text>)}
         </View>
       </View>
 
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {([
-          ['Burn', burnKcal === null ? 'Unknown' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
+          [burnEstimated ? 'Est. burn' : 'Burn', burnKcal === null ? 'Unknown' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Est. distance', distanceKm === null ? 'Unknown' : formatDistanceKm(distanceKm, unitSystem), 1.05],
           ['Left', steps === null ? 'Unknown' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
         ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder }}>
@@ -302,7 +305,7 @@ export default function TodayScreen() {
   const targets = useMemo(() => [
     { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
     { label: 'Protein', value: formatMacroPair(total.protein, goal.protein), fraction: goal.protein ? total.protein / goal.protein : 0, done: goal.protein > 0 && total.protein >= goal.protein, color: C.peach },
-    { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
+    { label: 'Steps', value: steps === null ? 'Unknown of ' + stepsGoal.toLocaleString() + ' goal' : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red, unknown: steps === null },
     { label: 'Water', value: (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
   ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
@@ -429,7 +432,7 @@ export default function TodayScreen() {
         <IndoreWeather />
       </View>
       <FestivalHomeDecoration />
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)}
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <Card style={{ alignItems: 'center', gap: 12, paddingTop: 20 }}>

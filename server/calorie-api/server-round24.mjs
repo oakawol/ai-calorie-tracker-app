@@ -37,13 +37,99 @@ const PACK_COUNT_WORDS = {
   chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6,
   chhah: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8,
   nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5,
+  quarter: 0.25, chauthai: 0.25, 'three quarters': 0.75,
+  'one quarter': 0.25, 'one third': 1 / 3, 'two thirds': 2 / 3,
+  dedh: 1.5, dhai: 2.5,
 };
+const PACK_CONTAINER = '(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)';
+// A fraction pack is a fraction, never its denominator: 1/2
+// pack is half a pack, not two packs. Half a pack, a half
+// pack, quarter pack and one and a half packs read the same.
+function packCountFromText(text) {
+  const fraction = text.match(new RegExp(
+    `\\b(\\d+)\\s*\\/\\s*(\\d+)\\s+(?:of\\s+(?:a\\s+|the\\s+)?)?(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+  ));
+  if (fraction) {
+    const count = Number(fraction[1]) / Number(fraction[2]);
+    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  }
+  const unicode = text.match(new RegExp(
+    `([½¼¾])\\s*(?:of\\s+(?:a\\s+|the\\s+)?)?${PACK_CONTAINER}\\b`,
+  ));
+  if (unicode) return { '½': 0.5, '¼': 0.25, '¾': 0.75 }[unicode[1]];
+  if (new RegExp(`\\b(?:one|ek|1)\\s+and\\s+(?:a\\s+)?half\\s+${PACK_CONTAINER}\\b`).test(text)) {
+    return 1.5;
+  }
+  // Pack ka aadha is half of the pack, fraction after the pack.
+  const packFraction = text.match(new RegExp(
+    `\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(aadha|aadhi|half|quarter|chauthai)\\b`,
+  ));
+  if (packFraction) return PACK_COUNT_WORDS[packFraction[1]];
+  const packNumericFraction = text.match(new RegExp(
+    `\\b${PACK_CONTAINER}\\s+(?:ka|ki|of)\\s+(\\d+)\\s*\\/\\s*(\\d+)\\b`,
+  ));
+  if (packNumericFraction) {
+    const count = Number(packNumericFraction[1]) / Number(packNumericFraction[2]);
+    return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+  }
+  const match = text.match(new RegExp(
+    `\\b(?:a\\s+)?(three quarters|one quarter|one third|two thirds|\\d+(?:\\.\\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half|quarter|chauthai|dedh|dhai)\\s+(?:a\\s+|of\\s+(?:a\\s+|the\\s+)?)?(?:whole\\s+)?${PACK_CONTAINER}\\b`,
+  ));
+  if (!match) return null;
+  const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
+  return Number.isFinite(count) && count > 0 && count <= 20 ? count : null;
+}
 export function voicePackCountFromTranscript(transcript) {
   const text = String(transcript || '').toLowerCase();
-  const match = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|das|ten|aadha|aadhi|half)\s*(?:whole\s+)?(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/);
-  if (!match) return 1;
-  const count = PACK_COUNT_WORDS[match[1]] ?? Number(match[1]);
-  return Number.isFinite(count) && count > 0 && count <= 20 ? count : 1;
+  return packCountFromText(text) ?? 1;
+}
+
+// How much of the searched pack the user actually ate, from
+// the transcript or typed text only. Stated eaten grams scale
+// the pack, a fraction pack scales the pack, and a pack count
+// scales the pack. Grams naming the pack itself, 56 gram
+// pack, are identity, never an eaten amount beside a fraction.
+export function voicePackAmountFromTranscript(transcript, packWeightGrams) {
+  const text = String(transcript || '').toLowerCase().replace(/,/g, '');
+  const packWeight = Number(packWeightGrams);
+  const count = packCountFromText(text);
+  const eatenGrams = [];
+  if (Number.isFinite(packWeight) && packWeight > 0) {
+    const gramPattern = /(\d+(?:\.\d+)?)\s*(kg|kilograms?|kilo|grams?|gms?|g|ml|litres?|liters?|l)\b/g;
+    for (const match of text.matchAll(gramPattern)) {
+      const unit = match[2];
+      const grams = Number(match[1]) * (unit.startsWith('k') || unit.startsWith('l') ? 1000 : 1);
+      if (!Number.isFinite(grams) || grams <= 0 || grams > 5000) continue;
+      const before = text.slice(Math.max(0, match.index - 28), match.index);
+      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 28);
+      // Pack identity grams: 56 gram pack, 56 gram wala pack,
+      // pack 56 gram ka tha, net weight 56 gram.
+      if (/^\s*(?:wala|wali|ka|ki|of)?\s*(?:packs?|packets?|bars?|pouch(?:es)?|bottles?|cans?)\b/.test(after)) continue;
+      if (/\b(?:pack|packet|net weight|pack weight|weight)\s*(?:of\s*)?$/.test(before)) continue;
+      eatenGrams.push(Math.round(grams * 10) / 10);
+    }
+  }
+  const distinctGrams = [...new Set(eatenGrams)];
+  if (distinctGrams.length === 1) {
+    const grams = distinctGrams[0];
+    const scale = grams / packWeight;
+    const countGrams = count === null ? null : count * packWeight;
+    const agreesWithCount = countGrams !== null
+      && Math.abs(grams - countGrams) <= Math.max(0.6, countGrams * 0.02);
+    if (!agreesWithCount && scale > 0 && scale <= 20) {
+      return { scale, grams, count: null, description: `${grams} g` };
+    }
+  }
+  if (count !== null) {
+    const grams = Number.isFinite(packWeight) && packWeight > 0
+      ? Math.round(count * packWeight * 10) / 10 : null;
+    const description = count === 0.5 ? 'half pack'
+      : count === 0.25 ? 'quarter pack'
+        : count === 0.75 ? 'three quarters pack'
+          : `${count} ${count === 1 ? 'pack' : 'packs'}`;
+    return { scale: count, grams, count, description };
+  }
+  return { scale: 1, grams: null, count: 1, description: '1 pack' };
 }
 
 // ------------------------------------------------------------------

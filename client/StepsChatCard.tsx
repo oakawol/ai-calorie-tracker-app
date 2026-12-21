@@ -239,7 +239,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
 
   return (
     <Reanimated.View
-      accessibilityLabel={`${senderName} shared ${NUMBER_FORMAT.format(snapshot.steps)} steps of ${goalText} goal. ${percent} percent complete. ${snapshot.distanceKm === null ? 'Estimated distance unknown' : `Estimated distance ${snapshot.distanceKm.toFixed(2)} kilometres`}. ${burnText} kilocalories burned. ${dateLabel} at ${timeLabel}.`}
+      accessibilityLabel={`${senderName} shared ${NUMBER_FORMAT.format(snapshot.steps)} steps of ${goalText} goal. ${percent} percent complete. ${snapshot.distanceKm === null ? 'Estimated distance unknown' : `Estimated distance ${snapshot.distanceKm.toFixed(2)} kilometres`}. Estimated burn ${burnText} kilocalories. ${dateLabel} at ${timeLabel}.`}
       style={[{
         width: cardWidth,
         borderRadius: 26,
@@ -321,7 +321,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
                 </Text>
               </View>
               <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: compact ? 7 : 9, paddingVertical: 8, backgroundColor: AMBER_SOFT }}>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ flexShrink: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>BURN</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ flexShrink: 1, minWidth: 0, color: CREAM_MUTED, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>EST. BURN</Text>
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, color: AMBER, fontSize: compact ? 14 : 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
                   {burnText} kcal
                 </Text>

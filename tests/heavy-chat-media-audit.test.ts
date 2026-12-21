@@ -60,8 +60,9 @@ describe('heavy chat media audit', () => {
     expect(roomChat).toContain('? trustedRoomPreviewBytes(next.message)');
   });
 
-  it('persists the oldest queue entries first', () => {
-    expect(queue).toContain('sortQueuedEntries([...byClientId.values()]).slice(0, 500)');
+  it('persists every queue entry in send order', () => {
+    expect(queue).toContain('return sortQueuedEntries([...byClientId.values()]);');
+    expect(queue).not.toContain('.slice(0, 500)');
   });
 
   it('shows a fetched older page in heavy chat', () => {

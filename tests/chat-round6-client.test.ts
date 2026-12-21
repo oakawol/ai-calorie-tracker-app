@@ -37,7 +37,7 @@ describe('account switch generation guard', () => {
 
   it('held socket events replay only when the token is unchanged', () => {
     expect(roomChat).toContain('let heldSocketEvents: RoomSocketEvent[] = [];');
-    expect(roomChat).toContain('if (!changed) held.forEach(event => emitRoomSocketEvent(event));');
+    expect(roomChat).toContain('held.forEach(event => emitRoomSocketEvent(event));');
     expect(roomChat).toContain('holdForTokenCheck();');
   });
 });

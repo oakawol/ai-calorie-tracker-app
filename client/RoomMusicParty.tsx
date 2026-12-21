@@ -302,7 +302,10 @@ function RoomMusicPartyInner({
       || (playerStatus.duration > 0 ? Math.round(playerStatus.duration * 1000) : 0);
     if (action.kind === 'play' && playerStatus.didJustFinish
       && knownDurationMs > 0 && action.positionMs >= knownDurationMs - 500) return;
-    if (!shouldApplyMusicSync(lastSyncRef.current, now, songChanged)) {
+    // Pause is forced, never throttled. A pause arriving inside
+    // the sync gap after a play or seek kept the song audible for
+    // seconds after the room had already paused.
+    if (!shouldApplyMusicSync(lastSyncRef.current, now, songChanged || action.kind === 'pause')) {
       // A throttled resume while the player is paused produces no further
       // status updates to retrigger this effect, so playback stayed
       // paused until the next poll. Schedule one retry at the deadline.

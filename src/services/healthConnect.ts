@@ -219,15 +219,19 @@ const between = (start: Date, end: Date) => ({ operator: 'between' as const, sta
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /**
  * Health Connect aggregates return zero when no record exists.
- * Active calories are known only when a real data origin contributed.
- * A true recorded zero keeps its origin and stays zero.
+ * A positive value proves a real record, so it stays known even
+ * when the origin list is missing. Only zero is ambiguous: a true
+ * recorded zero keeps its origin and stays zero, while zero with
+ * no origin stays unknown.
  */
 export function knownAggregateValue(
   value: number | undefined,
   dataOrigins: readonly string[] | undefined,
 ): number | null {
-  if (!dataOrigins?.length) return null;
-  return nonnegative(value);
+  const known = nonnegative(value);
+  if (known === null) return null;
+  if (known > 0) return known;
+  return dataOrigins?.length ? 0 : null;
 }
 export function readHealthConnectSummary(date: string, accountId?: string): Promise<HealthConnectSummary> {
   const key = `${scope(accountId)}:${date}`;

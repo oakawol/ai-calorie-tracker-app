@@ -16,6 +16,21 @@ const trim = (value: number, digits = 1) => {
   return trimmed === '-0' ? '0' : trimmed;
 };
 
+
+/**
+ * Settings search in plain words. Small joining words never block a
+ * match, so date of birth finds Personal Info and change my
+ * password finds Reset Password. Punctuation and dashes in the
+ * search split into plain words too.
+ */
+const SETTINGS_SEARCH_FILLER = new Set(['a', 'an', 'and', 'for', 'in', 'my', 'of', 'on', 'the', 'to']);
+export function settingsSearchMatches(section: string, keywords: string, search: string): boolean {
+  const tokens = search.toLowerCase().split(/[^a-z0-9]+/).filter(token => token && !SETTINGS_SEARCH_FILLER.has(token));
+  if (!tokens.length) return true;
+  const haystack = `${section} ${keywords}`.toLowerCase();
+  return tokens.every(token => haystack.includes(token));
+}
+
 export function weightValueKg(kg: number, unit: UnitSystem): number {
   return unit === 'imperial' ? finite(kg) * KG_TO_LB : finite(kg);
 }

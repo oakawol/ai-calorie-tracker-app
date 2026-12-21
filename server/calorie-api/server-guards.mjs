@@ -13,7 +13,10 @@ export function isValidDateString(value) {
   const month = Number(match[2]);
   const day = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  // A diary date outside a human lifetime range is poison,
+  // not a log: year 9999 would break every week calculation.
+  return year >= 1900 && year <= 2100
+    && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
 const DIARY_ARRAY_SECTIONS = [
@@ -40,6 +43,10 @@ const DIARY_NUMBER_FIELDS = new Set([
   'fiberGoalG', 'sleepGoalHours', 'weeklyRateKg', 'profilePhotoUpdatedAt',
   'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g',
   'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g',
+  'weightKg', 'serving_grams', 'pack_weight_grams', 'label_serving_grams',
+  'price_inr', 'printed_per_serve_calories', 'adherence', 'current',
+  'longest', 'freezes', 'freezesUsed', 'nextFreezeIn', 'soundVolume',
+  'dayCutoffHour', 'fastingTargetHours', 'glassSizeMl', 'reminderFrequency',
 ]);
 const DIARY_STRING_FIELDS = new Set([
   'id', 'name', 'serving', 'source', 'category', 'barcode', 'brand',
@@ -58,6 +65,82 @@ const DIARY_STRING_ARRAYS = new Set([
   'comments', 'homeNutrients', 'healthSourcePriority',
 ]);
 
+// Diary numbers carry physical ranges, generous enough for a
+// large pack or a feast and tight enough that a negative or
+// absurd value never poisons the phone merge or the weekly
+// report. Zero stays allowed where the app writes a placeholder
+// or an honest zero nutrient. Only a coach adjustment may be
+// negative, and only inside its own range.
+const DIARY_NUMBER_RANGES = {
+  calories: [0, 200000], estimated_calories: [0, 200000],
+  printed_per_serve_calories: [0, 20000], burnKcal: [0, 50000],
+  protein: [0, 10000], carbs: [0, 10000], fat: [0, 10000],
+  fiber: [0, 10000], sugar: [0, 10000], saturatedFat: [0, 10000],
+  transFat: [0, 10000], addedSugar: [0, 10000],
+  protein_g: [0, 10000], carbs_g: [0, 10000], fat_g: [0, 10000],
+  fiber_g: [0, 10000], sugar_g: [0, 10000], saturated_fat_g: [0, 10000],
+  trans_fat_g: [0, 10000], added_sugar_g: [0, 10000],
+  sodiumMg: [0, 2000000], sodium_mg: [0, 2000000],
+  servingGrams: [0, 20000], serving_grams: [0, 20000],
+  pack_weight_grams: [0, 5000], label_serving_grams: [0, 5000],
+  weight: [0, 1000], weightKg: [0, 1000], targetWeight: [0, 1000],
+  startWeight: [0, 1000], height: [0, 300], age: [0, 150],
+  bodyFatPct: [0, 100], waistCm: [0, 300], chestCm: [0, 300],
+  armCm: [0, 300], thighCm: [0, 300], activity: [0, 10],
+  weeklyRateKg: [0, 5], proteinGoalG: [0, 1000], fiberGoalG: [0, 1000],
+  waterMl: [0, 100000], amountMl: [0, 100000], waterGoalMl: [0, 100000],
+  glassSizeMl: [0, 5000], hours: [0, 168], sleepGoalHours: [0, 24],
+  fastingTargetHours: [0, 168], dayCutoffHour: [0, 23],
+  steps: [0, 500000], dailyStepsGoal: [0, 500000],
+  distanceKm: [0, 1000], price: [0, 1000000], priceInr: [0, 1000000],
+  price_inr: [0, 1000000], completeness: [0, 1], adherence: [0, 10],
+  score: [0, 1000], rating: [0, 10], soundVolume: [0, 1],
+  adjustment: [-10000, 10000], goal: [0, 200000],
+  likes: [0, 1000000], logCount: [0, 1000000],
+  current: [0, 100000], longest: [0, 100000], freezes: [0, 100000],
+  freezesUsed: [0, 100000], nextFreezeIn: [0, 100000],
+  reminderFrequency: [0, 1000], version: [0, 1000000000],
+  profilePhotoUpdatedAt: [0, 4102444800000],
+};
+const DIARY_INTEGER_FIELDS = new Set([
+  'steps', 'dailyStepsGoal', 'likes', 'logCount', 'version',
+  'current', 'longest', 'freezes', 'freezesUsed', 'nextFreezeIn',
+  'dayCutoffHour',
+]);
+function diaryNumberInRange(field, value, path = '') {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  // Goal calories and macros are daily targets, tighter than a
+  // logged feast or a large pack total.
+  let range = DIARY_NUMBER_RANGES[field];
+  if (path.startsWith('goals.') || path.includes('.goals.')
+    || path.startsWith('coachCheckins.goals.')
+    || path.includes('previousGoals.')) {
+    if (field === 'calories') range = [0, 20000];
+    if (['protein', 'carbs', 'fat', 'fiber'].includes(field)) range = [0, 2000];
+  }
+  if (range && (value < range[0] || value > range[1])) return false;
+  if (!range && value < 0) return false;
+  if (DIARY_INTEGER_FIELDS.has(field) && !Number.isInteger(value)) return false;
+  return true;
+}
+// Per 100 g values fit inside 100 g. Micronutrient values are
+// never negative and never absurd, whatever the vitamin unit.
+function diaryObjectNumberInRange(objectKey, field, value, path) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return false;
+  if (objectKey === 'nutritionPer100g') {
+    if (field === 'calories' || field === 'calories_kcal') return value <= 1000;
+    if (field === 'sodiumMg' || field === 'sodium_mg') return value <= 40000;
+    if (DIARY_NUMBER_RANGES[field]) return value <= 102;
+    return value <= 100000;
+  }
+  if (objectKey === 'micronutrients') {
+    if (field === 'sodium_mg') return value <= 2000000;
+    if (field.endsWith('_g')) return value <= 10000;
+    return value <= 1000000;
+  }
+  return diaryNumberInRange(field, value, path);
+}
+
 function validateDiaryNested(value, field, depth = 0) {
   if (depth > 12) return field;
   if (Array.isArray(value)) {
@@ -75,7 +158,7 @@ function validateDiaryNested(value, field, depth = 0) {
       if (!isObject(entry)) return path;
       for (const [nutrient, amount] of Object.entries(entry)) {
         if (amount === undefined || amount === null) continue;
-        if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+        if (!diaryObjectNumberInRange(key, nutrient, amount, path)) {
           return `${path}.${nutrient}`;
         }
       }
@@ -89,12 +172,13 @@ function validateDiaryNested(value, field, depth = 0) {
     // ingredients, so it is checked only as a scalar.
     if (key === 'quantity') {
       if (typeof entry !== 'number' && typeof entry !== 'string') return path;
-      if (typeof entry === 'number' && !Number.isFinite(entry)) return path;
+      if (typeof entry === 'number'
+        && (!Number.isFinite(entry) || entry < 0 || entry > 100000)) return path;
       continue;
     }
     if (key === 'goal' && typeof entry === 'string') continue;
     if (DIARY_NUMBER_FIELDS.has(key)
-      && (typeof entry !== 'number' || !Number.isFinite(entry))) return path;
+      && !diaryNumberInRange(key, entry, path)) return path;
     if (DIARY_STRING_FIELDS.has(key) && key !== 'photoId' && key !== 'goal'
       && typeof entry !== 'string') return path;
     if (DIARY_BOOLEAN_FIELDS.has(key) && typeof entry !== 'boolean') return path;

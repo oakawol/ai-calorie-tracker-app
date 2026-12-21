@@ -11,7 +11,7 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, HOME_NUTRIENT_PICKS, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -284,27 +284,23 @@ export default function SettingsScreen() {
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = useMemo(() => {
-    const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!tokens.length) return sections;
+    if (!search.trim()) return sections;
     const keywords: Record<string, string> = {
-      'Personal Info': 'personal info name email phone date birth dob age gender height profile photo',
-      'App Settings': 'app settings system appearance theme dark light black white unit navigation sound volume day cutoff home nutrients dynamic calories fasting hydration glass waking reminder reminders notifications integrations health icon',
-      'Chat Media': 'chat media cache storage photos videos phone offline clear cloud video',
-      'App Updates': 'app updates update version ota download',
+      'Personal Info': 'personal info name email phone date birth dob age gender height profile photo picture',
+      'App Settings': 'app settings system appearance theme dark light black white mode unit navigation sound volume day cutoff home nutrients dynamic calories fasting water hydration glass waking sleep reminder reminders notifications integrations health steps icon',
+      'Chat Media': 'chat media cache storage photos videos phone offline clear cloud video download',
+      'App Updates': 'app updates update version ota download new',
       'Body Fat Precision': 'body fat precision percent lean mass',
       'Gemini API Key': 'gemini api key scanner ai intelligence openai provider model',
-      'Reset Password': 'reset password sign in email code login',
-      'Manage Subscription': 'manage subscription plan free trial cancel',
-      'Help and Support': 'help support stuck sync problem',
+      'Reset Password': 'reset change password sign in email code login forgot',
+      'Manage Subscription': 'manage subscription plan free trial cancel premium pay',
+      'Help and Support': 'help support stuck sync problem contact',
       'Refer a Friend': 'refer friend invite share',
       Sources: 'sources formula calculation privacy license database',
       About: 'about version privacy license animation',
-      'Log Out': 'log out logout sign out account',
+      'Log Out': 'log out logout sign out account leave',
     };
-    return sections.filter((section) => {
-      const haystack = `${section} ${keywords[section] ?? ''}`.toLowerCase();
-      return tokens.every(token => haystack.includes(token));
-    });
+    return sections.filter((section) => settingsSearchMatches(section, keywords[section] ?? '', search));
   }, [search, sections]);
   useEffect(() => {
     if (search.trim() && visibleSections.length) setOpenSection(visibleSections[0]!);
@@ -402,7 +398,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
               <Field label="Phone with country code" value={phone} onChange={setPhone} keyboardType="phone-pad" />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value); }} keyboardType="numbers-and-punctuation" />
+              <Field label="Date of birth year month day" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; setDob(value); }} keyboardType="numbers-and-punctuation" />
               <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
@@ -432,7 +428,7 @@ export default function SettingsScreen() {
                 const cleanDob = dob.trim();
                 const dobAge = cleanDob ? ageFromDateOfBirth(cleanDob) : null;
                 if (cleanDob && dobAge === null) {
-                  setMessage('Enter a real date of birth as YYYY-MM-DD, or leave it blank.'); return;
+                  setMessage('Enter a real date of birth with year first, then month, then day, or leave it blank.'); return;
                 }
                 if (dobAge !== null && (dobAge < 18 || dobAge > 100)) {
                   setMessage('Date of birth should give an age between 18 and 100 years.'); return;

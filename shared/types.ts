@@ -94,10 +94,10 @@ export interface ScannerEstimate {
   ingredients?: IngredientEstimate[];
   unknown_nutrients?: UnknownNutrient[];
 }
-export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number }
+export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number | null }
 export interface WeeklySummary {
-  days: WeeklyDay[]; loggedDays: number; average: Macros; adherence: number;
-  proteinAdherence: number; carbsAdherence: number; fatAdherence: number;
+  days: WeeklyDay[]; loggedDays: number; average: Macros; adherence: number | null;
+  proteinAdherence: number | null; carbsAdherence: number | null; fatAdherence: number | null;
 }
 
 export interface SleepLog { id: string; date: string; hours: number; start?: string; end?: string }

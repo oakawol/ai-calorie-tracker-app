@@ -53,6 +53,30 @@ function localBannerSuppressedByPush(): boolean {
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 
+// Push registration, ntfy and push test requests get a deadline
+// held through the body read. A hung register fetch used to hold
+// the in flight registration forever, so no foreground repost or
+// retry ever ran and closed app alerts silently stopped.
+export const PUSH_REQUEST_TIMEOUT_MS = 15000;
+export const PUSH_TEST_TIMEOUT_MS = 30000;
+
+async function notificationApiFetch(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = PUSH_REQUEST_TIMEOUT_MS,
+): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    if (controller.signal.aborted) throw new Error('timed out');
+    return { ok: response.ok, status: response.status, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const activeRoomListeners = new Set<(roomId: string | null) => void>();
 export function setActiveChatRoom(roomId: string | null, secret = false): void {
   activeRoomSecret = roomId !== null && secret;
@@ -107,12 +131,11 @@ export async function refreshNtfyCompanionStatus(): Promise<boolean> {
       ntfyCompanionConnected = false;
       return false;
     }
-    const response = await fetch(`${CALORIE_API_URL}/rooms/ntfy/status`, {
+    const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/ntfy/status`, {
       headers: { Authorization: `Bearer ${session}` },
     }).catch(() => null);
     if (!response?.ok) return ntfyCompanionConnected;
-    const body = await response.json().catch(() => ({})) as { connected?: unknown };
-    ntfyCompanionConnected = body.connected === true;
+    ntfyCompanionConnected = response.body.connected === true;
     return ntfyCompanionConnected;
   } catch {
     return ntfyCompanionConnected;
@@ -140,7 +163,7 @@ export type NtfyCompanionDetails = NtfyCompanionStatus & {
 async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE'): Promise<Record<string, unknown>> {
   const session = await oracleSessionToken().catch(() => null);
   if (!session) throw new Error('Sign in first so your private alerts can connect.');
-  const response = await fetch(`${CALORIE_API_URL}${path}`, {
+  const response = await notificationApiFetch(`${CALORIE_API_URL}${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${session}`,
@@ -149,11 +172,10 @@ async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE'): Promise
     ...(method === 'GET' ? {} : { body: '{}' }),
   }).catch(() => null);
   if (!response) throw new Error('Check your internet and try again.');
-  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
-    throw new Error(typeof body.error === 'string' ? body.error : 'Companion alerts could not update. Try again.');
+    throw new Error(typeof response.body.error === 'string' ? response.body.error : 'Companion alerts could not update. Try again.');
   }
-  return body;
+  return response.body;
 }
 
 function ntfyStatusFromBody(body: Record<string, unknown>): NtfyCompanionStatus {
@@ -354,7 +376,7 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
       return { permission: true, push: true, reason: 'registered' };
     }
     if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
-    const response = await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
+    const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
       body: JSON.stringify({ token, platform: Platform.OS, tokenType }),
@@ -415,6 +437,7 @@ export async function unregisterChatNotifications(knownSession?: string): Promis
   registerGeneration += 1;
   registerInFlight = null;
   seenMusicInvites.clear();
+  seenChatBanners.clear();
   await clearPendingDeliveredAcks();
   let token = lastRegisteredToken;
   let tokenType = lastRegisteredTokenType;
@@ -446,7 +469,7 @@ export async function unregisterChatNotifications(knownSession?: string): Promis
   // server would keep this device token for a signed out account.
   const session = knownSession ?? await oracleSessionToken().catch(() => null);
   if (!session) return;
-  await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
+  await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
     body: JSON.stringify({ token, tokenType }),
@@ -464,13 +487,13 @@ export async function sendTestChatPush(): Promise<{ attempted: number; accepted:
   if (!registration.push) return { attempted: 0, accepted: 0, reason: registration.reason };
   const session = await oracleSessionToken().catch(() => null);
   if (!session) return { attempted: 0, accepted: 0, reason: 'no-session' };
-  const response = await fetch(`${CALORIE_API_URL}/rooms/push-test`, {
+  const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
     body: '{}',
-  }).catch(() => null);
+  }, PUSH_TEST_TIMEOUT_MS).catch(() => null);
   if (!response?.ok) return { attempted: 0, accepted: 0, reason: 'server-error' };
-  const body = await response.json().catch(() => ({})) as { attempted?: number; accepted?: number; failures?: Record<string, number> };
+  const body = response.body as { attempted?: number; accepted?: number; failures?: Record<string, number> };
   return { attempted: body.attempted ?? 0, accepted: body.accepted ?? 0, reason: 'sent', failures: body.failures };
 }
 
@@ -479,14 +502,39 @@ export async function clearChatBadge(): Promise<void> {
   try { await (await notifications()).setBadgeCountAsync(0); } catch { /* best effort */ }
 }
 
+// Message ids already bannered in this process. The socket and a
+// room refresh can report the same message, and both used to
+// schedule a banner. The claim lands before scheduling, after
+// permission is known, with no await between the recheck and the
+// claim, so a concurrent duplicate always sees it.
+const seenChatBanners = new Set<string>();
+const seenMusicInvites = new Set<string>();
+
+function claimSeenBanner(seen: Set<string>, id: string, max: number): boolean {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  while (seen.size > max) {
+    const oldest = seen.values().next().value;
+    if (oldest === undefined || oldest === id) break;
+    seen.delete(oldest);
+  }
+  return true;
+}
+
 export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean; secret?: boolean }): Promise<void> {
   const mentionedEarly = !!me && (message.mentions ?? []).includes(me);
   if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
   if (localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === message.roomId || isNtfyCompanionConnected()) return;
+  if (seenChatBanners.has(message.id)) return;
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
+    // Recheck after the awaits: the room may have opened, push
+    // registration may have landed, or a duplicate report may
+    // have claimed this message while permission was loading.
+    if (activeRoomId === message.roomId || localBannerSuppressedByPush() || isNtfyCompanionConnected()) return;
+    if (!claimSeenBanner(seenChatBanners, message.id, 500)) return;
     const preview = message.kind === 'image' ? '📷 Photo sent'
       : message.kind === 'voice' ? '🎤 Voice note received'
       : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent`
@@ -494,24 +542,33 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
       : message.text.slice(0, 120);
     const mentioned = !!me && (message.mentions ?? []).includes(me);
     const secret = options?.secret === true;
-    await module.scheduleNotificationAsync({
-      content: {
-        title: secret ? SECRET_NOTIFICATION_TEXT : mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
-        body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName}: ${preview}`,
-        sound: 'default',
-        // No room or message id in the secret payload. The tap can
-        // only open Home and can never name the room.
-        data: secret
-          ? secretNotificationData()
-          : { url: '/chat', roomId: message.roomId },
-        categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
-      },
-      trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
-    });
+    try {
+      await module.scheduleNotificationAsync({
+        // Stable identifier, so a duplicate report replaces the
+        // same banner instead of stacking a second one. The
+        // secret identifier is a hash only: no room or message id
+        // rides along in the notification request.
+        identifier: secret
+          ? `oakawol-steps-${sha256(message.id).slice(0, 24)}`
+          : `oakawol-chat-${message.id}`,
+        content: {
+          title: secret ? SECRET_NOTIFICATION_TEXT : mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
+          body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName}: ${preview}`,
+          sound: 'default',
+          // No room or message id in the secret payload. The tap can
+          // only open Home and can never name the room.
+          data: secret
+            ? secretNotificationData()
+            : { url: '/chat', roomId: message.roomId },
+          categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
+        },
+        trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
+      });
+    } catch {
+      seenChatBanners.delete(message.id);
+    }
   } catch { /* notification is best effort */ }
 }
-
-const seenMusicInvites = new Set<string>();
 
 // Local heads up while the app is alive but the room is not open.
 // Closed app delivery uses the server push path when a token exists.
@@ -525,26 +582,34 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
+    // Recheck after the awaits and claim before scheduling, so
+    // opening the room or a duplicate invite report during the
+    // permission load cannot banner twice or into the open room.
+    if (activeRoomId === roomId || localBannerSuppressedByPush() || isNtfyCompanionConnected()) return;
+    if (!claimSeenBanner(seenMusicInvites, invite.id, 200)) return;
     const secret = options?.secret === true;
-    await module.scheduleNotificationAsync({
-      // The secret identifier is generic too. No invite id rides
-      // along in the notification request.
-      identifier: secret ? `oakawol-steps-${Date.now()}` : `oakawol-music-${invite.id}`,
-      content: {
-        title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${invite.title}`.slice(0, 120),
-        body: secret ? SECRET_NOTIFICATION_TEXT : `${invite.hostName} is requesting that you listen to this song together`,
-        sound: 'default',
-        data: secret
-          ? secretNotificationData()
-          : { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
-        categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
-      },
-      trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
-    });
-    seenMusicInvites.add(invite.id);
-    if (seenMusicInvites.size > 200) {
-      const oldest = seenMusicInvites.values().next().value;
-      if (oldest !== undefined) seenMusicInvites.delete(oldest);
+    try {
+      await module.scheduleNotificationAsync({
+        // Stable identifier: a duplicate replaces the same banner.
+        // The secret identifier is a hash only, with no invite id
+        // in the notification request, and it never changes per
+        // report the way the old time based identifier did.
+        identifier: secret
+          ? `oakawol-steps-${sha256(invite.id).slice(0, 24)}`
+          : `oakawol-music-${invite.id}`,
+        content: {
+          title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${invite.title}`.slice(0, 120),
+          body: secret ? SECRET_NOTIFICATION_TEXT : `${invite.hostName} is requesting that you listen to this song together`,
+          sound: 'default',
+          data: secret
+            ? secretNotificationData()
+            : { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
+          categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
+        },
+        trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
+      });
+    } catch {
+      seenMusicInvites.delete(invite.id);
     }
   } catch { /* notification is best effort */ }
 }

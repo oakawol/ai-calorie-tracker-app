@@ -521,11 +521,11 @@ export default function ProgressScreen() {
 
       <Card>
         <Text style={s.label}>This week, in balance</Text>
-        <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
+        <Text style={s.sub}>{week.loggedDays ? `Based on ${week.loggedDays} logged days. Missing days are not counted.` : 'No logged days this week. Adherence is unknown.'}</Text>
         {([['Protein', week.proteinAdherence, C.peach], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
           <View key={label} style={{ gap: 10 }}>
-            <View style={[s.row, { flexWrap: 'wrap' }]}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
-            <Progress value={value / 100} color={color} />
+            <View style={[s.row, { flexWrap: 'wrap' }]}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value === null ? 'Unknown adherence' : `${value}% adherence`}</Text></View>
+            {value !== null && <Progress value={value / 100} color={color} />}
           </View>
         ))}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

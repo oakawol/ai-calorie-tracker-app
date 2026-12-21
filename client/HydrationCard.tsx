@@ -73,7 +73,7 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
     </View>
     <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
       <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{floor ? '≥' : ''}{formatWaterPairMl(total, goal, waterUnit)}</Text>
-      <Text style={s.sub}>{formatWaterMl(total, waterUnit)} · {goal > 0 ? Math.round(total / goal * 100) : 0}%</Text>
+      <Text style={s.sub}>{floor ? '≥' : ''}{formatWaterMl(total, waterUnit)} · {goal > 0 ? `${floor ? '≥' : ''}${Math.round(total / goal * 100)}%` : 'Unknown percent'}</Text>
     </View>
     <HydrationLiquid active={focused} fraction={goal > 0 ? Math.min(1, total / goal) : 0} />
     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>

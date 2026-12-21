@@ -79,7 +79,7 @@ const INGREDIENT_PROFILES = {
   almond: { gramsPerPiece: 1.2, values: { fiber_g: 12.5, sugar_g: 4.35, sodium_mg: 1, saturated_fat_g: 3.8, vitamin_a_mcg: 0, vitamin_c_mg: 0, vitamin_d_mcg: 0, vitamin_e_mg: 25.63, vitamin_k_mcg: 7, vitamin_b1_mg: 0.205, vitamin_b2_mg: 1.138, vitamin_b3_mg: 3.618, vitamin_b6_mg: 0.137, vitamin_b12_mcg: 0, folate_mcg: 44, iron_mg: 3.71, calcium_mg: 269, potassium_mg: 733, magnesium_mg: 270, zinc_mg: 3.12 } },
   chia: { gramsPerTablespoon: 12, values: { fiber_g: 34.4, sugar_g: 0, sodium_mg: 16, saturated_fat_g: 3.33, vitamin_c_mg: 1.6, vitamin_d_mcg: 0, vitamin_e_mg: 0.5, vitamin_b1_mg: 0.62, vitamin_b2_mg: 0.17, vitamin_b3_mg: 8.83, vitamin_b12_mcg: 0, folate_mcg: 49, iron_mg: 7.72, calcium_mg: 631, potassium_mg: 407, magnesium_mg: 335, zinc_mg: 4.58 } },
 };
-const INGREDIENT_ALIASES = { banana: 'banana', kela: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
+const INGREDIENT_ALIASES = { banana: 'banana', bananas: 'banana', kela: 'banana', kelas: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
 function ingredientMicroFor(log) {
   const serving = String(log?.serving || '').replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '');
   const text = /[,;+]/.test(serving) ? serving : /[,;+]/.test(String(log?.transcript || '')) ? String(log.transcript) : serving;
@@ -88,11 +88,16 @@ function ingredientMicroFor(log) {
   let unknownWeight = false;
   let unmatchedClause = false;
   for (const clause of clauses) {
-    const match = clause.trim().match(/^(\d+(?:\.\d+)?|half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das)\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
+    const match = clause.trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
     if (!match) { unmatchedClause = true; continue; }
-    const quantity = Number(match[1]) || { half: 0.5, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 }[match[1].toLowerCase()];
-    const unit = String(match[2] || '').toLowerCase();
-    const phrase = match[3].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+    // A fraction amount is a fraction, never its denominator:
+    // 1/2 banana is half a banana. Plural bananas and kelas
+    // match the same profile as the singular.
+    const quantity = match[1] && match[2]
+      ? Number(match[1]) / Number(match[2])
+      : Number(match[3]) || { half: 0.5, quarter: 0.25, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10 }[String(match[3]).toLowerCase()];
+    const unit = String(match[4] || '').toLowerCase();
+    const phrase = match[5].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
     const alias = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length).find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
     if (!alias || !Number.isFinite(quantity) || quantity <= 0) { unmatchedClause = true; continue; }
     const profile = INGREDIENT_PROFILES[INGREDIENT_ALIASES[alias]];
@@ -229,7 +234,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   let microMatched = 0;
   const foods = new Map();
   const days = dates.map(date => ({
-    date, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, meals: 0,
+    date, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, fiberCoverage: 0, meals: 0,
     waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.amountMl), 0),
     foodWaterMl: 0,
     sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.hours), 0) || null,
@@ -250,7 +255,10 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
       microMatched += 1;
       for (const [key, value] of Object.entries(micro.values)) micros[key] = (micros[key] || 0) + value;
       for (const [key, value] of Object.entries(micro.coverage)) microCoverageTotals[key] = (microCoverageTotals[key] || 0) + value;
-      if (day) day.fiber += micro.values.fiber_g || 0;
+      if (day) {
+        day.fiber += micro.values.fiber_g || 0;
+        day.fiberCoverage += micro.coverage.fiber_g || 0;
+      }
     }
   }
   const logged = days.filter(d => d.meals > 0);
@@ -266,10 +274,34 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
       : 10 * weight + 6.25 * height - 5 * num(profile.age) + (profile.sex === 'male' ? 5 : profile.sex === 'female' ? -161 : profile.sex === 'transgender' && profile.calculationBasis === 'male' ? 5 : profile.sex === 'transgender' && profile.calculationBasis === 'female' ? -161 : -78);
   }
   const maintenance = bmr ? Math.round(bmr * (num(profile.activity) || 1.375)) : null;
+  // Coverage never rounds a partial week to full or a tiny
+  // known part to zero: 199 of 200 logs is 99.5 percent, one
+  // known log in a thousand is 0.1 percent, and both stay
+  // partial floors instead of exact totals.
+  const coverageRawFor = key => logs.length
+    ? Math.min(1, Math.max(0, (microCoverageTotals[key] || 0) / logs.length)) : 0;
+  const coveragePctFor = key => {
+    const raw = coverageRawFor(key);
+    if (raw <= 0) return 0;
+    if (raw >= 1) return 100;
+    return Math.min(99.9, Math.max(0.1, Math.round(raw * 1000) / 10));
+  };
+  for (const day of days) {
+    day.fiberCoveragePct = day.meals
+      ? Math.min(100, Math.round((day.fiberCoverage / day.meals) * 1000) / 10) : 0;
+    if (day.meals && day.fiberCoverage > 0 && day.fiberCoverage < day.meals) {
+      day.fiberCoveragePct = Math.min(99.9, Math.max(0.1, day.fiberCoveragePct));
+    }
+    day.fiberPartial = day.meals > 0 && day.fiberCoverage > 0 && day.fiberCoverage < day.meals;
+    delete day.fiberCoverage;
+  }
+  const fiberCoveragePct = coveragePctFor('fiber_g');
+  const fiberPartial = coverageRawFor('fiber_g') > 0 && coverageRawFor('fiber_g') < 1;
   const totals = {
     calories: Math.round(sum('calories')), protein: Math.round(sum('protein')),
     carbs: Math.round(sum('carbs')), fat: Math.round(sum('fat')),
     fiber: micros.fiber_g === undefined ? null : Math.round(micros.fiber_g * 10) / 10,
+    fiberCoveragePct, fiberPartial,
     waterMl: Math.round(sum('waterMl')), foodWaterMl: Math.round(sum('foodWaterMl')),
   };
   const deficitKcal = maintenance && logged.length ? Math.round(maintenance * logged.length - totals.calories) : null;
@@ -277,14 +309,23 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     const value = micros[t.key] === undefined ? null : Math.round(micros[t.key] * 10) / 10;
     const dailyTarget = t.key === 'fiber_g' ? goals.fiber : t.rda;
     const weeklyTarget = Math.round(dailyTarget * 7 * 10) / 10;
-    const coveragePct = logs.length ? Math.round((microCoverageTotals[t.key] || 0) / logs.length * 100) : 0;
-    return { ...t, value, weeklyTarget, coveragePct, known: coveragePct > 0 && value !== null, pct: coveragePct > 0 && value !== null ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0 };
+    const coveragePct = coveragePctFor(t.key);
+    const known = coverageRawFor(t.key) > 0 && value !== null;
+    return {
+      ...t, value, weeklyTarget, coveragePct, known,
+      partial: known && coverageRawFor(t.key) < 1,
+      pct: known ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0,
+    };
   });
   const microCoveragePct = microRows.length ? Math.round(microRows.reduce((sum, row) => sum + row.coveragePct, 0) / microRows.length) : 0;
   const category = keys => {
     const rows = microRows.filter(r => keys.includes(r.key));
     const knownRows = rows.filter(r => r.known);
-    return { rows, pct: knownRows.length ? Math.round(knownRows.reduce((s, r) => s + r.pct, 0) / knownRows.length) : 0 };
+    return {
+      rows,
+      pct: knownRows.length ? Math.round(knownRows.reduce((s, r) => s + r.pct, 0) / knownRows.length) : 0,
+      partial: knownRows.some(row => row.partial),
+    };
   };
   const sleepTotal = sleepLogs.reduce((s, w) => s + pos(w.hours), 0);
   return {
@@ -308,6 +349,7 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
     weightChangeKg: weekWeights.length >= 2
       ? Math.round((weekWeights.at(-1).weight - weekWeights[0].weight) * 10) / 10 : null,
     micros, microRows, microMatched, microTotalEntries: logs.length, microCoveragePct,
+    fiberCoveragePct, fiberPartial,
     categories: {
       bone: category(['vitamin_d_mcg', 'vitamin_k_mcg', 'magnesium_mg', 'calcium_mg', 'zinc_mg']),
       blood: category(['iron_mg', 'zinc_mg', 'vitamin_k_mcg', 'vitamin_b12_mcg', 'folate_mcg']),
@@ -333,7 +375,7 @@ export function reportLines(report) {
     `Calories: ${report.average.calories} kcal${report.goals.calories ? ` (goal ${report.goals.calories})` : ''}`,
     `Protein: ${report.average.protein} g${report.goals.protein ? ` (goal ${report.goals.protein} g)` : ''}`,
     `Carbs: ${report.average.carbs} g`, `Fat: ${report.average.fat} g`,
-    `Fiber estimate: ${report.average.fiber === null ? 'unknown' : `${report.average.fiber} g`}`,
+    `Fiber estimate: ${report.average.fiber === null ? 'unknown' : report.fiberPartial ? `at least ${report.average.fiber} g a day, partial ${report.fiberCoveragePct} percent coverage` : `${report.average.fiber} g`}`,
     `Water logged: ${report.totals.waterMl} ml this week`,
   ];
   if (report.weightChangeKg !== null) lines.push(`Weight change this week: ${report.weightChangeKg > 0 ? '+' : ''}${report.weightChangeKg} kg`);
@@ -577,7 +619,7 @@ function summaryPage(report, pageNo, total) {
   const cards = [
     ['Calories', `${fmt((report.goals.calories || 0) * 7)} kcal`, 'Weekly goal', `${fmt(report.totals.calories)} kcal`, 'Logged', C.coral],
     ['Protein', `${fmt((report.goals.protein || 0) * 7)} g`, 'Weekly goal', `${fmt(report.totals.protein)} g`, 'Logged', C.yellow],
-    ['Fiber', `${fmt(report.goals.fiber * 7)} g`, 'Weekly goal', report.totals.fiber === null ? 'Unknown' : `${fmt(report.totals.fiber, 1)} g`, 'Estimated', C.green],
+    ['Fiber', `${fmt(report.goals.fiber * 7)} g`, 'Weekly goal', report.totals.fiber === null ? 'Unknown' : `${report.totals.fiberPartial ? 'at least ' : ''}${fmt(report.totals.fiber, 1)} g`, report.totals.fiberPartial ? 'Partial estimate' : 'Estimated', C.green],
   ];
   cards.forEach(([title, goalV, goalL, loggedV, loggedL, color], i) => {
     const x = 34 + i * 179;
@@ -615,7 +657,7 @@ function nutritionPage(report, pageNo, total) {
   const charts = [
     [34, 520, 'Calories', `Total: ${fmt(report.totals.calories)} kcal`, report.days.map(d => Math.round(d.calories)), report.goals.calories, C.coral, ''],
     [304, 520, 'Protein', `Total: ${fmt(report.totals.protein)} g`, report.days.map(d => Math.round(d.protein)), report.goals.protein, C.yellow, 'g'],
-    [34, 330, 'Fiber (est.)', report.totals.fiber === null ? 'Total: Unknown' : `Total: ${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
+    [34, 330, 'Fiber (est.)', report.totals.fiber === null ? 'Total: Unknown' : `Total: ${report.totals.fiberPartial ? 'at least ' : ''}${fmt(report.totals.fiber, 1)} g`, report.days.map(d => Math.round(d.fiber * 10) / 10), report.goals.fiber, C.green, 'g'],
     [304, 330, 'Water logged', `Total: ${fmt(report.totals.waterMl / 1000, 1)} L`, report.days.map(d => Math.round(d.waterMl / 100) / 10), waterGoalL, C.blue, 'L'],
   ];
   for (const [x, y, title, totalText, values, goal, color, unit] of charts) {
@@ -676,7 +718,7 @@ function microPage(report, pageNo, total) {
     for (const row of report.microRows.filter(r => r.group === group)) {
       p.text(row.label, 316, y, 8.8, false);
       p.bar(392, y - 1, 62, 5.5, row.pct / 100, row.pct >= 50 ? C.green : row.pct >= 20 ? C.yellow : C.coral);
-      p.text(row.known ? `${fmt(row.value, row.value < 10 ? 1 : 0)} / ${fmt(row.weeklyTarget)} ${row.unit}` : 'Unknown', 545, y, 7.8, false, C.muted, 'right');
+      p.text(row.known ? `${row.partial ? 'at least ' : ''}${fmt(row.value, row.value < 10 ? 1 : 0)} / ${fmt(row.weeklyTarget)} ${row.unit}` : 'Unknown', 545, y, 7.8, false, C.muted, 'right');
       y -= 14.5;
     }
     y -= 8;
