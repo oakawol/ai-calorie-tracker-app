@@ -12,9 +12,10 @@ function providerTooLargeError(maxBytes) {
 }
 
 export async function readProviderBytes(response, maxBytes) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('A finite provider byte limit is required.');
   const declared = Number(response?.headers?.get?.('content-length') || 0);
   if (declared > maxBytes) {
-    try { await response.body?.cancel?.(); } catch { /* already gone */ }
+    cancelProviderBody(response);
     throw providerTooLargeError(maxBytes);
   }
   const reader = response?.body?.getReader?.();
@@ -40,17 +41,28 @@ export async function readProviderBytes(response, maxBytes) {
   }
   const chunks = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* already gone */ }
-      throw providerTooLargeError(maxBytes);
+  let complete = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) { complete = true; break; }
+      total += value.length;
+      if (total > maxBytes) throw providerTooLargeError(maxBytes);
+      // Copy the individual chunk: a custom provider stream may reuse its
+      // backing storage. A single chunk needs no second concatenation.
+      chunks.push(Buffer.from(value));
     }
-    chunks.push(Buffer.from(value));
+    return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
+  } finally {
+    if (!complete) {
+      try {
+        const cancellation = reader.cancel();
+        cancellation?.catch?.(() => undefined);
+      } catch { /* already gone */ }
+    }
+    try { reader.releaseLock?.(); } catch { /* already released */ }
   }
-  return Buffer.concat(chunks);
+
 }
 
 export async function readProviderText(response, maxBytes = PROVIDER_JSON_MAX_BYTES) {
@@ -108,34 +120,73 @@ export class KeyedSemaphore {
 // with their own shorter attempt timeout.
 export function createRequestDeadline({ timeoutMs, onDisconnect } = {}) {
   const controller = new AbortController();
-  const budgetMs = Math.max(1, timeoutMs || 85000);
+  const budgetMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.max(1, Math.min(2147483647, Math.floor(timeoutMs))) : 85000;
   const expiresAt = Date.now() + budgetMs;
   let reason = '';
-  const timer = setTimeout(() => {
-    reason = 'deadline';
-    controller.abort(new Error('scanner deadline'));
-  }, budgetMs);
-  timer.unref?.();
-  const disconnect = () => {
-    if (controller.signal.aborted) return;
-    reason = 'disconnect';
-    controller.abort(new Error('client disconnected'));
+  let disposed = false;
+  let timer;
+  let unsubscribe;
+  const clearResources = () => {
+    if (timer) { clearTimeout(timer); timer = undefined; }
+    const detach = unsubscribe;
+    unsubscribe = undefined;
+    try { detach?.(); } catch { /* best effort listener cleanup */ }
   };
-  if (onDisconnect) onDisconnect(disconnect);
+  const abort = (why, message) => {
+    if (disposed || reason || controller.signal.aborted) return;
+    reason = why;
+    clearResources();
+    controller.abort(new Error(message));
+  };
+  timer = setTimeout(() => abort('deadline', 'scanner deadline'), budgetMs);
+  timer.unref?.();
+  const disconnect = () => abort('disconnect', 'client disconnected');
+  if (onDisconnect) {
+    try {
+      const detach = onDisconnect(disconnect);
+      if (typeof detach === 'function') unsubscribe = detach;
+      if (controller.signal.aborted) clearResources();
+    } catch (error) {
+      clearResources();
+      throw error;
+    }
+  }
+  const remainingMs = () => Math.max(0, expiresAt - Date.now());
   return {
     signal: controller.signal,
     expiresAt,
-    // Queue waits and child processes get what is left of this
-    // request budget, never a fresh full timeout of their own.
-    remainingMs: () => Math.max(0, expiresAt - Date.now()),
+    remainingMs,
     get reason() { return reason; },
-    expired: () => controller.signal.aborted,
+    expired: () => {
+      if (!disposed && !controller.signal.aborted && remainingMs() === 0) abort('deadline', 'scanner deadline');
+      return controller.signal.aborted;
+    },
     attemptSignal(attemptTimeoutMs) {
-      const attempt = AbortSignal.timeout(Math.max(1, attemptTimeoutMs || 20000));
+      if (disposed) return AbortSignal.abort(new Error('scanner request completed'));
+      if (!remainingMs()) abort('deadline', 'scanner deadline');
+      if (controller.signal.aborted) return controller.signal;
+      const requested = Number.isFinite(attemptTimeoutMs) && attemptTimeoutMs > 0
+        ? Math.floor(attemptTimeoutMs) : 20000;
+      const attempt = AbortSignal.timeout(Math.max(1, Math.min(remainingMs(), requested)));
       return AbortSignal.any([controller.signal, attempt]);
     },
-    dispose() { clearTimeout(timer); },
+    dispose() { disposed = true; clearResources(); },
   };
+}
+
+// Provider exception text can contain a URL, credentials or private OCR.
+// Keep stable diagnostic categories rather than logging arbitrary messages.
+export function safeScannerErrorCode(error) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  return /^(?:scanner_[a-z0-9_]+|packet_[a-z0-9_]+|provider_response_too_large|voice_mismatch|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)$/.test(code) ? code : 'unknown';
+}
+export function safeScannerErrorReason(error) {
+  if (error?.scannerReason === 'not_food_low_confidence') return error.scannerReason;
+  const code = safeScannerErrorCode(error);
+  if (code !== 'unknown') return code;
+  if (error?.name === 'AbortError' || error?.name === 'TimeoutError') return error.name;
+  return 'provider_error';
 }
 
 export function dedupeInFlight(map, key, run) {

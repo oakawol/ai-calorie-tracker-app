@@ -65,7 +65,7 @@ describe('AI chat context', () => {
         ...DEFAULT_PROFILE, displayName: 'Aviral', height: 172, weight: 70, targetWeight: 64,
         goal: 'lose', sex: 'female', calculationBasis: 'female',
       },
-      goals: { ...DEFAULT_GOALS, calories: 1800, protein: 120, carbs: 190, fat: 55, fiber: 30, waterMl: 3000 },
+      goals: { ...DEFAULT_GOALS, calories: 1800, protein: 120, carbs: 190, fat: 55, fiber: 30, waterMl: 3000, manualGoals: true },
       logs: [
         { id: '1', date: '2026-12-17', meal: 'dinner', name: 'Paneer sabzi', serving: '1 bowl', source: 'manual', createdAt: '2026-12-17T14:00:00Z', macros: { calories: 420, protein: 24, carbs: 18, fat: 28 }, fiber: 4 },
         { id: '2', date: '2026-12-03', meal: 'lunch', name: 'Khichdi', serving: '1 bowl', source: 'manual', createdAt: '2026-12-03T08:00:00Z', macros: { calories: 500, protein: 18, carbs: 80, fat: 12 } },

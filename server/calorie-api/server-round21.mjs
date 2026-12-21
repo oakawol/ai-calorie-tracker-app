@@ -173,11 +173,11 @@ export const SCANNER_RESERVED_SHORT_SLOTS = 2;
 
 export class ScannerPrioritySemaphore {
   constructor({ globalMax = 12, perUserMax = 3, reservedShortSlots = SCANNER_RESERVED_SHORT_SLOTS } = {}) {
-    this.globalMax = Math.max(1, Math.floor(globalMax) || 1);
-    this.perUserMax = Math.max(1, Math.floor(perUserMax) || 1);
+    this.globalMax = Number.isFinite(globalMax) ? Math.max(1, Math.floor(globalMax) || 1) : 1;
+    this.perUserMax = Number.isFinite(perUserMax) ? Math.max(1, Math.floor(perUserMax) || 1) : 1;
     this.reservedShortSlots = Math.min(
       this.globalMax - 1,
-      Math.max(0, Math.floor(reservedShortSlots) || 0),
+      Number.isFinite(reservedShortSlots) ? Math.max(0, Math.floor(reservedShortSlots) || 0) : 0,
     );
     this.active = 0;
     this.activeLong = 0;

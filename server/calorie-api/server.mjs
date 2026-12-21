@@ -68,7 +68,7 @@ import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from 
 import { startAttemptRace } from './scanner-race.mjs';
 import {
   DIARY_BODY_MAX_BYTES, PACKET_NEGATIVE_CACHE_TTL_MS,
-  bufferMayHaveSensitiveMetadata, cancelProviderBody, createRequestDeadline,
+  bufferMayHaveSensitiveMetadata, cancelProviderBody, createRequestDeadline, safeScannerErrorCode, safeScannerErrorReason,
   dedupeInFlight, mentionIds, metadataStripRejected, readProviderBytes,
   readProviderJson, readProviderText,
 } from './server-round5.mjs';
@@ -1220,15 +1220,23 @@ function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
     throw error;
   }
   let context = null;
-  const deadline = createRequestDeadline({
-    timeoutMs,
-    onDisconnect: disconnect => res.once('close', () => {
-      // A background Luna refinement keeps the scan alive after
-      // the fast Gemini answer is sent. The response closing is
-      // expected then and must not abort Luna.
-      if (!res.writableEnded && !context?.keepAlive) disconnect();
-    }),
-  });
+  let deadline;
+  try {
+    deadline = createRequestDeadline({
+      timeoutMs,
+      onDisconnect: disconnect => {
+        const onClose = () => {
+          // The fast answer may intentionally keep Luna refinement alive.
+          if (!res.writableEnded && !context?.keepAlive) disconnect();
+        };
+        res.once('close', onClose);
+        return () => res.off('close', onClose);
+      },
+    });
+  } catch (error) {
+    release();
+    throw error;
+  }
   // One packet search slot per scan, photo, typed and voice
   // alike. The first identity that reaches search claims it;
   // fallbacks and identity rescue reuse its candidate or finish
@@ -1253,16 +1261,14 @@ function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
 }
 const scannerLogToken = value => String(value || 'unknown').replace(/\s+/g, '_').slice(0, 120) || 'unknown';
 function scannerLogReason(error) {
-  if (error?.scannerReason) return scannerLogToken(error.scannerReason);
-  if (error?.code === 'voice_mismatch') return 'voice_mismatch';
-  return String(error?.message || error?.code || 'unknown').replace(/\s+/g, ' ').trim().slice(0, 180) || 'unknown';
+  return safeScannerErrorReason(error);
 }
 function logScannerAttempt(scope, provider, model, outcome, code, reason) {
   const cleanReason = String(reason || 'unknown').replace(/\s+/g, ' ').trim().slice(0, 180) || 'unknown';
   console.log(`${scope} attempt provider=${scannerLogToken(provider)} model=${scannerLogToken(model)} outcome=${scannerLogToken(outcome)} code=${scannerLogToken(code)} reason=${cleanReason}`);
 }
 function logScannerAttemptFailure(scope, provider, model, error, outcome = 'failed') {
-  logScannerAttempt(scope, provider, model, outcome, error?.code || 'unknown', scannerLogReason(error));
+  logScannerAttempt(scope, provider, model, outcome, safeScannerErrorCode(error), scannerLogReason(error));
 }
 const round1 = n => Math.round(n * 10) / 10;
 const round2 = n => Math.round(n * 100) / 100;
