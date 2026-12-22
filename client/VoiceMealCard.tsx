@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
 import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -143,6 +144,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const audioModeSetRef = useRef(false);
+  const recordedOperationRef = useRef<Promise<unknown>>(Promise.resolve());
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
   const lastLevelAtRef = useRef(0);
@@ -185,6 +187,20 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     recordedPayloadRef.current = null;
   }, []);
 
+  // A focus cleanup and unmount can both fire; do not release twice.
+  const recordedCleanupRef = useRef<Promise<unknown> | null>(null);
+  const cancelRecorded = useCallback(() => {
+    if (recordedCleanupRef.current) return;
+    const cleanup = recordedOperationRef.current.catch(() => undefined).then(() =>
+      stopCoachDictation(recorderRef.current, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })),
+    ).catch(() => undefined);
+    recordedOperationRef.current = cleanup;
+    recordedCleanupRef.current = cleanup;
+    void cleanup.finally(() => {
+      if (recordedCleanupRef.current === cleanup) recordedCleanupRef.current = null;
+    });
+  }, []);
+
   const reset = useCallback(() => {
     generationRef.current += 1;
     if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
@@ -197,8 +213,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     clearTimer();
     closeSocket();
     stopNative();
-    if (recorderRef.current.isRecording) void recorderRef.current.stop().catch(() => undefined);
-    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    cancelRecorded();
     clearAudio();
     finalRef.current = '';
     interimRef.current = '';
@@ -216,7 +231,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setSeconds(0);
     setLevels(Array.from({ length: 28 }, () => 0.08));
     setRecordingState('starting');
-  }, [clearAudio, clearTimer, closeSocket, stopNative]);
+  }, [cancelRecorded, clearAudio, clearTimer, closeSocket, stopNative]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -323,12 +338,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     clearTimer();
     stopNative();
     closeSocket();
-    try { if (recorderRef.current.isRecording) void recorderRef.current.stop().catch(() => undefined); } catch { /* gone */ }
-    if (audioModeSetRef.current) {
-      audioModeSetRef.current = false;
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-    }
-  }, [clearTimer, closeSocket, stopNative]);
+    cancelRecorded();
+  }, [cancelRecorded, clearTimer, closeSocket, stopNative]);
 
   const flushMic = useCallback(() => {
     const socket = socketRef.current;
@@ -499,11 +510,18 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     const permission = await AudioModule.requestRecordingPermissionsAsync();
     if (generation !== generationRef.current) return;
     if (!permission.granted) throw new Error('Microphone access was declined. Type your meal below instead.');
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    audioModeSetRef.current = true;
-    await recorder.prepareToRecordAsync();
-    if (generation !== generationRef.current) return;
-    recorder.recordForDuration(180);
+    // Reset may run while Android prepares MediaRecorder. Serialize release
+    // before the next start, and release even when record() was never called.
+    const start = recordedOperationRef.current.catch(() => undefined).then(() =>
+      generation === generationRef.current
+        ? startCoachDictation(recorder,
+          () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
+          () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
+          () => generation === generationRef.current)
+        : false,
+    );
+    recordedOperationRef.current = start;
+    if (!await start || generation !== generationRef.current) return;
     setRecordingState('recording');
     recordingStateRef.current = 'recording';
     setBusy(false);
@@ -533,6 +551,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setLevels(Array.from({ length: 28 }, () => 0.08));
     startTimer(generation);
     try {
+      await recordedOperationRef.current.catch(() => undefined);
+      if (generation !== generationRef.current) return;
       const settings = await getScannerSettings().catch(() => null);
       // An OpenAI compatible provider has no transcription model here.
       // Stop before recording instead of sending the voice to the
@@ -618,10 +638,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       return;
     }
     try {
-      if (recorder.isRecording) await recorder.stop();
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      const stop = recordedOperationRef.current.catch(() => undefined).then(() =>
+        stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })),
+      );
+      recordedOperationRef.current = stop;
+      await stop;
+      if (generation !== generationRef.current) return;
       if (!recorder.uri) throw new Error('No recording is available. Please record your meal again.');
-      recordedPayloadRef.current = await audioUriToPayload(recorder.uri);
+      const payload = await audioUriToPayload(recorder.uri);
+      if (generation !== generationRef.current) return;
+      recordedPayloadRef.current = payload;
       await transcribeRecorded(generation);
     } catch (caught) {
       if (generation !== generationRef.current) return;

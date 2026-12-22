@@ -69,6 +69,24 @@ describe('room voice recorder stays inside the chat', () => {
     expect(result).toEqual({ uri: 'file:///old-voice-note.m4a', failed: true });
   });
 
+  it('rejects Android native stop failure even if the error event is still queued and the old file URI survives', async () => {
+    // SDK55 Android stop returns a status Bundle rather than throwing on
+    // MediaRecorder.stop() RuntimeException. Failure omits the output URL.
+    const uri = 'file:///potentially-corrupt.m4a';
+    const failedStop = {
+      uri,
+      async stop() { return { canRecord: false, isRecording: false, durationMillis: 1200 }; },
+    };
+    expect(await stopRoomRecording(failedStop, async () => {}))
+      .toEqual({ uri, failed: true });
+    const successfulStop = {
+      uri,
+      async stop() { return { canRecord: false, isRecording: false, durationMillis: 1200, url: uri }; },
+    };
+    expect(await stopRoomRecording(successfulStop, async () => {}))
+      .toEqual({ uri, failed: false });
+  });
+
   it('waits for the old native stop and prefers the final URI from a successful recorder', async () => {
     let releaseStop!: () => void;
     const nativeStop = new Promise<void>(resolve => { releaseStop = resolve; });

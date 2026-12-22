@@ -179,35 +179,37 @@ function configStillCurrent(epoch: number): boolean {
  * One background check: read today's steps and post a deduped milestone.
  * Concurrent wakes (observer event + foreground sync) share one run.
  */
-let wakeInFlight: { epoch: number; promise: Promise<string | null> } | null = null;
+let wakeInFlight: { epoch: number; day: string; promise: Promise<string | null> } | null = null;
 export function runBackgroundStepCheck(): Promise<string | null> {
   const epoch = configEpoch;
-  if (wakeInFlight?.epoch === epoch) return wakeInFlight.promise;
-  const current = () => configStillCurrent(epoch);
+  const day = localDate();
+  if (wakeInFlight?.epoch === epoch && wakeInFlight.day === day) return wakeInFlight.promise;
+  const current = () => configStillCurrent(epoch) && localDate() === day;
   const promise = (async () => {
     const config = await readConfig();
-    if (!config.enabled || !configStillCurrent(epoch)) return null;
+    if (!config.enabled || !current()) return null;
     if (foregroundOwnerKnown && foregroundOwner !== config.accountId) return null;
     const health = await getHealthStatus(config.accountId).catch(() => null);
-    if (!configStillCurrent(epoch) || !health) return null;
+    if (!current() || !health) return null;
     if (!health.enabled || health.missing?.includes('steps reading')) {
       await pauseBackgroundStepsMechanism();
       return null;
     }
     const summary = Platform.OS === 'android'
-      ? await readHealthConnectSummary(localDate(), config.accountId)
-      : await readHealthSummary(localDate(), config.accountId);
-    // Off, logout or owner switch during the native read wins.
-    if (!configStillCurrent(epoch)) return null;
+      ? await readHealthConnectSummary(day, config.accountId)
+      : await readHealthSummary(day, config.accountId);
+    // Off, logout, owner switch or a local date change during the native
+    // read wins. Never consume the next day’s notification with yesterday’s steps.
+    if (!current()) return null;
     const milestone = await checkStepMilestones(summary.steps, config.goal, config.accountId, current);
-    if (!configStillCurrent(epoch)) return null;
+    if (!current()) return null;
     await writeConfig(
       { lastCheckAt: new Date().toISOString(), lastSteps: summary.steps },
       epoch,
     ).catch(() => undefined);
     return current() ? milestone : null;
   })();
-  wakeInFlight = { epoch, promise };
+  wakeInFlight = { epoch, day, promise };
   const clear = () => { if (wakeInFlight?.promise === promise) wakeInFlight = null; };
   void promise.then(clear, clear);
   return promise;

@@ -78,7 +78,17 @@ export async function waitForRoomRecordingForeground(
   return false;
 }
 
-type RoomRecorderForStop = { stop(): Promise<void>; readonly uri: string | null };
+/** Expo SDK55 Android may resolve stop() with a status Bundle even on
+ * MediaRecorder.stop() failure; no URL is present on that terminal status. */
+export function androidRecordingStopFailed(status: unknown): boolean {
+  return Boolean(status && typeof status === 'object'
+    && 'canRecord' in status && status.canRecord === false
+    && 'isRecording' in status && status.isRecording === false
+    && 'durationMillis' in status && typeof status.durationMillis === 'number'
+    && (!('url' in status) || typeof status.url !== 'string' || !status.url));
+}
+
+type RoomRecorderForStop = { stop(): Promise<unknown>; readonly uri: string | null };
 
 export async function stopRoomRecording(
   recorder: RoomRecorderForStop,
@@ -89,7 +99,14 @@ export async function stopRoomRecording(
   let uri: string | null = null;
   let failed = false;
   try { uri = recorder.uri; } catch { /* URL may only exist after stopping */ }
-  try { await recorder.stop(); } catch { failed = true; }
+  try {
+    const status = await recorder.stop();
+    // SDK55 Android returns a status Bundle from stop(), even though the
+    // Expo TS declaration says Promise<void>. On a native stop error the
+    // Bundle omits its URL and the error event is queued asynchronously.
+    // The recorder property's old URI alone cannot establish success.
+    if (androidRecordingStopFailed(status)) failed = true;
+  } catch { failed = true; }
   try { uri = recorder.uri ?? uri; } catch { failed = true; }
   try { await restorePlayback(); } catch { /* native audio interrupted */ }
   return { uri, failed };

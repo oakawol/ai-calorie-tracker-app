@@ -204,7 +204,8 @@ describe('round 5 main screens', () => {
     const connect = read('src/services/healthConnect.ts');
     expect(connect).toContain('asleepStages');
     expect(connect).toContain('record.stages');
-    expect(connect).toContain('stepRecords.records.length ? nonnegative(steps?.COUNT_TOTAL) : null');
+    expect(connect).toContain('knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)');
+    expect(connect).toContain('stepRecords?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null');
     expect(connect).toContain('stepBuckets = skeleton.map(() => null)');
   });
 });

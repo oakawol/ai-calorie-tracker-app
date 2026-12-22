@@ -14,11 +14,11 @@ function deferred<T>() {
 
 /** Uses the actual callback bodies with native photo, permission and image
  * preparation mocked; no iOS device or server calls in these regressions. */
-function cameraHarness() {
+function cameraHarness(platform = 'ios') {
   const photo = { uri: 'file://selected.jpg', width: 640, height: 480 };
   const native = deferred<typeof photo>();
   const prep = vi.fn(async () => 'prepared');
-  const launch = vi.fn(async () => ({ canceled: true, assets: [] }));
+  const launch = vi.fn(async (): Promise<{ canceled: boolean; assets: typeof photo[] }> => ({ canceled: true, assets: [] }));
   const request = vi.fn(async () => ({ granted: false }));
   const appState = { currentState: 'active' };
   const session = createFoodCameraSession(true);
@@ -27,7 +27,7 @@ function cameraHarness() {
   const selectedPhoto = { current: captured };
   const noop = () => undefined;
   const context = vm.createContext({
-    Platform: { OS: 'ios' }, AppState: appState, session, openFoodGallery,
+    Platform: { OS: platform }, AppState: appState, session, openFoodGallery,
     ImagePicker: { launchImageLibraryAsync: launch, requestMediaLibraryPermissionsAsync: request,
       UIImagePickerPreferredAssetRepresentationMode: { Compatible: 'compatible' } },
     preparePhotoBase64: prep, makeCapturedPhoto: (payload: string) => ({ base64: payload }),
@@ -52,7 +52,7 @@ function cameraHarness() {
   return { action, session, request, launch, native, photo, prep, appState, setCaptured, setGalleryFirst, onAnalyze };
 }
 
-describe('iOS scanner camera and picker lifecycle', () => {
+describe('Native scanner camera and picker lifecycle', () => {
   it('lets iOS choose one image without full Photos permission and stays in Gallery on cancel', async () => {
     const h = cameraHarness();
     await h.action.pickGallery();
@@ -64,11 +64,34 @@ describe('iOS scanner camera and picker lifecycle', () => {
     expect(source).toContain('Use camera instead');
   });
 
+  it('opens the Android system picker and prepares one selected photo without broad storage authorization', async () => {
+    const h = cameraHarness('android');
+    h.launch.mockResolvedValueOnce({ canceled: false, assets: [h.photo] });
+    await h.action.pickGallery();
+    expect(h.request).not.toHaveBeenCalled();
+    expect(h.launch).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ['images'], allowsEditing: false }));
+    expect(h.prep).toHaveBeenCalledWith(h.photo.uri, 640, 480, undefined, undefined);
+    expect(h.setCaptured).toHaveBeenCalledWith({ base64: 'prepared' });
+    expect(h.session.busy()).toBe(false);
+  });
+
+  it('does not accept an Android picker result after its modal has closed', async () => {
+    const h = cameraHarness('android');
+    const result = deferred<{ canceled: boolean; assets: typeof h.photo[] }>();
+    h.launch.mockReturnValueOnce(result.promise);
+    const picking = h.action.pickGallery();
+    h.session.close();
+    result.resolve({ canceled: false, assets: [h.photo] });
+    await picking;
+    expect(h.prep).not.toHaveBeenCalled();
+    expect(h.setCaptured).not.toHaveBeenCalled();
+  });
+
   it('does not launch or accept stale system picker work after closing', async () => {
     const permission = deferred<{ granted: boolean }>();
     const launch = vi.fn(async () => ({ canceled: false }));
     let alive = true;
-    const open = openFoodGallery({ platform: 'android', isCurrent: () => alive, requestPermission: () => permission.promise, launch });
+    const open = openFoodGallery({ platform: 'other', isCurrent: () => alive, requestPermission: () => permission.promise, launch });
     alive = false;
     permission.resolve({ granted: true });
     expect(await open).toEqual({ status: 'stale' });

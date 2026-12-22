@@ -128,7 +128,7 @@ export const BACKGROUND_CHECK_MIN_INTERVAL_MS = 30_000;
 export const BACKGROUND_CHECK_INTERVAL_MS = 120_000;
 
 export function shouldRunBackgroundCheck(now: number, lastAttemptAt: number | null, minIntervalMs = BACKGROUND_CHECK_MIN_INTERVAL_MS): boolean {
-  return lastAttemptAt === null || now - lastAttemptAt >= minIntervalMs;
+  return lastAttemptAt === null || now < lastAttemptAt || now - lastAttemptAt >= minIntervalMs;
 }
 
 let lastBackgroundAttemptAt: number | null = null;

@@ -42,7 +42,8 @@ describe('round35 main', () => {
     // Enable, check and sync carry the epoch they started with.
     expect(background).toContain('await writeConfig({ enabled: true, goal, accountId }, epoch)');
     expect(background).toContain('await writeConfig({ goal, accountId }, epoch);');
-    expect(background).toContain('if (!configStillCurrent(epoch)) return null;');
+    expect(background).toContain('const current = () => configStillCurrent(epoch) && localDate() === day;');
+    expect(background).toContain('if (!current()) return null;');
     // Removal rides the same queue as writes.
     expect(background).toContain('await enqueueConfig(async () => {');
     expect(background).toContain('await AsyncStorage.multiRemove(keys)');

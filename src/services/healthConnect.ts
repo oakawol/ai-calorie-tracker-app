@@ -337,7 +337,8 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     .map(record => raw(record.startTime, record.endTime));
   return {
     date,
-    steps: stepRecords && stepRecords.records.length ? nonnegative(steps?.COUNT_TOTAL) : null,
+    steps: knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
+      ?? (stepRecords?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null),
     activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories, energy?.dataOrigins),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
     sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, unstagedIntervals, start.getTime(), end.getTime()),
@@ -362,7 +363,8 @@ export function readHealthConnectStepsWindow(
       module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null),
       module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
     ]);
-    const value = records && records.records.length ? nonnegative(steps?.COUNT_TOTAL) : null;
+    const value = knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
+      ?? (records?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null);
     if (!current()) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {

@@ -4,7 +4,7 @@ import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
 import GuardedBlurView from '../GuardedBlurView';
 import FastImage from '../FastImage';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -61,6 +61,8 @@ import {
 import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
+import { startCoachDictation, stopCoachDictation } from '../../shared/coachDictation';
+import { waitForRoomRecordingForeground } from '../../shared/roomRecording';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -492,7 +494,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const recordingRef = useRef(false);
   const focusedRef = useRef(true);
   const dictationBusyRef = useRef(false);
+  const dictationGenerationRef = useRef(0);
+  const dictationNativeStartingRef = useRef(false);
+  const dictationCleanupRef = useRef<Promise<void> | null>(null);
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelDictation = useCallback(() => {
+    dictationGenerationRef.current += 1;
+    if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
+    dictationTimerRef.current = null;
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    setRecording(false);
+    setVoiceNote('');
+    const cleanup = stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })).catch(() => undefined);
+    dictationCleanupRef.current = cleanup;
+    void cleanup.finally(() => {
+      if (dictationCleanupRef.current === cleanup) dictationCleanupRef.current = null;
+    });
+  }, [recorder]);
   const [screenFocused, setScreenFocused] = useState(true);
   const [coachScrolling, setCoachScrolling] = useState(false);
   coachGestureRef.current = coachScrolling;
@@ -535,16 +554,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       aiProcessing.setAiCoachChatOpen(false);
       setChatImmersive(false);
       setChatFullBleed(false);
-      if (recordingRef.current) {
-        recordingRef.current = false;
-        setRecording(false);
-        if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
-        void recorder.stop().catch(() => undefined);
-        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-      }
+      cancelDictation();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiProcessing]));
+  }, [aiProcessing, cancelDictation]));
 
   // A different account must never inherit this screen's chats, memories,
   // action cards or attached photo. In-flight replies check ownerRef too.
@@ -590,29 +603,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setSmartAvailable(null);
     setAiThemeId(null);
     setWeather(null);
-    if (recordingRef.current) {
-      recordingRef.current = false;
-      setRecording(false);
-      if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
-      dictationTimerRef.current = null;
-      void recorder.stop().catch(() => undefined);
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-    }
+    cancelDictation();
     sendingRef.current = false;
     setBusy(false);
     composerRef.current?.clear();
-  }, [owner, cancelCoachScroll]);
+  }, [owner, cancelCoachScroll, cancelDictation]);
 
-  // Dictation recording must not survive leaving or unmounting this screen.
-  useEffect(() => () => {
-    if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
-    if (recordingRef.current) {
-      recordingRef.current = false;
-      void recorder.stop().catch(() => undefined);
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Android pauses Expo recorders on background rather than releasing them.
+  // A permission prompt may temporarily background the activity before prepare.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'background' && (recordingRef.current || dictationNativeStartingRef.current)) cancelDictation();
+    });
+    return () => { sub.remove(); cancelDictation(); };
+  }, [cancelDictation]);
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
@@ -859,7 +863,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const buildContextRef = useRef(buildCurrentContext);
   buildContextRef.current = buildCurrentContext;
   const handleVoicePress = useCallback(() => {
-    if (recordingRef.current) { setVoiceNote('Stop dictation first, then start voice chat 🎤'); return; }
+    if (recordingRef.current || dictationBusyRef.current || dictationCleanupRef.current) { setVoiceNote('Stop dictation first, then start voice chat 🎤'); return; }
     voiceBaseConversationRef.current = activeIdRef.current;
     voiceHandledActionAtRef.current = 0;
     setVoiceContext(buildContextRef.current());
@@ -1625,18 +1629,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   attachRef.current = attachPhoto;
 
   async function toggleDictation() {
-    if (dictationBusyRef.current) return;
+    if (dictationBusyRef.current || dictationCleanupRef.current) return;
     dictationBusyRef.current = true;
     const ownerAtStart = ownerRef.current;
+    const generation = dictationGenerationRef.current;
+    const stillCurrent = () => ownerRef.current === ownerAtStart && focusedRef.current
+      && generation === dictationGenerationRef.current;
     try {
       if (recordingRef.current) {
         recordingRef.current = false;
         setRecording(false);
         if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
         dictationTimerRef.current = null;
-        try { if (recorder.isRecording) await recorder.stop(); } catch { /* ignore */ }
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-        if (ownerRef.current !== ownerAtStart) return;
+        await stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }));
+        if (!stillCurrent()) return;
         if (!recorder.uri) { setVoiceNote(''); setError('No audio was recorded 🐣'); return; }
         const recordedUri = recorder.uri;
         setBusy(true);
@@ -1677,15 +1683,22 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
       if (busy || voiceOpen) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
-      if (ownerRef.current !== ownerAtStart || !focusedRef.current) return;
+      if (!stillCurrent()) return;
       if (!permission.granted) { setError('Microphone permission was not granted.'); return; }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await recorder.prepareToRecordAsync();
-      if (ownerRef.current !== ownerAtStart || !focusedRef.current) {
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      const isActive = () => AppState.currentState === 'active';
+      if (!await waitForRoomRecordingForeground(isActive, stillCurrent)) return;
+      dictationNativeStartingRef.current = true;
+      const started = await startCoachDictation(
+        recorder,
+        () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
+        () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
+        () => stillCurrent() && isActive(),
+      );
+      if (!started) return;
+      if (!stillCurrent() || !isActive()) {
+        await stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })).catch(() => undefined);
         return;
       }
-      recorder.recordForDuration(180);
       recordingRef.current = true;
       setRecording(true);
       setError('');
@@ -1698,12 +1711,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
       dictationTimerRef.current = null;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-      if (ownerRef.current === ownerAtStart) {
+      if (stillCurrent()) {
         setBusy(false);
         setVoiceNote('');
         setError('Dictation did not work 🐣 Please type your message instead.');
       }
     } finally {
+      dictationNativeStartingRef.current = false;
       dictationBusyRef.current = false;
     }
   }

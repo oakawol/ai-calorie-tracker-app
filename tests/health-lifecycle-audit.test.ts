@@ -42,6 +42,7 @@ beforeEach(()=>{
   mock.getSdkStatus.mockReset().mockResolvedValue(3);
   mock.initialize.mockReset().mockResolvedValue(true);
   mock.aggregateRecord.mockReset().mockResolvedValue({COUNT_TOTAL:100});
+  mock.readRecords.mockReset().mockResolvedValue({records:[{}]});
   mock.getGrantedPermissions.mockReset().mockResolvedValue(allowed);
   mock.isHealthDataAvailable.mockReset().mockReturnValue(true);
   mock.requestPermission.mockReset().mockResolvedValue(allowed);
@@ -123,6 +124,20 @@ describe('health permission cache isolation',()=>{
 });
 
 describe('health summary refresh',()=>{
+  it('Android positive aggregates remain known when the supplemental raw-record probe fails',async()=>{
+    mock.getItem.mockResolvedValue('true');
+    mock.readRecords.mockRejectedValueOnce(new Error('raw records unavailable')).mockRejectedValueOnce(new Error('raw records unavailable'));
+    const health=await import('../src/services/healthConnect');
+    expect((await health.readHealthConnectSummary('2026-12-21','a')).steps).toBe(100);
+    expect(await health.readHealthConnectStepsWindow(new Date(2026,11,21),new Date(2026,11,22),'a')).toBe(100);
+  });
+  it('Android zero aggregate without any supporting record remains unknown',async()=>{
+    mock.getItem.mockResolvedValue('true');
+    mock.aggregateRecord.mockResolvedValue({COUNT_TOTAL:0});
+    mock.readRecords.mockResolvedValueOnce({records:[]});
+    const health=await import('../src/services/healthConnect');
+    expect((await health.readHealthConnectSummary('2026-12-21','a')).steps).toBeNull();
+  });
   it('Android manual fresh summary reads native data instead of the old short-lived cache',async()=>{
     mock.getItem.mockResolvedValue('true');
     const health=await import('../src/services/healthKit');

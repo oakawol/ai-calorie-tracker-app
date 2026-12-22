@@ -20,6 +20,7 @@ export function AppVersionCard() {
     isDownloading: updates.isDownloading,
     isUpdateAvailable: updates.isUpdateAvailable,
     isUpdatePending: updates.isUpdatePending,
+    downloadError: updates.downloadError,
     targetVersion,
   });
   const rows = [

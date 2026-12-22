@@ -57,6 +57,27 @@ describe('background steps owner and resource lifecycle',()=>{
     }
     expect((await service.getBackgroundStepsStatus('new')).lastSteps).toBe(2345);
   });
+  it('drops an Android step read that crosses local midnight before notifying or persisting',async()=>{
+    vi.useFakeTimers({toFake:['Date']});
+    try {
+      vi.setSystemTime(new Date(2026,5,8,23,59,59));
+      let finish!:(value:{steps:number})=>void;
+      mocked.summary.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+      const service=await import('../src/services/backgroundSteps');
+      const reading=service.runBackgroundStepCheck();
+      await vi.waitFor(()=>expect(mocked.summary).toHaveBeenCalledTimes(1));
+      vi.setSystemTime(new Date(2026,5,9,0,0,1));
+      mocked.summary.mockResolvedValueOnce({steps:1000});
+      const currentReading=service.runBackgroundStepCheck();
+      expect(currentReading).not.toBe(reading);
+      await currentReading;
+      finish({steps:9000});
+      expect(await reading).toBeNull();
+      expect(mocked.milestone).toHaveBeenCalledTimes(1);
+      expect(mocked.milestone.mock.calls[0]?.[0]).toBe(1000);
+      expect(JSON.parse(mocked.store.get(key)!).lastSteps).toBe(1000);
+    } finally { vi.useRealTimers(); }
+  });
   it('an unchanged registered Android task is not registered again on a normal foreground sync',async()=>{
     const service=await import('../src/services/backgroundSteps');
     await service.syncBackgroundSteps(8000,'old');

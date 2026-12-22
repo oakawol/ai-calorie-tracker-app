@@ -3539,14 +3539,16 @@ export default function RoomChatScreen() {
     setUnreadAnchor(null);
     anchorRef.current = null;
   };
-  useEffect(() => {
+  // Social stays mounted behind other tabs. Its custom Android Back
+  // handler must exist only while the room/Coach is actually focused.
+  useFocusEffect(useCallback(() => {
     if (!activeRoomId && !showAiChat) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       leaveChat();
       return true;
     });
     return () => subscription.remove();
-  }, [activeRoomId, showAiChat, leaveChat]);
+  }, [activeRoomId, showAiChat, leaveChat]));
 
   useEffect(() => {
     const captured = captureAccount();
@@ -6316,8 +6318,12 @@ export default function RoomChatScreen() {
   });
 
   const pickGalleryAssets = async (limit: number, mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => withSystemPicker(async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) throw new Error('Photo permission was not granted.');
+    // Android's system photo picker grants access to the selected URIs;
+    // denying broad media access must not block selecting an attachment.
+    if (Platform.OS !== 'android') {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error('Photo permission was not granted.');
+    }
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes,
       quality: 1,
@@ -7171,8 +7177,10 @@ export default function RoomChatScreen() {
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
     const picked = await withSystemPicker(async () => {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error('Photo permission was not granted.');
+      if (Platform.OS !== 'android') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) throw new Error('Photo permission was not granted.');
+      }
       return ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
     });
     const asset = picked.canceled ? null : picked.assets[0];
@@ -7208,10 +7216,12 @@ export default function RoomChatScreen() {
     const roomId = activeRoom.id;
     const wasSecret = activeRoom.secret === true;
     const picked = await withSystemPicker(async () => {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error('Photo permission was not granted.');
+      if (fromCamera || Platform.OS !== 'android') {
+        const permission = fromCamera
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) throw new Error('Photo permission was not granted.');
+      }
       return fromCamera
         ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
         : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });

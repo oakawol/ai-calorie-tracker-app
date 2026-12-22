@@ -111,6 +111,26 @@ export function appVersionFromManifest(manifest: unknown): string | null {
   return null;
 }
 
+/** Expo's Android DownloadError and DownloadComplete(no new update) can
+ * retain isUpdateAvailable. Do not turn their stale flag back into another
+ * immediate automatic download. The quiet foreground/timer check and Settings
+ * can still explicitly retry. A genuinely running download remains visible.
+ */
+export function appUpdatePillState(nativeState: {
+  isChecking: boolean;
+  isDownloading: boolean;
+  isUpdateAvailable: boolean;
+  isUpdatePending: boolean;
+  downloadError?: unknown;
+  downloadProgress?: number;
+}): 'ready' | 'downloading' | 'checking' | 'available' | 'idle' {
+  if (nativeState.isUpdatePending) return 'ready';
+  if (nativeState.isDownloading) return 'downloading';
+  if (nativeState.isChecking) return 'checking';
+  if (nativeState.downloadError || nativeState.downloadProgress === 1) return 'idle';
+  return nativeState.isUpdateAvailable ? 'available' : 'idle';
+}
+
 export function updatePillLabel(
   state: 'checking' | 'available' | 'downloading' | 'ready',
   targetVersion: string | null,
@@ -130,11 +150,14 @@ export function appVersionStatusLabel(input: {
   isUpdateAvailable: boolean;
   isUpdatePending: boolean;
   targetVersion: string | null;
+  downloadError?: unknown;
 }): string {
   if (!input.supported) return 'Built in version';
   if (input.isUpdatePending) return input.targetVersion ? `Update ready · ${input.targetVersion}` : 'Update ready';
-  if (input.isDownloading || input.isUpdateAvailable) return input.targetVersion ? `Updating · ${input.targetVersion}` : 'Updating';
+  if (input.isDownloading) return input.targetVersion ? `Updating · ${input.targetVersion}` : 'Updating';
   if (input.isChecking) return 'Checking';
+  if (input.isUpdateAvailable && input.downloadError) return 'Update download failed';
+  if (input.isUpdateAvailable) return input.targetVersion ? `Updating · ${input.targetVersion}` : 'Updating';
   return 'Up to date';
 }
 

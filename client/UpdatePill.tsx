@@ -4,7 +4,7 @@ import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
 import Download from 'lucide-react-native/icons/download';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { updatePillLabel } from '../shared/appVersion';
+import { appUpdatePillState, updatePillLabel } from '../shared/appVersion';
 import { applyAppUpdate, BACKGROUND_CHECK_INTERVAL_MS, checkForAppUpdateInBackground, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
 import { getUpdateTargetVersion } from '../src/services/appVersion';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -19,12 +19,13 @@ export default function UpdatePill() {
   const { isDark } = useAppTheme();
   const onboarding = pathname === '/onboarding';
   const supported = getAppUpdateInfo().supported;
-  const { isChecking, isDownloading, isUpdateAvailable, isUpdatePending, downloadProgress, downloadedUpdate, availableUpdate } = Updates.useUpdates();
+  const updates = Updates.useUpdates();
+  const { downloadProgress, downloadedUpdate, availableUpdate } = updates;
   const [dismissedKey, setDismissedKey] = useState('');
   const [dots, setDots] = useState(1);
   const updateKey = downloadedUpdate?.updateId ?? availableUpdate?.updateId ?? 'update';
   const targetVersion = getUpdateTargetVersion(downloadedUpdate) ?? getUpdateTargetVersion(availableUpdate);
-  const state = isUpdatePending ? 'ready' : isDownloading ? 'downloading' : isChecking ? 'checking' : isUpdateAvailable ? 'available' : 'idle';
+  const state = appUpdatePillState(updates);
 
   useEffect(() => {
     if (!supported) return;

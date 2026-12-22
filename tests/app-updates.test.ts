@@ -79,6 +79,9 @@ describe('background recheck', () => {
     expect(BACKGROUND_CHECK_INTERVAL_MS).toBe(120_000);
     expect(shouldRunBackgroundCheck(1_000, null)).toBe(true);
     expect(shouldRunBackgroundCheck(20_000, 1_000)).toBe(false);
+    // Android manual clock correction must not suppress the next check until
+    // the wall clock catches up with its old (future) value.
+    expect(shouldRunBackgroundCheck(1_000, 20_000)).toBe(true);
     expect(shouldRunBackgroundCheck(31_000, 1_000)).toBe(true);
     expect(shouldRunBackgroundCheck(121_000, 1_000)).toBe(true);
   });

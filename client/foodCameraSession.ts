@@ -32,8 +32,9 @@ export function createFoodCameraSession(initiallyOpen: boolean) {
   };
 }
 
-/** iOS's image-only PHPicker provides access to chosen files without broad
- * Photos authorization. Keep the existing Android permission behavior. */
+/** Image-only native pickers grant access to selected files without broad
+ * library authorization: PHPicker on iOS and PickVisualMedia (or its
+ * document-picker fallback) on Android. */
 export async function openFoodGallery<T>({
   platform, isCurrent, requestPermission, launch,
 }: {
@@ -43,7 +44,7 @@ export async function openFoodGallery<T>({
   launch: () => Promise<T>;
 }): Promise<{ status: 'denied' } | { status: 'stale' } | { status: 'picked'; result: T }> {
   if (!isCurrent()) return { status: 'stale' };
-  if (platform !== 'ios') {
+  if (platform !== 'ios' && platform !== 'android') {
     const permission = await requestPermission();
     if (!isCurrent()) return { status: 'stale' };
     if (!permission.granted) return { status: 'denied' };

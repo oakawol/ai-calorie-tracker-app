@@ -704,9 +704,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     void hapticButtonPress();
     try {
       const picked = await withSystemPicker(async () => {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted || !session.isCurrent(token)) return null;
-          return ImagePicker.launchImageLibraryAsync({
+        // Android's system picker grants selected-asset URI access without
+        // broad gallery permission. Keep permission handling on other platforms.
+        if (Platform.OS !== 'android') {
+          const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!permission.granted) return null;
+        }
+        if (!session.isCurrent(token)) return null;
+        return ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images', 'videos'],
           quality: 1,
           allowsEditing: false,
