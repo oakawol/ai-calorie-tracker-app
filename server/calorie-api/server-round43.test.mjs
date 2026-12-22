@@ -170,7 +170,7 @@ test('round43 cache joined logo canonical', () => {
     assert.equal(packetCacheIdentityText(joined), packetCacheIdentityText(spaced), joined);
   }
   assert.match(serverSource, /packetCacheIdentityText\(estimate\.brand\)/);
-  assert.match(serverSource, /exact-pack-v8/);
+  assert.match(serverSource, /exact-pack-v9/);
 });
 
 test('round43 paise price keeps two decimals', () => {

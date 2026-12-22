@@ -753,3 +753,36 @@ test('multi size Alpino oats exact per 100g nutrition without guessed pack weigh
   assert.equal(merged.added_sugar_g, 0);
   assert.match(merged.ingredients_text, /Rolled Jumbo Oats/);
 });
+
+test('zero sugar cola variant keeps exact zero and printed zero rejects sugary cola', async () => {
+  const { isZeroSugarDrinkIdentity, packetIdentityMatches, packetSearchQuery } = await import('./packet-search.mjs');
+  assert.equal(isZeroSugarDrinkIdentity('Pepsi Black Extra Fizz'), true);
+  assert.equal(isZeroSugarDrinkIdentity('Pepsi Extra Fizz Zero Sugar'), true);
+  assert.equal(isZeroSugarDrinkIdentity('Pepsi Extra Fizz'), false);
+  const zero = cleanPacketSearchCandidate({
+    exact_match: true, brand: 'Pepsi', product_name: 'Pepsi Extra Fizz',
+    variant: 'Zero Sugar', price_inr: 20, claims: ['Zero Sugar'],
+    pack_weight_g: 400, serving_size_g: 200, candidate_weights_g: [400],
+    nutrition_per_100g: { calories_kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0, sugar_g: 0, added_sugar_g: 0 },
+    nutrition_per_pack: { calories_kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0, sugar_g: 0, sodium_mg: 6 },
+    source_name: 'Zepto', source_url: 'https://www.zeptonow.com/pn/pepsi-extra-fizz',
+    confidence: 'high',
+  });
+  assert.ok(zero);
+  assert.equal(zero.nutrition_per_pack.calories_kcal, 0);
+  const sugary = cleanPacketSearchCandidate({
+    exact_match: true, brand: 'Pepsi', product_name: 'Pepsi Extra Fizz',
+    variant: 'Extra Fizz', price_inr: 20, claims: [],
+    pack_weight_g: 400, serving_size_g: 200, candidate_weights_g: [400],
+    nutrition_per_100g: { calories_kcal: 44, protein_g: 0, carbs_g: 11, fat_g: 0 },
+    nutrition_per_pack: { calories_kcal: 176, protein_g: 0, carbs_g: 44, fat_g: 0 },
+    source_name: 'Zepto', source_url: 'https://www.zeptonow.com/pn/pepsi-extra-fizz',
+    confidence: 'high',
+  });
+  const estimate = {
+    brand: 'Pepsi', food_name: 'Pepsi Extra Fizz', product_variant: 'Extra Fizz',
+    price_inr: 20, printed_per_serve_calories: 0, label_serving_grams: 200,
+  };
+  assert.equal(packetIdentityMatches(estimate, sugary), false);
+  assert.match(packetSearchQuery(estimate), /0 kcal per 200 g serve/);
+});

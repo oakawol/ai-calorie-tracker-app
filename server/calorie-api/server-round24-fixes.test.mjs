@@ -74,7 +74,7 @@ test('zero pack values drop instead of erasing known nutrition', () => {
     confidence: 'high',
   }), null);
   // Estimate zero pack fields drop in validation too.
-  assert.match(serverSource, /const zeroIsMissing = new Set\(\[\s+'price_inr', 'printed_per_serve_calories', 'label_serving_grams',\s+'serving_grams', 'pack_weight_grams',\s+\]\);/);
+  assert.match(serverSource, /const zeroIsMissing = new Set\(\[\s+'price_inr', 'label_serving_grams',\s+'serving_grams', 'pack_weight_grams',\s+\]\);/);
 });
 
 test('model claimed weight never raises its own caps without proof', () => {

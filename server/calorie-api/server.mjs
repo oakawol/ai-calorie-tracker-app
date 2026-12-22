@@ -693,7 +693,7 @@ const SCANNER_SCHEMA = {
 };
 const PHOTO_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
 First check whether any edible food, drink, packaged food or nutrition label is actually visible. If the photo shows only a person, animal, object, clothing, scenery, document, screen or anything else with no food, return food_type "not_food", food_name "Not food", serving_description "none", estimated_calories 0, protein_g 0, carbs_g 0, fat_g 0 and confidence "high". Never guess a dish from colours, clothing or background. A person holding or sitting near visible food is still food: classify and estimate only the visible food. A user hint never turns a non food photo into food.
-Then classify the photo in food_type: packet for a branded packaged product front, back_label for a nutrition label, home_meal for unpackaged cooked or raw food, mixed when packaged and unpackaged food are both visible, unclear only when food is visible but classification is truly impossible, and not_food when no food is visible at all. Yellow dal in a bowl is home_meal, never packet. Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
+Then classify the photo in food_type: packet for a branded packaged product front, back_label for a nutrition label, home_meal for unpackaged cooked or raw food, mixed when packaged and unpackaged food are both visible, unclear only when food is visible but classification is truly impossible, and not_food when no food is visible at all. Yellow dal in a bowl is home_meal, never packet. Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed, including a small printed 0 kcal per serve badge. Read that badge carefully. Variant words such as Black, Zero Sugar, No Sugar, Sugar Free, Diet and Zero are exact identity. Keep them in food_name and product_variant and never drop them for the generic brand. A Black or zero sugar cola has zero calories and zero sugar and is never the sugary regular cola.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown for food_type packet, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still give a nonzero typical single pack estimate. For mixed, serving_description must still describe the whole mixed meal. Never return zero calories for visible food except a true zero drink such as water, black coffee, unsweetened tea or a clearly named diet or zero sugar drink. The app will ask the user to confirm pack weight from the back label.
 For a home_meal and for the unpackaged part of a mixed meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g unless they can be estimated reliably or a nutrition label is clearly visible. Printed trans fat and added sugar are copied exactly, including a printed 0.
 For a front pack photo with food_type packet and unknown pack weight, never invent fiber, sugar, sodium, saturated fat, trans fat, added sugar or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed. This omission rule never applies to mixed ingredients.
@@ -711,7 +711,7 @@ const PACKET_PROMPT = `You read one packaged food from exactly two photos sent t
 First check whether any edible food, drink, packaged food or nutrition label is actually visible. If the photo shows only a person, animal, object, clothing, scenery, document, screen or anything else with no food, return food_type "not_food", food_name "Not food", serving_description "none", estimated_calories 0, protein_g 0, carbs_g 0, fat_g 0 and confidence "high". Never guess a dish from colours, clothing or background. A person holding or sitting near visible food is still food: classify and estimate only the visible food. A user hint never turns a non food photo into food.
 For this packet scan, not_food also applies when neither photo shows packaged food or a nutrition label.
 Image 1 is the front of the pack. Image 2 is the back nutrition label.
-Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name. Set product_variant, price_inr, claims and printed_per_serve_calories only from clearly printed front text.
+Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name. Set product_variant, price_inr, claims and printed_per_serve_calories only from clearly printed front text, including a small printed 0 kcal per serve badge. Variant words such as Black, Zero Sugar, No Sugar, Sugar Free, Diet and Zero are exact identity and stay in food_name and product_variant. A Black or zero sugar cola is never the sugary regular cola.
 Use Image 2 for printed pack weight and printed nutrition only. If the two photos disagree, trust Image 1 for product identity and Image 2 for weight and nutrition.
 Return nutrition for one whole pack when the printed net pack weight is readable. Scale printed per 100 g or per serving values to the whole pack. Set serving_description to "1 pack (50 g)" using the printed weight, serving_grams and pack_weight_grams to that weight, and quantity to the printed pack quantity.
 Copy printed numbers. Never estimate or invent pack weight, calories, protein, carbs, fat, fiber, sugar, sodium, saturated fat, trans fat or added sugar. When Image 2 clearly prints fiber, sugar, sodium, saturated fat, trans fat or added sugar, include fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g and added_sugar_g scaled to one whole pack, including a printed 0. Omit each optional field only when Image 2 does not print it clearly. Convert sodium to milligrams and kilojoules to kilocalories when needed.
@@ -1118,7 +1118,11 @@ function isTrueZeroDrink(value) {
   if (/^(plain|club) soda$/.test(name)) return true;
   if (/\b(diet|zero sugar|sugar free|zero calorie|no sugar) (coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea|sprite|fanta|limca|thums up)\b/.test(name)) return true;
   if (/\b(coke|pepsi|sprite|fanta|cola|soda|limca) zero( sugar)?\b/.test(name)) return true;
-  if (/^pepsi black$/.test(name)) return true;
+  // Zero variant words win in any order. Pepsi Black Extra
+  // Fizz and Pepsi Extra Fizz Zero Sugar are zero drinks.
+  const cola = /\b(pepsi|coke|coca cola|cola|sprite|fanta|limca|thums up|soda)\b/.test(name);
+  const zeroVariant = /\b(black|zero sugar|no sugar|sugar free|zero calorie|diet)\b/.test(name);
+  if (cola && zeroVariant) return true;
   return false;
 }
 function voiceEstimateMismatch(transcript, estimate) {
@@ -1688,8 +1692,23 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     const knownFiber = fiber ?? 0;
     calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
   }
-  const trueZeroDrink = calories === 0 && protein === 0 && carbs === 0 && fat === 0
-    && (isTrueZeroDrink(foodName) || (ingredients?.length ? ingredients.every(item => isTrueZeroDrink(item.name)) : false));
+  // A printed 0 kcal per serve badge wins over a sugary
+  // model estimate. The printed label is proof and the
+  // regular sugary variant numbers must never survive it.
+  const printedZeroServe = value.printed_per_serve_calories !== undefined
+    && value.printed_per_serve_calories !== null
+    && Number(value.printed_per_serve_calories) === 0
+    && ['packet', 'back_label'].includes(value.food_type);
+  if (printedZeroServe) {
+    calories = 0;
+    value = { ...value, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0, added_sugar_g: 0 };
+  }
+  const identityForZero = [foodName, textValue('product_variant', 120),
+    ...(Array.isArray(value.claims) ? value.claims.filter(claim => typeof claim === 'string') : [])].join(' ');
+  const trueZeroDrink = calories === 0 && (printedZeroServe
+    || (protein === 0 && carbs === 0 && fat === 0
+      && (isTrueZeroDrink(identityForZero) || isTrueZeroDrink(foodName)
+        || (ingredients?.length ? ingredients.every(item => isTrueZeroDrink(item.name)) : false))));
   if (!trueZeroDrink && (!(calories > 0) || (protein === 0 && carbs === 0 && fat === 0))) {
     throw new ScannerError(502, 'The meal estimate was incomplete. Try again with a clearer photo or description.', 'scanner_bad_estimate');
   }
@@ -1706,9 +1725,9 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     food_name: foodName,
     serving_description: serving,
     estimated_calories: calories,
-    protein_g: protein,
-    carbs_g: carbs,
-    fat_g: fat,
+    protein_g: printedZeroServe ? 0 : protein,
+    carbs_g: printedZeroServe ? 0 : carbs,
+    fat_g: printedZeroServe ? 0 : fat,
     confidence: ['high', 'medium', 'low'].includes(String(value.confidence)) ? value.confidence : 'medium',
   };
   // Optional nutrients accept numeric strings like the core macros.
@@ -1734,12 +1753,11 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     trans_fat_g: Math.min(value.fat_g, physicalOptional),
     added_sugar_g: Math.min(sugarKnown ? sugarRaw : value.carbs_g, physicalOptional),
   };
-  // Zero pack values are missing values, never printed proof:
-  // price, pack weight, serving grams and printed per serve
-  // calories all drop at zero. Nutrient zeros stay, they can
-  // be honest.
+  // Zero price, pack weight and serving grams are missing
+  // values. A printed 0 kcal per serve badge is printed
+  // proof and stays. Nutrient zeros stay honest too.
   const zeroIsMissing = new Set([
-    'price_inr', 'printed_per_serve_calories', 'label_serving_grams',
+    'price_inr', 'label_serving_grams',
     'serving_grams', 'pack_weight_grams',
   ]);
   // Saturated and trans are both parts of total fat. Together
@@ -1968,11 +1986,11 @@ function packetSearchCacheKey(estimate) {
     // Printed per serve calories and its label serving are
     // identity. A candidate cached for one printed serve
     // never answers a scan printing another serve.
-    estimate.printed_per_serve_calories ? String(Math.round(estimate.printed_per_serve_calories)) : '',
+    estimate.printed_per_serve_calories === undefined || estimate.printed_per_serve_calories === null ? '' : String(Math.round(estimate.printed_per_serve_calories)),
     estimate.label_serving_grams ? String(Math.round(estimate.label_serving_grams * 10) / 10) : '',
     ...(Array.isArray(estimate.claims) ? [...new Set(estimate.claims.map(claim => packetCacheIdentityText(canonicalPacketClaim(claim))).filter(Boolean))].sort() : []),
   ].join('|');
-  return crypto.createHash('sha256').update(`exact-pack-v8|${identity}`).digest('hex');
+  return crypto.createHash('sha256').update(`exact-pack-v9|${identity}`).digest('hex');
 }
 
 function cachedPacketCandidate(estimate) {
@@ -3105,7 +3123,7 @@ async function pollinationsTextEstimate(prompt, options = {}) {
 }
 const PACKET_IDENTITY_PROMPT = `Read only the packaged food identity from the photo. Do not estimate nutrition.
 Return only JSON with keys packaged, brand, food_name, product_variant, price_inr, pack_weight_grams, claims, printed_per_serve_calories, label_serving_grams.
-packaged is true only when a branded packet or packaged product is visible. A person, animal, object or scenery with no packaged food means packaged false. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. pack_weight_grams is only a clearly printed net pack weight in grams. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve. label_serving_grams is only a clearly printed serving size in grams beside that per serve energy.
+packaged is true only when a branded packet or packaged product is visible. A person, animal, object or scenery with no packaged food means packaged false. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. pack_weight_grams is only a clearly printed net pack weight in grams. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve, including a printed 0 kcal badge. Variant words such as Black, Zero Sugar, No Sugar, Sugar Free, Diet and Zero are exact identity and stay in food_name and product_variant. label_serving_grams is only a clearly printed serving size in grams beside that per serve energy.
 Omit unknown fields. Never invent identity, price or claims.`;
 const PACKET_IDENTITY_SCHEMA = {
   type: 'object',
@@ -3141,14 +3159,18 @@ function cleanPacketIdentity(value) {
     ...(number('price_inr', 100000) ? { price_inr: round2(number('price_inr', 100000)) } : {}),
     ...(number('pack_weight_grams', 5000) ? { pack_weight_grams: round1(number('pack_weight_grams', 5000)) } : {}),
     ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
-    ...(number('printed_per_serve_calories', 20000) ? { printed_per_serve_calories: Math.round(number('printed_per_serve_calories', 20000)) } : {}),
+    ...(value.printed_per_serve_calories !== undefined && value.printed_per_serve_calories !== null
+      && Number.isFinite(Number(value.printed_per_serve_calories))
+      && Number(value.printed_per_serve_calories) >= 0
+      && Number(value.printed_per_serve_calories) <= 20000
+      ? { printed_per_serve_calories: Math.round(Number(value.printed_per_serve_calories)) } : {}),
     ...(number('label_serving_grams', 5000) ? { label_serving_grams: round1(number('label_serving_grams', 5000)) } : {}),
   };
 }
 
 const SCANNER_IDENTITY_PROMPT = `Identify the food in this photo as fast as possible. Do not estimate nutrition, calories, macros, portion weight or pack weight.
 First check food is visible. If only a person, animal, object, clothing, scenery, document or screen is visible, return food_type "not_food", food_name "Not food", description "This photo does not show food." and confidence "high". Never guess a dish from colours or clothing. A person near visible food is still food.
-For packaged food, food_name must be the exact printed brand, product and variant. For a home meal, name the visible dishes plainly. description is one short friendly sentence about what it is, with no nutrition numbers and no macro claims.
+For packaged food, food_name must be the exact printed brand, product and variant. Variant words such as Black, Zero Sugar, No Sugar, Sugar Free, Diet and Zero are exact identity and must never be dropped. For a home meal, name the visible dishes plainly. description is one short friendly sentence about what it is, with no nutrition numbers and no macro claims.
 Return only JSON with food_type, food_name, brand, product_variant, description and confidence. Omit brand and product_variant when none.`;
 const SCANNER_IDENTITY_SCHEMA = {
   type: 'object',

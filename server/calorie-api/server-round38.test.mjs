@@ -117,7 +117,7 @@ test('round38 packet regional scripts identity cache query', () => {
   });
   assert.equal(regionalOff.brand, 'Kurkure');
   assert.equal(regionalOff.product_name, 'Masala Munch');
-  assert.match(serverSource, /exact-pack-v8/);
+  assert.match(serverSource, /exact-pack-v9/);
 });
 
 test('round38 packet Exa query dedupe boundaries survive substring', () => {

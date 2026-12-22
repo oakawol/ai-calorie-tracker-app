@@ -668,6 +668,20 @@ function sourceNameForHost(host) {
   return label ? label.replace(/\b\w/g, letter => letter.toUpperCase()) : host;
 }
 
+// Zero sugar cola variants keep exact zero nutrition. The
+// variant words win in any order. Pepsi Black and Pepsi
+// Extra Fizz Zero Sugar are never the sugary regular cola.
+export function isZeroSugarDrinkIdentity(value) {
+  const text = String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!text) return false;
+  if (/\b(?:candy|candies|sweet|sweets|gummy|gummies|lollipop|toffee|chocolate|chewing gum|lozenge|jelly)\b/.test(text)) return false;
+  const cola = /\b(?:pepsi|coke|coca cola|cola|sprite|fanta|limca|thums up|soda)\b/.test(text);
+  const zeroVariant = /\b(?:black|zero sugar|no sugar|sugar free|zero calorie|diet)\b/.test(text)
+    || /\b(?:pepsi|coke|sprite|fanta|cola|soda) zero\b/.test(text);
+  if (cola && zeroVariant) return true;
+  return /\b(?:diet|zero sugar|sugar free|zero calorie|no sugar) (?:drink|energy drink|lemonade|iced tea)\b/.test(text);
+}
+
 export function cleanPacketSearchCandidate(value, groundingSources = [], sourceKind = 'google_search') {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.exact_match !== true) return null;
@@ -837,8 +851,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   const candyLike = /\b(?:candy|candies|sweet|sweets|gummy|gummies|lollipop|toffee|chocolate|chewing gum|mint|lozenge|jelly)\b/i.test(identityText);
   const trueZeroDrink = hasExactPackCore && !candyLike
     && coreKeys.every(key => exactPack[key] === 0)
-    && (/\b(?:diet|zero sugar|sugar free|zero calorie|no sugar)\s+(?:coke|cola|pepsi|soda|drink|energy drink|lemonade|iced tea)\b/i.test(identityText)
-      || /\b(?:coke|pepsi|sprite|fanta|cola|soda)\s+zero\b/i.test(identityText));
+    && isZeroSugarDrinkIdentity(identityText);
   if (nutrition.calories_kcal === 0 && nutrition.protein_g === 0
     && nutrition.carbs_g === 0 && nutrition.fat_g === 0 && !trueZeroDrink) return null;
   if (nutrition.calories_kcal > 950) return null;
@@ -2472,7 +2485,8 @@ export function rankPacketSearchItems(items, estimate) {
     if (estimate?.price_inr !== undefined
       && labeledPriceEvidence(item, estimate.price_inr, allowedFlavourText, estimate.pack_weight_grams)) score += 20;
     const printed = Number(estimate?.printed_per_serve_calories);
-    if (printed > 0) {
+    if (estimate?.printed_per_serve_calories !== undefined
+      && estimate?.printed_per_serve_calories !== null && printed >= 0) {
       const grouped = normalizeGroupedNumbersInText(rawText).toLowerCase();
       const perServe = new RegExp(
         `(?:energy|calories|kcal)[^0-9]{0,24}${printed}(?:\\.0)?\\s*(?:kcal|cal)?[^.]{0,32}(?:per\\s+(?:serve|serving)|/\\s*(?:serve|serving))`
@@ -2735,9 +2749,15 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
 // the pack, pins the expected serve calories. With no known
 // serving the printed serve still cannot pass the whole pack.
 function printedPerServeMatches(estimate, candidate) {
-  const printed = Number(estimate?.printed_per_serve_calories);
-  if (!(printed > 0)) return true;
+  if (estimate?.printed_per_serve_calories === undefined
+    || estimate?.printed_per_serve_calories === null) return true;
+  const printed = Number(estimate.printed_per_serve_calories);
+  if (!Number.isFinite(printed) || printed < 0) return true;
   const per100 = Number(candidate?.nutrition_per_100g?.calories_kcal);
+  // A printed zero kcal serve is printed proof. Only a zero
+  // calorie candidate can match it. A sugary regular variant
+  // never matches a zero sugar bottle.
+  if (printed === 0) return per100 === 0;
   if (!(per100 > 0)) return false;
   const packWeight = Number(candidate?.pack_weight_g) || 0;
   const labelServing = Number(estimate?.label_serving_grams) || 0;
@@ -2768,7 +2788,9 @@ function offPriceWaiverSizeProof(estimate, candidate) {
     && Math.abs(printedWeight - packWeight) <= Math.max(0.11, packWeight * 0.01)) return true;
   const labelServing = Number(estimate?.label_serving_grams) || 0;
   const candidateServing = Number(candidate?.serving_size_g) || 0;
-  return Number(estimate?.printed_per_serve_calories) > 0
+  return estimate?.printed_per_serve_calories !== undefined
+    && estimate?.printed_per_serve_calories !== null
+    && Number(estimate.printed_per_serve_calories) >= 0
     && labelServing > 0 && candidateServing > 0
     && Math.abs(labelServing - candidateServing)
       <= Math.max(0.11, candidateServing * 0.01)
@@ -2837,7 +2859,7 @@ export function packetIdentityMatches(estimate, candidate) {
       && estimate.price_inr !== undefined
       && offPriceWaiverSizeProof(estimate, candidate);
     return brandMatches && (priceExact || offWeightOnly)
-      && (weightExact || Number(estimate.printed_per_serve_calories) > 0)
+      && (weightExact || (estimate.printed_per_serve_calories !== undefined && estimate.printed_per_serve_calories !== null && Number(estimate.printed_per_serve_calories) >= 0))
       && claimMatches && printedPerServeMatches(estimate, candidate);
   }
   // Missing variant fields on either side: the flavour words
@@ -4001,7 +4023,9 @@ export function packetSearchQuery(estimate) {
   }
   if (estimate?.pack_weight_grams > 0) add(`${estimate.pack_weight_grams} g`);
   if (estimate?.price_inr !== undefined && estimate?.price_inr !== null) add(`Rs ${estimate.price_inr}`);
-  if (estimate?.printed_per_serve_calories > 0) {
+  if (estimate?.printed_per_serve_calories !== undefined
+    && estimate?.printed_per_serve_calories !== null
+    && Number(estimate.printed_per_serve_calories) >= 0) {
     add(estimate?.label_serving_grams > 0
       ? `${estimate.printed_per_serve_calories} kcal per ${estimate.label_serving_grams} g serve`
       : `${estimate.printed_per_serve_calories} kcal per serve`);
@@ -4042,7 +4066,7 @@ export function packetSearchPrompt(estimate, kind = 'photo') {
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
 Prefer manufacturer pages in the provided search results first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. If retailer pages confirm exact identity weight and price but do not print nutrition, use a reliable nutrition database page for the same exact brand product and variant. Open Food Facts is last choice only when no manufacturer retailer or nutrition database source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 For a mixed meal, food_name may also name unpackaged home food. Search only the packaged component identified by brand, product, variant, claims and printed price. Never search or return nutrition for the whole mixed meal.
-Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Never use values headed other product, competitor, category average, generic, homemade, imported or sample. Typical values or average values printed for this exact product are its label values. Hindi weight, price and serving labels with gram, ml and rupee units name the same exact fields. Distinct source pack sizes use the multi size rule below unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
+Match brand, product, variant, claims and printed price exactly. Variant words such as Black, Zero Sugar, No Sugar, Sugar Free, Diet and Zero are exact identity and win over the generic brand. A zero sugar or Black cola is never the sugary regular cola and its exact zero calories and zero sugar stay zero. A printed 0 kcal per serve badge is printed proof and only a zero calorie candidate can match it. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product. Never use values headed other product, competitor, category average, generic, homemade, imported or sample. Typical values or average values printed for this exact product are its label values. Hindi weight, price and serving labels with gram, ml and rupee units name the same exact fields. Distinct source pack sizes use the multi size rule below unless printed weight or printed price selects one size. Hindi MRP words with rupee words name printed price.
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, multi_size, ingredients, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity. Copy ingredients exactly from the chosen source ingredient list when printed, omit when not printed. Multi size rule: when the same brand product variant and claims are sold in several pack sizes, for example oats or protein powder in 400 g, 1 kg and 2.5 kg, and the sources print the same nutrition per 100 g, the same serving size and the same ingredients for those sizes, and no printed price or printed pack weight selects one size, return exact_match true with multi_size true, candidate_weights_g listing every real size, no pack_weight_g, no price_inr, serving_size_g when printed, full nutrition_per_100g including fiber sugar sodium saturated fat trans fat and added sugar when printed, and ingredients. Pack weight unknown must not block exact per 100 g nutrition for a multi size product. If nutrition differs between sizes or an older recipe with different protein or claims is mixed in, use only sources matching the printed claims on the photo, for example 25 g protein, and exact_match false when that cannot be separated.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 A range or approximate weight, price or nutrition value is not exact: exact_match must be false when the only source gives a range or an approx value. A multipack piece weight or piece price, pack of 6 or Rs 20 each, is not a single pack. Drained weight is never pack weight and a unit price, Rs 20 per 100 g, is never the printed pack price. Per pack nutrition must come from a source that states the same pack weight. Copy nutrition on its printed basis, per 100 g, per serving, per scoop, per cup or per pack, and never move values from one basis to another. Values in an other size section belong to that size, never this pack.

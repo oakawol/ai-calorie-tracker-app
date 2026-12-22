@@ -337,9 +337,9 @@ test('round33 printed per serve calories gate cache', () => {
   ), null);
   // Cache identity carries printed serve and label serving,
   // so a cached candidate never answers another printed serve.
-  assert.match(serverSource, /estimate\.printed_per_serve_calories \? String\(Math\.round\(estimate\.printed_per_serve_calories\)\)/);
+  assert.match(serverSource, /printed_per_serve_calories === undefined \|\| estimate\.printed_per_serve_calories === null \? '' : String\(Math\.round\(estimate\.printed_per_serve_calories\)\)/);
   assert.match(serverSource, /estimate\.label_serving_grams \? String\(Math\.round\(estimate\.label_serving_grams \* 10\) \/ 10\)/);
-  assert.match(serverSource, /exact-pack-v8/);
+  assert.match(serverSource, /exact-pack-v9/);
 });
 
 test('round33 voice eaten pack count prefer ambiguous no exact', () => {
