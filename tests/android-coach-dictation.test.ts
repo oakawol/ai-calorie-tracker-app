@@ -48,7 +48,7 @@ describe('Android coach dictation recorder lifecycle', () => {
     expect(f.recorder.getStatus().canRecord).toBe(true);
     await stopCoachDictation(f.recorder, f.restore);
     expect(f.recorder.stop).toHaveBeenCalledOnce();
-    expect(f.recorder.stop.mock.invocationCallOrder[0]).toBeLessThan(f.restore.mock.invocationCallOrder[0]);
+    expect(f.recorder.stop.mock.invocationCallOrder[0]!).toBeLessThan(f.restore.mock.invocationCallOrder[0]!);
     expect(f.recorder.getStatus().canRecord).toBe(false);
   });
   it('restores playback after a failed native stop without claiming success', async () => {

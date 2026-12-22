@@ -35,10 +35,10 @@ function pickerHarness(platform: string) {
     [screen, '  const pickWallpaperPhoto = ', '  const applyRoomIcon = ', 'pickWallpaperPhoto'],
     [screen, '  const pickRoomIconPhoto = ', '  // One merge path', 'pickRoomIconPhoto'],
     [camera, '  const openGallery = ', '  const sendPreview = ', 'openGallery'],
-  ];
+  ] as const;
   for (const [source, begin, end, name] of actions) {
-    const start = source.indexOf(begin!);
-    const stop = source.indexOf(end!, start);
+    const start = source.indexOf(begin);
+    const stop = source.indexOf(end, start);
     expect(start).toBeGreaterThan(-1);
     expect(stop).toBeGreaterThan(start);
     execute(source.slice(start, stop) + '\nObject.assign(globalThis, { ' + name + ' });', ctx);
