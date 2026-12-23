@@ -60,6 +60,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
+import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed, viewerSwipeDirection } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
@@ -1561,7 +1562,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, safeMode, retryAttempt]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
       {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
@@ -1569,19 +1570,19 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   // A failed thumbnail must not dead-end the photo. The original is
   // usually still fine, so the bubble stays tappable like an album tile.
   if ((failed && !uri) || localNeedsPreview) return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text>
       <Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>{localNeedsPreview ? (message.formatLabel || 'Photo') : 'Tap to view photo'}</Text>
     </FeedbackPressable>
   );
   if (!uri) return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <ActivityIndicator />
       <Text style={{ color: dm.text, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{message.formatLabel || 'Photo'} preview</Text>
     </FeedbackPressable>
   );
   return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
       <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
@@ -1718,7 +1719,7 @@ function AlbumTile({ roomId, message, style, overlay, individualReaction = false
     return () => { alive = false; };
   }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, retryAttempt]);
   return (
-    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={individualReaction && overlay ? "Show all media" : "Open album photo"} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
+    <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={individualReaction && overlay ? "Show all media" : "Open album photo"} hitSlop={0} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
       {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -1776,7 +1777,7 @@ function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { ro
     }
     return () => { alive = false; };
   }, [roomId, identity, message.id, message.mediaStatus, retry, setThumb]);
-  return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : 'Open video'} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
+  return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : 'Open video'} hitSlop={0} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
     {!!thumb && <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="memory-disk" style={StyleSheet.absoluteFillObject} resizeMode="cover" onError={() => {
       if (retry >= 2) { setThumb(null); setFailed(true); return; }
       evictCachedRoomThumb(roomId, message); setThumb(null); setRetry(value => value + 1);
@@ -1816,7 +1817,7 @@ function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeM
     }
     const overlay = !expanded && index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined;
     const open = () => {
-      if (mixed && overlay) { setPage(0); setExpanded(true); return; }
+      if (mixed && overlay && message.kind === 'video') { setPage(0); setExpanded(true); return; }
       if (message.kind === 'video') onOpenVideo(message);
       else onOpen(message, mixed ? photos : sorted);
     };
@@ -2806,6 +2807,8 @@ export default function RoomChatScreen() {
   const [albumDraft, setAlbumDraft] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<AlbumUploadTrack | null>(null);
   const fullImageRequestRef = useRef(0);
+  const fullImageOpenedAtRef = useRef(0);
+  const fullImageLastNavRef = useRef(0);
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
   const fullImageControlsVisibleRef = useRef(true);
   const fullImageControlsOpacity = useStableAnimatedValue(1);
@@ -7469,6 +7472,17 @@ export default function RoomChatScreen() {
     ]).start();
   };
 
+  const resetFullImageZoomInstant = () => {
+    fullImageScaleValueRef.current = 1;
+    fullImageTranslateValueRef.current = { x: 0, y: 0 };
+    fullImageScale.stopAnimation();
+    fullImageTranslateX.stopAnimation();
+    fullImageTranslateY.stopAnimation();
+    fullImageScale.setValue(1);
+    fullImageTranslateX.setValue(0);
+    fullImageTranslateY.setValue(0);
+  };
+
   const setFullImageControls = (visible: boolean) => {
     fullImageControlsVisibleRef.current = visible;
     setFullImageControlsVisible(visible);
@@ -7499,7 +7513,7 @@ export default function RoomChatScreen() {
   const closeFullImage = () => {
     fullImageRequestRef.current += 1;
     clearFullImageTap();
-    resetFullImageZoom();
+    resetFullImageZoomInstant();
     resetFullImageSave();
     setFullImageReply('');
     setFullImageReplySent(false);
@@ -7520,9 +7534,10 @@ export default function RoomChatScreen() {
     const request = fullImageRequestRef.current + 1;
     fullImageRequestRef.current = request;
     clearFullImageTap();
+    fullImageOpenedAtRef.current = Date.now();
     if (fullImage?.message.id !== message.id) { resetFullImageSave(message); setFullImageReply(''); setFullImageReplySent(false); }
     setFullImageControls(true);
-    resetFullImageZoom();
+    resetFullImageZoomInstant();
     const labelMimeType = resolveRoomImageMimeType({
       mimeType: message.originalMimeType || message.mimeType,
       fileName: message.fileName,
@@ -7655,13 +7670,14 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     Keyboard.dismiss();
     void hapticButtonPress();
-    const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
-    markMessagesViewed(sortedAlbum ? sortedAlbum.map(item => item.id) : [message.id]);
+    const passedAlbum = album && album.length > 1 ? album : undefined;
+    const sortedAlbum = buildViewerAlbum(message, album, messagesRef.current);
+    markMessagesViewed(passedAlbum && sortedAlbum && message.albumId ? sortedAlbum.map(item => item.id) : [message.id]);
     loadFullImage(message, sortedAlbum);
     // Pagination can load only part of an album. The viewer count and
     // prev/next then cover a slice, not the album. Fetch around this
     // photo, which returns every album row, and widen the open album.
-    if (sortedAlbum && message.albumId && (message.albumCount ?? 0) > sortedAlbum.length && !message.queued) {
+    if (passedAlbum && sortedAlbum && message.albumId && (message.albumCount ?? 0) > sortedAlbum.length && !message.queued) {
       const roomId = activeRoom.id;
       const albumId = message.albumId;
       const atFetchStart = messagesRef.current;
@@ -7768,13 +7784,26 @@ export default function RoomChatScreen() {
   };
 
   const navigateFullImage = (direction: 1 | -1) => {
-    if (!fullImage?.album?.length) return;
-    const index = fullImage.album.findIndex(item => item.id === fullImage.message.id);
-    const next = fullImage.album[index + direction];
-    if (next) openFullImage(next, fullImage.album);
+    const current = fullImageRef.current;
+    if (!current?.album?.length) return;
+    const now = Date.now();
+    if (!viewerNavAllowed(fullImageLastNavRef.current, now)) return;
+    const index = viewerIndex(current.album, current.message.id);
+    if (index < 0) return;
+    let next: RoomMessage | undefined;
+    for (let cursor = index + direction; cursor >= 0 && cursor < current.album.length; cursor += direction) {
+      const candidate = current.album[cursor];
+      const live = candidate ? messagesRef.current.find(item => item.id === candidate.id) : undefined;
+      const resolved = live ?? candidate;
+      if (resolved && !resolved.deleted) { next = resolved; break; }
+    }
+    if (!next) return;
+    fullImageLastNavRef.current = now;
+    openFullImage(next, current.album);
   };
   const handleFullImageTap = () => {
     const now = Date.now();
+    if (!viewerControlsToggleAllowed(fullImageOpenedAtRef.current, now)) return;
     if (now - fullImageLastTapRef.current < 300) {
       clearFullImageTap();
       void hapticButtonPress();
@@ -7928,8 +7957,12 @@ export default function RoomChatScreen() {
         fullImageTranslateValueRef.current = next;
         fullImageTranslateX.setValue(next.x);
         fullImageTranslateY.setValue(next.y);
-      } else if (gesture.dy > 0 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+      } else if (Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
+        fullImageTranslateX.setValue(gesture.dx);
+        fullImageTranslateY.setValue(0);
+      } else if (gesture.dy > 0) {
         fullImageTranslateY.setValue(gesture.dy);
+        fullImageTranslateX.setValue(0);
       }
     },
     onPanResponderRelease: (_event, gesture) => {
@@ -7944,16 +7977,16 @@ export default function RoomChatScreen() {
         closeFullImageRef.current();
         return;
       }
-      if (gesture.dy > 0) {
-        Animated.spring(fullImageTranslateY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-      }
-      if (gesture.dx <= -56) navigateFullImageRef.current(1);
-      else if (gesture.dx >= 56) navigateFullImageRef.current(-1);
+      Animated.spring(fullImageTranslateY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+      Animated.spring(fullImageTranslateX, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+      const swipeDirection = viewerSwipeDirection(gesture.dx, gesture.dy);
+      if (swipeDirection !== 0) navigateFullImageRef.current(swipeDirection);
     },
     onPanResponderTerminate: () => {
       fullImagePinchDistanceRef.current = null;
       if (fullImageScaleValueRef.current <= 1.01) {
         Animated.spring(fullImageTranslateY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+        Animated.spring(fullImageTranslateX, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
       }
     },
   })).current;
@@ -10347,17 +10380,20 @@ export default function RoomChatScreen() {
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
         <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: colors.bg }}>
-        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
+        <View style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
           <FeedbackPressable
-            accessibilityLabel="Full screen photo"
+            feedback={false}
+            android_ripple={null}
+            accessibilityLabel="Full screen photo" hitSlop={0}
             accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
             onPress={handleFullImageTap}
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', backgroundColor: colors.bg }}
           >
             {!!fullImage && (
-              <Animated.View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
-                {!!fullImage.thumbUri && fullImage.thumbUri !== fullImage.uri && fullImage.status !== 'unsupported' && (
+              <Animated.View {...fullImagePan.panHandlers} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
+                {!!fullImage.thumbUri && fullImage.thumbUri !== fullImage.uri && !fullImage.originalLoaded && (
                   <Image
+                    key={`thumb-${fullImage.message.id}`}
                     source={{ uri: fullImage.thumbUri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
                     resizeMode="contain"
@@ -10365,8 +10401,9 @@ export default function RoomChatScreen() {
                     onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, thumbUri: null } : current)}
                   />
                 )}
-                {!!fullImage.previewUri && fullImage.previewUri !== fullImage.uri && fullImage.status !== 'unsupported' && (
+                {!!fullImage.previewUri && fullImage.previewUri !== fullImage.uri && !fullImage.originalLoaded && (
                   <Image
+                    key={`preview-${fullImage.message.id}`}
                     source={{ uri: fullImage.previewUri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
                     resizeMode="contain"
@@ -10428,7 +10465,7 @@ export default function RoomChatScreen() {
                 style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 20, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
-                  {fullImage.album?.length ? `${Math.max(1, fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
+                  {fullImage.album?.length ? `${Math.max(1, viewerIndex(fullImage.album, fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
                 </Text>
               </View>
               <FeedbackPressable
@@ -10439,21 +10476,21 @@ export default function RoomChatScreen() {
               >
                 <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
               </FeedbackPressable>
-              {!!fullImage.album?.length && fullImage.album.findIndex(item => item.id === fullImage.message.id) > 0 && (
+              {viewerCanPrev(fullImage.album, fullImage.message.id) && (
                 <FeedbackPressable
-                  accessibilityLabel="Previous photo"
+                  accessibilityLabel="Previous photo" hitSlop={12}
                   onPress={() => { void hapticButtonPress(); navigateFullImage(-1); }}
-                  style={{ position: 'absolute', left: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.46)', backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
+                  style={{ position: 'absolute', left: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
                 >
                   <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
                   <ChevronLeft size={27} color="#FFFFFF" strokeWidth={2.6} />
                 </FeedbackPressable>
               )}
-              {!!fullImage.album?.length && fullImage.album.findIndex(item => item.id === fullImage.message.id) < fullImage.album.length - 1 && (
+              {viewerCanNext(fullImage.album, fullImage.message.id) && (
                 <FeedbackPressable
-                  accessibilityLabel="Next photo"
+                  accessibilityLabel="Next photo" hitSlop={12}
                   onPress={() => { void hapticButtonPress(); navigateFullImage(1); }}
-                  style={{ position: 'absolute', right: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.46)', backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
+                  style={{ position: 'absolute', right: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
                 >
                   <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
                   <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />

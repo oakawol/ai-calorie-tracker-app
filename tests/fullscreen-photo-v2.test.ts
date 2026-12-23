@@ -33,7 +33,11 @@ describe('fullscreen photo v2', () => {
   });
 
   it('keeps swipe pinch pan double tap and tap to hide controls', () => {
-    expect(screen).toContain('navigateFullImageRef.current(1)');
+    expect(screen).toContain('viewerSwipeDirection(gesture.dx, gesture.dy)');
+    expect(screen).toContain('navigateFullImageRef.current(swipeDirection)');
+    expect(screen).toContain('buildViewerAlbum(message, album, messagesRef.current)');
+    expect(screen).toContain('viewerCanPrev(fullImage.album, fullImage.message.id)');
+    expect(screen).toContain('viewerCanNext(fullImage.album, fullImage.message.id)');
     expect(screen).toContain('fullImagePinchDistanceRef');
     expect(screen).toContain('fullImageWindowRef.current.width');
     expect(screen).toContain('now - fullImageLastTapRef.current < 300');

@@ -8,7 +8,7 @@ export function messageSwipeAxis(dx: number, dy: number, locked: MessageSwipeAxi
   if (locked !== 'none') return locked;
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
-  if (absX > 4 && absX > absY * 1.2) return 'horizontal';
+  if (absX > 10 && absX > absY * 1.2) return 'horizontal';
   if (absY > 8 && absY >= absX) return 'vertical';
   return 'none';
 }

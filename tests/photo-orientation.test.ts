@@ -124,7 +124,7 @@ describe('photo orientation', () => {
     expect(room).toContain('of ${fullImage.album.length}');
     expect(room).toContain('Save photo to Gallery');
     expect(room).toContain('fullImagePinchDistanceRef');
-    expect(room).toContain('navigateFullImageRef.current(1)');
+    expect(room).toContain('navigateFullImageRef.current(swipeDirection)');
   });
 
   it('bakes server preview thumbnail wallpaper icon profile and meal orientation', () => {

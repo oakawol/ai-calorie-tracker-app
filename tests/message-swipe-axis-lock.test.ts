@@ -7,8 +7,13 @@ const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 
 describe('message swipe horizontal lock', () => {
   it('locks horizontal on a clear sideways start', () => {
-    expect(messageSwipeAxis(6, 2, 'none')).toBe('horizontal');
-    expect(messageSwipeAxis(-6, -2, 'none')).toBe('horizontal');
+    expect(messageSwipeAxis(14, 2, 'none')).toBe('horizontal');
+    expect(messageSwipeAxis(-14, -2, 'none')).toBe('horizontal');
+  });
+
+  it('a tap with slight finger drift stays a tap', () => {
+    expect(messageSwipeAxis(6, 2, 'none')).toBe('none');
+    expect(messageSwipeAxis(-8, -3, 'none')).toBe('none');
   });
 
   it('hands a clear vertical start to normal chat scrolling', () => {

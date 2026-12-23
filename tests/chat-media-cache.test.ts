@@ -100,8 +100,8 @@ describe('chat media phone cache', () => {
     expect(screen).not.toContain('roomImageFullLabel(fullImage.message)');
     expect(screen).toContain('accessibilityLabel="Previous photo"');
     expect(screen).toContain('accessibilityLabel="Next photo"');
-    expect(screen).toContain('findIndex(item => item.id === fullImage.message.id) > 0');
-    expect(screen).toContain('findIndex(item => item.id === fullImage.message.id) < fullImage.album.length - 1');
+    expect(screen).toContain('viewerCanPrev(fullImage.album, fullImage.message.id)');
+    expect(screen).toContain('viewerCanNext(fullImage.album, fullImage.message.id)');
   });
 
   it('saves the original video instead of the phone preview', () => {
