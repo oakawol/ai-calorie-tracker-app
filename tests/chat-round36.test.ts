@@ -303,7 +303,7 @@ describe('round 36 photo prune pairs', () => {
   it('legacy files still find and cache prune counts pairs', () => {
     const legacy = parseChatMediaCacheFileName('5000-1000-abc123.jpg');
     expect(legacy?.role).toBeNull();
-    expect(mediaCache).toContain('const limit = 10;');
+    expect(mediaCache).toContain('const limit = thumb ? 200 : 30;');
     expect(mediaCache).not.toContain("kind === 'photo' ? 20");
     expect(mediaCache).toContain('chatMediaCacheFileIsRole(parsed, messageId)');
     expect(mediaCache).toContain('chatMediaCacheFileIsPair(parsed, messageId)');

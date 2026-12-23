@@ -86,6 +86,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
   if (ExpoImage) {
     return (
       <ExpoImage
+        key={recyclingKey ?? uri ?? undefined}
         source={source ?? { uri: uri ?? '' }}
         style={style}
         contentFit={resizeMode === 'stretch' ? 'fill' : resizeMode === 'center' ? 'none' : resizeMode}
@@ -103,6 +104,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
   }
   return (
     <Image
+      key={recyclingKey ?? uri ?? undefined}
       fadeDuration={0}
       source={source ?? { uri: uri ?? '' }}
       style={style as StyleProp<ImageStyle>}

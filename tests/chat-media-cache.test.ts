@@ -65,6 +65,8 @@ describe('chat media phone cache', () => {
     expect(cache).toContain('cachedChatMediaUriSync');
     expect(cache).toContain('cachedChatMediaThumbUriSync');
     expect(cache).toContain('chatMediaCacheFilesToPrune');
+    expect(cache).toContain('const limit = thumb ? 200 : 30;');
+    expect(cache).toContain('Never rename on touch');
     expect(cache).toContain('clearChatMediaRoomCache');
     expect(roomChat).toContain('primeRoomMediaCacheFromLibrary');
     expect(roomChat).toContain('loadCachedChatMediaThumb');

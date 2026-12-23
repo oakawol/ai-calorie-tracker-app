@@ -91,10 +91,11 @@ describe('chat media cache listings', () => {
     expect(prune).toContain('return survivors;');
   });
 
-  it('touch returns the survivor without relisting the folder', () => {
+  it('touch keeps the stable path without relisting or renaming', () => {
     expect(touch).not.toContain('storedFile(');
-    expect(touch).toContain('const survivors = pruneDirectory(accountId, roomId, kind, thumb);');
-    expect(touch).toContain('survivors.find(candidate => candidate.uri === file.uri)');
+    expect(touch).not.toContain('.rename(');
+    expect(touch).not.toContain('pruneDirectory(');
+    expect(touch).toContain('return file;');
   });
 
   it('save confirms the written file from prune survivors', () => {

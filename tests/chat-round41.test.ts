@@ -24,7 +24,7 @@ describe('round41 media prime newest window wins', () => {
     expect(roomChat).toContain('expectedBytes: savedNow ? 0');
   });
 
-  it('checks touch survival before serving a cached path', () => {
+  it('touch never renames the cached path under mounted bubbles', () => {
     expect(mediaCache).toContain('): File | null {');
     expect(mediaCache).toContain('if (ready) {');
     expect(mediaCache).toContain('export function cachedChatMediaLastAccessSync(');
@@ -32,8 +32,9 @@ describe('round41 media prime newest window wins', () => {
       mediaCache.indexOf('function touchFile('),
       mediaCache.indexOf('export function cachedChatMediaUriSync('),
     );
-    expect(touch).toContain('return null;');
-    expect(touch).not.toContain('return file;\n  } catch');
+    expect(touch).toContain('Never rename on touch');
+    expect(touch).not.toContain('.rename(');
+    expect(touch).not.toContain('pruneDirectory(');
   });
 });
 

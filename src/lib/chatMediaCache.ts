@@ -264,10 +264,12 @@ function pruneDirectory(
   const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
   // A photo keeps two files in this folder: the original and its 2048px
   // preview, one pair identity with a role each. Prune counts
-  // pairs, so ten photos stay whole instead of twenty files
-  // splitting pairs at the boundary. Videos and thumbnails
-  // keep ten each.
-  const limit = 10;
+  // pairs so photos stay whole instead of splitting pairs at
+  // the boundary. Thumbnails are small and a heavy chat mounts
+  // far more than ten at once. A ten thumb limit pruned visible
+  // bubbles while scrolling and the refetch pruned the next one.
+  // Thumbs keep two hundred. Original pairs keep thirty.
+  const limit = thumb ? 200 : 30;
   const prunedIdentities = new Set<string>();
   for (const file of chatMediaCacheFilesToPrune(files, limit)) {
     const parsed = parseChatMediaCacheFileName(file.name);
@@ -329,29 +331,12 @@ function touchFile(
   file: File,
   thumb = false,
 ): File | null {
-  const parsed = parseChatMediaCacheFileName(file.name);
-  if (!parsed) return file;
-  const now = Date.now();
-  if (parsed.lastAccessAt >= now - 1000) return file;
-  try {
-    file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, now, parsed.extension));
-    // Prune returns its survivors from the same single listing, so the
-    // touched file needs no second folder scan to confirm it stayed.
-    // rename already moved this File object to the new name and uri.
-    const survivors = pruneDirectory(accountId, roomId, kind, thumb);
-    const survivor = survivors.find(candidate => candidate.uri === file.uri)
-      ?? findChatMediaCacheFile(survivors, messageId);
-    if (survivor) {
-      setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), survivor.uri);
-      return survivor;
-    }
-    // The touch lost the prune. The caller must fetch the file
-    // again instead of serving the deleted path from memory.
-    forgetMemory(memoryKey(accountId, roomId, kind, messageId, thumb));
-    return null;
-  } catch {
-    return file;
-  }
+  // Never rename on touch. The file name carries the access stamp
+  // and mounted bubbles plus the open viewer keep the old path in
+  // state. Renaming under them made photos blank and change while
+  // scrolling. Prune runs on save with roomy limits instead.
+  setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), file.uri);
+  return file;
 }
 
 export function cachedChatMediaUriSync(

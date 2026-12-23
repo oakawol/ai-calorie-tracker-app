@@ -425,6 +425,7 @@ function chatItemEqual(a: ChatDisplayItem, b: ChatDisplayItem): boolean {
   if ((a.kind === 'album' || a.kind === 'stack') && (b.kind === 'album' || b.kind === 'stack')) {
     return a.key === b.key && a.day === b.day && a.showDay === b.showDay
       && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun
+      && (a.kind !== 'album' || b.kind !== 'album' || a.message === b.message)
       && a.messages.length === b.messages.length
       && a.messages.every((message, index) => message === b.messages[index]);
   }
@@ -1563,7 +1564,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350} style={[bubbleBox, { overflow: 'hidden', backgroundColor: dm.surfaceStrong }]}>
-      {!!uri && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
+      {!!uri && <FastImage uri={uri} recyclingKey={`${roomId}|${identity}|single`} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={handleImageError} />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: dm.text, fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: dm.text, fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
@@ -1583,7 +1584,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false, o
   );
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel="Open photo full screen. Hold for message options" hitSlop={0} onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} delayLongPress={350}>
-      <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
+      <FastImage uri={uri} recyclingKey={`${roomId}|${identity}|single`} cachePolicy="memory-disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" onError={handleImageError} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1720,7 +1721,7 @@ function AlbumTile({ roomId, message, style, overlay, individualReaction = false
   }, [roomId, identity, message.id, message.localUri, localNeedsPreview, localNeedsOrientation, retryAttempt]);
   return (
     <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={individualReaction && overlay ? "Show all media" : "Open album photo"} hitSlop={0} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={identity} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={`${roomId}|${identity}|album`} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" onError={handleImageError} />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           {(failed && !uri) || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) ? (
@@ -1778,7 +1779,7 @@ function AlbumVideoTile({ roomId, message, overlay, onPress, onLongPress }: { ro
     return () => { alive = false; };
   }, [roomId, identity, message.id, message.mediaStatus, retry, setThumb]);
   return <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={overlay ? 'Show all media' : 'Open video'} hitSlop={0} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ flex: 1, height: '100%', overflow: 'hidden', backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center' }}>
-    {!!thumb && <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="memory-disk" style={StyleSheet.absoluteFillObject} resizeMode="cover" onError={() => {
+    {!!thumb && <FastImage uri={thumb} recyclingKey={`${roomId}|${message.id}|album-video`} cachePolicy="memory-disk" style={StyleSheet.absoluteFillObject} resizeMode="cover" onError={() => {
       if (retry >= 2) { setThumb(null); setFailed(true); return; }
       evictCachedRoomThumb(roomId, message); setThumb(null); setRetry(value => value + 1);
     }} />}
@@ -8586,7 +8587,7 @@ export default function RoomChatScreen() {
   }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
-  const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
+  const chatRowContextKey = [activeRoomId ?? '', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => (
       <MemoChatRow
@@ -9355,6 +9356,7 @@ export default function RoomChatScreen() {
       <View style={{ flex: 1 }}>
       {!chatListReady ? <View style={{ flex: 1 }} /> : (
       <FlatList
+        key={activeRoomId ?? 'room'}
         onScroll={event => {
           messageScroll(event);
           if (!positionedKeyRef.current) return;
