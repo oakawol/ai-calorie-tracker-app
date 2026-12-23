@@ -56,7 +56,7 @@ describe('Indore compact weather', () => {
     expect(player).toContain('useMotionAppState');
     expect(notices).toContain('Bas Milius');
     expect(notices).toContain('MIT License');
-    expect(today).toContain("replace(', ', ',\\n')");
+    expect(today).not.toContain("replace(', ', ',\\n')");
   });
 
   it('uses fixed Indore server weather with cache', () => {

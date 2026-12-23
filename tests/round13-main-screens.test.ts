@@ -73,7 +73,7 @@ describe('round thirteen main screens track', () => {
   it('home health refresh keeps the same state when readings are unchanged', () => {
     const today = read('client/screens/TodayScreen.tsx');
     expect(today).toContain('prev.owner === owner && prev.date === clock.date');
-    expect(today).toContain('prev.summary.steps === summary.steps && prev.summary.activeCalories === summary.activeCalories ? prev');
+    expect(today).toContain('prev.summary?.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev');
     expect(today).toContain('summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories }');
   });
 });

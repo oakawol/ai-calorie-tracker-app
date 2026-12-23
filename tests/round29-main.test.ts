@@ -152,7 +152,7 @@ describe('round29 main', () => {
   it('estimated burn is labelled Est. burn', () => {
     const today = source('client/screens/TodayScreen.tsx');
     expect(today).toContain("burnEstimated ? 'Est. burn' : 'Burn'");
-    expect(today).toContain('burnEstimated={health?.activeCalories == null');
+    expect(today).toContain('burnEstimated={healthSummary?.activeCalories == null');
     const stepsCard = source('client/StepsChatCard.tsx');
     expect(stepsCard).toContain('>EST. BURN</Text>');
     expect(stepsCard).toContain('Estimated burn ${burnText} kilocalories.');

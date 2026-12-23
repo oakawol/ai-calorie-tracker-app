@@ -32,6 +32,7 @@ import { useNutritionPick } from '../../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
+import { resolveTodaySteps, showHealthConnectLine } from '../../shared/todaySteps';
 import { stepsDistanceKm } from '../../shared/insights';
 import { firstNameFrom } from '../../shared/name';
 import { calculateMinBurnToday, resolveFiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
@@ -74,8 +75,8 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
   </View>;
 });
 
-const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, burnEstimated = false, distanceKm, onPress, unitSystem }: {
-  steps: number | null; goal: number; burnKcal: number | null; burnEstimated?: boolean; distanceKm: number | null; onPress: () => void; unitSystem: 'metric' | 'imperial';
+const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, burnEstimated = false, distanceKm, onPress, unitSystem, showConnect }: {
+  steps: number | null; goal: number; burnKcal: number | null; burnEstimated?: boolean; distanceKm: number | null; onPress: () => void; unitSystem: 'metric' | 'imperial'; showConnect: boolean;
 }) {
   useAppTheme();
   const { width } = useWindowDimensions();
@@ -148,7 +149,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 1 }}>{value}</Text>
         </View>)}
       </View>
-      {steps === null && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
+      {steps === null && showConnect && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
     </View>
   </FeedbackPressable>;
 });
@@ -168,7 +169,7 @@ export default function TodayScreen() {
   const n = useNutritionPick(['appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'setSelectedDate', 'todayDate', 'user', 'waterLogs']);
   const today = n.todayDate;
   const owner = n.user?.id;
-  const [healthSnapshot, setHealthSnapshot] = useState<{ owner: string | undefined; date: string; summary: Pick<HealthSummary, 'date' | 'steps' | 'activeCalories'> } | null>(null);
+  const [healthSnapshot, setHealthSnapshot] = useState<{ owner: string | undefined; date: string; connected: boolean; summary: Pick<HealthSummary, 'date' | 'steps' | 'activeCalories'> | null } | null>(null);
   const appState = useMotionAppState();
   const reducedMotion = useReducedMotion();
   const foreground = appState !== 'background' && appState !== 'inactive';
@@ -216,7 +217,9 @@ export default function TodayScreen() {
   }, [foreground]));
   // Validate the rendered value as well as the async request; a mounted
   // tab must not briefly paint the previous user's or previous day's steps.
-  const health = healthSnapshot?.owner === owner && healthSnapshot?.date === clock.date ? healthSnapshot.summary : null;
+  const health = healthSnapshot?.owner === owner && healthSnapshot?.date === clock.date ? healthSnapshot : null;
+  const healthConnected = health ? health.connected : null;
+  const healthSummary = health?.summary ?? null;
   useEffect(() => {
     setHealthSnapshot(previous => previous && (previous.owner !== owner || previous.date !== clock.date) ? null : previous);
   }, [owner, clock.date]);
@@ -232,11 +235,11 @@ export default function TodayScreen() {
     try {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
-      if (!status.enabled) { setHealthSnapshot(null); return; }
+      if (!status.enabled) { setHealthSnapshot({ owner, date: clock.date, connected: false, summary: null }); return; }
       const summary = await readHealthSummary(clock.date, owner).catch(() => null);
       if (isCurrent()) {
-        if (!summary || summary.date !== clock.date) { setHealthSnapshot(null); return; }
-        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.summary.steps === summary.steps && prev.summary.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
+        if (!summary || summary.date !== clock.date) { setHealthSnapshot({ owner, date: clock.date, connected: true, summary: null }); return; }
+        setHealthSnapshot(prev => prev && prev.owner === owner && prev.date === clock.date && prev.connected && prev.summary?.steps === summary.steps && prev.summary?.activeCalories === summary.activeCalories ? prev : { owner, date: clock.date, connected: true, summary: { date: summary.date, steps: summary.steps, activeCalories: summary.activeCalories } });
       }
     } catch {
       if (isCurrent()) setHealthSnapshot(null);
@@ -291,7 +294,7 @@ export default function TodayScreen() {
       : '');
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, { ...goal, fiber: fiberGoal }, micros.rows), [entries, fiberGoal, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
-  const steps = health?.steps ?? null;
+  const steps = resolveTodaySteps({ connected: healthConnected, summaryLoaded: healthSummary !== null, summarySteps: healthSummary?.steps ?? null });
   const burn = useMemo(() => {
     try {
       return calculateMinBurnToday(n.profile, { steps: steps ?? 0, eaten: { calories: total.calories, protein: total.protein, carbs: total.carbs, fat: total.fat } });
@@ -387,7 +390,7 @@ export default function TodayScreen() {
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const hour = clock.hour;
   const firstName = firstNameFrom(n.profile.displayName);
-  const greeting = homeGreeting(hour, firstName).replace(', ', ',\n');
+  const greeting = homeGreeting(hour, firstName);
   const cuteNightLine = nightLine(hour, Number(clock.date.slice(8)));
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const fiberDisplay = entries.length && fiberRow && !fiberRow.known
@@ -411,16 +414,16 @@ export default function TodayScreen() {
 
   return <>
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={false}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text accessibilityRole="header" style={[s.title, { color: C.text, fontSize: width < 350 ? 32 : 36, lineHeight: width < 350 ? 39 : 44, letterSpacing: -1.4 }]}>Today</Text>
-          <Text numberOfLines={2} style={[s.sub, { color: C.muted, fontSize: 14, lineHeight: 20 }]}>{greeting}</Text>
-          {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
+      <View style={{ gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+          <Text accessibilityRole="header" style={[s.title, { flex: 1, minWidth: 0, color: C.text, fontSize: width < 350 ? 32 : 36, lineHeight: width < 350 ? 39 : 44, letterSpacing: -1.4 }]}>Today</Text>
+          <IndoreWeather />
         </View>
-        <IndoreWeather />
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.sub, { color: C.muted, fontSize: 14, lineHeight: 20 }]}>{greeting}</Text>
+        {!!cuteNightLine && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={health?.activeCalories == null && steps !== null && burn?.steps != null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={healthSummary?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)} burnEstimated={healthSummary?.activeCalories == null && steps !== null && burn?.steps != null}
+        distanceKm={steps === null ? null : steps === 0 ? 0 : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} showConnect={showHealthConnectLine(healthConnected)} />
       <FestivalHomeDecoration />
 
       <Card style={{ alignItems: 'center', gap: 18, paddingTop: 20, borderRadius: 24 }}>
@@ -566,7 +569,7 @@ export default function TodayScreen() {
             {([
               ['Base BMR', burn.baseBmr.toLocaleString() + ' kcal', 'Resting body energy'],
               ['NEAT buffer', burn.neatBuffer.toLocaleString() + ' kcal', '5% of BMR for everyday movement'],
-              ['Steps', steps === null ? 'Unknown' : burn.steps.toLocaleString() + ' kcal', steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps'],
+              ['Steps', steps === null ? 'Unknown' : burn.steps.toLocaleString() + ' kcal', steps === null ? (healthConnected ? 'Steps not read yet today' : 'Steps not connected yet') : steps.toLocaleString() + ' steps'],
               ['TEF', burn.tef.toLocaleString() + ' kcal', 'Digestion energy from food eaten'],
             ] as const).map(([label, value, note]) => <View key={label} style={s.row}>
               <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
