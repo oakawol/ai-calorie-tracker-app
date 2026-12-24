@@ -25,6 +25,9 @@ function pickerHarness(platform: string) {
   const ctx = {
     Platform: { OS: platform }, ImagePicker, withSystemPicker,
     act: (fn: () => unknown) => fn(), activeRoom: { id: 'room', secret: false },
+    wallpaperSessionRef: { current: { roomId: 'room' } }, wallpaperBusyRef: { current: false },
+    wallpaperPreferenceReady: true, wallpaperSessionCurrent: () => true, finishWallpaperOperation: vi.fn(),
+    setWallpaperBusy: vi.fn(), setWallpaperError: vi.fn(),
     captureAccount: () => ({ accountId: 'user' }),
     useCallback: (fn: unknown) => fn, recordingRef: { current: false },
     session: { begin: () => 1, isCurrent: () => true, finish: () => true },

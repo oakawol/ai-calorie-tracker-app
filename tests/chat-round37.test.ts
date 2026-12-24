@@ -46,8 +46,11 @@ describe('round 37 secret picker background guard recheck', () => {
     expect(screen).toContain('activeRoomRef.current === roomId && secretActiveRoomRef.current');
     // Gallery, album draft, add more, document and wallpaper
     // pickers all recheck before sending or applying. Legacy icon picker removed.
-    expect(screen.match(/secretPickerStillOpen\(/g)?.length).toBeGreaterThanOrEqual(7);
-    expect(screen.match(/const wasSecret = activeRoom\.secret === true;/g)?.length).toBe(3);
+    expect(screen.match(/secretPickerStillOpen\(/g)?.length).toBeGreaterThanOrEqual(6);
+    expect(screen.match(/const wasSecret = activeRoom\.secret === true;/g)?.length).toBe(2);
+    expect(screen).toContain('wasSecret: activeRoom.secret === true, key: roomWallpaperKey');
+    expect(screen).toContain('secretPickerStillOpen(session.roomId, session.wasSecret)');
+    expect(screen).toContain('if (!wallpaperSessionCurrent(session)) return;');
     expect(screen).not.toContain('const pickRoomIconPhoto');
     expect(screen).toContain('secretPickerStillOpen(albumDraft.roomId, draftRoomSecret)');
     // The recheck sits before the album draft can reopen.

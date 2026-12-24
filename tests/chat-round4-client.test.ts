@@ -174,7 +174,7 @@ describe('badge revision bump on same total', () => {
 describe('wallpaper error honest', () => {
   it('a failed preset change fakes nothing and keeps the sheet open', () => {
     expect(screen).not.toContain('local-wp-');
-    expect(screen).toContain("showToast('Wallpaper could not be changed. Please try again.');");
+    expect(screen).toContain("if (wallpaperSessionCurrent(session)) setWallpaperError(e instanceof Error ? e.message : 'Wallpaper could not be changed. Please try again.');");
   });
 });
 

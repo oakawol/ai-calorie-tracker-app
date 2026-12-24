@@ -110,7 +110,8 @@ describe('round 16 list and header', () => {
     expect(screen).toContain("backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill");
     expect(screen).toContain("alignSelf: 'center', maxWidth: '100%'");
     expect(screen).toContain('width: floatingHeader.sideWidth');
-    expect(screen).toContain('top={insets.top + 8 + floatingHeader.pillHeight + 8 + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)}');
+    expect(screen).not.toContain('<AndroidLastSeenIsland');
+    expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
   });
 
   it('search closes while typing and toast clears the ios keyboard', () => {
@@ -185,8 +186,10 @@ describe('round 16 sync and layout details', () => {
   });
 
   it('sheets pad for the safe area and queued replies keep the quote', () => {
-    expect(screen.match(/paddingBottom: Math\.max\(28, insets\.bottom \+ 16\)/g)).toHaveLength(5);
+    expect(screen.match(/paddingBottom: Math\.max\(28, insets\.bottom \+ 16\)/g)).toHaveLength(4);
     expect(screen).not.toContain('visible={showIcon}');
+    const wallpaperPicker = readFileSync('client/ChatWallpaperPicker.tsx', 'utf8');
+    expect(wallpaperPicker).toContain('paddingTop: insets.top, paddingBottom: insets.bottom');
     expect(screen).toContain('const replyTarget = entry.replyTo');
     expect(screen).toContain('replyTo: replyTarget ? {');
   });

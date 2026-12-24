@@ -27,7 +27,8 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('Active now');
     expect(roomChat).toContain('headerPresenceStatus({');
     expect(roomChat).toContain('backgroundColor: dm.online');
-    expect(roomChat).toContain('Chat background');
+    expect(roomChat).toContain('<ChatWallpaperPicker');
+    expect(readFileSync('client/ChatWallpaperPicker.tsx', 'utf8')).toContain('Chat wallpaper');
     expect(roomChat).toContain('Search messages');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
     expect(roomProfile).toContain("label: 'Music party'");

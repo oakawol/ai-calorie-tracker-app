@@ -38,7 +38,7 @@ describe('iMessage V2 grouped text geometry', () => {
     expect(source).toContain("message.kind !== 'system' && firstOfRun");
     expect(source).toContain("own && (lastOfRun || tick === 'queued')");
     expect(source).toContain('chatClockLabel(message.createdAt)');
-    expect(source).toContain('<View style={styles.dayChip}>');
+    expect(source).toContain('<View style={[styles.dayChip, activeTheme?.premiumArt && { backgroundColor: WALLPAPER_CONTRAST.pillBackground }]}>');
     expect(source.match(/dayChip: \{[^}]*\}/)?.[0]).not.toContain('backgroundColor');
   });
   it('removes the external row avatar only from two-member incoming chats', () => {

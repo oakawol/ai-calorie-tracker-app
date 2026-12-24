@@ -5239,6 +5239,9 @@ const ROOM_WALLPAPER_PRESETS = new Set([
   'pets', 'anime', 'movies', 'songs',
   'love', 'cosmic', 'aurora', 'sunset', 'cyberpunk', 'candy',
   'farm-night', 'parchment', 'matcha', 'midnight',
+  'premium-midnight-glass', 'premium-aurora', 'premium-ocean', 'premium-sunset',
+  'premium-rose-quartz', 'premium-violet-haze', 'premium-forest', 'premium-monochrome',
+  'premium-starfield', 'premium-rain', 'premium-ember', 'premium-northern-lights',
 ]);
 // Photo and video filter bake. Only these ids may reach ffmpeg. Each entry
 // is the full strength look. Intensity 0..1 interpolates every value back

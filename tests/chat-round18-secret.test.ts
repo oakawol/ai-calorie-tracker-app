@@ -95,7 +95,7 @@ describe('round 18 secret unlock and grace', () => {
       'setActionFor(null);',
       'setReactionFor(null);',
       'setShowMembers(false);',
-      'setShowWallpaper(false);',
+      'discardWallpaperDraft();',
       'setPfpView(null);',
       'setFullImage(null);',
       'setFullVideo(null);',

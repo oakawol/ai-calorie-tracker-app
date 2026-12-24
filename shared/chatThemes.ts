@@ -12,7 +12,17 @@ export type ChatThemePatternKind =
   | 'movies'
   | 'songs';
 
+export const PREMIUM_CHAT_THEME_IDS = [
+  'premium-midnight-glass', 'premium-aurora', 'premium-ocean', 'premium-sunset',
+  'premium-rose-quartz', 'premium-violet-haze', 'premium-forest', 'premium-monochrome',
+  'premium-starfield', 'premium-rain', 'premium-ember', 'premium-northern-lights',
+] as const;
+export type PremiumChatThemeId = typeof PREMIUM_CHAT_THEME_IDS[number];
+export type PremiumChatArt = 'midnight-glass' | 'aurora' | 'ocean' | 'sunset' | 'rose-quartz'
+  | 'violet-haze' | 'forest' | 'monochrome' | 'starfield' | 'rain' | 'ember' | 'northern-lights';
+
 export type ChatThemeId =
+  | PremiumChatThemeId
   | 'pets'
   | 'anime'
   | 'movies'
@@ -41,6 +51,12 @@ export interface ChatThemeSpec {
   pattern: ChatThemePatternKind;
   patternOpacity: number;
   glowColor?: string;
+  /** New versioned artwork; legacy pattern/gradient semantics stay intact. */
+  premiumArt?: PremiumChatArt;
+  animated?: boolean;
+  txText?: string;
+  artColors?: readonly [string, string, ...string[]];
+  minimumDimness?: number;
 }
 
 export const ANIMATED_CHAT_THEMES: readonly ChatThemeSpec[] = [
@@ -224,8 +240,82 @@ const LEGACY_PRESETS: Record<string, ChatThemeSpec> = {
   },
 };
 
+type PremiumSpec = Omit<ChatThemeSpec, 'category' | 'pattern' | 'patternOpacity' | 'rxText' | 'txText'> & {
+  id: PremiumChatThemeId;
+  premiumArt: PremiumChatArt;
+  animated: boolean;
+  artColors: readonly [string, string, ...string[]];
+  minimumDimness: number;
+};
+function premium(spec: PremiumSpec): ChatThemeSpec {
+  return {
+    ...spec, category: 'classic', pattern: 'none', patternOpacity: 0,
+    rxText: '#FFFFFF', txText: '#FFFFFF',
+  };
+}
+
+/** Versioned shared wallpapers. The palette is also used for the actual
+ * message colors, not just the picker. Both appearances use these dark
+ * contrast-safe surfaces; Clean still follows the OS appearance. */
+export const PREMIUM_CHAT_THEMES: readonly ChatThemeSpec[] = [
+  premium({ id: 'premium-midnight-glass', label: 'Midnight Glass', premiumArt: 'midnight-glass', animated: true,
+    bgColors: ['#080A10', '#1D2330'], artColors: ['#090B13', '#313846', '#0B0D14'], minimumDimness: 0.10,
+    txGrad: ['#46556B', '#344156'], rxBg: '#232C38', rxBorder: '#434C5A' }),
+  premium({ id: 'premium-aurora', label: 'Aurora', premiumArt: 'aurora', animated: true,
+    bgColors: ['#050C19', '#0D2632'], artColors: ['#070918', '#10233D', '#0A1524'], minimumDimness: 0.08,
+    txGrad: ['#007C72', '#00695F'], rxBg: '#283742', rxBorder: '#4A606C' }),
+  premium({ id: 'premium-ocean', label: 'Ocean', premiumArt: 'ocean', animated: false,
+    bgColors: ['#071C2C', '#0B3954'], artColors: ['#133D61', '#0B2D43', '#031320'], minimumDimness: 0.12,
+    txGrad: ['#12689E', '#07537E'], rxBg: '#1C3548', rxBorder: '#3E5970' }),
+  premium({ id: 'premium-sunset', label: 'Sunset', premiumArt: 'sunset', animated: true,
+    bgColors: ['#21162E', '#57303A'], artColors: ['#54385E', '#D56F75', '#F4AE76', '#2E2340'], minimumDimness: 0.20,
+    txGrad: ['#A74727', '#873B35'], rxBg: '#432D3F', rxBorder: '#704D55' }),
+  premium({ id: 'premium-rose-quartz', label: 'Rose Quartz', premiumArt: 'rose-quartz', animated: false,
+    bgColors: ['#342032', '#684153'], artColors: ['#EBD0D9', '#BA819B', '#704154'], minimumDimness: 0.30,
+    txGrad: ['#9C4169', '#79344F'], rxBg: '#473140', rxBorder: '#765466' }),
+  premium({ id: 'premium-violet-haze', label: 'Violet Haze', premiumArt: 'violet-haze', animated: true,
+    bgColors: ['#180E2C', '#45294F'], artColors: ['#21142E', '#604679', '#190E24'], minimumDimness: 0.10,
+    txGrad: ['#68449A', '#51317A'], rxBg: '#33283F', rxBorder: '#5A466C' }),
+  premium({ id: 'premium-forest', label: 'Forest', premiumArt: 'forest', animated: false,
+    bgColors: ['#0B231B', '#183B2B'], artColors: ['#547E6C', '#294D3B', '#0B1E17'], minimumDimness: 0.12,
+    txGrad: ['#286B4B', '#20553C'], rxBg: '#24372D', rxBorder: '#466650' }),
+  premium({ id: 'premium-monochrome', label: 'Monochrome', premiumArt: 'monochrome', animated: false,
+    bgColors: ['#1B1B1E', '#3B3B3F'], artColors: ['#C4C5C7', '#777A81', '#292B31'], minimumDimness: 0.26,
+    txGrad: ['#55575D', '#414349'], rxBg: '#2C2D30', rxBorder: '#55575C' }),
+  premium({ id: 'premium-starfield', label: 'Starfield', premiumArt: 'starfield', animated: true,
+    bgColors: ['#050712', '#171E3C'], artColors: ['#080B18', '#171D3C', '#060913'], minimumDimness: 0.02,
+    txGrad: ['#4D5797', '#3D447B'], rxBg: '#252D44', rxBorder: '#444F6E' }),
+  premium({ id: 'premium-rain', label: 'Rain', premiumArt: 'rain', animated: true,
+    bgColors: ['#091A27', '#143B50'], artColors: ['#225778', '#183C51', '#091D2A'], minimumDimness: 0.16,
+    txGrad: ['#246B88', '#18526D'], rxBg: '#233B48', rxBorder: '#466676' }),
+  premium({ id: 'premium-ember', label: 'Ember', premiumArt: 'ember', animated: true,
+    bgColors: ['#180B0B', '#371B14'], artColors: ['#1F1119', '#48231C', '#130A10'], minimumDimness: 0.10,
+    txGrad: ['#A14B25', '#81391C'], rxBg: '#3B2A28', rxBorder: '#62443A' }),
+  premium({ id: 'premium-northern-lights', label: 'Northern Lights', premiumArt: 'northern-lights', animated: true,
+    bgColors: ['#051A16', '#0B2E2C'], artColors: ['#041A20', '#0D3535', '#061A21'], minimumDimness: 0.09,
+    txGrad: ['#137B55', '#0A6243'], rxBg: '#233B36', rxBorder: '#3D6657' }),
+];
+
+export function wallpaperDimOpacity(theme: ChatThemeSpec, dimness = 0, thumbnail = false): number {
+  if (thumbnail) return 0;
+  const base = theme.minimumDimness ?? 0;
+  const fraction = Number.isFinite(dimness) ? Math.max(0, Math.min(1, dimness)) : 0;
+  return base + (0.82 - base) * fraction;
+}
+
+export function premiumBubbleColors(theme: ChatThemeSpec | null | undefined, own: boolean) {
+  if (!theme?.premiumArt) return null;
+  const text = own ? (theme.txText ?? '#FFFFFF') : theme.rxText;
+  return {
+    background: own ? theme.txGrad[0] : theme.rxBg,
+    text, secondary: text, link: text,
+    quoteBackground: '#18232E', quoteText: '#FFFFFF', quoteAccent: '#A4DAE8',
+  };
+}
+
 export const ALL_ROOM_WALLPAPER_PRESET_IDS: readonly ChatThemeId[] = [
   ...ANIMATED_CHAT_THEMES.map(t => t.id),
+  ...PREMIUM_CHAT_THEME_IDS,
   'farm-night',
   'parchment',
   'matcha',
@@ -234,5 +324,5 @@ export const ALL_ROOM_WALLPAPER_PRESET_IDS: readonly ChatThemeId[] = [
 
 export function findChatTheme(id: string | null | undefined): ChatThemeSpec | null {
   if (!id) return null;
-  return ANIMATED_CHAT_THEMES.find(t => t.id === id) ?? LEGACY_PRESETS[id] ?? null;
+  return PREMIUM_CHAT_THEMES.find(t => t.id === id) ?? ANIMATED_CHAT_THEMES.find(t => t.id === id) ?? (Object.prototype.hasOwnProperty.call(LEGACY_PRESETS, id) ? (LEGACY_PRESETS[id] ?? null) : null);
 }

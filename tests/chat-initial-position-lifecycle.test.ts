@@ -52,14 +52,14 @@ describe('chat initial position lifecycle', () => {
 // list and deterministic native geometry/viewability events.
 const scheduleSource = screen.slice(screen.indexOf('  const requestOpeningPosition = useCallback'), screen.indexOf('  useEffect(() => {', screen.indexOf('  const requestOpeningPosition = useCallback')));
 const schedulerJs = transpileModule(scheduleSource, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
-function scheduledFixture() {
+function scheduledFixture(platform: 'android' | 'ios' = 'ios') {
   const ref = <T>(current: T) => ({ current });
   const rows = [{ id: 'old' }, { id: 'new' }];
   const revealedOpeningRef = ref<number|null>(null), openingFrameRef = ref<number|null>(null), openingRetryRef = ref<ReturnType<typeof setTimeout>|null>(null);
   const lastViewableRef = ref({roomId:'room', info:{viewableItems:[{item:rows[0]!}]}});
   const latest = ref({token:1,ready:true,loading:false,awaitingUnread:false,anchorId:null as string|null});
   const openRoomTokenRef=ref(1), listOffsetYRef=ref(0), listContentHeightRef=ref(3200), listLayoutHeightRef=ref(600);
-  const bottom=vi.fn(), jump=vi.fn(), index=vi.fn();
+  const bottom=vi.fn(), offset=vi.fn(), jump=vi.fn(), index=vi.fn();
   const revealOpeningPosition=vi.fn((token:number)=>{
     revealedOpeningRef.current=token;
     if(openingFrameRef.current!==null) clearTimeout(openingFrameRef.current);
@@ -70,14 +70,15 @@ function scheduledFixture() {
     openingLatestRef:latest, openingWatchRef:ref(null), openingVisibleRef:ref(null), displayItemsRef:ref(rows), activeRoomRef:ref('room'),
     lastViewableRef, listOffsetYRef, listLayoutHeightRef, listContentHeightRef, positionedKeyRef:ref(''),
     heavyCappedRef:ref(false), atBottomRef:ref(false), trulyAtEndRef:ref(false), setChatAtBottom:vi.fn(),
-    listRef:ref({scrollToEnd:bottom,scrollToIndex:index}), jumpToMessageRef:ref(jump),
+    listRef:ref({scrollToEnd:bottom,scrollToOffset:offset,scrollToIndex:index}), jumpToMessageRef:ref(jump),
+    Platform:{OS:platform},
     requestAnimationFrame:(work:()=>void)=>setTimeout(work,16), useCallback:(work:unknown)=>work,
     chatDisplayItemKey:(item:{id:string})=>item.id, displayItemMessageIds:(item:{id:string})=>[item.id],
     chatDistanceFromEnd:(c:number,l:number,o:number)=>Math.max(0,c-l-o), CHAT_TRULY_AT_END_DISTANCE_PX:3,
     openingPositionAction, revealOpeningPosition,
   };
   const request=new Function(...Object.keys(env),schedulerJs+';return requestOpeningPosition;')(...Object.values(env)) as (token:number)=>void;
-  return {env,rows,request,bottom,jump,index,reveal:revealOpeningPosition};
+  return {env,rows,request,bottom,offset,jump,index,reveal:revealOpeningPosition};
 }
 afterEach(()=>vi.useRealTimers());
 describe('actual room opening scheduler',()=>{
@@ -112,5 +113,58 @@ describe('actual room opening scheduler',()=>{
     expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
     expect(f.env.lastViewableRef.current).toBeNull();
     const count=f.bottom.mock.calls.length;vi.advanceTimersByTime(5000);expect(f.bottom).toHaveBeenCalledTimes(count);
+  });
+});
+
+describe('Android native measured opening', () => {
+  it('uses native measured end including padding, never an estimated cell end', () => {
+    vi.useFakeTimers();
+    const f=scheduledFixture('android');
+    // Native content includes 8px bottom padding that RN scrollToEnd's
+    // last-item metrics omit. The target remains 2608, not 2600.
+    f.env.listContentHeightRef.current=3208;
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.offset).toHaveBeenCalledExactlyOnceWith({offset:2608,animated:false});
+    expect(f.bottom).not.toHaveBeenCalled();
+    f.env.listOffsetYRef.current=2608;
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    vi.advanceTimersByTime(3000);
+    expect(f.offset).toHaveBeenCalledTimes(1);
+  });
+  it('native end alone does not expose an unmounted estimated latest row or repeatedly issue the same command', () => {
+    vi.useFakeTimers();
+    const f=scheduledFixture('android');
+    f.env.listOffsetYRef.current=2600;
+    f.request(1);vi.advanceTimersByTime(500);
+    expect(f.offset).not.toHaveBeenCalled();
+    expect(f.reveal).not.toHaveBeenCalled();
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+  });
+  it('short chats need no scroll command; opening still waits for actual last-row viewability', () => {
+    vi.useFakeTimers();
+    const f=scheduledFixture('android');
+    f.env.listContentHeightRef.current=200;
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.offset).not.toHaveBeenCalled();
+    expect(f.reveal).not.toHaveBeenCalled();
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+  });
+  it('keeps Android unread positioning separate from end measurement', () => {
+    vi.useFakeTimers();
+    const f=scheduledFixture('android');
+    f.env.openingLatestRef.current.anchorId='old';
+    f.request(1);vi.advanceTimersByTime(16);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.offset).not.toHaveBeenCalled();
+  });
+  it('mounts Android list on the next frame and samples native opening scroll sooner without changing steady-state throttle', () => {
+    expect(screen).toContain("if (Platform.OS === 'android') {\n      const frame = requestAnimationFrame(() => setChatListReadyRoomId(activeRoomId));");
+    expect(screen).toContain("scrollEventThrottle={openingHidden && Platform.OS === 'android' ? 16 : 64}");
   });
 });

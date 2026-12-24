@@ -27,7 +27,7 @@ describe('OTA optimizations', () => {
   it('wallpaper animation pauses during scroll', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
     const wallpaper = read('client/AnimatedChatWallpaper.tsx');
-    expect(roomChat).toContain('paused={chatScrolling}');
+    expect(roomChat).toContain('paused={chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false}');
     expect(roomChat).toContain('onMomentumScrollBegin={() => {');
     expect(roomChat).toContain('onMomentumScrollEnd={() => {');
     expect(wallpaper).toContain('paused || !focused || !appActive');

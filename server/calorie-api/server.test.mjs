@@ -2308,6 +2308,93 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(afterUnpin.rooms[0].id, second.room.id);
 });
 
+test('premium wallpaper allowlist preserves legacy ids, rejects unknown writes, and broadcasts to members', async t => {
+  const { base, dbPath } = await startServer(t);
+  const headers = token => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
+  const h1 = headers(TOKEN), h2 = headers(TOKEN2), h3 = headers(TOKEN3);
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Premium fixture room', displayName: 'Aviral' }),
+  })).json();
+  const roomId = created.room.id;
+  const joined = await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Dost' }),
+  });
+  assert.equal(joined.status, 200);
+  const setPreset = (id, requestHeaders = h1) => fetch(`${base}/rooms/${roomId}/wallpaper`, {
+    method: 'PUT', headers: requestHeaders, body: JSON.stringify({ kind: 'preset', id }),
+  });
+  const snapshot = () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return {
+        wallpaper: { ...db.prepare('SELECT wallpaper_kind, wallpaper_id, wallpaper_mime, wallpaper_updated_by, wallpaper_updated_at FROM rooms WHERE id = ?').get(roomId) },
+        messages: db.prepare('SELECT id, kind, text FROM room_messages WHERE room_id = ? ORDER BY rowid').all(roomId).map(row => ({ ...row })),
+      };
+    } finally { db.close(); }
+  };
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await waitForState(() => events.some(event => event.type === 'ready'), 'wallpaper socket auth');
+    return events;
+  };
+  const changerEvents = await connect(TOKEN);
+  const memberEvents = await connect(TOKEN2);
+  const outsiderEvents = await connect(TOKEN3);
+  const oldIds = [
+    'pets', 'anime', 'movies', 'songs', 'love', 'cosmic', 'aurora', 'sunset',
+    'cyberpunk', 'candy', 'farm-night', 'parchment', 'matcha', 'midnight',
+  ];
+  const newIds = [
+    'premium-midnight-glass', 'premium-aurora', 'premium-ocean', 'premium-sunset',
+    'premium-rose-quartz', 'premium-violet-haze', 'premium-forest', 'premium-monochrome',
+    'premium-starfield', 'premium-rain', 'premium-ember', 'premium-northern-lights',
+  ];
+  const before = snapshot();
+  let latest;
+  for (const id of [...oldIds, ...newIds]) {
+    const response = await setPreset(id);
+    assert.equal(response.status, 200, id);
+    latest = await response.json();
+    assert.equal(latest.wallpaper.kind, 'preset');
+    assert.equal(latest.wallpaper.id, id);
+    assert.equal(latest.room.wallpaper.id, id);
+    assert.equal(latest.message.kind, 'system');
+    assert.equal(latest.message.text, `Aviral changed the chat wallpaper to ${id.replace(/-/g, ' ')}`);
+  }
+  const valid = snapshot();
+  assert.equal(valid.wallpaper.wallpaper_id, newIds.at(-1));
+  assert.equal(valid.wallpaper.wallpaper_kind, 'preset');
+  assert.equal(valid.wallpaper.wallpaper_mime, null);
+  assert.equal(valid.messages.length - before.messages.length, oldIds.length + newIds.length);
+  assert.ok(valid.messages.slice(before.messages.length).every(row => row.kind === 'system'));
+  for (const events of [changerEvents, memberEvents]) {
+    await waitForState(() => events.some(event => event.type === 'message' && event.message.id === latest.message.id), 'wallpaper system message');
+    for (const id of [...oldIds, ...newIds]) {
+      assert.ok(events.some(event => event.type === 'wallpaper' && event.roomId === roomId && event.wallpaper.id === id), id);
+    }
+  }
+  assert.ok(!outsiderEvents.some(event => event.roomId === roomId && (event.type === 'wallpaper' || event.type === 'message')));
+  for (const badId of ['premium-unknown', 'PREMIUM-AURORA', '', null, { id: 'premium-aurora' }]) {
+    assert.equal((await setPreset(badId)).status, 400);
+    assert.deepEqual(snapshot(), valid);
+  }
+  assert.equal((await setPreset(newIds[0], h3)).status, 404);
+  assert.equal((await setPreset(newIds[0], { 'Content-Type': 'application/json' })).status, 401);
+  assert.deepEqual(snapshot(), valid);
+  const recipientRooms = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  assert.equal(recipientRooms.rooms.find(room => room.id === roomId).wallpaper.id, newIds.at(-1));
+  // A pre-update client can still overwrite the setting with an existing id.
+  const legacy = await setPreset('aurora', h2);
+  assert.equal(legacy.status, 200);
+  assert.equal((await legacy.json()).wallpaper.id, 'aurora');
+  assert.equal(snapshot().wallpaper.wallpaper_id, 'aurora');
+});
+
 test('chat rooms wallpaper pins and icon broadcast to all members including changer', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };

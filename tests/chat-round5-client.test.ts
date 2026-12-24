@@ -205,7 +205,7 @@ describe('same millisecond divider by sequence', () => {
 
 describe('wallpaper room capture; no icon mutations', () => {
   it('appends the system message only in the captured room', () => {
-    expect(screen).toContain('const result = await setRoomWallpaperPhoto(roomId,');
+    expect(screen).toContain('await setRoomWallpaperPhoto(session.roomId,');
     expect(screen).not.toContain('setRoomIconPhoto');
     expect(screen.match(/if \(activeRoomRef\.current === roomId\) \{/g)?.length).toBeGreaterThanOrEqual(2);
   });

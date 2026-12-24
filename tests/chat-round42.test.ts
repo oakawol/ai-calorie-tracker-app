@@ -35,7 +35,7 @@ describe('round42 toggle command captions', () => {
     );
     const documentSend = screen.slice(
       screen.indexOf('const sendDocument'),
-      screen.indexOf('const applyWallpaperPreset'),
+      screen.indexOf('const wallpaperSessionCurrent'),
     );
     const camera = screen.slice(
       screen.indexOf('const sendCameraText'),

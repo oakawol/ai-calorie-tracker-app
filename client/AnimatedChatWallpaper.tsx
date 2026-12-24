@@ -3,7 +3,8 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Easing, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polygon, Rect, Text as SvgText } from 'react-native-svg';
-import type { ChatThemePatternKind, ChatThemeSpec } from '../shared/chatThemes';
+import { wallpaperDimOpacity, type ChatThemePatternKind, type ChatThemeSpec } from '../shared/chatThemes';
+import PremiumWallpaperArt from './PremiumWallpaperArt';
 import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './Motion';
 
@@ -45,7 +46,7 @@ function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opa
               <SvgText x={18} y={30} fill="#10B981" fontSize={11} fontWeight="700" opacity={0.65}>01</SvgText>
               <SvgText x={98} y={62} fill="#10B981" fontSize={11} fontWeight="700" opacity={0.5}>{'{}'}</SvgText>
               <SvgText x={42} y={112} fill="#10B981" fontSize={11} fontWeight="700" opacity={0.55}>&gt;_</SvgText>
-              <SvgText x={124} y={140} fill="#10B981" fontSize={11} fontWeight="700" opacity={0.45}>//</SvgText>
+              <SvgText x={124} y={140} fill="#10B981" fontSize={11} fontWeight="700" opacity={0.45}>{'//'}</SvgText>
               <Circle cx={76} cy={22} r={1.5} fill="#10B981" opacity={0.5} />
             </>
           )}
@@ -103,7 +104,7 @@ function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opa
   );
 }
 
-export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { theme: ChatThemeSpec; paused?: boolean }) {
+function LegacyAnimatedWallpaper({ theme, paused = false, dimness = 0 }: { theme: ChatThemeSpec; paused?: boolean; dimness?: number }) {
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
@@ -227,6 +228,94 @@ export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { 
           <PatternLayer pattern={theme.pattern} opacity={theme.patternOpacity} />
         </Animated.View>
       )}
+      <WallpaperDim theme={theme} dimness={dimness} />
     </View>
   );
+}
+
+function WallpaperDim({ theme, dimness = 0, thumbnail = false }: { theme: ChatThemeSpec; dimness?: number; thumbnail?: boolean }) {
+  const opacity = wallpaperDimOpacity(theme, dimness, thumbnail);
+  return opacity > 0 ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity }]} /> : null;
+}
+
+/** Static picker tiles: no animation values, AppState listeners, or
+ * navigation subscriptions. The same artwork fills the live chat. */
+export const ChatWallpaperArtwork = memo(function ChatWallpaperArtwork({ theme, dimness = 0, thumbnail = false }: {
+  theme: ChatThemeSpec; dimness?: number; thumbnail?: boolean;
+}) {
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+      {theme.premiumArt ? <PremiumWallpaperArt theme={theme} /> : <>
+        <LinearGradient colors={theme.bgColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+        <PatternLayer pattern={theme.pattern} opacity={theme.patternOpacity} />
+      </>}
+      <WallpaperDim theme={theme} dimness={dimness} thumbnail={thumbnail} />
+    </View>
+  );
+});
+
+/** One composited SVG surface, one native-driven value. Stop in place
+ * when covered/scrolling/blurred/backgrounded or motion is reduced. */
+function PremiumAnimatedWallpaper({ theme, paused = false, dimness = 0 }: {
+  theme: ChatThemeSpec; paused?: boolean; dimness?: number;
+}) {
+  const reducedMotion = useReducedMotion();
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const phase = useStableAnimatedValue(0);
+  const direction = useRef<1 | -1>(1);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (reducedMotion || paused || !focused || !appActive) return undefined;
+    let cancelled = false;
+    let animation: Animated.CompositeAnimation | null = null;
+    const duration = theme.premiumArt === 'rain' ? 7500 : 14000;
+    const start = (from: number) => {
+      if (cancelled) return;
+      const target = direction.current === 1 ? 1 : 0;
+      const remaining = Math.max(0, Math.min(1, Math.abs(target - from)));
+      if (remaining < 0.001) {
+        direction.current = direction.current === 1 ? -1 : 1;
+        start(target);
+        return;
+      }
+      animation = Animated.timing(phase, {
+        toValue: target, duration: Math.max(1, duration * remaining),
+        easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false,
+      });
+      animation.start(({ finished }) => {
+        if (!finished || cancelled) return;
+        direction.current = direction.current === 1 ? -1 : 1;
+        start(target);
+      });
+    };
+    phase.stopAnimation(value => { if (!cancelled) start(value); });
+    return () => {
+      cancelled = true;
+      animation?.stop();
+      phase.stopAnimation();
+    };
+  }, [appActive, focused, paused, phase, reducedMotion, theme.premiumArt]);
+  const transform = React.useMemo(() => [
+    { scale: phase.interpolate({ inputRange: [0, 1], outputRange: [1.06, 1.11] }) },
+    { translateX: phase.interpolate({ inputRange: [0, 1], outputRange: [-3, 3] }) },
+    { translateY: phase.interpolate({ inputRange: [0, 1], outputRange: [theme.premiumArt === 'rain' ? -5 : 3, theme.premiumArt === 'rain' ? 5 : -3] }) },
+  ], [phase, theme.premiumArt]);
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+      <Animated.View style={[StyleSheet.absoluteFill, { transform }]}><PremiumWallpaperArt theme={theme} /></Animated.View>
+      <WallpaperDim theme={theme} dimness={dimness} />
+    </View>
+  );
+}
+
+export default memo(function AnimatedChatWallpaper({ theme, paused = false, dimness = 0, staticOnly = false }: {
+  theme: ChatThemeSpec; paused?: boolean; dimness?: number; staticOnly?: boolean;
+}) {
+  if (staticOnly || (theme.premiumArt && !theme.animated)) return <ChatWallpaperArtwork theme={theme} dimness={dimness} />;
+  if (theme.premiumArt) return <PremiumAnimatedWallpaper key={theme.id} theme={theme} paused={paused} dimness={dimness} />;
+  return <LegacyAnimatedWallpaper theme={theme} paused={paused} dimness={dimness} />;
 });
