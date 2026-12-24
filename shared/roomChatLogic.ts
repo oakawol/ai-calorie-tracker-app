@@ -1141,17 +1141,33 @@ export function composerFollowEndOffset(contentHeight: number, layoutHeight: num
 export function createBoundedComposerFollower() {
   const targets: number[] = [];
   let remaining = 0;
+  let animateText = false;
+  const take = (contentHeight: number, layoutHeight: number, offsetY: number): number | null => {
+    if (!remaining) return null;
+    const target = composerFollowEndOffset(contentHeight, layoutHeight, offsetY);
+    if (target === null || targets.some(previous => Math.abs(previous - target) < CHAT_TRULY_AT_END_DISTANCE_PX)) return null;
+    targets.push(target);
+    remaining -= 1;
+    return target;
+  };
   return {
-    arm() { remaining = 3; targets.length = 0; },
-    cancel() { remaining = 0; targets.length = 0; },
+    arm(shortText = false) { remaining = 3; targets.length = 0; animateText = shortText; },
+    cancel() { remaining = 0; targets.length = 0; animateText = false; },
     hasBudget() { return remaining > 0; },
-    take(contentHeight: number, layoutHeight: number, offsetY: number): number | null {
-      if (!remaining) return null;
-      const target = composerFollowEndOffset(contentHeight, layoutHeight, offsetY);
-      if (target === null || targets.some(previous => Math.abs(previous - target) < CHAT_TRULY_AT_END_DISTANCE_PX)) return null;
-      targets.push(target);
-      remaining -= 1;
-      return target;
+    wantsTextAnimation() { return animateText; },
+    take,
+    takeScroll(contentHeight: number, layoutHeight: number, offsetY: number, stableGeometry: boolean, reducedMotion: boolean) {
+      const offset = take(contentHeight, layoutHeight, offsetY);
+      if (offset === null) return null;
+      // One native glide for a normal short append, never an animated
+      // scroll into an unmeasured album/long history or resizing keyboard.
+      const animated = animateText && stableGeometry && !reducedMotion
+        && offset - Math.max(0, offsetY) <= 120;
+      animateText = false;
+      // Once the short glide begins, later layout callbacks must not
+      // interrupt it with another snap for the same sent message.
+      if (animated) remaining = 0;
+      return { offset, animated };
     },
   };
 }

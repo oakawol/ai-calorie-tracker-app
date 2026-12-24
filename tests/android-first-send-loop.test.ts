@@ -36,10 +36,11 @@ describe('Android first-send scroll feedback regression', () => {
     follower.arm();
     expect(follower.take(1500, 500, 200)).toBe(1000);
   });
-  it('uses native adjustResize only for Android chat, not a second height avoider', () => {
+  it('applies residual keyboard overlap without a recursive height avoider', () => {
     const main = screen.slice(screen.indexOf('<ChatTransition leaving={leavingChat}'), screen.indexOf('const roomLargeAlbum') > screen.indexOf('<ChatTransition leaving={leavingChat}') ? screen.indexOf('const roomLargeAlbum') : undefined);
-    expect(main).toContain('enabled={Platform.OS !== \'android\'}');
+    expect(main).toContain("behavior={Platform.OS === 'android' ? 'padding' : undefined}");
     expect(main).not.toContain("behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}");
+    expect(main).not.toContain("enabled={Platform.OS !== 'android'}");
     const config = JSON.parse(readFileSync('app.json', 'utf8'));
     expect(config.expo.android.softwareKeyboardLayoutMode ?? 'resize').toBe('resize');
   });

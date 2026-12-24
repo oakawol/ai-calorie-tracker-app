@@ -3058,6 +3058,7 @@ export default function RoomChatScreen() {
   const composerFollowRoomRef = useRef<string | null>(null);
   const composerFollowFrameRef = useRef<number | null>(null);
   const [androidComposerFollower] = useState(createBoundedComposerFollower);
+  const androidProgrammaticFollowRef = useRef(false);
   const [androidComposerFollowRoom, setAndroidComposerFollowRoom] = useState<string | null>(null);
   const armComposerFollow = useCallback((roomId: string) => {
     composerFollowRoomRef.current = roomId;
@@ -3069,6 +3070,7 @@ export default function RoomChatScreen() {
   const cancelComposerFollow = useCallback(() => {
     composerFollowRoomRef.current = null;
     androidComposerFollower.cancel();
+    androidProgrammaticFollowRef.current = false;
     if (Platform.OS === 'android') setAndroidComposerFollowRoom(null);
     if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
     composerFollowFrameRef.current = null;
@@ -5177,18 +5179,37 @@ export default function RoomChatScreen() {
     if (Platform.OS === 'android' && !androidComposerFollower.hasBudget()) return true;
     if (composerFollowFrameRef.current === null) {
       const token = openRoomTokenRef.current;
-      composerFollowFrameRef.current = requestAnimationFrame(() => {
+      const stillFollowing = () => composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active' && openRoomTokenRef.current === token && revealedOpeningRef.current === token;
+      const scroll = (stableGeometry: boolean) => {
         composerFollowFrameRef.current = null;
-        if (composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active' && openRoomTokenRef.current === token && revealedOpeningRef.current === token) {
-          const offset = Platform.OS === 'android'
-            ? androidComposerFollower.take(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current)
-            : composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+        if (!stillFollowing()) return;
+        if (Platform.OS === 'android') {
+          const move = androidComposerFollower.takeScroll(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current, stableGeometry, reducedMotion);
+          if (move) {
+            androidProgrammaticFollowRef.current = move.animated;
+            listRef.current?.scrollToOffset(move);
+          }
+        } else {
+          const offset = composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
           if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: false });
         }
+      };
+      composerFollowFrameRef.current = requestAnimationFrame(() => {
+        if (!stillFollowing()) { composerFollowFrameRef.current = null; return; }
+        if (Platform.OS === 'android' && androidComposerFollower.wantsTextAnimation() && !reducedMotion) {
+          // Wait at most one extra frame for the same optimistic row +
+          // composer clear layout. This is not a delayed second scroll.
+          const content = listContentHeightRef.current;
+          const viewport = listLayoutHeightRef.current;
+          composerFollowFrameRef.current = requestAnimationFrame(() => scroll(
+            Math.abs(content - listContentHeightRef.current) < 1
+            && Math.abs(viewport - listLayoutHeightRef.current) < 1,
+          ));
+        } else scroll(false);
       });
     }
     return true;
-  }, [androidComposerFollower]);
+  }, [androidComposerFollower, reducedMotion]);
 
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
     if (followComposerViewport()) {
@@ -5366,7 +5387,7 @@ export default function RoomChatScreen() {
       // Composer and list geometry settle together. Never schedule a second
       // animation 80ms later for the same text send/arrival.
       if (Platform.OS === 'android' && composerFollowRoomRef.current === activeRoomId) {
-        androidComposerFollower.arm();
+        androidComposerFollower.arm(ownLast && last?.kind === 'text');
         if (followComposerViewport()) return;
       }
       if (!ownMedia && followComposerViewport()) return;
@@ -9427,9 +9448,12 @@ export default function RoomChatScreen() {
       anchorRef.current = null;
       void refreshRooms().catch(() => undefined);
     }}>
-    {/* Android's native adjustResize already owns IME resizing. A second
-        height avoider can shrink the chat again after a send/layout pass. */}
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} enabled={Platform.OS !== 'android'}>
+    {/* Some Android edge-to-edge devices overlay the IME even under
+        adjustResize. Apply only residual keyboard overlap as padding:
+        unlike height avoidance, padding never feeds the previous bottom
+        inset back into the frame-height calculation on a send/layout pass.
+        iOS still uses the existing composer inset. */}
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       {chatListReady && !openingHidden && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={roomWallpaperPreference?.animation === false} />}
       {chatListReady && !openingHidden && !heavyChat && showWallpaperPhoto && <><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</>}
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
@@ -9652,11 +9676,15 @@ export default function RoomChatScreen() {
           }, 120);
         }}
         onMomentumScrollBegin={() => {
+          // A native programmatic text glide is not a user history drag.
+          // onScrollBeginDrag cancels this flag before a real finger fling.
+          if (Platform.OS === 'android' && androidProgrammaticFollowRef.current) return;
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           if (!heavyChatRef.current) setChatScrolling(true);
         }}
         onMomentumScrollEnd={() => {
+          androidProgrammaticFollowRef.current = false;
           chatDraggingRef.current = false;
           if (!heavyChatRef.current) setChatScrolling(false);
         }}
