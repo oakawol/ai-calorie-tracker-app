@@ -179,7 +179,7 @@ describe('round 26 finding 5 second album upload bar cancel by album id failed s
 describe('round 26 finding 6 list padding fixed overlay error pinned search upload no shift', () => {
   it('reserves upload space and otherwise keeps the keyboard viewport compact', () => {
     expect(screen).toContain(
-      'contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76 }}',
+      'contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: chatListBottomPadding }}',
     );
     expect(screen).not.toContain('paddingTop: chatTopClearance');
     expect(screen).not.toContain('paddingBottom: (!!activeAlbumUpload');

@@ -59,7 +59,7 @@ import { createPendingReadBatch } from '../../shared/pendingRead';
 import { cachedPhotoBubbleUri, clearPhotoBubbleCache, evictPhotoBubble, evictPhotoBubbleForMessage, evictPhotoBubbleRoom, forgetPhotoBubbleUri, peekPhotoBubbleSize, peekPhotoBubbleUri, photoBubbleIdentity, rememberPhotoBubbleSize, rememberPhotoBubbleUri, bumpPhotoThumbRetry, subscribePhotoThumbRetry } from '../../shared/photoBubbleCache';
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
-import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
+import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior, roomChatListBottomPadding } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
@@ -9187,6 +9187,9 @@ export default function RoomChatScreen() {
   // Restrict the actual viewport below chrome: the pinned/search bars
   // cannot cover messages or intercept taps in the scrolling list.
   const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
+  const showUnreadAbovePill = unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0;
+  const showBelowPill = newBelowCount > 0 || hiddenBelowItems > 0;
+  const chatListBottomPadding = roomChatListBottomPadding(keyboardOpen, roomUploadBarVisible, showUnreadAbovePill || showBelowPill);
   const attachmentLayout = attachmentPopoverLayout(windowWidth, windowHeight, insets.top, composerBottomTarget, attachmentAnchorHeight);
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
@@ -9499,8 +9502,9 @@ export default function RoomChatScreen() {
         data={visibleDisplayItems}
         keyExtractor={chatDisplayItemKey}
         // The parent clears the fixed header and visible pin/search/error bars;
-        // constant list padding preserves the anchored row while scrolling.
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76 }}
+        // Composer is already in flow; only visible overlays need extra
+        // end padding. Never reserve 76pt for a hidden upload/jump pill.
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: chatListBottomPadding }}
         onScrollToIndexFailed={info => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           if (scrollToIndexRetryRef.current >= 2) return;
@@ -9720,7 +9724,7 @@ export default function RoomChatScreen() {
       })()}
       {/* Absolute overlay pills. In flow they pushed the composer
           and list whenever they appeared or cleared. */}
-      {unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0 && (
+      {showUnreadAbovePill && !!unreadAnchor && (
         <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel={`${unreadRemaining} unread messages above. Tap to jump to new messages`}
@@ -9730,7 +9734,7 @@ export default function RoomChatScreen() {
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↑ {unreadRemaining} unread</Text>
         </FeedbackPressable>
       )}
-      {(newBelowCount > 0 || hiddenBelowItems > 0) && (
+      {showBelowPill && (
         <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel={newBelowCount > 0

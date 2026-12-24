@@ -38,7 +38,7 @@ describe('physical Android viewport regressions', () => {
     expect(room).toContain('cancelComposerFollow();\n          chatDraggingRef.current = true;');
     expect(room).toContain('const jumpToMessage = useCallback((messageId: string) => {\n    cancelComposerFollow();');
     expect(room).toContain('maxHeight: keyboardOpen ? 66 : 106');
-    expect(room).toContain('paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
+    expect(room).toContain('paddingBottom: chatListBottomPadding');
     const list = room.slice(room.indexOf('{!chatListReady ?'), room.indexOf('{(replyTo || editing) && (', room.indexOf('{!chatListReady ?')));
     expect(list.match(/bottom: roomUploadBarVisible \? 82 : 8/g)).toHaveLength(2);
   });

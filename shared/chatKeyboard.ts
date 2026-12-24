@@ -13,6 +13,14 @@ export function chatComposerBottomPadding(keyboardOpen: boolean): number {
   return keyboardOpen ? CHAT_KEYBOARD_GAP : 18;
 }
 
+/** The composer consumes its own layout height. Reserve the legacy overlay
+ * clearance only while upload progress or a jump pill actually occupies it.
+ * Keyboard-open behavior is unchanged, including the upload bar exception. */
+export function roomChatListBottomPadding(keyboardOpen: boolean, uploadBarVisible: boolean, jumpPillVisible: boolean): number {
+  if (uploadBarVisible || (!keyboardOpen && jumpPillVisible)) return 76;
+  return keyboardOpen ? 12 : 8;
+}
+
 /**
  * Keyboard animation timing shared by both chats.
  * iOS reports its own duration. Android reports after the keyboard is up,

@@ -109,7 +109,7 @@ describe('round 23 finding 1 heavy anchor shared key and cap', () => {
   });
 
   it('new below pill clears the anchor and the count', () => {
-    const pill = screen.slice(screen.indexOf('{(newBelowCount > 0 || hiddenBelowItems > 0) && ('));
+    const pill = screen.slice(screen.indexOf('{showBelowPill && ('));
     expect(pill).toContain('newBelowIdsRef.current.clear();');
     expect(pill).toContain('setNewBelowCount(0);');
     expect(pill).toContain('setHeavyAnchorKey(null);');

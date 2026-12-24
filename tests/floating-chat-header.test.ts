@@ -69,7 +69,7 @@ describe('floating chat header', () => {
   it('keeps messages below visible chrome and clears the unread divider', () => {
     expect(roomChat).toContain("roomHeader: { position: 'absolute'");
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance');
-    expect(roomChat).toContain('paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
+    expect(roomChat).toContain('paddingTop: 8, paddingBottom: chatListBottomPadding');
     expect(roomChat).toContain('viewOffset: 8');
     expect(roomChat).toContain('marginTop: loading && !messages.length ? 0 : chatTopClearance');
     expect(roomChat).toContain('backgroundColor: headerBackground');
