@@ -45,17 +45,17 @@ describe('Android first-send scroll feedback regression', () => {
     expect(config.expo.android.softwareKeyboardLayoutMode ?? 'resize').toBe('resize');
   });
   it('keeps native history anchoring outside composer follow; no Android scroll callback rearms or schedules a correction', () => {
-    expect(screen).toContain("maintainVisibleContentPosition={Platform.OS === 'android' && androidComposerFollowRoom === activeRoomId");
+    expect(screen).toContain("maintainVisibleContentPosition={composerFollowRoom === activeRoomId");
     expect(screen).toContain('? undefined : { minIndexForVisible: 0 }}');
     const scroll = screen.slice(screen.indexOf('onScroll={event => {', screen.indexOf('{!chatListReady ?')), screen.indexOf('keyboardDismissMode="interactive"', screen.indexOf('{!chatListReady ?')));
-    expect(scroll).toContain("if (Platform.OS !== 'android' && viewportChanged) followComposerViewport();");
-    expect(scroll).toContain('if (!androidFollowing || revealedOpeningRef.current !== renderedOpeningToken)');
+    expect(scroll).not.toContain('followComposerViewport()');
+    expect(scroll).toContain('if (!composerFollowing || revealedOpeningRef.current !== renderedOpeningToken)');
     expect(scroll).not.toContain('androidComposerFollower.arm()');
     const follow = screen.slice(screen.indexOf('const followComposerViewport'), screen.indexOf('const scrollChatToEndIfNeeded'));
     expect(follow).toContain('androidComposerFollower.take');
     expect(follow).toContain('androidComposerFollower.hasBudget()');
     expect(follow).toContain('openRoomTokenRef.current === token && revealedOpeningRef.current === token');
     const hide = screen.slice(screen.indexOf("const hide = Keyboard.addListener", screen.indexOf('const composerBottomTarget')), screen.indexOf('const recordStartRef'));
-    expect(hide).toContain("if (Platform.OS === 'android') cancelComposerFollow();");
+    expect(hide).toContain('cancelComposerFollow();');
   });
 });

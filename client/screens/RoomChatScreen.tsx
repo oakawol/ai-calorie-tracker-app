@@ -3076,19 +3076,17 @@ export default function RoomChatScreen() {
   const composerFollowFrameRef = useRef<number | null>(null);
   const [androidComposerFollower] = useState(createBoundedComposerFollower);
   const androidProgrammaticFollowRef = useRef(false);
-  const [androidComposerFollowRoom, setAndroidComposerFollowRoom] = useState<string | null>(null);
+  const [composerFollowRoom, setComposerFollowRoom] = useState<string | null>(null);
   const armComposerFollow = useCallback((roomId: string) => {
     composerFollowRoomRef.current = roomId;
-    if (Platform.OS === 'android') {
-      androidComposerFollower.arm();
-      setAndroidComposerFollowRoom(roomId);
-    }
+    setComposerFollowRoom(roomId);
+    if (Platform.OS === 'android') androidComposerFollower.arm();
   }, [androidComposerFollower]);
   const cancelComposerFollow = useCallback(() => {
     composerFollowRoomRef.current = null;
     androidComposerFollower.cancel();
     androidProgrammaticFollowRef.current = false;
-    if (Platform.OS === 'android') setAndroidComposerFollowRoom(null);
+    setComposerFollowRoom(null);
     if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
     composerFollowFrameRef.current = null;
   }, [androidComposerFollower]);
@@ -3198,6 +3196,7 @@ export default function RoomChatScreen() {
   const isLiveMessage = useCallback((messageId: string): boolean => latestLiveMessage(messageId) !== null, [latestLiveMessage]);
   const prevFollowMessagesRef = useRef<{ roomId: string | null; messages: RoomMessage[] }>({ roomId: null, messages: [] });
   const displayItemsRef = useRef<ChatDisplayItem[]>([]);
+  const latestHeavyHeadRef = useRef<{ roomId: string | null; token: number; key: string | null } | null>(null);
   const displayOrderRef = useRef<{ rows: readonly ChatDisplayItem[]; order: ReadonlyMap<string, number> } | null>(null);
   const heavyCappedRef = useRef(false);
   type ApplyRoomsOptions = { unread?: 'local' | 'server'; unreadSeqAtStart?: number; fieldSeqAtStart?: number; fieldRevision?: 'pending' | 'confirmed' | 'none'; confirmRoomFields?: { roomId: string; fields: RoomTrackedField[] }; captured?: CapturedAccount };
@@ -3388,7 +3387,7 @@ export default function RoomChatScreen() {
       setKeyboardOpen(false);
       setKeyboardHeight(0);
       // Android Back can hide the IME without firing TextInput onBlur.
-      if (Platform.OS === 'android') cancelComposerFollow();
+      cancelComposerFollow();
     });
     return () => { show.remove(); frame.remove(); hide.remove(); };
   }, [androidComposerFollower, cancelComposerFollow]);
@@ -5269,7 +5268,7 @@ export default function RoomChatScreen() {
   // A finger or momentum scroll always wins.
   const handlePresenceLaneRemoving = useCallback((laneHeight: number) => {
     if (chatDraggingRef.current) return;
-    if (Platform.OS === 'android' && followComposerViewport()) return;
+    if (followComposerViewport()) return;
     const distanceBefore = chatDistanceFromEnd(
       listContentHeightRef.current,
       listLayoutHeightRef.current,
@@ -5618,13 +5617,13 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
     if (chatDraggingRef.current || !trulyAtEndRef.current) return;
-    if (Platform.OS === 'android' && composerFollowRoomRef.current) {
-      androidComposerFollower.arm();
+    if (composerFollowRoomRef.current) {
+      if (Platform.OS === 'android') androidComposerFollower.arm();
       if (followComposerViewport()) return;
     }
     const timer = setTimeout(() => {
       if (chatDraggingRef.current || !trulyAtEndRef.current) return;
-      if (Platform.OS === 'android' && followComposerViewport()) return;
+      if (followComposerViewport()) return;
       listRef.current?.scrollToEnd({ animated: true });
     }, 60);
     return () => clearTimeout(timer);
@@ -8523,17 +8522,26 @@ export default function RoomChatScreen() {
     }
     previousDisplayItemsRef.current = { roomId: activeRoomId, items: displayItems };
   }, [activeRoomId, displayItems, effectiveHeavyAnchorKey, heavyAnchorKey, roomSearch]);
-  const heavyWindow = useMemo(
-    () => (heavyChat
-      ? heavyWindowSlice(
-        displayItems,
-        heavyDisplayLimit,
-        roomSearch.trim() ? null : effectiveHeavyAnchorKey,
-        chatDisplayItemKey,
-      )
-      : { visible: displayItems, hidden: 0, anchorIndex: -1, capped: false, hiddenBelow: 0 }),
-    [displayItems, effectiveHeavyAnchorKey, heavyChat, heavyDisplayLimit, roomSearch],
-  );
+  const heavyWindow = useMemo(() => {
+    if (!heavyChat) return { visible: displayItems, hidden: 0, anchorIndex: -1, capped: false, hiddenBelow: 0 };
+    const searching = !!roomSearch.trim();
+    const historyAnchor = roomSearch.trim() ? null : effectiveHeavyAnchorKey;
+    const previous = latestHeavyHeadRef.current;
+    const retainLatest = !searching && !historyAnchor && !openingHidden;
+    const priorHead = retainLatest && previous?.roomId === activeRoomId
+      && previous.token === renderedOpeningToken ? previous.key : null;
+    const window = heavyWindowSlice(displayItems, heavyDisplayLimit, historyAnchor, chatDisplayItemKey, priorHead);
+    // Only the latest window writes its real head. Search/history
+    // cannot overwrite it and cached/opening geometry stays separate.
+    if (!searching && !historyAnchor) {
+      latestHeavyHeadRef.current = {
+        roomId: activeRoomId,
+        token: renderedOpeningToken,
+        key: window.visible.length ? chatDisplayItemKey(window.visible[0]!) : null,
+      };
+    }
+    return window;
+  }, [activeRoomId, displayItems, effectiveHeavyAnchorKey, heavyChat, heavyDisplayLimit, openingHidden, renderedOpeningToken, roomSearch]);
   const visibleDisplayItems = heavyWindow.visible;
   const hiddenHeavyItems = heavyWindow.hidden;
   // Rows past the anchored cap wait below the rendered list.
@@ -9623,15 +9631,13 @@ export default function RoomChatScreen() {
         onScroll={event => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-          const viewportChanged = Math.abs(listLayoutHeightRef.current - layoutMeasurement.height) > 1
-            || Math.abs(listContentHeightRef.current - contentSize.height) > 1;
           listOffsetYRef.current = contentOffset.y;
           // A scroll echo may carry an older virtual content estimate.
-          // During Android composer following, authoritative onLayout and
+          // During composer following, authoritative onLayout and
           // onContentSizeChange own the geometry; native scroll only reports
           // observed offset/read visibility and cannot drive another scroll.
-          const androidFollowing = Platform.OS === 'android' && composerFollowRoomRef.current === activeRoomId;
-          if (!androidFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
+          const composerFollowing = composerFollowRoomRef.current === activeRoomId;
+          if (!composerFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
             listContentHeightRef.current = contentSize.height;
             listLayoutHeightRef.current = layoutMeasurement.height;
           }
@@ -9641,15 +9647,14 @@ export default function RoomChatScreen() {
           }
           messageScroll(event);
           if (!positionedKeyRef.current) return;
-          if (Platform.OS !== 'android' && viewportChanged) followComposerViewport();
           const wasAtBottom = atBottomRef.current;
           atBottomRef.current = !heavyCappedRef.current
             && chatDistanceFromEnd(
-              contentSize.height, layoutMeasurement.height, contentOffset.y,
+              listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
             ) < CHAT_AT_BOTTOM_DISTANCE_PX;
           trulyAtEndRef.current = !heavyCappedRef.current
             && chatDistanceFromEnd(
-              contentSize.height, layoutMeasurement.height, contentOffset.y,
+              listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
             ) < CHAT_TRULY_AT_END_DISTANCE_PX;
           // Heavy window anchor: leaving the bottom pins the
           // window start to the first viewable row with the
@@ -9742,7 +9747,7 @@ export default function RoomChatScreen() {
         windowSize={Platform.OS === 'android' ? 5 : 7}
         // Do not let native history anchoring fight a measured bottom scroll.
         // The anchor is restored on blur, keyboard dismissal, drag or room exit.
-        maintainVisibleContentPosition={Platform.OS === 'android' && androidComposerFollowRoom === activeRoomId
+        maintainVisibleContentPosition={composerFollowRoom === activeRoomId
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
@@ -10026,6 +10031,7 @@ export default function RoomChatScreen() {
             // Clear the heavy anchor too. A capped anchored
             // window does not render the newest rows, so
             // scrolling to its end never reached them.
+            latestHeavyHeadRef.current = null;
             setHeavyAnchorKey(null);
             setHeavyDisplayLimit(25);
             const token = openRoomTokenRef.current;

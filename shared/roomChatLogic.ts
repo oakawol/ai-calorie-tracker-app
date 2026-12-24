@@ -949,6 +949,7 @@ export function heavyWindowSlice<T>(
   limit: number,
   anchorKey: string | null,
   keyOf: (item: T) => string,
+  latestStartKey: string | null = null,
 ): { visible: T[]; hidden: number; anchorIndex: number; capped: boolean; hiddenBelow: number } {
   const safeLimit = Math.max(1, Math.floor(limit) || 1);
   if (anchorKey) {
@@ -964,7 +965,18 @@ export function heavyWindowSlice<T>(
       };
     }
   }
-  const start = Math.max(0, items.length - safeLimit);
+  const newestStart = Math.max(0, items.length - safeLimit);
+  // Following newest must keep the existing head row on ordinary
+  // appends too. Dropping one tall row for one short text changes
+  // every retained index and makes the native content end shrink.
+  // Reuse the last real head within the same bounded growth budget.
+  // At the hard cap, compact once to the newest window; never cap
+  // the tail or hide new messages when following the bottom.
+  const retainedStart = !anchorKey && latestStartKey
+    ? items.findIndex(item => keyOf(item) === latestStartKey) : -1;
+  const start = retainedStart >= 0 && retainedStart <= newestStart
+    && items.length - retainedStart <= safeLimit + HEAVY_ANCHOR_GROWTH
+    ? retainedStart : newestStart;
   return {
     visible: items.slice(start),
     hidden: start,
