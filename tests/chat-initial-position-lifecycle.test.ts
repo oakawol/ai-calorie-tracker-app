@@ -84,11 +84,11 @@ afterEach(()=>vi.useRealTimers());
 describe('actual room opening scheduler',()=>{
   it('does not reveal cache old rows; reveals on native measured latest and never scrolls again',()=>{
     vi.useFakeTimers(); const f=scheduledFixture(); f.request(1); vi.advanceTimersByTime(16);
-    expect(f.bottom).toHaveBeenCalledTimes(1); expect(f.reveal).not.toHaveBeenCalled();
+    expect(f.offset).toHaveBeenCalledTimes(1); expect(f.reveal).not.toHaveBeenCalled();
     f.env.listOffsetYRef.current=2600;
     f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
     f.request(1);vi.advanceTimersByTime(16);expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
-    f.request(1);vi.advanceTimersByTime(3000);expect(f.bottom).toHaveBeenCalledTimes(1);
+    f.request(1);vi.advanceTimersByTime(3000);expect(f.offset).toHaveBeenCalledTimes(1);
   });
   it('opening probe confirms a tall latest row without marking stale read rows',()=>{
     vi.useFakeTimers();const f=scheduledFixture();f.env.listOffsetYRef.current=2600;
@@ -99,7 +99,7 @@ describe('actual room opening scheduler',()=>{
   });
   it('stale room generation drops all pending scrolls even if same room reopened',()=>{
     vi.useFakeTimers();const f=scheduledFixture();f.request(1);f.env.openRoomTokenRef.current=2;vi.advanceTimersByTime(3000);
-    expect(f.bottom).not.toHaveBeenCalled();expect(f.reveal).not.toHaveBeenCalled();
+    expect(f.offset).not.toHaveBeenCalled();expect(f.reveal).not.toHaveBeenCalled();
   });
   it('requests missing unread at most once and does not reveal a different row',()=>{
     vi.useFakeTimers();const f=scheduledFixture();f.env.openingLatestRef.current.anchorId='unloaded';f.request(1);vi.advanceTimersByTime(300);
@@ -112,7 +112,7 @@ describe('actual room opening scheduler',()=>{
     vi.useFakeTimers(); const f=scheduledFixture();f.request(1);vi.advanceTimersByTime(2600);
     expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
     expect(f.env.lastViewableRef.current).toBeNull();
-    const count=f.bottom.mock.calls.length;vi.advanceTimersByTime(5000);expect(f.bottom).toHaveBeenCalledTimes(count);
+    const count=f.offset.mock.calls.length;vi.advanceTimersByTime(5000);expect(f.offset).toHaveBeenCalledTimes(count);
   });
 });
 

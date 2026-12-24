@@ -599,7 +599,12 @@ export async function sendRoomMessage(
     payload,
     payload.dataBase64 || payload.lensOverlayBase64 ? 120000 : 0,
   );
-  return body.message as RoomMessage;
+  const message = body.message as RoomMessage | undefined;
+  if (!message || typeof message.id !== 'string' || !message.id
+    || message.roomId !== roomId || typeof message.userId !== 'string' || !message.userId) {
+    throw new Error('Invalid send response; will retry automatically.');
+  }
+  return message;
 }
 
 
@@ -2268,6 +2273,7 @@ let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | 
 // the old account socket before the restart.
 let presenceHeld = false;
 let presenceVerifyId = 0;
+let heldReadyCallbacks: ((changed: boolean) => void)[] = [];
 let presenceFreshDuringHold = false;
 // Events arriving while a token check runs may belong to the old
 // account. They wait here and replay only when the token proves
@@ -2392,6 +2398,7 @@ function stopSharedSocket(): void {
   generation += 1;
   presenceHeld = false;
   presenceVerifyId += 1;
+  heldReadyCallbacks = [];
   heldSocketEvents = [];
   heldTypingSends.clear();
   heldRecordingSends.clear();
@@ -2459,10 +2466,13 @@ function verifyRoomSocketToken(): Promise<boolean> {
 // events replay in order when the token is unchanged and drop
 // when the socket restarted for a new account.
 function holdForTokenCheck(after?: (changed: boolean) => void): void {
+  if (after) heldReadyCallbacks.push(after);
   const verifyId = ++presenceVerifyId;
   presenceHeld = true;
   void verifyRoomSocketToken().then(changed => {
     if (presenceVerifyId !== verifyId) return;
+    const callbacks = heldReadyCallbacks;
+    heldReadyCallbacks = [];
     presenceHeld = false;
     presenceFreshDuringHold = false;
     const held = heldSocketEvents;
@@ -2492,7 +2502,7 @@ function holdForTokenCheck(after?: (changed: boolean) => void): void {
       flushDelivered();
     }
     flushPresenceState();
-    after?.(changed);
+    callbacks.forEach(callback => callback(changed));
   });
 }
 
@@ -2511,6 +2521,13 @@ async function connectSharedSocket(gen: number): Promise<void> {
   const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
   const current = new WebSocket(url);
   socket = current;
+  // CONNECTING can hang too, before onopen can install an auth watchdog.
+  authTimer = setTimeout(() => {
+    authTimer = null;
+    if (socket === current && !ready) {
+      try { current.close(); } catch { /* reconnect handles it */ }
+    }
+  }, 15000);
   current.onopen = () => {
     if (socket !== current) return;
     current.send(JSON.stringify({ type: 'auth', token }));
@@ -2582,8 +2599,8 @@ async function connectSharedSocket(gen: number): Promise<void> {
     try { current.close(); } catch { /* already closed */ }
   };
   current.onclose = () => {
-    if (authTimer) { clearTimeout(authTimer); authTimer = null; }
     if (socket !== current) return;
+    if (authTimer) { clearTimeout(authTimer); authTimer = null; }
     socket = null;
     ready = false;
     readyUserId = null;

@@ -193,6 +193,7 @@ export function mergeEditedRoomMessage<T extends {
   delivered: boolean;
   read: boolean;
   deleted?: boolean;
+  editedAt?: number;
   reactions?: unknown;
   albumMyReaction?: unknown;
 }>(
@@ -201,6 +202,7 @@ export function mergeEditedRoomMessage<T extends {
 ): T {
   if (!current) return incoming;
   if (current.deleted) return current;
+  if ((current.editedAt ?? 0) > (incoming.editedAt ?? 0)) return mergeRoomMessageReceiptState(incoming, current);
   const merged = mergeRoomMessageReceiptState(current, incoming);
   return {
     ...merged,
@@ -1035,17 +1037,26 @@ export function latchedHeavyChat(
 // the tall source after smaller rows below it arrived through
 // the item source. Sorting the union by display order keeps
 // the first viewable row the topmost row on screen.
-export function sortChatViewableByDisplayOrder<T>(
-  viewableItems: readonly T[],
+export function buildChatDisplayOrder<T>(
   orderedItems: readonly T[],
   keyOf: (item: T) => string,
-): T[] {
-  if (viewableItems.length < 2 || !orderedItems.length) return [...viewableItems];
+): ReadonlyMap<string, number> {
   const order = new Map<string, number>();
   orderedItems.forEach((item, index) => {
     const key = keyOf(item);
     if (!order.has(key)) order.set(key, index);
   });
+  return order;
+}
+
+export function sortChatViewableByDisplayOrder<T>(
+  viewableItems: readonly T[],
+  orderedItems: readonly T[],
+  keyOf: (item: T) => string,
+  orderIndex?: ReadonlyMap<string, number>,
+): T[] {
+  if (viewableItems.length < 2 || !orderedItems.length) return [...viewableItems];
+  const order = orderIndex ?? buildChatDisplayOrder(orderedItems, keyOf);
   return [...viewableItems].sort((a, b) => {
     const aOrder = order.get(keyOf(a));
     const bOrder = order.get(keyOf(b));
@@ -1054,6 +1065,21 @@ export function sortChatViewableByDisplayOrder<T>(
     if (bOrder === undefined) return -1;
     return aOrder - bOrder;
   });
+}
+
+// Search pages are server snapshots. A row deleted/hidden since the
+// request was started must not display stale text or media.
+export function filterDeletedChatSearchRows<T extends { id: string; roomId: string; deleted?: boolean }>(
+  results: readonly T[],
+  currentMessages: readonly T[],
+  roomId: string | null,
+  deletedIds?: ReadonlySet<string>,
+): T[] {
+  const knownDeleted = new Set(deletedIds);
+  for (const message of currentMessages) {
+    if (message.roomId === roomId && message.deleted) knownDeleted.add(message.id);
+  }
+  return results.filter(message => message.roomId === roomId && !message.deleted && !knownDeleted.has(message.id));
 }
 
 // The heavy window anchor may only be taken while the latched

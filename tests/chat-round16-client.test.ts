@@ -55,7 +55,7 @@ describe('round 16 unread anchor', () => {
   });
 
   it('album viewer marks all photos and unread pill jumps to divider', () => {
-    expect(screen).toContain('markMessagesViewed(passedAlbum && sortedAlbum && message.albumId ? sortedAlbum.map(item => item.id) : [message.id])');
+    expect(screen).toContain('markMessagesViewed(passedAlbum && sortedAlbum ? sortedAlbum.filter(item => sameAlbum(item, message)).map(item => item.id) : [message.id])');
     expect(screen).toContain('markMessagesViewed(fullAlbum.map(item => item.id))');
     expect(screen).toContain('jumpToMessage(unreadAnchor.firstUnreadId)');
     expect(screen).toContain('unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible');

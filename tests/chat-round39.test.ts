@@ -13,6 +13,8 @@ import {
   replaceMentionQuery,
   replaceMentionQueryAtCursor,
   sortChatViewableByDisplayOrder,
+  buildChatDisplayOrder,
+  filterDeletedChatSearchRows,
 } from '../shared/roomChatLogic';
 import { musicSeekTouchShouldFire, parseSaavnSongId } from '../shared/roomMusic';
 import { extractRoomLinks, roomLibraryLinkEntries } from '../shared/chatProfile';
@@ -117,6 +119,44 @@ describe('round 39 heavy anchor viewable union display order', () => {
     )).toEqual({ key: 'k1', ids: ['k1'] });
     expect(screen).toContain('sortChatViewableByDisplayOrder(');
     expect(screen).toContain('displayItemsRef.current,');
+  });
+
+  it('reuses the same display index without scanning every row per viewability event', () => {
+    const ordered = Array.from({ length: 10_000 }, (_, i) => row('k' + i));
+    const keyOf = vi.fn((item: Row) => item.key);
+    const order = buildChatDisplayOrder(ordered, keyOf);
+    expect(keyOf).toHaveBeenCalledTimes(10_000);
+    keyOf.mockClear();
+    const visible = [row('k9000'), row('k4'), row('unknown1'), row('k2000'), row('unknown2')];
+    for (let i = 0; i < 100; i++) {
+      expect(sortChatViewableByDisplayOrder(visible, ordered, keyOf, order).map(item => item.key))
+        .toEqual(['k4', 'k2000', 'k9000', 'unknown1', 'unknown2']);
+    }
+    expect(keyOf.mock.calls.length).toBeLessThan(3_000);
+    expect(buildChatDisplayOrder([row('x'), row('y'), row('x')], item => item.key).get('x')).toBe(0);
+    expect(screen).toContain('displayOrderRef.current?.rows !== displayItemsRef.current');
+    expect(screen).toContain('if (displayOrderRef.current?.rows !== visibleDisplayItems)');
+  });
+});
+
+describe('search result deletion fences', () => {
+  it('filters server search snapshots against authoritative deletion state and search-only removed IDs', () => {
+    const result = [
+      { id: 'live', roomId: 'room-a', text: 'live' },
+      { id: 'deleted', roomId: 'room-a', text: 'private old text' },
+      { id: 'hidden', roomId: 'room-a', text: 'private hidden text' },
+      { id: 'foreign', roomId: 'room-b', text: 'another room' },
+      { id: 'already-deleted', roomId: 'room-a', text: '', deleted: true },
+    ];
+    const current = [{ ...result[1]!, deleted: true }, { ...result[0]!, roomId: 'room-b', deleted: true }];
+    const fence = new Set(['hidden']);
+    expect(filterDeletedChatSearchRows(result, current, 'room-a', fence).map(item => item.id)).toEqual(['live']);
+    fence.delete('hidden'); // explicit same-room restore
+    expect(filterDeletedChatSearchRows(result, current, 'room-a', fence).map(item => item.id)).toEqual(['live','hidden']);
+    expect(filterDeletedChatSearchRows(result, [], null)).toEqual([]);
+    expect(screen).toContain('searchDeletedRef.current.ids.add(messageId)');
+    expect(screen).toContain('fence.token === openRoomTokenRef.current');
+    expect(screen).toContain('filterDeletedChatSearchRows(result.messages, messagesRef.current, roomId, searchDeletedIds(roomId))');
   });
 });
 

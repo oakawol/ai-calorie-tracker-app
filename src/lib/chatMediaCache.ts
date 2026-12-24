@@ -446,7 +446,14 @@ async function loadCachedFile(options: {
   if (running) {
     // A refresh must not be served the stale in-flight download.
     if (!options.refresh) return running;
+    const accountGeneration = accountGenerations.get(accountId) ?? 0;
+    const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
+    const removal = pendingRemoval.get(key);
     return running.catch(() => undefined).then(() => {
+      if (removal?.cancelled || (accountGenerations.get(accountId) ?? 0) !== accountGeneration
+        || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
+        throw new Error('Chat media cache was cleared.');
+      }
       if (pending.get(key) === running) pending.delete(key);
       return loadCachedFile(options);
     });

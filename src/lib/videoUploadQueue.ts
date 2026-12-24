@@ -108,7 +108,8 @@ export async function loadVideoUploads(accountId: string): Promise<VideoUploadRe
   if (!recordsByAccount.has(accountId)) {
     const records = parseVideoUploadRecords(await AsyncStorage.getItem(storageKey(accountId)).catch(() => null))
       .filter(record => record.accountId === accountId && record.state !== 'cancelled');
-    recordsByAccount.set(accountId, records);
+    // A concurrent hydration or enqueue may already have installed newer state.
+    if (!recordsByAccount.has(accountId)) recordsByAccount.set(accountId, records);
   }
   const records = [...(recordsByAccount.get(accountId) ?? [])];
   emit(accountId);
@@ -667,7 +668,7 @@ export interface StartVideoUploadInput {
 }
 
 export async function startVideoUpload(input: StartVideoUploadInput): Promise<VideoUploadRecord> {
-  if (!isCurrentAccount(input.accountId)) throw new Error('Sign in again.');
+  if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) throw new Error('Sign in again.');
   const { File, Paths } = await import('expo-file-system');
   const source = new File(input.fileUri);
   const sourceBytes = Math.floor(input.fileSize || source.size || 0);
@@ -710,7 +711,12 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
-  const records = await loadVideoUploads(input.accountId);
+  await loadVideoUploads(input.accountId);
+  if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) {
+    await removeQueuedFile(durableUri);
+    throw new Error('Sign in again.');
+  }
+  const records = recordsByAccount.get(input.accountId) ?? [];
   recordsByAccount.set(input.accountId, [
     ...records.filter(item => item.clientMessageId !== record.clientMessageId),
     record,

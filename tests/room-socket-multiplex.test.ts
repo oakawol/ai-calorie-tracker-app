@@ -419,3 +419,53 @@ describe('shared room socket', () => {
     bridgeHandle.close();
   });
 });
+
+describe('multi-join token hold and socket watchdog', () => {
+  it('replays ready for every concurrent late subscriber', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const a = makeSubscriber(), b = makeSubscriber(), c = makeSubscriber();
+    const ah = connectRoomSocket(a.onEvent, a.onState);
+    await flush();
+    openReady(hoisted.state.sockets[0]!);
+    const bh = connectRoomSocket(b.onEvent, b.onState);
+    const ch = connectRoomSocket(c.onEvent, c.onState);
+    await flush();
+    expect(b.states).toEqual([true]);
+    expect(c.states).toEqual([true]);
+    expect(b.events).toEqual([{type:'ready',userId:'user-1'}]);
+    ah.close(); bh.close(); ch.close();
+  });
+  it('closes a connection that never reaches onopen', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const a = makeSubscriber();
+    const h = connectRoomSocket(a.onEvent, a.onState);
+    await flush();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(hoisted.state.sockets[0]!.closed).toBe(true);
+    h.close();
+  });
+  it('ignores the old socket close callback after a token change', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const a = makeSubscriber(), b = makeSubscriber();
+    const ah = connectRoomSocket(a.onEvent, a.onState);
+    await flush();
+    const old = hoisted.state.sockets[0]!;
+    openReady(old);
+    const delayedClose = old.onclose;
+    old.onclose = null;
+    hoisted.state.token = 'token-2';
+    const bh = connectRoomSocket(b.onEvent,b.onState);
+    await flush();
+    const current = hoisted.state.sockets[1]!;
+    current.open();
+    delayedClose?.();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(current.closed).toBe(true);
+    ah.close(); bh.close();
+  });
+  it('rejects malformed successful send response for idempotent retry', async () => {
+    const { sendRoomMessage } = await loadRoomChat();
+    fetchMock.mockResolvedValueOnce({ok: true, json: async () => ({})});
+    await expect(sendRoomMessage('room1',{kind:'text',text:'hello',clientMessageId:'same'})).rejects.toThrow('will retry automatically');
+  });
+});

@@ -337,3 +337,45 @@ describe('round 25 finding 8 headless poison 4xx attempts claim owner token', ()
     expect(screen).toContain('markQueueEntryDone(entry.clientId);');
   });
 });
+
+describe('queue read failures never overwrite unknown stored messages', () => {
+  it('retries transient reads for save and removal, preserving other entries', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    await queue.saveRoomQueue('user1', [entry('old')]);
+    hoisted.storage.getItem.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.saveRoomQueue('user1', [entry('new', 1001)]);
+    expect((await queue.loadRoomQueue('user1')).map(m => m.clientId)).toEqual(['old','new']);
+    hoisted.storage.getItem.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.removeRoomQueueEntries('user1', ['new']);
+    expect((await queue.loadRoomQueue('user1')).map(m => m.clientId)).toEqual(['old']);
+  });
+  it('retains a failed batch and retries against actual stored messages', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    await queue.saveRoomQueue('user1', [entry('old')]);
+    hoisted.storage.setItem.mockClear();
+    hoisted.storage.getItem.mockRejectedValueOnce(new Error('Storage unavailable')).mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.saveRoomQueue('user1', [entry('new', 1001)]);
+    expect(hoisted.storage.setItem).not.toHaveBeenCalled();
+    expect((await queue.loadRoomQueue('user1')).map(m => m.clientId)).toEqual(['old','new']);
+    expect(hoisted.storage.setItem).toHaveBeenCalledTimes(1);
+  });
+  it('retains failed writes across a newer save without reviving cancelled entries', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    await queue.saveRoomQueue('user1', [entry('old')]);
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.saveRoomQueue('user1', [entry('new', 1001), entry('cancelled', 1002)]);
+    await queue.removeRoomQueueEntries('user1', ['cancelled'], 'cancelled');
+    await queue.saveRoomQueue('user1', [entry('next', 1003)]);
+    expect((await queue.loadRoomQueue('user1')).map(m => m.clientId)).toEqual(['old','new','next']);
+  });
+  it('clears failed pending saves only for the deleted account', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.saveRoomQueue('user1', [entry('old')]);
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await queue.saveRoomQueue('user2', [entry('other')]);
+    await queue.clearRoomQueueForAccount('user1');
+    expect(await queue.loadRoomQueue('user1')).toEqual([]);
+    expect((await queue.loadRoomQueue('user2')).map(m => m.clientId)).toEqual(['other']);
+  });
+});

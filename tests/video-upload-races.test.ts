@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   resolves: [] as (() => void)[],
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+vi.mock('expo-file-system', () => ({ File: class { size=1024; }, Paths: {} }));
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: { getItem: async (key: string) => state.storage.get(key) ?? null,
     setItem: async (key: string, value: string) => { state.storage.set(key, value); },
@@ -18,7 +19,7 @@ vi.mock('../src/lib/oracleAuth', () => ({
 vi.mock('../src/lib/chatMediaCache', () => ({ activeChatMediaCacheAccount: () => 'owner' }));
 vi.mock('../src/lib/roomOfflineQueue', () => ({
   clearPendingMessageUnsends: async () => undefined,
-  isPermanentPendingUnsendFailure: () => false, persistQueuedFile: async () => '',
+  isPermanentPendingUnsendFailure: () => false, persistQueuedFile: async (_source: string, id: string) => 'file:///room-queue/' + id + '.mp4',
   recordPendingMessageUnsends: async () => undefined, removeQueuedFile: async () => undefined,
 }));
 
@@ -60,4 +61,17 @@ describe('bounded foreground video uploads', () => {
     state.resolves[1]!(); state.resolves[2]!();
     await vi.waitFor(async () => expect((await queue.loadVideoUploads('owner')).every(record => record.pausedByUser)).toBe(true));
   });
+});
+
+it('concurrent starts persist both queued records', async () => {
+  vi.resetModules();
+  state.storage.clear();
+  // Hold upload requests so only the enqueue/metadata commit is exercised.
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => undefined)));
+  const queue = await import('../src/lib/videoUploadQueue');
+  await queue.loadVideoUploads('owner');
+  const base = {accountId:'owner',roomId:'room',fileUri:'file:///source.mp4',fileSize:1024,mimeType:'video/mp4',fileName:'video.mp4',caption:'',durationMs:1000};
+  await Promise.all([queue.startVideoUpload({...base,clientMessageId:'one'}),queue.startVideoUpload({...base,clientMessageId:'two'})]);
+  expect((await queue.loadVideoUploads('owner')).map(m=>m.clientMessageId).sort()).toEqual(['one','two']);
+  expect(JSON.parse(state.storage.get('reshape.videoUploads.owner.v1')!).map((m:VideoUploadRecord)=>m.clientMessageId).sort()).toEqual(['one','two']);
 });

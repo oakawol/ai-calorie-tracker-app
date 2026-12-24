@@ -314,19 +314,36 @@ function enqueueQueueOperation<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 async function readStoredQueue(key: string): Promise<QueuedRoomEntry[]> {
-  try {
-    return parseQueuedRoomEntries(await AsyncStorage.getItem(key))
-      .filter(entry => !isQueueEntryTerminal(entry));
-  } catch {
-    return [];
-  }
+  return parseQueuedRoomEntries(await AsyncStorage.getItem(key))
+    .filter(entry => !isQueueEntryTerminal(entry));
+}
+
+// A failed read does not prove storage is empty. Retry once for
+// transient bridge errors, then let mutations fail closed.
+async function readQueueForMutation(key: string): Promise<QueuedRoomEntry[]> {
+  try { return await readStoredQueue(key); }
+  catch { return readStoredQueue(key); }
 }
 
 export function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
   const key = queueKey(userId);
   // Loads join the same chain, so a load never reads storage
   // from before a save that was already asked for.
-  return enqueueQueueOperation(() => readStoredQueue(key));
+  return enqueueQueueOperation(async () => {
+    const generation = queueClearGenerations.get(key) ?? 0;
+    const failed = failedQueueSaves.get(key);
+    if (!failed) return readStoredQueue(key).catch(() => []);
+    let stored: QueuedRoomEntry[];
+    try { stored = await readQueueForMutation(key); }
+    catch { return mergePendingQueue([], failed); }
+    if ((queueClearGenerations.get(key) ?? 0) !== generation) return [];
+    const merged = mergePendingQueue(stored, failed);
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(merged));
+      if (failedQueueSaves.get(key) === failed) failedQueueSaves.delete(key);
+    } catch { /* keep the unsaved entries for a later retry */ }
+    return (queueClearGenerations.get(key) ?? 0) === generation ? merged : [];
+  });
 }
 
 // Pending merge batches coalesce per account: a burst of saves
@@ -341,6 +358,15 @@ interface PendingQueueSave {
   scheduled: boolean;
 }
 const pendingQueueSaves = new Map<string, PendingQueueSave>();
+// Retain a failed write/read batch in memory, scoped to its account.
+// The next save or load retries merging with the real stored rows.
+const failedQueueSaves = new Map<string, PendingQueueSave>();
+const queueClearGenerations = new Map<string, number>();
+
+function mergePendingQueue(stored: readonly QueuedRoomEntry[], batch: PendingQueueSave) {
+  return mergeQueuedSnapshots(stored, [...batch.entries.values()])
+    .filter(entry => !batch.removals.has(entry.clientId) && !isQueueEntryTerminal(entry));
+}
 
 export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
   const key = queueKey(userId);
@@ -364,19 +390,31 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
   if (!pending.scheduled) {
     pending.scheduled = true;
     const batch = pending;
+    const generation = queueClearGenerations.get(key) ?? 0;
     void enqueueQueueOperation(async () => {
       // Take the batch first: saves arriving while this merge
       // runs form the next batch on the chain behind it.
       if (pendingQueueSaves.get(key) === batch) pendingQueueSaves.delete(key);
-      try {
-        const stored = await readStoredQueue(key);
-        // Terminal stamps are checked again at write time. An
-        // account deletion clear can land between the save call
-        // and this write and its stamps must win over the batch.
-        const merged = mergeQueuedSnapshots(stored, [...batch.entries.values()])
-          .filter(entry => !batch.removals.has(entry.clientId) && !isQueueEntryTerminal(entry));
-        await AsyncStorage.setItem(key, JSON.stringify(merged));
-      } catch { /* best effort */ }
+      if ((queueClearGenerations.get(key) ?? 0) === generation) {
+        const failed = failedQueueSaves.get(key);
+        if (failed) {
+          const combined = mergePendingQueue(mergePendingQueue([], failed), batch);
+          batch.entries = new Map(combined.map(entry => [entry.clientId, entry]));
+          for (const id of failed.removals) batch.removals.add(id);
+        }
+        try {
+          const stored = await readQueueForMutation(key);
+          if ((queueClearGenerations.get(key) ?? 0) === generation) {
+            const merged = mergePendingQueue(stored, batch);
+            await AsyncStorage.setItem(key, JSON.stringify(merged));
+            failedQueueSaves.delete(key);
+          }
+        } catch {
+          if ((queueClearGenerations.get(key) ?? 0) === generation) {
+            failedQueueSaves.set(key, { ...batch, waiters: [], scheduled: false });
+          }
+        }
+      }
       batch.waiters.forEach(resolve => resolve());
     });
   }
@@ -399,10 +437,12 @@ export function removeRoomQueueEntries(
     else if (stamp === 'cancelled') markQueueClientCancelled(clientId);
     else markQueueEntryDone(clientId);
     pendingQueueSaves.get(key)?.entries.delete(clientId);
+    failedQueueSaves.get(key)?.entries.delete(clientId);
+    failedQueueSaves.get(key)?.removals.add(clientId);
   }
   return enqueueQueueOperation(async () => {
     try {
-      const stored = await readStoredQueue(key);
+      const stored = await readQueueForMutation(key);
       await AsyncStorage.setItem(key, JSON.stringify(
         stored.filter(entry => !removed.has(entry.clientId)),
       ));
@@ -505,6 +545,12 @@ export function clearPendingMessageUnsends(
 export function clearRoomQueueForAccount(userId: string): Promise<void> {
   if (!userId) return Promise.resolve();
   const key = queueKey(userId);
+  queueClearGenerations.set(key, (queueClearGenerations.get(key) ?? 0) + 1);
+  const failed = failedQueueSaves.get(key);
+  if (failed) {
+    for (const clientId of failed.entries.keys()) markQueueClientCancelled(clientId);
+    failedQueueSaves.delete(key);
+  }
   const pending = pendingQueueSaves.get(key);
   if (pending) {
     for (const clientId of pending.entries.keys()) markQueueClientCancelled(clientId);

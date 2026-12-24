@@ -30,7 +30,7 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('jumpToMessageRef.current(latest.anchorId, true)');
     expect(roomChat).toContain('openingPositionAction({');
     expect(roomChat).not.toContain('[0, 90, 240, 480]');
-    expect(roomChat).toContain('listRef.current?.scrollToEnd({ animated: false })');
+    expect(roomChat).toContain('listRef.current?.scrollToOffset({ offset, animated: false })');
     expect(roomChat).toContain('revealOpeningPosition(renderedOpeningToken);');
     expect(roomChat).not.toContain('scrollToIndex({ index: dividerIndex');
   });

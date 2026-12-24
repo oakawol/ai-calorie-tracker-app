@@ -251,3 +251,9 @@ describe('round 28 unchanged swipe directions and secret chat', () => {
     expect(screen).toContain('const secretCommand = editing ? null : secretChatCommand(draftRef.current);');
   });
 });
+
+it('keeps newer socket edit when an older HTTP snapshot returns', () => {
+  const current = { text:'newer',editedAt:2000,delivered:true,read:false,mentions:['new'] };
+  const incoming = { text:'older',editedAt:1000,delivered:true,read:true,mentions:['old'] };
+  expect(mergeEditedRoomMessage(current,incoming)).toEqual({...current,read:true});
+});
