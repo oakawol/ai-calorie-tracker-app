@@ -140,7 +140,7 @@ describe('round 37 load older around reaction preview snapshot', () => {
 
   it('load older and every around fetch capture the snapshot first', () => {
     expect(screen.match(/const atFetchStart = messagesRef\.current;/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(screen).toContain('mergeMissingMessages(current, result.messages, atFetchStart)');
+    expect(screen).toContain('mergeMissingMessages(current, incoming, atFetchStart)');
     expect(screen.match(/applyAroundMessages\(roomId, result, atFetchStart\)/g)?.length).toBe(3);
   });
 });

@@ -47,7 +47,7 @@ describe('round 27 finding 1 anchor trap hiddenBelow pill advance', () => {
     expect(screen).toContain('`↓ ${hiddenBelowItems} below`');
     const pill = screen.slice(screen.indexOf('{showBelowPill && ('));
     expect(pill).toContain('setHeavyAnchorKey(null);');
-    expect(pill).toContain('scrollToEnd({ animated: true })');
+    expect(pill).toContain('scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: true })');
   });
 });
 
@@ -114,6 +114,33 @@ describe('round 27 finding 5 album landed unsend persist retry', () => {
     expect(await queue.loadPendingMessageUnsends('owner1'))
       .toEqual([{ roomId: 'r1', messageId: 'm2' }]);
     expect(await queue.loadPendingMessageUnsends('owner2')).toEqual([]);
+  });
+
+  it('failed read/write keeps unrelated pending unsends and settled removals', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    const a = {roomId:'room',messageId:'a'}, b = {...a,messageId:'b'}, c = {...a,messageId:'c'};
+    await queue.recordPendingMessageUnsends('owner1',[a]);
+    hoisted.storage.getItem.mockRejectedValueOnce(new Error('storage'));
+    await queue.recordPendingMessageUnsends('owner1',[b]);
+    expect(await queue.loadPendingMessageUnsends('owner1')).toEqual([a,b]);
+    hoisted.storage.getItem.mockRejectedValueOnce(new Error('storage')).mockRejectedValueOnce(new Error('storage'));
+    await queue.recordPendingMessageUnsends('owner1',[c]);
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('storage'));
+    await queue.clearPendingMessageUnsends('owner1',[b]);
+    expect(await queue.loadPendingMessageUnsends('owner1')).toEqual([a,c]);
+    expect(JSON.parse(hoisted.storage.map.get('reshape.pendingUnsends.owner1')!)).toEqual([a,c]);
+  });
+
+  it('deletion invalidates failed pending unsend changes only for its owner', async () => {
+    const queue = await import('../src/lib/roomOfflineQueue');
+    const a = {roomId:'room',messageId:'a'}, b = {...a,messageId:'b'};
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('storage'));
+    await queue.recordPendingMessageUnsends('owner1',[a]);
+    hoisted.storage.setItem.mockRejectedValueOnce(new Error('storage'));
+    await queue.recordPendingMessageUnsends('owner2',[b]);
+    await queue.clearRoomQueueForAccount('owner1');
+    expect(await queue.loadPendingMessageUnsends('owner1')).toEqual([]);
+    expect(await queue.loadPendingMessageUnsends('owner2')).toEqual([b]);
   });
 
   it('landed album unsend records before delete and retries on flush and foreground', () => {

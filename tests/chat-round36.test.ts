@@ -218,18 +218,14 @@ describe('round 36 typing lane removal compensating scroll no layout change', ()
     expect(typingLaneRemovalCompensationPx(Number.NaN, 0)).toBe(0);
   });
 
-  it('lane reports measured height before removal and drag wins', () => {
-    const lane = screen.slice(
-      screen.indexOf('function ChatPresenceLane'),
-      screen.indexOf('function durationLabel'),
-    );
-    expect(lane).toContain('onRemovingRef.current?.(laneHeightRef.current);');
-    expect(lane.indexOf('onRemovingRef.current?.(laneHeightRef.current);'))
-      .toBeLessThan(lane.indexOf('setShown(false);'));
-    expect(lane).toContain('laneHeightRef.current = event.nativeEvent.layout.height + (compact ? 6 : 8);');
-    expect(screen).toContain('onRemoving={handlePresenceLaneRemoving}');
-    expect(screen).toContain('if (chatDraggingRef.current) return;');
-    expect(screen).toContain('const compensation = typingLaneRemovalCompensationPx(laneHeight, distanceBefore);');
+  it('lane animates real height without a competing pre-removal scroll', () => {
+    const lane = screen.slice(screen.indexOf('function ChatPresenceLane'), screen.indexOf('function durationLabel'));
+    expect(lane).toContain('outputRange: [0, laneHeight]');
+    expect(lane).toContain('duration: reducedMotion ? 0 : 180');
+    expect(lane).toContain('if (finished && !cancelled && !active) setShown(false);');
+    expect(lane).not.toContain('onRemoving');
+    expect(screen).not.toContain('handlePresenceLaneRemoving');
+    expect(screen).toContain('holdRemoval={chatScrolling}');
   });
 });
 
@@ -320,6 +316,6 @@ describe('round 36 secret exact android wobble', () => {
   it('android list keeps no bounce and the snap guard applies there too', () => {
     expect(screen).toContain("bounces={Platform.OS !== 'android'}");
     expect(screen).toContain('shouldSnapChatToEndOnLayoutChange({');
-    expect(screen).toContain('typingLaneRemovalCompensationPx(laneHeight, distanceBefore)');
+    expect(screen).not.toContain('typingLaneRemovalCompensationPx(laneHeight, distanceBefore)');
   });
 });

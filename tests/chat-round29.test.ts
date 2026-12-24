@@ -193,7 +193,7 @@ describe('round 29 finding 4 cancel video during complete', () => {
       videoQueue.indexOf('async function createSession'),
       videoQueue.indexOf('async function deleteUploadSession'),
     );
-    expect(create).toContain('if (!await finishRecord(record, message.id)) throw new Error(\'cancelled\');');
+    expect(create).toContain('if (!await finishRecord(record, message?.id)) throw new Error(\'cancelled\');');
     expect(create).toContain("throw new Error('already_complete');");
   });
 });

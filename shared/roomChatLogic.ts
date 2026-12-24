@@ -1081,17 +1081,34 @@ export function sortChatViewableByDisplayOrder<T>(
 
 // Search pages are server snapshots. A row deleted/hidden since the
 // request was started must not display stale text or media.
-export function filterDeletedChatSearchRows<T extends { id: string; roomId: string; deleted?: boolean }>(
+export function filterDeletedChatSearchRows<T extends {
+  id: string; roomId: string; deleted?: boolean; editedAt?: number;
+  text?: string; senderName?: string; fileName?: string;
+}>(
   results: readonly T[],
   currentMessages: readonly T[],
   roomId: string | null,
   deletedIds?: ReadonlySet<string>,
+  query?: string,
 ): T[] {
   const knownDeleted = new Set(deletedIds);
+  const latest = new Map<string, T>();
   for (const message of currentMessages) {
-    if (message.roomId === roomId && message.deleted) knownDeleted.add(message.id);
+    if (message.roomId !== roomId) continue;
+    if (message.deleted) knownDeleted.add(message.id);
+    const previous = latest.get(message.id);
+    if (!previous || (message.editedAt ?? 0) >= (previous.editedAt ?? 0)) latest.set(message.id, message);
   }
-  return results.filter(message => message.roomId === roomId && !message.deleted && !knownDeleted.has(message.id));
+  const rows: T[] = [];
+  for (const message of results) {
+    if (message.roomId !== roomId || message.deleted || knownDeleted.has(message.id)) continue;
+    const current = latest.get(message.id);
+    if (current && (current.editedAt ?? 0) > (message.editedAt ?? 0)) {
+      if (query && ![current.text, current.senderName, current.fileName].some(value => value?.toLowerCase().includes(query))) continue;
+      rows.push(current);
+    } else rows.push(message);
+  }
+  return rows;
 }
 
 // The heavy window anchor may only be taken while the latched

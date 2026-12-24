@@ -513,6 +513,24 @@ export function fresherMessage<T extends CacheMessageLike>(local: T, fetched: T)
   return plainValuesEqual(local, fetched) ? local : fetched;
 }
 
+// A historical page may contain messages not loaded when a socket
+// edit/hide arrived. Only reconcile IDs actually returned by the
+// page: never append an unrelated edit from the opening fence.
+export function reconcileRoomHistoryRows<T extends CacheMessageLike>(
+  incoming: readonly T[],
+  roomId: string,
+  removedIds?: ReadonlySet<string>,
+  edits?: ReadonlyMap<string, T>,
+): T[] {
+  const rows: T[] = [];
+  for (const message of incoming) {
+    if (message.roomId !== roomId || removedIds?.has(message.id)) continue;
+    const edited = edits?.get(message.id);
+    rows.push(edited?.roomId === roomId ? fresherMessage(edited, message) : message);
+  }
+  return rows;
+}
+
 // Merge a fetched page into the list currently on screen. The
 // snapshot is the list as it stood when the fetch started: a message
 // whose object changed since then was updated locally (socket edit,

@@ -101,7 +101,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -126,7 +126,7 @@ import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pau
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
@@ -645,66 +645,71 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   );
 }
 
-function ChatPresenceLane({ recorders, typers, members, colors, onRemoving, holdRemoval }: {
+function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, reducedMotion }: {
   recorders: VoiceRecorderPresence[];
   typers: TyperPresence[];
   members: ChatRoom['members'];
   colors: ReturnType<typeof useAppTheme>['colors'];
-  onRemoving?: (laneHeight: number) => void;
   holdRemoval?: boolean;
+  reducedMotion?: boolean;
 }) {
   const { height } = useWindowDimensions();
   const compact = height < 520;
   const active = recorders.length > 0 || typers.length > 0;
   const [shown, setShown] = useState(active);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const progress = useStableAnimatedValue(active ? 1 : 0);
   const lastPresence = useRef({ recorders, typers });
   if (active) lastPresence.current = { recorders, typers };
-  // Measured lane height including its top margin: the
-  // exact content shrink when the lane leaves, reported
-  // before removal so the list can compensate the offset
-  // and visible rows never drop.
-  const laneHeightRef = useRef(0);
-  const onRemovingRef = useRef(onRemoving);
-  onRemovingRef.current = onRemoving;
+  const laneHeight = Math.max(compact ? 66 : 76, measuredHeight);
+  // One layout animation drives the footer geometry. No manual
+  // pre-scroll or deferred extra follow competes with native clamp.
+  // Keep the last bubble during the short collapse, clipped to its
+  // shrinking real height; a new typist reverses that animation.
   useEffect(() => {
-    if (active) {
-      setShown(true);
-      return;
-    }
-    // While a finger or momentum scroll owns the list the
-    // lane stays mounted at full height. Removing it then
-    // shrank the content under the finger with no chance
-    // to compensate. Removal waits for the drag to end.
-    if (holdRemoval) return;
-    const timer = setTimeout(() => {
-      onRemovingRef.current?.(laneHeightRef.current);
-      setShown(false);
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [active, holdRemoval]);
-  if (!shown) return null;
+    if (!active && (!shown || holdRemoval)) return;
+    if (active) setShown(true);
+    let cancelled = false;
+    const animation = Animated.timing(progress, {
+      toValue: active ? 1 : 0,
+      duration: reducedMotion ? 0 : 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start(({ finished }) => {
+      if (finished && !cancelled && !active) setShown(false);
+    });
+    return () => { cancelled = true; animation.stop(); };
+  }, [active, holdRemoval, progress, reducedMotion, shown]);
+  if (!shown && !active) return null;
   const shownRecorders = active ? recorders : lastPresence.current.recorders;
   const shownTypers = active ? typers : lastPresence.current.typers;
   return (
-    <View
-      pointerEvents="none"
-      onLayout={event => {
-        laneHeightRef.current = event.nativeEvent.layout.height + (compact ? 6 : 8);
-      }}
-      style={{
-        minHeight: compact ? 60 : 68,
-        justifyContent: 'flex-end',
-        marginTop: compact ? 6 : 8,
-        paddingTop: compact ? 4 : 6,
-        paddingBottom: compact ? 2 : 4,
-      }}
-    >
-      {shownRecorders.length ? (
-        <RecordingBubble recorders={shownRecorders} members={members} colors={colors} />
-      ) : (
-        <TypingBubble typers={shownTypers} colors={colors} />
-      )}
-    </View>
+    <Animated.View pointerEvents="none" style={{
+      overflow: 'hidden',
+      height: progress.interpolate({ inputRange: [0, 1], outputRange: [0, laneHeight] }),
+      opacity: progress,
+    }}>
+      <View
+        onLayout={event => {
+          const next = event.nativeEvent.layout.height + (compact ? 6 : 8);
+          setMeasuredHeight(current => Math.abs(current - next) > 1 ? next : current);
+        }}
+        style={{
+          minHeight: compact ? 60 : 68,
+          justifyContent: 'flex-end',
+          marginTop: compact ? 6 : 8,
+          paddingTop: compact ? 4 : 6,
+          paddingBottom: compact ? 2 : 4,
+        }}
+      >
+        {shownRecorders.length ? (
+          <RecordingBubble recorders={shownRecorders} members={members} colors={colors} />
+        ) : (
+          <TypingBubble typers={shownTypers} colors={colors} />
+        )}
+      </View>
+    </Animated.View>
   );
 }
 
@@ -2500,6 +2505,8 @@ export default function RoomChatScreen() {
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const ownAvatarRef = profilePhotoAvatarRef(n.profile.profilePhotoUpdatedAt);
+  const currentRoomProfileRef = useRef({ name: n.profile.displayName, avatar: ownAvatarRef });
+  currentRoomProfileRef.current = { name: n.profile.displayName, avatar: ownAvatarRef };
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
   const [me, setMe] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -2877,10 +2884,21 @@ export default function RoomChatScreen() {
   // Scope search deletion fences to this opening/account. A later
   // server page for the same opening cannot revive a removed result.
   const searchDeletedRef = useRef<{ roomId: string; token: number; ids: Set<string> } | null>(null);
+  const searchEditedRef = useRef<{ roomId: string; token: number; messages: Map<string, RoomMessage> } | null>(null);
+  const searchAuthoritativeRows = useCallback((roomId: string | null, rows: RoomMessage[]) => {
+    const edits = searchEditedRef.current;
+    return edits && edits.roomId === roomId && edits.token === openRoomTokenRef.current
+      ? [...rows, ...edits.messages.values()] : rows;
+  }, []);
   const searchDeletedIds = useCallback((roomId: string | null) => {
     const fence = searchDeletedRef.current;
     return fence && fence.roomId === roomId && fence.token === openRoomTokenRef.current ? fence.ids : undefined;
   }, []);
+  const safeHistoryPage = useCallback((roomId: string, rows: RoomMessage[]) => {
+    const edits = searchEditedRef.current;
+    return reconcileRoomHistoryRows(rows, roomId, searchDeletedIds(roomId),
+      edits?.roomId === roomId && edits.token === openRoomTokenRef.current ? edits.messages : undefined);
+  }, [searchDeletedIds]);
   const accountId = n.user?.id ?? '';
   const accountRef = useRef('');
   // Every async chat completion captures this generation. A switch
@@ -3927,8 +3945,8 @@ export default function RoomChatScreen() {
 
   applyRoomsRef.current = applyRooms;
 
-  const refreshRooms = useCallback(async (): Promise<ChatRoom[] | null> => {
-    if (!signedIn) return null;
+  const refreshRooms = useCallback(async (stillCurrent?: () => boolean): Promise<ChatRoom[] | null> => {
+    if (!signedIn || (stillCurrent && !stillCurrent())) return null;
     const captured = captureAccount();
     const seq = ++refreshRoomsSeqRef.current;
     const unreadSeqAtStart = localUnreadSeqRef.current;
@@ -3937,7 +3955,7 @@ export default function RoomChatScreen() {
     // An older refresh resolving after a newer one must not revive
     // its stale room list or badge. An account switch drops it too.
     // Null tells a caller that this list never became current.
-    if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return null;
+    if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured) || (stillCurrent && !stillCurrent())) return null;
     if (captured.accountId && result.me && result.me !== captured.accountId) return null;
     applyRooms(result.rooms, result.me, { unread: 'server', unreadSeqAtStart, fieldSeqAtStart, captured });
     result.rooms
@@ -3950,13 +3968,13 @@ export default function RoomChatScreen() {
       const warmRooms = result.rooms.slice(0, ROOM_CACHE_PREFETCH_ROOMS);
       // Cache warming is never on the tab-switch or chat-open path.
       runAfterInteractions(() => {
-        if (!isCapturedAccountCurrent(captured)) return;
+        if (!isCapturedAccountCurrent(captured) || (stillCurrent && !stillCurrent())) return;
         warmRooms.forEach(room => {
           // The active chat already loads/refreshes its own first page.
           if (activeRoomRef.current === room.id) return;
           void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
             .then(page => {
-              if (isCapturedAccountCurrent(captured)) {
+              if (isCapturedAccountCurrent(captured) && (!stillCurrent || stillCurrent())) {
                 // A slow page merges into any cache saved after
                 // this refresh began instead of overwriting it.
                 return saveCachedRoomMessages(
@@ -4525,6 +4543,11 @@ export default function RoomChatScreen() {
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
     const captured = captureAccount();
+    let focusAlive = true;
+    const focusCurrent = () => focusAlive && isCapturedAccountCurrent(captured);
+    let initialListSettled = false;
+    let initialListSucceeded = false;
+    let hasBeenLive = false;
     // Back on the secret list or in the open secret chat inside
     // the grace: the leave is undone, so the timer stops. Back on
     // the normal list keeps the original expiry running. AI
@@ -4540,7 +4563,7 @@ export default function RoomChatScreen() {
     if (accountRef.current && !roomsRef.current.length) {
       setLoading(true);
       void loadCachedRooms(captured.accountId).then(cached => {
-        if (!isCapturedAccountCurrent(captured)) return;
+        if (!focusCurrent()) return;
         if (cached?.me && cached.me !== captured.accountId) return;
         if (cached?.rooms.length && !roomsRef.current.length) {
           applyRooms(cached.rooms, cached.me, { captured, fieldRevision: 'none' });
@@ -4551,23 +4574,35 @@ export default function RoomChatScreen() {
     // Tab switch paints the cached Social list first. Profile sync,
     // notification registration and the rooms refresh run behind it.
     // A cold start with no rooms still loads right away.
-    const loadRooms = () => refreshRooms()
-      .catch(e => setError(e instanceof Error ? e.message : 'Could not load chats.'))
-      .finally(() => setLoading(false));
+    const loadRooms = () => {
+      if (!focusCurrent()) return Promise.resolve();
+      return refreshRooms(focusCurrent)
+        .then(result => { initialListSucceeded = result !== null; })
+        .catch(e => { if (focusCurrent()) setError(e instanceof Error ? e.message : 'Could not load chats.'); })
+        .finally(() => { initialListSettled = true; if (focusCurrent()) setLoading(false); });
+    };
+    const syncCurrentProfile = () => {
+      if (!focusCurrent()) return;
+      const { name, avatar } = currentRoomProfileRef.current;
+      void updateRoomProfile(name, avatar).catch(() => undefined);
+    };
     const cancelDeferredFocus = roomsRef.current.length
       ? runAfterInteractions(() => {
-          void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+          if (!focusCurrent()) return;
+          syncCurrentProfile();
           void registerChatNotifications().catch(() => undefined);
           void loadRooms();
         })
       : (() => {
-          void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+          syncCurrentProfile();
           void registerChatNotifications().catch(() => undefined);
           void loadRooms();
           return () => undefined;
         })();
+    let reconnectSequence = 0;
+    let cancelReconnectRefresh: (() => void) | undefined;
     const socket = connectRoomSocket(event => {
-      if (!isCapturedAccountCurrent(captured)) return;
+      if (!focusAlive || !isCapturedAccountCurrent(captured)) return;
       if (event.type === 'message') {
         if (activeRoomRef.current === event.roomId && ['document', 'image', 'video', 'text'].includes(event.message.kind)) setLibraryRevision(value => value + 1);
         const seenKey = `${event.roomId}:${event.message.id}`;
@@ -4742,6 +4777,19 @@ export default function RoomChatScreen() {
         }
       }
       if (event.type === 'message_update') {
+        if (activeRoomRef.current === event.roomId && event.message.editedAt && !event.message.deleted) {
+          const token = openRoomTokenRef.current;
+          if (searchEditedRef.current?.roomId !== event.roomId || searchEditedRef.current.token !== token) {
+            searchEditedRef.current = { roomId: event.roomId, token, messages: new Map() };
+          }
+          const previous = searchEditedRef.current.messages.get(event.message.id);
+          if (!previous || (event.message.editedAt ?? 0) >= (previous.editedAt ?? 0)) {
+            searchEditedRef.current.messages.set(event.message.id, event.message);
+          }
+          setSearchResults(current => current?.roomId === event.roomId
+            ? { ...current, messages: filterDeletedChatSearchRows(current.messages, searchAuthoritativeRows(event.roomId, messagesRef.current), event.roomId, searchDeletedIds(event.roomId), current.query) }
+            : current);
+        }
         if (activeRoomRef.current === event.roomId) setLibraryRevision(value => value + 1);
         if (event.message.deleted) {
           removeCachedRoomMedia(event.roomId, event.message);
@@ -4996,7 +5044,9 @@ export default function RoomChatScreen() {
       }
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
     }, liveNow => {
-      if (!isCapturedAccountCurrent(captured)) return;
+      if (!focusAlive || !isCapturedAccountCurrent(captured)) return;
+      const reconnectRequest = ++reconnectSequence;
+      cancelReconnectRefresh?.();
       setLive(liveNow);
       if (!liveNow) return;
       if (typingActiveRef.current && typingRoomRef.current) {
@@ -5006,15 +5056,25 @@ export default function RoomChatScreen() {
       void flushQueueRef.current();
       retryPendingReadRef.current();
       bumpPhotoThumbRetry();
-      runAfterInteractions(() => { void refreshRooms().catch(() => undefined); });
+      // A late-ready replay on initial focus does not need a
+      // second list request if the scheduled focus refresh is
+      // pending or already succeeded. A real reconnect still does.
+      const refreshOnLive = hasBeenLive || (initialListSettled && !initialListSucceeded);
+      hasBeenLive = true;
+      if (refreshOnLive) cancelReconnectRefresh = runAfterInteractions(() => {
+        if (focusCurrent() && reconnectSequence === reconnectRequest) void refreshRooms(() => focusCurrent() && reconnectSequence === reconnectRequest).catch(() => undefined);
+      });
       const roomId = activeRoomRef.current;
       if (roomId) {
+        const token = openRoomTokenRef.current;
+        const currentReconnect = () => focusAlive && isCapturedAccountCurrent(captured) && reconnectSequence === reconnectRequest
+          && activeRoomRef.current === roomId && openRoomTokenRef.current === token;
         void roomMusicState(roomId).then(next => {
-          if (isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId) applyMusic(next);
+          if (currentReconnect()) applyMusic(next);
         }).catch(() => undefined);
         const atFetchStart = messagesRef.current;
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
-          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+          if (!currentReconnect()) return;
           recordHistoryGaps(roomId, messagesRef.current, result.messages, {
             hasMoreBefore: result.hasMore, hasMoreAfter: false,
           });
@@ -5057,7 +5117,7 @@ export default function RoomChatScreen() {
     // Leaving Social for another tab starts the same ten minute
     // grace, open secret chat included. Expiry closes that room
     // behind the tab and hides. Returning inside the grace cancels.
-    return () => { cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { focusAlive = false; cancelReconnectRefresh?.(); cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -5258,28 +5318,7 @@ export default function RoomChatScreen() {
       atBottom: atBottomRef.current, distanceBefore, distanceAfter,
       dragging: chatDraggingRef.current,
     })) return;
-    listRef.current?.scrollToEnd({ animated });
-  }, [followComposerViewport]);
-
-  // Typing lane removal: compensate the offset by the
-  // exact shortfall before the lane leaves, so visible
-  // rows stay put. Scrolled up past the lane there is no
-  // visible layout change and no compensating scroll.
-  // A finger or momentum scroll always wins.
-  const handlePresenceLaneRemoving = useCallback((laneHeight: number) => {
-    if (chatDraggingRef.current) return;
-    if (followComposerViewport()) return;
-    const distanceBefore = chatDistanceFromEnd(
-      listContentHeightRef.current,
-      listLayoutHeightRef.current,
-      listOffsetYRef.current,
-    );
-    const compensation = typingLaneRemovalCompensationPx(laneHeight, distanceBefore);
-    if (compensation <= 0) return;
-    listRef.current?.scrollToOffset({
-      offset: Math.max(0, listOffsetYRef.current - compensation),
-      animated: false,
-    });
+    listRef.current?.scrollToOffset({ offset: Math.max(0, contentHeight - layoutHeight), animated });
   }, [followComposerViewport]);
 
   // The native list may measure virtual rows in several passes. Keep
@@ -5406,10 +5445,13 @@ export default function RoomChatScreen() {
         if (followComposerViewport()) return;
       }
       if (!ownMedia && followComposerViewport()) return;
+      const followToken = openRoomTokenRef.current;
+      const followIntent = manualJumpRequestRef.current;
       const timers = [80, ...(ownMedia ? [260] : [])].map(delay => setTimeout(() => {
         // Recheck at scroll time. A drag that began after
         // the arrival still wins over the follow scroll.
-        if (activeRoomRef.current !== activeRoomId || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
+        if (activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== followToken || revealedOpeningRef.current !== followToken
+          || manualJumpRequestRef.current !== followIntent || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
         if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;
         if (Platform.OS === 'android' && followComposerViewport()) return;
         if (!ownMedia && followComposerViewport()) return;
@@ -5417,7 +5459,7 @@ export default function RoomChatScreen() {
         // Animated scroll into that unmeasured area showed a
         // blank chat on Android. Land directly, then settle
         // once more after the row has its real height.
-        listRef.current?.scrollToEnd({ animated: !ownMedia });
+        listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: !ownMedia });
       }, delay));
       return () => timers.forEach(clearTimeout);
     }
@@ -5612,22 +5654,6 @@ export default function RoomChatScreen() {
     });
     return () => sub.remove();
   }, [chatCovered, handleViewableItems]);
-  const activeTyperCount = activeRoomId ? Object.keys(typersByRoom[activeRoomId] ?? {}).length : 0;
-  const activeRecorderCount = activeRoomId ? Object.keys(voiceRecorders[activeRoomId] ?? {}).length : 0;
-  useEffect(() => {
-    if (!activeTyperCount && !activeRecorderCount) return;
-    if (chatDraggingRef.current || !trulyAtEndRef.current) return;
-    if (composerFollowRoomRef.current) {
-      if (Platform.OS === 'android') androidComposerFollower.arm();
-      if (followComposerViewport()) return;
-    }
-    const timer = setTimeout(() => {
-      if (chatDraggingRef.current || !trulyAtEndRef.current) return;
-      if (followComposerViewport()) return;
-      listRef.current?.scrollToEnd({ animated: true });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [activeRecorderCount, activeTyperCount, followComposerViewport, androidComposerFollower]);
   const act = async (fn: () => Promise<void>) => {
     if (busyRef.current) return;
     const captured = captureAccount();
@@ -6327,13 +6353,13 @@ export default function RoomChatScreen() {
       roomMessages(roomId, undefined, searchText)
         .then(result => {
           if (alive && isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && openRoomTokenRef.current === token) {
-            setSearchResults({ roomId, query: searchText.toLowerCase(), messages: filterDeletedChatSearchRows(result.messages, messagesRef.current, roomId, searchDeletedIds(roomId)), total: result.searchTotal, hasMore: result.hasMore, nextCursor: result.nextCursor });
+            setSearchResults({ roomId, query: searchText.toLowerCase(), messages: filterDeletedChatSearchRows(result.messages, searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), searchText.toLowerCase()), total: result.searchTotal, hasMore: result.hasMore, nextCursor: result.nextCursor });
           }
         })
         .catch(() => { if (alive && isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && openRoomTokenRef.current === token) setSearchResults(null); });
     }, 350);
     return () => { alive = false; clearTimeout(timer); };
-  }, [activeRoomId, roomSearch, captureAccount, isCapturedAccountCurrent, searchDeletedIds]);
+  }, [activeRoomId, roomSearch, captureAccount, isCapturedAccountCurrent, searchDeletedIds, searchAuthoritativeRows]);
 
 
   // One runner for secret and silent commands.
@@ -7507,23 +7533,24 @@ export default function RoomChatScreen() {
     atFetchStart: RoomMessage[] = [],
   ): RoomMessage[] => {
     const current = messagesRef.current;
-    recordHistoryGaps(roomId, current, result.messages, {
+    const incoming = safeHistoryPage(roomId, result.messages);
+    recordHistoryGaps(roomId, current, incoming, {
       hasMoreBefore: result.hasMore, hasMoreAfter: result.hasMoreAfter,
     });
     const serverCurrent = current.filter(item => !item.queued && !item.id.startsWith('local-'));
     const oldestCurrent = serverCurrent.length
       ? serverCurrent.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
       : null;
-    const oldestAround = result.messages.length
-      ? result.messages.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
+    const oldestAround = incoming.length
+      ? incoming.reduce((oldest, item) => (compareMessageOrder(item, oldest) < 0 ? item : oldest))
       : null;
     if (!oldestCurrent || (oldestAround && compareMessageOrder(oldestAround, oldestCurrent) < 0)) {
       setHasMore(result.hasMore);
     }
-    const merged = mergeMissingMessages(current, result.messages, atFetchStart);
+    const merged = mergeMissingMessages(current, incoming, atFetchStart);
     setMessages(merged);
     return merged;
-  }, [recordHistoryGaps]);
+  }, [recordHistoryGaps, safeHistoryPage]);
 
   const jumpToMessage = useCallback((messageId: string, opening = false) => {
     const jumpToken = openRoomTokenRef.current;
@@ -7624,7 +7651,8 @@ export default function RoomChatScreen() {
       }
       if (pinPendingRef.current === 0 && result.pinnedMessageIds) setPinnedIds(result.pinnedMessageIds);
       const merged = applyAroundMessages(roomId, result, atFetchStart);
-      const mergedIndex = merged.findIndex(item => item.id === messageId);
+      const mergedIndex = merged.findIndex(item => item.id === messageId && !item.deleted);
+      if (mergedIndex < 0 && !opening) { setError('That message is no longer available.'); return; }
       if (mergedIndex >= 0) {
         setHeavyAnchorKey(null);
         setHeavyDisplayLimit(current => Math.max(current, merged.length - mergedIndex + 30));
@@ -7935,8 +7963,10 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     Keyboard.dismiss();
     void hapticButtonPress();
-    const passedAlbum = album && album.length > 1 && album.every(item => sameAlbum(item, message)) ? album : undefined;
-    const sortedAlbum = buildViewerAlbum(message, album, messagesRef.current);
+    const passedAlbum = album && album.length > 0 && album.every(item => sameAlbum(item, message)) ? album : undefined;
+    const sortedAlbum = passedAlbum
+      ? buildViewerAlbum(message, passedAlbum, messagesRef.current, true)
+      : buildViewerAlbum(message, album, messagesRef.current);
     markMessagesViewed(passedAlbum && sortedAlbum ? sortedAlbum.filter(item => sameAlbum(item, message)).map(item => item.id) : [message.id]);
     loadFullImage(message, sortedAlbum);
     // Pagination can load only part of an album. The viewer count and
@@ -7972,7 +8002,7 @@ export default function RoomChatScreen() {
       const found = list.find(item => item.id === target.id);
       if (!found || found.deleted) return false;
       const album = found.albumId ? list.filter(item => sameAlbum(item, found) && item.kind === 'image' && !item.deleted) : undefined;
-      openFullImage(found, album && album.length > 1 ? album : undefined);
+      openFullImage(found, album && album.length ? album : undefined);
       return true;
     };
     if (openFrom(messagesRef.current)) return;
@@ -8306,10 +8336,10 @@ export default function RoomChatScreen() {
     const query = roomSearch.trim().toLowerCase();
     if (!query) return messages;
     if (searchResults && searchResults.roomId === activeRoomId && searchResults.query === query) {
-      return filterDeletedChatSearchRows(searchResults.messages, messages, activeRoomId, searchDeletedIds(activeRoomId));
+      return filterDeletedChatSearchRows(searchResults.messages, searchAuthoritativeRows(activeRoomId, messages), activeRoomId, searchDeletedIds(activeRoomId), query);
     }
-    return filterDeletedChatSearchRows(messages, messages, activeRoomId, searchDeletedIds(activeRoomId)).filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
-  }, [messages, roomSearch, searchResults, activeRoomId, searchDeletedIds]);
+    return filterDeletedChatSearchRows(messages, searchAuthoritativeRows(activeRoomId, messages), activeRoomId, searchDeletedIds(activeRoomId), query).filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
+  }, [messages, roomSearch, searchResults, activeRoomId, searchDeletedIds, searchAuthoritativeRows]);
   const memberNamesRef = useRef<string[]>([]);
   const memberNames = useMemo(() => {
     // Only unique owned names highlight. A shared display name
@@ -8580,6 +8610,21 @@ export default function RoomChatScreen() {
   const renderChatRow = useCallback((item: ChatDisplayItem) => {
     const room = activeRoom;
     if (!room) return null;
+    if (roomSearch.trim() && item.kind !== 'unread') {
+      const results = item.kind === 'message' ? [item.message] : item.messages;
+      return (
+        <View style={{ gap: 6, marginVertical: 3 }}>
+          {results.map(message => (
+            <FeedbackPressable key={message.id} accessibilityLabel="Jump to message" onPress={() => jumpToMessage(message.id)}
+              style={{ backgroundColor: dm.surfaceStrong, borderColor: dm.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 15, padding: 12 }}>
+              <Text style={{ color: dm.muted, fontSize: 12, marginBottom: 4 }}>{message.senderName} · {chatClockLabel(message.createdAt)}</Text>
+              <Text numberOfLines={3} style={{ color: dm.text, fontSize: chatFontSize }}>{message.text || message.fileName || (message.kind === 'image' ? 'Photo' : message.kind === 'video' ? 'Video' : message.kind === 'voice' ? 'Voice message' : 'Message')}</Text>
+              <Text style={{ color: dm.accent, fontSize: 12, marginTop: 6 }}>Jump to message ›</Text>
+            </FeedbackPressable>
+          ))}
+        </View>
+      );
+    }
   if (item.kind === 'unread') {
     return (
       <View accessibilityLabel={`${item.count} new messages`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14, paddingHorizontal: 2 }}>
@@ -8845,10 +8890,10 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
-  const chatRowContextKey = [activeRoomId ?? '', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
+  const chatRowContextKey = [activeRoomId ?? '', roomSearch.trim() ? 'search' : 'chat', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => (
       <MemoChatRow
@@ -9705,7 +9750,7 @@ export default function RoomChatScreen() {
           cancelComposerFollow();
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
-          if (!heavyChatRef.current) setChatScrolling(true);
+          setChatScrolling(true);
         }}
         onScrollEndDrag={() => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
@@ -9718,7 +9763,7 @@ export default function RoomChatScreen() {
             if (openRoomTokenRef.current !== renderedOpeningToken) return;
             chatScrollResumeRef.current = null;
             chatDraggingRef.current = false;
-            if (!heavyChatRef.current) setChatScrolling(false);
+            setChatScrolling(false);
           }, 120);
         }}
         onMomentumScrollBegin={() => {
@@ -9728,7 +9773,7 @@ export default function RoomChatScreen() {
           if (Platform.OS === 'android' && androidProgrammaticFollowRef.current) return;
           chatDraggingRef.current = true;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
-          if (!heavyChatRef.current) setChatScrolling(true);
+          setChatScrolling(true);
         }}
         onMomentumScrollEnd={() => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
@@ -9736,7 +9781,7 @@ export default function RoomChatScreen() {
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           chatScrollResumeRef.current = null;
           chatDraggingRef.current = false;
-          if (!heavyChatRef.current) setChatScrolling(false);
+          setChatScrolling(false);
         }}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={keyboardOpen || (openingHidden && Platform.OS === 'android') ? 16 : 64}
@@ -9751,6 +9796,7 @@ export default function RoomChatScreen() {
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          const previousHeight = listContentHeightRef.current;
           const distanceBefore = chatDistanceFromEnd(
             listContentHeightRef.current,
             listLayoutHeightRef.current,
@@ -9758,6 +9804,9 @@ export default function RoomChatScreen() {
           );
           listContentHeightRef.current = height;
           if (revealedOpeningRef.current !== renderedOpeningToken) { requestOpeningPosition(renderedOpeningToken); return; }
+          // Native already clamps an offset beyond a shrinking end.
+          // Avoid a second correction from an old scroll echo.
+          if (height < previousHeight && listOffsetYRef.current > Math.max(0, height - listLayoutHeightRef.current) + 2) return;
           scrollChatToEndIfNeeded(false, distanceBefore);
         }}
         onLayout={event => {
@@ -9790,8 +9839,9 @@ export default function RoomChatScreen() {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           scrollToIndexRetryRef.current += 1;
           const token = openRoomTokenRef.current;
+          const jumpRequest = manualJumpRequestRef.current;
           requestAnimationFrame(() => {
-            if (activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== token || chatDraggingRef.current) return;
+            if (activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== token || jumpRequest !== manualJumpRequestRef.current || chatDraggingRef.current) return;
             try {
               listRef.current?.scrollToIndex({
                 index: info.index,
@@ -9844,7 +9894,7 @@ export default function RoomChatScreen() {
             setSearchResults(current => {
               if (!current || current.roomId !== roomId || current.query !== query.toLowerCase()) return current;
               const known = new Set(current.messages.map(item => item.id));
-              return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], messagesRef.current, roomId, searchDeletedIds(roomId)), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
+              return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
             });
             setHeavyDisplayLimit(current => current + 50);
           })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
@@ -9855,16 +9905,18 @@ export default function RoomChatScreen() {
             const captured = captureAccount();
             const first = messages[0];
             const roomId = activeRoom.id;
+            const token = openRoomTokenRef.current;
             if (!first || first.queued) return;
             const atFetchStart = messagesRef.current;
             const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
-            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
+            const incoming = safeHistoryPage(roomId, result.messages);
             const knownIds = new Set(messagesRef.current.map(old => old.id));
-            const older = result.messages.filter(item => !knownIds.has(item.id));
+            const older = incoming.filter(item => !knownIds.has(item.id));
             // This page ends right before the cursor row, so it
             // joins that segment. It can move or clear a gap
             // above it, and a partial fill stays a gap.
-            recordHistoryGaps(roomId, messagesRef.current, result.messages, {
+            recordHistoryGaps(roomId, messagesRef.current, incoming, {
               hasMoreBefore: result.hasMore, hasMoreAfter: false,
               connectsAfterId: first.id,
             });
@@ -9874,7 +9926,7 @@ export default function RoomChatScreen() {
             // placeholder instead of returning.
             setMessages(current => withReceiptState(
               current,
-              mergeMissingMessages(current, result.messages, atFetchStart),
+              mergeMissingMessages(current, incoming, atFetchStart),
             ));
             if (anchorRef.current?.roomId === roomId && older.length) {
               anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };
@@ -9886,7 +9938,7 @@ export default function RoomChatScreen() {
             // a fetched older page stayed hidden behind Show earlier.
             // Anchor the window at the first fetched row instead.
             setHeavyDisplayLimit(current => current + 50);
-            const firstOlder = older[0] ?? result.messages[0];
+            const firstOlder = older[0] ?? incoming[0];
             // Only a latched heavy chat takes the anchor. In a
             // light chat the full list already shows the page,
             // and a stale anchor sliced the window the moment
@@ -9914,8 +9966,8 @@ export default function RoomChatScreen() {
             typers={activeTypers}
             members={activeRoom.members}
             colors={colors}
-            onRemoving={handlePresenceLaneRemoving}
             holdRemoval={chatScrolling}
+            reducedMotion={reducedMotion}
           />
         )}
         renderItem={renderChatItem}
@@ -10035,9 +10087,11 @@ export default function RoomChatScreen() {
             setHeavyAnchorKey(null);
             setHeavyDisplayLimit(25);
             const token = openRoomTokenRef.current;
+            const intent = ++manualJumpRequestRef.current;
+            cancelComposerFollow();
             requestAnimationFrame(() => {
               requestAnimationFrame(() => {
-                if (activeRoomRef.current === activeRoom.id && openRoomTokenRef.current === token && !chatDraggingRef.current && !chatCoveredRef.current) listRef.current?.scrollToEnd({ animated: true });
+                if (activeRoomRef.current === activeRoom.id && openRoomTokenRef.current === token && manualJumpRequestRef.current === intent && !chatDraggingRef.current && !chatCoveredRef.current) listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: true });
               });
             });
           }}

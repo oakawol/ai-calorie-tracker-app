@@ -432,6 +432,7 @@ export function removeRoomQueueEntries(
 ): Promise<void> {
   const key = queueKey(userId);
   const removed = new Set(clientIds);
+  const generation = queueClearGenerations.get(key) ?? 0;
   for (const clientId of removed) {
     if (stamp === 'dropped') markQueueEntryDropped(clientId);
     else if (stamp === 'cancelled') markQueueClientCancelled(clientId);
@@ -441,12 +442,26 @@ export function removeRoomQueueEntries(
     failedQueueSaves.get(key)?.removals.add(clientId);
   }
   return enqueueQueueOperation(async () => {
+    if ((queueClearGenerations.get(key) ?? 0) !== generation) return;
     try {
       const stored = await readQueueForMutation(key);
+      if ((queueClearGenerations.get(key) ?? 0) !== generation) return;
       await AsyncStorage.setItem(key, JSON.stringify(
         stored.filter(entry => !removed.has(entry.clientId)),
       ));
-    } catch { /* best effort */ }
+    } catch {
+      // A terminal stamp hides the row only for this process.
+      // Preserve unsuccessful durable removals for the next
+      // load/save, before a recovered storage bridge can leave
+      // cancelled messages eligible after a restart.
+      if ((queueClearGenerations.get(key) ?? 0) !== generation) return;
+      const failed = failedQueueSaves.get(key) ?? { entries: new Map(), removals: new Set(), waiters: [], scheduled: false };
+      for (const clientId of removed) {
+        failed.entries.delete(clientId);
+        failed.removals.add(clientId);
+      }
+      failedQueueSaves.set(key, failed);
+    }
   });
 }
 
@@ -476,62 +491,101 @@ function pendingUnsendKey(userId: string): string {
 }
 
 async function readPendingUnsends(userId: string): Promise<PendingMessageUnsend[]> {
-  try {
-    const parsed = JSON.parse(await AsyncStorage.getItem(pendingUnsendKey(userId)) ?? '[]') as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const seen = new Set<string>();
-    const items: PendingMessageUnsend[] = [];
-    for (const item of parsed) {
-      const row = item as Partial<PendingMessageUnsend> | null;
-      if (!row || typeof row.roomId !== 'string' || typeof row.messageId !== 'string') continue;
-      const key = `${row.roomId}|${row.messageId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({ roomId: row.roomId, messageId: row.messageId });
-    }
-    // Keep every pending unsend. The old newest 200 cap silently
-    // dropped the oldest, leaving a cancelled message behind.
-    return items;
-  } catch {
-    return [];
+  const raw = await AsyncStorage.getItem(pendingUnsendKey(userId));
+  const parsed = JSON.parse(raw ?? '[]') as unknown;
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set<string>();
+  const items: PendingMessageUnsend[] = [];
+  for (const item of parsed) {
+    const row = item as Partial<PendingMessageUnsend> | null;
+    if (!row || typeof row.roomId !== 'string' || typeof row.messageId !== 'string') continue;
+    const key = unsendIdentity(row as PendingMessageUnsend);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ roomId: row.roomId, messageId: row.messageId });
   }
+  // Keep every pending unsend. The old newest 200 cap silently
+  // dropped the oldest, leaving a cancelled message behind.
+  return items;
+}
+
+const unsendIdentity = (item: PendingMessageUnsend) => `${item.roomId}|${item.messageId}`;
+// A failed storage mutation is not an acknowledgement. Keep the
+// latest per-item intent until storage can safely merge it with
+// the previous durable rows. A null value is a settled removal.
+const pendingUnsendChanges = new Map<string, Map<string, PendingMessageUnsend | null>>();
+
+function applyPendingUnsendChanges(
+  stored: readonly PendingMessageUnsend[],
+  changes?: ReadonlyMap<string, PendingMessageUnsend | null>,
+): PendingMessageUnsend[] {
+  const merged = new Map(stored.map(item => [unsendIdentity(item), item]));
+  if (changes) for (const [key, item] of changes) {
+    if (item) merged.set(key, item);
+    else merged.delete(key);
+  }
+  return [...merged.values()];
+}
+
+async function flushPendingUnsendChanges(userId: string, generation: number): Promise<PendingMessageUnsend[]> {
+  const key = pendingUnsendKey(userId);
+  const current = () => (queueClearGenerations.get(queueKey(userId)) ?? 0) === generation;
+  if (!current()) return [];
+  const changes = pendingUnsendChanges.get(key);
+  let stored: PendingMessageUnsend[];
+  try {
+    try { stored = await readPendingUnsends(userId); }
+    catch { stored = await readPendingUnsends(userId); }
+  } catch {
+    // The known additions can still retry; unknown durable rows
+    // remain untouched rather than being replaced with an empty list.
+    return current() ? applyPendingUnsendChanges([], changes) : [];
+  }
+  if (!current()) return [];
+  const merged = applyPendingUnsendChanges(stored, changes);
+  if (changes) {
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(merged));
+      if (pendingUnsendChanges.get(key) === changes) pendingUnsendChanges.delete(key);
+    } catch { /* keep unsettled changes for the next load or mutation */ }
+  }
+  return current() ? merged : [];
 }
 
 export function loadPendingMessageUnsends(userId: string): Promise<PendingMessageUnsend[]> {
-  return enqueueQueueOperation(() => readPendingUnsends(userId));
+  const generation = queueClearGenerations.get(queueKey(userId)) ?? 0;
+  return enqueueQueueOperation(() => flushPendingUnsendChanges(userId, generation));
+}
+
+function mutatePendingUnsends(
+  userId: string,
+  items: readonly PendingMessageUnsend[],
+  remove: boolean,
+): Promise<void> {
+  if (!items.length) return Promise.resolve();
+  const generation = queueClearGenerations.get(queueKey(userId)) ?? 0;
+  return enqueueQueueOperation(async () => {
+    if ((queueClearGenerations.get(queueKey(userId)) ?? 0) !== generation) return;
+    const key = pendingUnsendKey(userId);
+    const changes = pendingUnsendChanges.get(key) ?? new Map<string, PendingMessageUnsend | null>();
+    for (const item of items) changes.set(unsendIdentity(item), remove ? null : item);
+    pendingUnsendChanges.set(key, changes);
+    await flushPendingUnsendChanges(userId, generation);
+  });
 }
 
 export function recordPendingMessageUnsends(
   userId: string,
   items: readonly PendingMessageUnsend[],
 ): Promise<void> {
-  if (!items.length) return Promise.resolve();
-  return enqueueQueueOperation(async () => {
-    try {
-      const merged = await readPendingUnsends(userId);
-      const seen = new Set(merged.map(item => `${item.roomId}|${item.messageId}`));
-      for (const item of items) {
-        const key = `${item.roomId}|${item.messageId}`;
-        if (!seen.has(key)) { seen.add(key); merged.push(item); }
-      }
-      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(merged));
-    } catch { /* best effort, the in memory retry still runs */ }
-  });
+  return mutatePendingUnsends(userId, items, false);
 }
 
 export function clearPendingMessageUnsends(
   userId: string,
   items: readonly PendingMessageUnsend[],
 ): Promise<void> {
-  if (!items.length) return Promise.resolve();
-  const gone = new Set(items.map(item => `${item.roomId}|${item.messageId}`));
-  return enqueueQueueOperation(async () => {
-    try {
-      const kept = (await readPendingUnsends(userId))
-        .filter(item => !gone.has(`${item.roomId}|${item.messageId}`));
-      await AsyncStorage.setItem(pendingUnsendKey(userId), JSON.stringify(kept));
-    } catch { /* best effort */ }
-  });
+  return mutatePendingUnsends(userId, items, true);
 }
 
 /**
@@ -546,6 +600,7 @@ export function clearRoomQueueForAccount(userId: string): Promise<void> {
   if (!userId) return Promise.resolve();
   const key = queueKey(userId);
   queueClearGenerations.set(key, (queueClearGenerations.get(key) ?? 0) + 1);
+  pendingUnsendChanges.delete(pendingUnsendKey(userId));
   const failed = failedQueueSaves.get(key);
   if (failed) {
     for (const clientId of failed.entries.keys()) markQueueClientCancelled(clientId);

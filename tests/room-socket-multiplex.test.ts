@@ -44,6 +44,11 @@ const hoisted = vi.hoisted(() => {
   }
   const state = {
     token: 'token-1' as string | null,
+    tokenFailures: 0,
+    tokenReads: 0,
+    switchTokenAt: 0,
+    storage: new Map<string,string>(),
+    uploaded: {} as Record<string, unknown>,
     sockets: [] as FakeWebSocket[],
   };
   return { state, FakeWebSocket };
@@ -51,8 +56,12 @@ const hoisted = vi.hoisted(() => {
 
 vi.mock('../src/lib/oracleAuth', () => ({
   CALORIE_API_URL: 'https://example.test/calorie-api',
-  oracleSessionToken: async () => hoisted.state.token,
+  oracleSessionToken: async () => { if (++hoisted.state.tokenReads === hoisted.state.switchTokenAt) hoisted.state.token = 'new-token'; if (hoisted.state.tokenFailures > 0) { hoisted.state.tokenFailures--; throw new Error('storage'); } return hoisted.state.token; },
 }));
+
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async (key: string) => hoisted.state.storage.get(key) ?? null, setItem: async (key: string, value: string) => { hoisted.state.storage.set(key,value); }, removeItem: async (key:string)=>{hoisted.state.storage.delete(key);} } }));
+vi.mock('../src/lib/roomFileUpload', () => ({ uploadRoomFile: async () => hoisted.state.uploaded }));
+vi.mock('expo-file-system', () => ({ File: class { open() { throw new Error('no file'); } } }));
 
 vi.mock('../src/lib/chatMediaCache', () => ({
   activeChatMediaCacheAccount: () => null,
@@ -103,6 +112,11 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.resetModules();
   hoisted.state.token = 'token-1';
+  hoisted.state.tokenFailures = 0;
+  hoisted.state.tokenReads = 0;
+  hoisted.state.switchTokenAt = 0;
+  hoisted.state.storage.clear();
+  hoisted.state.uploaded = {};
   hoisted.state.sockets = [];
   fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
   vi.stubGlobal('WebSocket', hoisted.FakeWebSocket);
@@ -407,6 +421,11 @@ describe('shared room socket', () => {
     expect(bridge.states).toEqual([]);
 
     hoisted.state.token = 'token-1';
+  hoisted.state.tokenFailures = 0;
+  hoisted.state.tokenReads = 0;
+  hoisted.state.switchTokenAt = 0;
+  hoisted.state.storage.clear();
+  hoisted.state.uploaded = {};
     const screen = makeSubscriber();
     const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
     await flush();
@@ -468,4 +487,69 @@ describe('multi-join token hold and socket watchdog', () => {
     fetchMock.mockResolvedValueOnce({ok: true, json: async () => ({})});
     await expect(sendRoomMessage('room1',{kind:'text',text:'hello',clientMessageId:'same'})).rejects.toThrow('will retry automatically');
   });
+});
+
+
+it('failed token verification closes old-account socket instead of replaying old ready', async () => {
+  const {connectRoomSocket}=await loadRoomChat();
+  const a=makeSubscriber(),b=makeSubscriber();
+  const ah=connectRoomSocket(a.onEvent,a.onState);
+  await flush(); const old=hoisted.state.sockets[0]!; openReady(old,'user-A');
+  hoisted.state.token='token-B'; hoisted.state.tokenFailures=1;
+  const bh=connectRoomSocket(b.onEvent,b.onState);
+  await flush();
+  expect(old.closed).toBe(true);
+  expect(b.events).not.toContainEqual({type:'ready',userId:'user-A'});
+  expect(hoisted.state.sockets).toHaveLength(2);
+  const next=hoisted.state.sockets[1]!; openReady(next,'user-B');
+  expect(b.events).toContainEqual({type:'ready',userId:'user-B'});
+  ah.close();bh.close();
+});
+
+it('all binary chat wrappers reject malformed or wrong-room HTTP success for retry', async () => {
+  const {uploadRoomDocument,uploadRoomAudio,uploadRoomImage,uploadRoomVideo}=await loadRoomChat();
+  const run = [
+    () => uploadRoomDocument('r','file:///doc','application/pdf','doc','',undefined,'k',()=>{}),
+    () => uploadRoomAudio('r','file:///audio','audio/mp4','audio','',undefined,'k',()=>{}),
+    () => uploadRoomImage('r','file:///image','image/jpeg','',undefined,()=>{}),
+    () => uploadRoomVideo('r','file:///video','video/mp4','',0,undefined,()=>{}),
+  ];
+  for(const response of [{message:{}},{message:{id:'m',userId:'u',roomId:'other'}}]) {
+    hoisted.state.uploaded=response;
+    for(const upload of run) await expect(upload()).rejects.toThrow('will retry automatically');
+  }
+  const message={id:'m',userId:'u',roomId:'r'};
+  hoisted.state.uploaded={message};
+  for(const upload of run) expect(await upload()).toEqual(message);
+});
+
+
+it('headless queue sends captured owner token after a switch at the request boundary', async () => {
+  const queue=await import('../src/lib/roomOfflineQueue');
+  await queue.saveRoomQueue('owner-A',[{clientId:'old-text',roomId:'shared',kind:'text',text:'queued for A',createdAt:1,attempts:0}]);
+  const {flushRoomOfflineQueue}=await loadRoomChat();
+  hoisted.state.tokenReads=0;
+  hoisted.state.switchTokenAt=4;
+  fetchMock.mockResolvedValue({ok:true,json:async()=>({message:{id:'landed',roomId:'shared',userId:'owner-A'}})});
+  await flushRoomOfflineQueue('owner-A');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0]?.[1].headers.Authorization).toBe('Bearer token-1');
+  expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body).text).toBe('queued for A');
+});
+
+it('profile write waiting on an old account does not use a replacement token', async () => {
+  const {updateRoomProfile}=await loadRoomChat();
+  let release!:()=>void;
+  fetchMock.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>({})});}));
+  const first=updateRoomProfile('old-first','old-avatar');
+  await flush();
+  const second=updateRoomProfile('old-second','old-avatar');
+  await flush();
+  hoisted.state.token='new-token';
+  release();
+  await Promise.all([first,second]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await updateRoomProfile('new-name','new-avatar');
+  expect(fetchMock.mock.calls[1]?.[1].headers.Authorization).toBe('Bearer new-token');
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body).displayName).toBe('new-name');
 });

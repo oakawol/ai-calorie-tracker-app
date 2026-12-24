@@ -30,7 +30,7 @@ describe('account switch generation guard', () => {
 
   it('open room and refresh and socket completions check the capture', () => {
     expect(screen).toContain('if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;');
-    expect(screen).toContain('if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return null;');
+    expect(screen).toContain('if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured) || (stillCurrent && !stillCurrent())) return null;');
     expect(screen).toContain('}, [signedIn, accountId]));');
     expect(bridge).toContain('if (ownerRef.current !== capturedOwner) return;');
   });

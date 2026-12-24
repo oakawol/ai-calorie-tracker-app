@@ -36,6 +36,6 @@ describe('Android media picker keeps the chat open', () => {
     expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
     expect(screen).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
     expect(screen).toContain('const ownMedia = ownLast && !!last && last.kind !== \'text\';');
-    expect(screen).toContain('listRef.current?.scrollToEnd({ animated: !ownMedia });');
+    expect(screen).toContain('listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: !ownMedia });');
   });
 });

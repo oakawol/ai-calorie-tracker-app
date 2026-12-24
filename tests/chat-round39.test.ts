@@ -156,8 +156,16 @@ describe('search result deletion fences', () => {
     expect(filterDeletedChatSearchRows(result, [], null)).toEqual([]);
     expect(screen).toContain('searchDeletedRef.current.ids.add(messageId)');
     expect(screen).toContain('fence.token === openRoomTokenRef.current');
-    expect(screen).toContain('filterDeletedChatSearchRows(result.messages, messagesRef.current, roomId, searchDeletedIds(roomId))');
+    expect(screen).toContain('filterDeletedChatSearchRows(result.messages, searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), searchText.toLowerCase())');
   });
+});
+
+it('search snapshot cannot display earlier edited text and respects the active query', () => {
+  const old = {id:'m',roomId:'r',text:'old secret',senderName:'Alice',editedAt:1};
+  const fresh = {...old,text:'new content',editedAt:2};
+  expect(filterDeletedChatSearchRows([old],[fresh],'r',undefined,'old')).toEqual([]);
+  expect(filterDeletedChatSearchRows([old],[fresh],'r',undefined,'alice')).toEqual([fresh]);
+  expect(filterDeletedChatSearchRows([fresh],[old],'r',undefined,'new')).toEqual([fresh]);
 });
 
 describe('round 39 pending unsend permanent answers', () => {

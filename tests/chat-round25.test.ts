@@ -379,3 +379,15 @@ describe('queue read failures never overwrite unknown stored messages', () => {
     expect((await queue.loadRoomQueue('user2')).map(m => m.clientId)).toEqual(['other']);
   });
 });
+
+
+it('recovered storage durably removes a cancelled row before process restart', async () => {
+  let queue = await import('../src/lib/roomOfflineQueue');
+  await queue.saveRoomQueue('owner',[entry('cancel-me'),entry('keep',1001)]);
+  hoisted.storage.getItem.mockRejectedValueOnce(new Error('storage')).mockRejectedValueOnce(new Error('storage'));
+  await queue.removeRoomQueueEntries('owner',['cancel-me'],'cancelled');
+  expect((await queue.loadRoomQueue('owner')).map(item=>item.clientId)).toEqual(['keep']);
+  vi.resetModules();
+  queue = await import('../src/lib/roomOfflineQueue');
+  expect((await queue.loadRoomQueue('owner')).map(item=>item.clientId)).toEqual(['keep']);
+});

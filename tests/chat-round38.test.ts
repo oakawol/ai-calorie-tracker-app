@@ -189,19 +189,13 @@ describe('round 38 manual retry one album only', () => {
 });
 
 describe('round 38 typing lane removal while finger down', () => {
-  it('removal waits for drag end and compensation still runs after', () => {
-    const lane = screen.slice(
-      screen.indexOf('function ChatPresenceLane'),
-      screen.indexOf('function durationLabel'),
-    );
+  it('collapse waits during drag, is cancellable and relies on real geometry', () => {
+    const lane = screen.slice(screen.indexOf('function ChatPresenceLane'), screen.indexOf('function durationLabel'));
     expect(lane).toContain('holdRemoval?: boolean;');
-    expect(lane.indexOf('if (holdRemoval) return;'))
-      .toBeLessThan(lane.indexOf('const timer = setTimeout'));
-    expect(lane).toContain('}, [active, holdRemoval]);');
-    expect(lane.indexOf('onRemovingRef.current?.(laneHeightRef.current);'))
-      .toBeLessThan(lane.indexOf('setShown(false);'));
+    expect(lane).toContain('if (!active && (!shown || holdRemoval)) return;');
+    expect(lane).toContain('return () => { cancelled = true; animation.stop(); };');
+    expect(lane).toContain('outputRange: [0, laneHeight]');
     expect(screen).toContain('holdRemoval={chatScrolling}');
-    expect(screen).toContain('if (chatDraggingRef.current) return;');
-    expect(screen).toContain('typingLaneRemovalCompensationPx(laneHeight, distanceBefore)');
+    expect(screen).not.toContain('handlePresenceLaneRemoving');
   });
 });

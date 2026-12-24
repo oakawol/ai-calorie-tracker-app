@@ -26,11 +26,12 @@ export function buildViewerAlbum<T extends ViewerPhoto>(
   message: T,
   album: readonly T[] | undefined,
   loaded: readonly T[],
+  explicitAlbum = false,
 ): T[] | undefined {
-  const realAlbum = album && album.length > 1
+  const realAlbum = album && (explicitAlbum || album.length > 1)
     ? [...album].filter(item => item.kind === 'image' && !item.deleted)
     : null;
-  if (realAlbum && realAlbum.length > 1 && realAlbum.some(item => item.id === message.id)) {
+  if (realAlbum && (explicitAlbum || realAlbum.length > 1) && realAlbum.some(item => item.id === message.id)) {
     return realAlbum;
   }
   const seen = new Set<string>();

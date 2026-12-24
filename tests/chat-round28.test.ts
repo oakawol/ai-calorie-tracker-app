@@ -139,7 +139,7 @@ describe('round 28 finding 4 jump old message history gap', () => {
 
   it('around fetch returns hasMoreAfter and every merge records gaps', () => {
     expect(roomChat).toContain('hasMoreAfter: body.hasMoreAfter === true,');
-    expect(screen).toContain('recordHistoryGaps(roomId, current, result.messages, {');
+    expect(screen).toContain('recordHistoryGaps(roomId, current, incoming, {');
     expect(screen.match(/applyAroundMessages\(roomId, result, atFetchStart\)/g)).toHaveLength(3);
     expect(screen).toContain('const tail = contiguousTailAfterGaps(merged.messages, openGaps);');
     expect(screen).toContain('tail.gapActive ? true : result.hasMore');

@@ -28,6 +28,12 @@ describe('photo viewer gallery', () => {
     expect(buildViewerAlbum(album[0]!, album, [photo('a', 0)])?.map(item => item.id)).toEqual(['z', 'y']);
   });
 
+  it('explicit partially loaded album stays singleton until its remaining photos arrive', () => {
+    const loaded = [photo('unrelated',1),photo('a1',2)];
+    expect(buildViewerAlbum(loaded[1]!,[loaded[1]!],loaded,true)?.map(item=>item.id)).toEqual(['a1']);
+    expect(buildViewerAlbum(loaded[1]!,undefined,loaded)?.map(item=>item.id)).toEqual(['unrelated','a1']);
+  });
+
   it('one photo only stays single with no arrows', () => {
     const album = buildViewerAlbum(photo('a', 1), undefined, [photo('a', 1)]);
     expect(album).toBeUndefined();

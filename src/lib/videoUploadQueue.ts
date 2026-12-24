@@ -234,12 +234,12 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
       quality: record.quality,
     }),
   });
-  if (body.state === 'complete' && body.message) {
-    const message = body.message as { id?: string };
+  if (body.state === 'complete') {
+    const message = body.message as { id?: string } | undefined;
     // A cancel during session creation can meet an already
     // complete message here. The finish guard unsends it and
     // reports cancelled instead of keeping a cancelled video.
-    if (!await finishRecord(record, message.id)) throw new Error('cancelled');
+    if (!await finishRecord(record, message?.id)) throw new Error('cancelled');
     throw new Error('already_complete');
   }
   const partUrls = Array.isArray(body.partUrls) ? body.partUrls.filter((url): url is string => typeof url === 'string') : [];
@@ -287,6 +287,9 @@ async function unsendLandedVideo(record: VideoUploadRecord, messageId: string): 
 // record never flips back to done, and a message that already
 // landed on the server is unsent instead of kept.
 async function finishRecord(record: VideoUploadRecord, messageId?: string): Promise<boolean> {
+  if (typeof messageId !== 'string' || !messageId.trim()) {
+    throw new Error('Invalid video completion response; will retry automatically.');
+  }
   const live = await currentRecord(record.accountId, record.clientMessageId);
   if (cancelledVideoClientIds.has(record.clientMessageId) || live?.state === 'cancelled') {
     if (messageId) await unsendLandedVideo(record, messageId);
@@ -625,6 +628,20 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
   }
 }
 
+function isExpiredVideoSession(error: unknown): boolean {
+  return errorStatus(error) === 404 && error instanceof Error && /video upload not found/i.test(error.message);
+}
+
+async function resetExpiredVideoSession(record: VideoUploadRecord): Promise<VideoUploadRecord | null> {
+  if (!isCurrentAccount(record.accountId) || !record.uploadId) return null;
+  const live = await currentRecord(record.accountId, record.clientMessageId);
+  if (!live || live.state === 'done' || isCancelledRecord(live) || live.pausedByUser || live.uploadId !== record.uploadId) return null;
+  return updateRecord(record.accountId, record.clientMessageId, {
+    uploadId: undefined, receivedParts: [], bytesUploaded: 0, state: 'preparing',
+    permanentFailure: undefined, error: undefined,
+  });
+}
+
 function startForegroundUpload(record: VideoUploadRecord): Promise<void> {
   const existing = activeUploads.get(record.clientMessageId);
   if (existing) return existing;
@@ -633,6 +650,11 @@ function startForegroundUpload(record: VideoUploadRecord): Promise<void> {
     if (!live || live.pausedByUser || live.state === 'done' || live.state === 'cancelled') return;
     if (live.uploadId && live.receivedParts.length >= live.partCount) {
       try { await completeOnServer(live); return; } catch (error) {
+        if (isExpiredVideoSession(error)) {
+          const refreshed = await resetExpiredVideoSession(live);
+          if (refreshed) await runForegroundUpload(refreshed);
+          return;
+        }
         if (!(error as { receivedParts?: number[] })?.receivedParts) throw error;
         const refreshed = await currentRecord(live.accountId, live.clientMessageId);
         if (!refreshed || refreshed.pausedByUser || refreshed.state === 'cancelled') return;
@@ -803,8 +825,8 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
         let current = record;
         if (record.uploadId) {
           const status = await api(record.accountId, `/rooms/${record.roomId}/video-uploads/${record.uploadId}`);
-          if (status.state === 'complete' && status.message) {
-            await finishRecord(record, (status.message as { id?: string }).id);
+          if (status.state === 'complete') {
+            await finishRecord(record, (status.message as { id?: string } | undefined)?.id);
             continue;
           }
           const receivedParts = Array.isArray(status.receivedParts) ? status.receivedParts as number[] : [];
@@ -817,6 +839,11 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
         void startForegroundUpload(current);
       } catch (error) {
         if (error instanceof Error && error.message === 'already_complete') continue;
+        if (isExpiredVideoSession(error)) {
+          const refreshed = await resetExpiredVideoSession(record);
+          if (refreshed) void startForegroundUpload(refreshed);
+          continue;
+        }
         await failRecord(record, error);
       }
     }

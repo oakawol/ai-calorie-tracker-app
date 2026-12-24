@@ -312,7 +312,7 @@ async function call(path: string, init: RequestInit = {}, timeoutMs = 0, knownTo
   return body;
 }
 
-const post = (path: string, body: unknown, timeoutMs = 0) => call(path, { method: 'POST', body: JSON.stringify(body) }, timeoutMs);
+const post = (path: string, body: unknown, timeoutMs = 0, knownToken?: string) => call(path, { method: 'POST', body: JSON.stringify(body) }, timeoutMs, knownToken);
 
 // Shared work lives only while it runs.
 // Nothing is kept after it settles.
@@ -535,11 +535,13 @@ export async function updateRoomProfile(displayName: string, avatarId?: string):
   const { token, key: account } = await accountKey();
   const key = `${account}:${JSON.stringify([displayName, avatarId ?? null])}`;
   if (key === lastRoomProfileKey && !roomProfileInFlight) return;
-  if (roomProfileInFlight?.key === key) return roomProfileInFlight.job;
-  if (roomProfileInFlight) {
+  while (roomProfileInFlight) {
+    if (roomProfileInFlight.key === key) return roomProfileInFlight.job;
     await roomProfileInFlight.job.catch(() => undefined);
-    return updateRoomProfile(displayName, avatarId);
+    // Never re-resolve queued old profile values under a new account.
+    if (await oracleSessionToken().catch(() => null) !== token) return;
   }
+  if (key === lastRoomProfileKey) return;
   const job = call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) }, 0, token)
     .then(() => { lastRoomProfileKey = key; });
   roomProfileInFlight = { key, job };
@@ -587,9 +589,19 @@ export async function roomMessages(roomId: string, before?: number | string, sea
   });
 }
 
+function requireRoomSendMessage(value: unknown, roomId: string): RoomMessage {
+  const message = value as RoomMessage | undefined;
+  if (!message || typeof message.id !== 'string' || !message.id
+    || message.roomId !== roomId || typeof message.userId !== 'string' || !message.userId) {
+    throw new Error('Invalid send response; will retry automatically.');
+  }
+  return message;
+}
+
 export async function sendRoomMessage(
   roomId: string,
   payload: { kind: 'text' | 'image' | 'voice' | 'steps'; steps?: StepsSnapshot; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean; fileName?: string },
+  knownToken?: string,
 ): Promise<RoomMessage> {
   // A base64 media payload can legitimately take longer than a
   // small JSON request on a slow connection. It still gets a
@@ -598,13 +610,9 @@ export async function sendRoomMessage(
     `/rooms/${roomId}/messages`,
     payload,
     payload.dataBase64 || payload.lensOverlayBase64 ? 120000 : 0,
+    knownToken,
   );
-  const message = body.message as RoomMessage | undefined;
-  if (!message || typeof message.id !== 'string' || !message.id
-    || message.roomId !== roomId || typeof message.userId !== 'string' || !message.userId) {
-    throw new Error('Invalid send response; will retry automatically.');
-  }
-  return message;
+  return requireRoomSendMessage(body.message, roomId);
 }
 
 
@@ -680,8 +688,9 @@ export async function uploadRoomDocument(
   replyTo: string | undefined,
   clientMessageId: string | undefined,
   onProgress: (fraction: number) => void,
+  knownToken?: string,
 ): Promise<RoomMessage> {
-  const token = await oracleSessionToken();
+  const token = knownToken ?? await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const params = new URLSearchParams({ name: fileName, caption });
   if (replyTo) params.set('replyTo', replyTo);
@@ -702,7 +711,7 @@ export async function uploadRoomDocument(
     },
     onProgress,
   });
-  return body.message as RoomMessage;
+  return requireRoomSendMessage(body.message, roomId);
 }
 
 export async function uploadRoomAudio(
@@ -715,8 +724,9 @@ export async function uploadRoomAudio(
   clientMessageId: string | undefined,
   onProgress: (fraction: number) => void,
   options?: { voiceNote?: boolean; waveform?: number[]; durationMs?: number },
+  knownToken?: string,
 ): Promise<RoomMessage> {
-  const token = await oracleSessionToken();
+  const token = knownToken ?? await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const params = new URLSearchParams({ name: fileName, caption });
   if (replyTo) params.set('replyTo', replyTo);
@@ -740,7 +750,7 @@ export async function uploadRoomAudio(
     },
     onProgress,
   });
-  return body.message as RoomMessage;
+  return requireRoomSendMessage(body.message, roomId);
 }
 
 export interface RoomDocumentPreview {
@@ -1127,8 +1137,8 @@ export async function editRoomMessage(roomId: string, messageId: string, text: s
   return body.message as RoomMessage;
 }
 
-export async function deleteRoomMessage(roomId: string, messageId: string): Promise<RoomMessage> {
-  const body = await call(`/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' });
+export async function deleteRoomMessage(roomId: string, messageId: string, knownToken?: string): Promise<RoomMessage> {
+  const body = await call(`/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' }, 0, knownToken);
   return body.message as RoomMessage;
 }
 
@@ -2453,7 +2463,17 @@ function verifyRoomSocketToken(): Promise<boolean> {
   if (socketToken === undefined) return Promise.resolve(false);
   tokenVerifyPromise ??= (async () => {
     let token: string | null;
-    try { token = await oracleSessionToken(); } catch { return false; }
+    try { token = await oracleSessionToken(); }
+    catch {
+      // Unknown is not proof that the old account is still current.
+      // Drop all held events/sends and force a fresh session read.
+      if (roomSocketSubscribers.size) {
+        latestPresenceState = null;
+        presenceFreshDuringHold = false;
+        restartSharedSocket(null);
+      }
+      return true;
+    }
     if (!roomSocketSubscribers.size) return false;
     if (token === socketToken) return false;
     restartSharedSocket(token);
@@ -2752,6 +2772,7 @@ export async function uploadRoomImage(
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
   options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; width?: number; height?: number; original?: boolean; albumId?: string; albumIndex?: number; albumCount?: number; fileName?: string },
+  knownToken?: string,
 ): Promise<RoomMessage> {
   if (options?.lensSpec && options.lensOverlayBase64) {
     const { File } = await import('expo-file-system');
@@ -2764,11 +2785,11 @@ export async function uploadRoomImage(
     const dataBase64 = await file.base64();
     onProgress(0.5);
     const detectedMimeType = resolveRoomImageMimeType({ bytes: head, mimeType, fileName: options.fileName, uri: fileUri }) || mimeType;
-    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64, text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original, fileName: options.fileName });
+    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64, text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original, fileName: options.fileName }, knownToken);
     onProgress(1);
     return message;
   }
-  const token = await oracleSessionToken();
+  const token = knownToken ?? await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const { File } = await import('expo-file-system');
   let head = new Uint8Array();
@@ -2815,7 +2836,7 @@ export async function uploadRoomImage(
     },
     onProgress,
   });
-  return body.message as RoomMessage;
+  return requireRoomSendMessage(body.message, roomId);
 }
 
 /**
@@ -2832,8 +2853,9 @@ export async function uploadRoomVideo(
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
   options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensTrack?: FaceLensTrack; lensOverlayBase64?: string; fileName?: string; clientMessageId?: string },
+  knownToken?: string,
 ): Promise<RoomMessage> {
-  const token = await oracleSessionToken();
+  const token = knownToken ?? await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const params = new URLSearchParams({ caption, durationMs: String(Math.round(durationMs)) });
   if (options?.fileName) params.set('name', options.fileName);
@@ -2848,7 +2870,7 @@ export async function uploadRoomVideo(
       const stash = await post(`/rooms/${roomId}/lens-stash`, {
         track: options.lensTrack,
         overlayBase64: options.lensOverlayBase64,
-      });
+      }, 0, token);
       if (typeof stash.stashId === 'string') params.set('lensStash', stash.stashId);
     } catch {
       // Lens bake is best effort. The video itself must still send.
@@ -2870,7 +2892,7 @@ export async function uploadRoomVideo(
     },
     onProgress,
   });
-  return body.message as RoomMessage;
+  return requireRoomSendMessage(body.message, roomId);
 }
 
 export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; hasMoreAfter: boolean; pinnedMessageIds: string[] }> {
@@ -2933,12 +2955,12 @@ function scheduleOfflineFlushRetry(ownerId: string, token: string, retryAt: numb
   offlineFlushRetryTimers.set(ownerId, timer);
 }
 
-async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> {
+async function sendQueuedEntryHeadless(entry: QueuedRoomEntry, token: string): Promise<string> {
   const noopProgress = () => undefined;
   if (entry.kind === 'text') {
     const message = await sendRoomMessage(entry.roomId, {
       kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
-    });
+    }, token);
     return message.id;
   }
   if (entry.kind === 'steps') {
@@ -2946,14 +2968,14 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
     const message = await sendRoomMessage(entry.roomId, {
       kind: 'steps', text: entry.text, steps: entry.steps,
       replyTo: entry.replyTo, clientMessageId: entry.clientId,
-    });
+    }, token);
     return message.id;
   }
   if (!entry.fileUri) throw new Error('Media file not found.');
   if (entry.kind === 'document') {
     const message = await uploadRoomDocument(
       entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
-      entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
+      entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, noopProgress, token,
     );
     return message.id;
   }
@@ -2974,14 +2996,14 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
         albumIndex: entry.albumIndex,
         albumCount: entry.albumCount,
         fileName: entry.fileName,
-      },
+      }, token,
     );
     return message.id;
   }
   if (entry.kind === 'voice' && entry.audioFile) {
     const message = await uploadRoomAudio(
       entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
-      entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, noopProgress,
+      entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, noopProgress, undefined, token,
     );
     return message.id;
   }
@@ -2989,7 +3011,7 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
     const message = await uploadRoomVideo(
       entry.roomId, entry.fileUri, entry.mimeType || 'video/mp4',
       entry.text, entry.durationMs || 0, entry.replyTo, noopProgress,
-      { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
+      { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId }, token,
     );
     return message.id;
   }
@@ -2997,7 +3019,7 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
     const message = await uploadRoomAudio(
       entry.roomId, entry.fileUri, entry.mimeType || 'audio/mp4',
       entry.fileName || 'voice.m4a', entry.text, entry.replyTo, entry.clientId, noopProgress,
-      { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs },
+      { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs }, token,
     );
     return message.id;
   }
@@ -3017,7 +3039,7 @@ async function sendQueuedEntryHeadless(entry: QueuedRoomEntry): Promise<string> 
     filterIntensity: entry.filterIntensity,
     clientMessageId: entry.clientId,
     fileName: entry.fileName,
-  });
+  }, token);
   return message.id;
 }
 
@@ -3070,7 +3092,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     for (const pending of await loadPendingMessageUnsends(ownerId)) {
       if (!await ownerTokenCurrent()) break;
       try {
-        await deleteRoomMessage(pending.roomId, pending.messageId);
+        await deleteRoomMessage(pending.roomId, pending.messageId, token);
         await clearPendingMessageUnsends(ownerId, [pending]);
       } catch (error) {
         if (isPermanentPendingUnsendFailure(error)) {
@@ -3140,7 +3162,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       if (!await ownerTokenCurrent()) break;
       let landedId: string;
       try {
-        landedId = await sendQueuedEntryHeadless(entry);
+        landedId = await sendQueuedEntryHeadless(entry, token);
       } catch (error) {
         if (!await ownerTokenCurrent()) break;
         if (isQueueEntryCancelled(entry)) {
@@ -3194,7 +3216,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         await recordPendingMessageUnsends(ownerId, [unsend]);
         if (await ownerTokenCurrent()) {
           try {
-            await deleteRoomMessage(entry.roomId, landedId);
+            await deleteRoomMessage(entry.roomId, landedId, token);
             await clearPendingMessageUnsends(ownerId, [unsend]);
           } catch (error) {
             if (isPermanentPendingUnsendFailure(error)) {

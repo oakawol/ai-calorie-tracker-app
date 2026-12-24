@@ -205,7 +205,7 @@ describe('round 23 finding 3 cached hidden and deleted tombstones', () => {
     expect(screen).toContain('void recordRoomTombstones(generationAccountRef.current, roomId, [messageId]);');
     expect(screen).toContain('void clearRoomTombstones(captured.accountId, event.roomId, [event.messageId]);');
     expect(screen).toContain('void clearRoomTombstones(captured.accountId, roomId, [target.id]);');
-    expect(screen).toContain('mergeMissingMessages(current, result.messages, atFetchStart)');
+    expect(screen).toContain('mergeMissingMessages(current, incoming, atFetchStart)');
   });
 });
 
@@ -241,8 +241,8 @@ describe('round 23 finding 4 headless queue cancelled parked registry', () => {
     const flush = roomChat.slice(roomChat.indexOf('export function flushRoomOfflineQueue'));
     expect(flush).toContain('queueEntryRetry(entry.clientId)?.retryAt');
     expect(flush).toContain('if (isQueueEntryCancelled(entry)) {');
-    expect(flush).toContain('landedId = await sendQueuedEntryHeadless(entry);');
-    expect(flush).toContain('await deleteRoomMessage(entry.roomId, landedId)');
+    expect(flush).toContain('landedId = await sendQueuedEntryHeadless(entry, token);');
+    expect(flush).toContain('await deleteRoomMessage(entry.roomId, landedId, token)');
     expect(flush).toContain('recordQueueEntryFailure(entry.clientId, failures, Date.now() + delay);');
     expect(flush).not.toContain('offlineFlushFailures');
     expect(screen).toContain('markQueueAlbumCancelled(albumId);');

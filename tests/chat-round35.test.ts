@@ -107,11 +107,11 @@ describe('round 35 cancelled upload account switch pending unsend', () => {
   it('headless flush records under the old owner and deletes only while current', () => {
     const recordAt = roomChatLib.indexOf('await recordPendingMessageUnsends(ownerId, [unsend]);');
     const guardAt = roomChatLib.indexOf('if (await ownerTokenCurrent()) {', recordAt);
-    const deleteAt = roomChatLib.indexOf('await deleteRoomMessage(entry.roomId, landedId);', recordAt);
+    const deleteAt = roomChatLib.indexOf('await deleteRoomMessage(entry.roomId, landedId, token);', recordAt);
     expect(recordAt).toBeGreaterThan(-1);
     expect(guardAt).toBeGreaterThan(recordAt);
     expect(deleteAt).toBeGreaterThan(guardAt);
-    expect(roomChatLib).toContain('if (!await ownerTokenCurrent()) break;\n      try {\n        await deleteRoomMessage(pending.roomId, pending.messageId);');
+    expect(roomChatLib).toContain('if (!await ownerTokenCurrent()) break;\n      try {\n        await deleteRoomMessage(pending.roomId, pending.messageId, token);');
   });
 });
 

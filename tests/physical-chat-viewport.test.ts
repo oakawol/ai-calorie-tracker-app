@@ -34,7 +34,7 @@ describe('physical Android viewport regressions', () => {
     expect(room).toContain('onBlur={cancelComposerFollow}');
     expect(room).toContain('chatDraggingRef.current = false;\n    setChatScrolling(false);');
     expect(room).toContain('resetChatViewport();\n    flushRoomMessageCache();');
-    expect(room).toContain('activeRoomRef.current !== activeRoomId || chatCoveredRef.current');
+    expect(room).toContain('activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== followToken');
     expect(room).toContain('cancelComposerFollow();\n          chatDraggingRef.current = true;');
     expect(room).toContain('const jumpToMessage = useCallback((messageId: string, opening = false) => {');
     expect(room).toContain('if (!opening) revealOpeningPosition(jumpToken);\n    cancelComposerFollow();')
