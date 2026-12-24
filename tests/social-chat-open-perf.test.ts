@@ -26,8 +26,8 @@ describe('Social and chat open performance guards', () => {
   });
 
   it('opens unread at first unread and read at newest', () => {
-    expect(roomChat).toContain('if (!activeRoomId || !messages.length || !chatListReady) return;');
-    expect(roomChat).toContain('jumpToMessageRef.current(anchor.firstUnreadId)');
+    expect(roomChat).toContain('if (!activeRoomId || !hasOpeningMessages || !chatListReady) return;');
+    expect(roomChat).toContain('jumpToMessageRef.current(openingAnchorId)');
     expect(roomChat).toContain('openingSettleUntilRef.current = Date.now() + 900;');
     expect(roomChat).toContain('const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {');
     expect(roomChat).toContain('listRef.current?.scrollToEnd({ animated: false })');
@@ -80,17 +80,17 @@ describe('Android chat header and pinned bar guards', () => {
     expect(roomChat).toContain('ellipsizeMode="tail" maxFontSizeMultiplier={1.1}');
     expect(roomChat).toContain('maxFontSizeMultiplier={1.15}');
     // Name and presence both flex inside the pill instead of overflowing it.
-    expect(roomChat).toContain("flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight");
+    expect(roomChat).toContain("flex: 1, minWidth: 0, height: floatingHeader.pillHeight");
     const header = roomChat.slice(roomChat.indexOf('accessibilityLabel="Open chat profile"'));
-    expect(header.slice(0, 2600)).toContain('flex: 1, flexShrink: 1, minWidth: 0, color: floatingGlass.text');
-    expect(header.slice(0, 2600)).toContain('flex: 1, flexShrink: 1, minWidth: 0, color: status.kind');
+    expect(header.slice(0, 3200)).toContain("flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text");
+    expect(header.slice(0, 3200)).toContain("flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind");
   });
 
   it('reserves full pinned bar clearance above the first bubble', () => {
-    expect(roomChat).toContain('const PINNED_BAR_CLEARANCE = 64;');
+    expect(roomChat).toContain('const PINNED_BAR_CLEARANCE = 48;');
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);');
-    expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
-    expect(roomChat).toContain('viewOffset: chatTopClearance');
+    expect(roomChat).toContain('paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
+    expect(roomChat).toContain('viewOffset: 8');
     expect(roomChat).not.toContain('(pinnedIds.length ? 52 : 0)');
   });
 });

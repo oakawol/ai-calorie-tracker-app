@@ -23,9 +23,9 @@ describe('pure black and pure white surfaces', () => {
   });
 
   it('keeps chat text strongly readable', () => {
-    expect(DM_CHAT_DARK.bg).toBe('#000000');
-    expect(DM_CHAT_DARK.surface).toBe('#0A0A0A');
-    expect(DM_CHAT_DARK.other).toBe('#111111');
+    expect(DM_CHAT_DARK.bg).toBe('#09090B');
+    expect(DM_CHAT_DARK.surface).toBe('#121214');
+    expect(DM_CHAT_DARK.other).toBe('#29292C');
     expect(DM_CHAT_LIGHT.bg).toBe('#FFFFFF');
     expect(contrastRatio(DM_CHAT_DARK.text, DM_CHAT_DARK.bg)).toBeGreaterThan(15);
     expect(contrastRatio(DM_CHAT_DARK.muted, DM_CHAT_DARK.bg)).toBeGreaterThan(7);

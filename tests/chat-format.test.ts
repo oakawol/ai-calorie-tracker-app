@@ -28,8 +28,9 @@ describe('approved chat formatting', () => {
   });
 
   it('keeps reaction avatar and timestamp clear', () => {
-    expect(room).toContain('marginTop: inlineTextMeta ? 1 : hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3');
-    expect(room).toContain('!isEmojiOnly(message.text) && !hasReactions');
+    expect(room).toContain('marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3');
+    expect(room).toContain('const showMessageMeta = pinned');
+    expect(room).toContain("own && (lastOfRun || tick === 'queued')");
     expect(room).toContain('reactionChipAnchor(own)');
     expect(room).toContain("anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }");
   });

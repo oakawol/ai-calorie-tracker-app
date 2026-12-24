@@ -47,9 +47,10 @@ describe('android scroll smoothness', () => {
 
   it('keeps in list chat cards solid with no Android elevation or gradient overlay', () => {
     const game = read('client/ChatGameCard.tsx');
-    expect(game).toContain("Platform.OS === 'android' ? (dark ? '#16161C' : '#FFFFFF')");
-    expect(game).toContain("elevation: Platform.OS === 'android' ? 0 : 5");
-    expect(game).toContain("{Platform.OS !== 'android' && <LinearGradient");
+    expect(game).toContain("const glass = dark ? '#1C1C1E' : '#F2F2F7'");
+    expect(game).toContain("shadowOpacity: 0");
+    expect(game).toContain("elevation: 0");
+    expect(game).not.toContain("<LinearGradient");
     const steps = read('client/StepsChatCard.tsx');
     expect(steps).toContain("elevation: Platform.OS === 'android' ? 0 : 5");
     expect(read('client/screens/LogScreen.tsx')).not.toContain('<LinearGradient');

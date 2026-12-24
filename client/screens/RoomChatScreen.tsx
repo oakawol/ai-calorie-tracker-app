@@ -3,8 +3,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayo
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import { createPhotoViewerGestures, type PhotoGestureBridge } from '../photoViewerGestures';
+import { createPhotoViewerGestures, type PhotoGestureBridge, type PhotoGestureDiagnostics } from '../photoViewerGestures';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -275,10 +274,10 @@ const WALLPAPERS = [
   { id: 'midnight', label: 'Midnight', bg: '#101014', dot: '#1D1D24' },
   { id: 'sunset', label: 'Sunset', bg: '#3A2130', dot: '#55304A' },
 ] as const;
-type Wallpaper = { kind: 'preset'; id: string } | { kind: 'photo'; uri: string };
-// Pinned bar is 44 high before Android font scaling. Reserve its full
-// height plus a clear gap so the first bubble never sits under it.
-const PINNED_BAR_CLEARANCE = 64;
+type Wallpaper = ({ kind: 'preset'; id: string } | { kind: 'photo'; uri: string }) & { showShared?: boolean };
+// 38-point compact pin strip with a 44-point touch target. Reserve
+// room for the strip and breathing space before the first message.
+const PINNED_BAR_CLEARANCE = 48;
 
 function timeLabel(at: number): string {
   return chatTimeLabel(at);
@@ -2152,10 +2151,11 @@ function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
 // The claim survives a remount inside the fresh window so an
 // Android row recycled while scrolling starts settled.
 function SlideInMessage({ fresh, slideKey, children }: { fresh: boolean; slideKey: string; children: React.ReactNode }) {
+  const reducedMotion = useReducedMotion();
   const [playedBeforeMount] = useState(() => chatSlideInClaimed(slideKey));
-  const progress = useStableAnimatedValue(fresh && !playedBeforeMount ? 0 : 1);
+  const progress = useStableAnimatedValue(fresh && !playedBeforeMount && !reducedMotion ? 0 : 1);
   useEffect(() => {
-    if (!fresh) {
+    if (!fresh || reducedMotion) {
       // Fresh expiry keeps the same wrapper and settles at full
       // opacity. Children never remount when the fresh window ends.
       progress.setValue(1);
@@ -2166,13 +2166,13 @@ function SlideInMessage({ fresh, slideKey, children }: { fresh: boolean; slideKe
       return undefined;
     }
     progress.setValue(0);
-    const animation = Animated.timing(progress, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(progress, { toValue: 1, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
-  }, [fresh, progress, slideKey]);
+  }, [fresh, progress, slideKey, reducedMotion]);
   const style = useMemo(() => ({
     opacity: progress,
-    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [5, 0] }) }],
   }), [progress]);
   // Always the same wrapper, fresh or not, on Android and iOS alike.
   return <Animated.View style={style}>{children}</Animated.View>;
@@ -2222,13 +2222,14 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <Animated.View style={[styles.composer, styles.floatingGlass, { overflow: 'hidden', borderRadius: 24, backgroundColor: keyboardOpen ? dm.surfaceStrong : floatingGlass.composer, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, shadowOpacity: 0, elevation: 0, marginBottom: composerBottom }]}>
-      {!safeMode && !keyboardOpen && <GuardedBlurView intensity={52} tint={blurTint} fallbackColor={floatingGlass.composer} />}
-      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+    <Animated.View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12, marginBottom: composerBottom }}>
+      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: dm.surfaceStrong, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
           <Plus size={24} color={floatingGlass.text} strokeWidth={2.4} />
         </Animated.View>
       </FeedbackPressable>
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: keyboardOpen ? dm.input : floatingGlass.composer }}>
+      {!safeMode && !keyboardOpen && <GuardedBlurView intensity={36} tint={blurTint} fallbackColor={floatingGlass.composer} />}
       <TextInput
         ref={inputRef}
         accessibilityLabel="Type a message"
@@ -2238,7 +2239,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={floatingGlass.muted}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingLeft: 13, paddingRight: 4 }}
         onFocus={onFocus}
         onBlur={onBlur}
         onChangeText={value => {
@@ -2252,15 +2253,16 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
       />
       {hasText ? (
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="Send message" accessibilityState={{ disabled: busy }} disabled={busy} onPress={onSend} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: dm.text, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>
-            <ArrowUp size={21} color={dm.bg} strokeWidth={2.7} />
+          <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>
+            <ArrowUp size={21} color={dm.accentText} strokeWidth={2.7} />
           </View>
         </FeedbackPressable>
       ) : (
         <FeedbackPressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
-          <Mic size={26} color={floatingGlass.text} strokeWidth={2.1} />
+          <Mic size={23} color={floatingGlass.muted} strokeWidth={2.1} />
         </FeedbackPressable>
       )}
+      </View>
     </Animated.View>
   );
 });
@@ -2825,6 +2827,7 @@ export default function RoomChatScreen() {
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
   }, []);
   const fullImageLastTapRef = useRef(0);
+  const [fullImageDiagnostics, setFullImageDiagnostics] = useState<PhotoGestureDiagnostics | null>(null);
   const [fullImageSaveState, setFullImageSaveState] = useState<FullImageSaveState>('idle');
   const [fullImageSaveProgress, setFullImageSaveProgress] = useState<RoomPhotoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
   const [fullImageSaveError, setFullImageSaveError] = useState('');
@@ -2838,6 +2841,7 @@ export default function RoomChatScreen() {
   const fullImageScaleValueRef = useRef(1);
   const fullImageTranslateValueRef = useRef({ x: 0, y: 0 });
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
+  const wallpaperPreferenceRevisionRef = useRef(0);
   const socketRef = useRef<RoomSocket | null>(null);
   const queueRef = useRef<QueuedRoomEntry[]>([]);
   const queueOwnerRef = useRef<string>('');
@@ -3563,8 +3567,9 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     const captured = captureAccount();
+    const revision = wallpaperPreferenceRevisionRef.current;
     void AsyncStorage.getItem(wallpaperKey).then(saved => {
-      if (!saved || !isCapturedAccountCurrent(captured)) return;
+      if (!saved || !isCapturedAccountCurrent(captured) || revision !== wallpaperPreferenceRevisionRef.current) return;
       try { setWallpaper(JSON.parse(saved) as Wallpaper); } catch { /* keep preset */ }
     }).catch(() => undefined);
   }, [wallpaperKey, captureAccount, isCapturedAccountCurrent]);
@@ -3581,6 +3586,7 @@ export default function RoomChatScreen() {
     void hapticButtonPress();
   };
   const saveWallpaper = useCallback((next: Wallpaper) => {
+    wallpaperPreferenceRevisionRef.current += 1;
     setWallpaper(next);
     void AsyncStorage.setItem(wallpaperKey, JSON.stringify(next)).catch(() => undefined);
   }, [wallpaperKey]);
@@ -3588,7 +3594,7 @@ export default function RoomChatScreen() {
   useEffect(() => {
     let alive = true;
     const captured = captureAccount();
-    if (activeRoom?.wallpaper?.kind === 'photo') {
+    if (wallpaper.showShared === true && activeRoom?.wallpaper?.kind === 'photo') {
       const roomId = activeRoom.id;
       const updatedAt = activeRoom.wallpaper.updatedAt ?? 0;
       setWallpaperPhoto(current => (current?.roomId === roomId && current.updatedAt === updatedAt ? current : null));
@@ -3600,7 +3606,7 @@ export default function RoomChatScreen() {
     }
     setWallpaperPhoto(null);
     return () => { alive = false; };
-  }, [activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt, captureAccount, isCapturedAccountCurrent]);
+  }, [activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt, captureAccount, isCapturedAccountCurrent, wallpaper.showShared]);
 
   const queuedToMessage = useCallback((entry: QueuedRoomEntry): RoomMessage => {
     const replyTarget = entry.replyTo
@@ -5109,22 +5115,23 @@ export default function RoomChatScreen() {
   // Unread chat opens at the first unread message like WhatsApp.
   // Read chat opens at the newest message. Android measures rows
   // in stages so one early scroll can land short.
+  const hasOpeningMessages = messages.length > 0;
+  const openingAnchorId = unreadAnchor?.roomId === activeRoomId ? unreadAnchor.firstUnreadId : null;
   useEffect(() => {
-    if (!activeRoomId || !messages.length || !chatListReady) return;
-    const anchor = unreadAnchor?.roomId === activeRoomId ? unreadAnchor : null;
-    const key = anchor ? `${activeRoomId}:unread:${anchor.firstUnreadId}` : `${activeRoomId}:bottom`;
+    if (!activeRoomId || !hasOpeningMessages || !chatListReady) return;
+    const key = openingAnchorId ? `${activeRoomId}:unread:${openingAnchorId}` : `${activeRoomId}:bottom`;
     if (positionedKeyRef.current === key) return;
     if (chatDraggingRef.current) return;
     positionedKeyRef.current = key;
     openingSettleUntilRef.current = Date.now() + 900;
     const token = openRoomTokenRef.current;
-    if (anchor) {
+    if (openingAnchorId) {
       atBottomRef.current = false;
       trulyAtEndRef.current = false;
       setChatAtBottom(false);
       const timer = setTimeout(() => {
         if (activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== token || chatDraggingRef.current) return;
-        jumpToMessageRef.current(anchor.firstUnreadId);
+        jumpToMessageRef.current(openingAnchorId);
       }, 90);
       return () => clearTimeout(timer);
     }
@@ -5137,7 +5144,7 @@ export default function RoomChatScreen() {
       listRef.current?.scrollToEnd({ animated: false });
     }, delay));
     return () => timers.forEach(clearTimeout);
-  }, [activeRoomId, messages.length, chatListReady, unreadAnchor]);
+  }, [activeRoomId, hasOpeningMessages, chatListReady, openingAnchorId]);
 
   // New messages follow only when already at the bottom or
   // sent by me. My own queued message confirming under the
@@ -7172,7 +7179,7 @@ export default function RoomChatScreen() {
       if (activeRoomRef.current === roomId) {
         setMessages(current => insertMessageInOrder(current, result.message));
       }
-      saveWallpaper({ kind: 'preset', id });
+      saveWallpaper({ kind: 'preset', id, showShared: true });
       setShowWallpaper(false);
     } catch (e) {
       if (!isCapturedAccountCurrent(captured)) return;
@@ -7205,6 +7212,7 @@ export default function RoomChatScreen() {
     if (!secretPickerStillOpen(roomId, wasSecret)) return;
     const result = await setRoomWallpaperPhoto(roomId, 'image/jpeg', base64);
     if (!isCapturedAccountCurrent(captured)) return;
+    saveWallpaper({ kind: 'preset', id: 'farm-night', showShared: true });
     applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['wallpaper']) : room), undefined, { captured });
     if (activeRoomRef.current === roomId) {
       setMessages(current => insertMessageInOrder(current, result.message));
@@ -7523,6 +7531,8 @@ export default function RoomChatScreen() {
 
   const closeFullImage = () => {
     fullImageRequestRef.current += 1;
+    fullImageGestures.clear();
+    setFullImageDiagnostics(null);
     clearFullImageTap();
     resetFullImageZoomInstant();
     resetFullImageSave();
@@ -7836,11 +7846,13 @@ export default function RoomChatScreen() {
       }
       return;
     }
+    const tapSession = fullImageRequestRef.current;
     fullImageLastTapRef.current = now;
     if (fullImageTapTimerRef.current) clearTimeout(fullImageTapTimerRef.current);
     fullImageTapTimerRef.current = setTimeout(() => {
       fullImageTapTimerRef.current = null;
       fullImageLastTapRef.current = 0;
+      if (fullImageRequestRef.current !== tapSession || !fullImageRef.current) return;
       if (keyboardOpen) { Keyboard.dismiss(); setFullImageControls(true); }
       else setFullImageControls(!fullImageControlsVisibleRef.current);
     }, 280);
@@ -7958,8 +7970,17 @@ export default function RoomChatScreen() {
     tap: handleFullImageTap,
     navigate: direction => navigateFullImageRef.current(direction),
     close: closeFullImage,
+    diagnostics: setFullImageDiagnostics,
   };
   const fullImageGestures = useMemo(() => createPhotoViewerGestures(() => fullImageGestureBridgeRef.current), []);
+  const fullImageOpen = !!fullImage;
+  useEffect(() => {
+    if (!fullImageOpen) {
+      fullImageGestures.clear();
+      setFullImageDiagnostics(null);
+    }
+  }, [fullImageOpen, fullImageGestures]);
+  useEffect(() => () => fullImageGestures.clear(), [fullImageGestures]);
 
   const runImageAction = (input: RoomMessage, action: 'save' | 'share' | 'copy') => {
     if (!activeRoom) return;
@@ -8272,19 +8293,20 @@ export default function RoomChatScreen() {
   const pinnedIdSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   displayItemsRef.current = visibleDisplayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
-  const wallpaperPhotoUri = sharedWallpaper?.kind === 'photo'
+  const showSharedWallpaper = wallpaper.showShared === true;
+  const wallpaperPhotoUri = showSharedWallpaper && sharedWallpaper?.kind === 'photo'
     && wallpaperPhoto?.roomId === activeRoom?.id
     && wallpaperPhoto?.updatedAt === (sharedWallpaper.updatedAt ?? 0)
     ? wallpaperPhoto?.uri ?? null
     : null;
   const showWallpaperPhoto = !!wallpaperPhotoUri;
-  const activeThemeId = sharedWallpaper?.kind === 'preset'
+  const activeThemeId = !showSharedWallpaper ? null : sharedWallpaper?.kind === 'preset'
     ? sharedWallpaper.id
     : wallpaper.kind === 'preset' && wallpaper.id !== 'farm-night'
       ? wallpaper.id
       : null;
   const activeTheme = !showWallpaperPhoto ? findChatTheme(activeThemeId) : null;
-  const presetWallpaper = sharedWallpaper?.kind === 'preset' ? WALLPAPERS.find(entry => entry.id === sharedWallpaper.id) : undefined;
+  const presetWallpaper = showSharedWallpaper && sharedWallpaper?.kind === 'preset' ? WALLPAPERS.find(entry => entry.id === sharedWallpaper.id) : undefined;
   const presetWallpaperDark = activeTheme ? !activeTheme.isLight : (!!presetWallpaper && presetWallpaper.id !== 'parchment');
   const wallpaperContrast = showWallpaperPhoto || presetWallpaperDark;
   const floatingGlass = useMemo(
@@ -8369,29 +8391,25 @@ export default function RoomChatScreen() {
   const day = item.day;
   const showDay = item.showDay;
   const bareEmoji = message.kind === 'text' && !hasReply && !message.deleted && !message.forwarded && isEmojiOnly(message.text);
-  const inlineTextMeta = message.kind === 'text' && !message.deleted && !isEmojiOnly(message.text) && !hasReactions;
-  const metaColor = inlineTextMeta ? (own ? dm.ownMeta : dm.otherMeta)
-    : wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
-  const messageMeta = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: inlineTextMeta || own ? 'flex-end' : 'flex-start', marginTop: inlineTextMeta ? 1 : hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: !inlineTextMeta && showWallpaperPhoto ? 22 : 15, paddingHorizontal: inlineTextMeta ? 0 : showWallpaperPhoto ? 9 : 4, paddingVertical: !inlineTextMeta && showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: !inlineTextMeta && showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
-      {(pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId))) && <Text style={{ fontSize: 10 }}>📌</Text>}
-      {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 10 }}>edited</Text>}
-      <Text style={{ color: metaColor, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{chatClockLabel(message.createdAt)}</Text>
-      {own && (() => {
-        const tick = roomTickState(message);
-        if (tick === 'queued') return <Check size={15} color={metaColor} accessibilityLabel="Queued. It will send when you are back online" />;
-        if (tick === 'sent') return <Check size={15} color={metaColor} accessibilityLabel="Sent" />;
-        if (tick === 'read') return <CheckCheck size={15} color={inlineTextMeta || wallpaperContrast ? '#C4B5FD' : dm.accent} accessibilityLabel="Read" />;
-        return <CheckCheck size={15} color={metaColor} accessibilityLabel="Delivered" />;
-      })()}
+  const pinned = pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId));
+  const metaColor = wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
+  const tick = roomTickState(message);
+  const receipt = tick === 'queued' ? 'Queued' : tick === 'sent' ? 'Sent' : tick === 'read' ? 'Read' : 'Delivered';
+  const showMessageMeta = pinned || (!!message.editedAt && !message.deleted) || (own && (lastOfRun || tick === 'queued'));
+  const messageMeta = showMessageMeta ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 3, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+      {pinned && <Pin size={11} color={metaColor} accessibilityLabel="Pinned message" />}
+      {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 11 }}>Edited</Text>}
+      {own && (lastOfRun || tick === 'queued') && <Text accessibilityLabel={tick === 'queued' ? 'Queued. It will send when you are back online' : receipt} style={{ color: metaColor, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>{receipt}</Text>}
     </View>
-  );
+  ) : null;
+
   return (
     <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
-      {showDay && (
+      {(showDay || (message.kind !== 'system' && firstOfRun)) && (
         <View style={[styles.dayChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-          <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
+          <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '600' }}>{showDay ? `${day}${message.kind === 'system' ? '' : ` · ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
         </View>
       )}
       {message.kind === 'system' ? (
@@ -8401,7 +8419,7 @@ export default function RoomChatScreen() {
       ) : (
       <>
       {showGroupName && (
-        <Text numberOfLines={1} style={{ marginLeft: 36, marginTop: 8, marginBottom: 4, color: '#A855F7', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>
+        <Text numberOfLines={1} style={{ marginLeft: 34, marginTop: 4, marginBottom: 3, color: dm.muted, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>
           {message.senderName}
         </Text>
       )}
@@ -8418,9 +8436,9 @@ export default function RoomChatScreen() {
           : message;
         setReplyTo(replyTarget); setEditing(null); composerRef.current?.focus();
       } }} onReact={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current) setReactionFor(reactionTarget); }}>
-      <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
+      <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 3 : 1, marginBottom: hasReactions ? 8 : lastOfRun ? 4 : 1 }]}>
         {!own && message.kind !== 'voice' && (
-          <View style={{ width: 28, height: lastOfRun ? 28 : 0, flexShrink: 0, marginBottom: lastOfRun ? (inlineTextMeta ? 0 : (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15)) : 0 }}>
+          <View style={{ width: 28, height: lastOfRun ? 28 : 0, flexShrink: 0, marginBottom: lastOfRun && showMessageMeta ? (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) : 0 }}>
             {lastOfRun && <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
           </View>
         )}
@@ -8434,8 +8452,8 @@ export default function RoomChatScreen() {
             styles.bubble,
             { maxWidth: '100%' },
             own
-              ? { borderTopRightRadius: firstOfRun ? 20 : 7, borderBottomRightRadius: lastOfRun ? 7 : 7 }
-              : { borderTopLeftRadius: firstOfRun ? 20 : 7, borderBottomLeftRadius: lastOfRun ? 7 : 7 },
+              ? { borderTopRightRadius: firstOfRun ? 19 : 6, borderBottomRightRadius: lastOfRun ? 6 : 19 }
+              : { borderTopLeftRadius: firstOfRun ? 19 : 6, borderBottomLeftRadius: lastOfRun ? 6 : 19 },
             bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : bareEmoji ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null,
             own
               ? { backgroundColor: bareMedia || bareEmoji ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own }
@@ -8510,13 +8528,7 @@ export default function RoomChatScreen() {
             </View>
           ) : (
             <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
-              {inlineTextMeta && !hasReply && !message.linkPreview && message.text.length <= 28 && !message.text.includes('\n') ? (
-                <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'flex-end',justifyContent:'space-between',columnGap:7}}>
-                  <View style={{flexShrink:1}}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>
-                  {messageMeta}
-                </View>
-              ) : <><RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
-                {inlineTextMeta && messageMeta}</>}
+              <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
               <LinkPreviewCard roomId={room.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
             </View>
           )}
@@ -8544,7 +8556,8 @@ export default function RoomChatScreen() {
             );
           })()}
           </FeedbackPressable>
-        {!inlineTextMeta && messageMeta}
+        {messageMeta}
+        {!showMessageMeta && hasReactions && <View style={{ height: REACTION_CHIP_RESERVED_SPACE }} />}
         </View>
       </View>
       </MessageSwipe>
@@ -8687,7 +8700,7 @@ export default function RoomChatScreen() {
   }}><AiChatScreen onBack={leaveChat} initialPrompt={aiInitialPrompt} /></ChatTransition>;
 
   if (!activeRoom) {
-    const isOled = colors.bg === '#000000';
+    const isOled = colorScheme !== 'light';
     const glassCardBg = dm.surfaceStrong;
     const glassBorder = colors.line;
     // Latest row closure for MemoSocialRow. Memo compares room,
@@ -8996,7 +9009,7 @@ export default function RoomChatScreen() {
           return (
             <SheetModal visible={!!room} onClose={() => setNotificationRoomId(null)}>
               {!!room && (
-                <View style={[styles.sheet, { backgroundColor: colors.bg === '#000000' ? '#12141E' : '#FFFFFF', borderColor: colors.line, gap: 14 , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
+                <View style={[styles.sheet, { backgroundColor: colorScheme !== 'light' ? '#12141E' : '#FFFFFF', borderColor: colors.line, gap: 14 , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                     <View style={[styles.roomAvatar, { width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                       <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
@@ -9137,8 +9150,8 @@ export default function RoomChatScreen() {
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
   const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
   const flatChatHeader = { backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 } as const;
-  // Overlay clearance for jump targets and the skeleton only.
-  // List padding stays fixed so overlays never shift rows.
+  // Restrict the actual viewport below chrome: the pinned/search bars
+  // cannot cover messages or intercept taps in the scrolling list.
   const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
@@ -9193,11 +9206,14 @@ export default function RoomChatScreen() {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
       {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling} />}
       {chatListReady && !heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, backgroundColor: headerBackground, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: floatingGlass.border, elevation: 0 }]}>
+      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: floatingGlass.border, elevation: 0 }]}>
+        <View style={{ width: 88, alignItems: 'flex-start', justifyContent: 'center', transform: [{ translateY: -10 }] }}>
         <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
-          <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
+          <ChevronLeft size={floatingHeader.backIconSize} color={colorScheme === 'light' && !wallpaperContrast ? dm.accent : '#58A6FF'} strokeWidth={2.2} />
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { const other = activeRoom.members.find(member => member.userId !== me); if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (other) setPfpView({ name: memberDisplayName(other) || other.displayName, userId: other.userId, avatarRef: other.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: 1 }}>
+        <FeedbackPressable hitSlop={4} accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { const other = activeRoom.members.find(member => member.userId !== me); if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (other) setPfpView({ name: memberDisplayName(other) || other.displayName, userId: other.userId, avatarRef: other.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
           <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
             <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
           </View>
@@ -9209,11 +9225,12 @@ export default function RoomChatScreen() {
             <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: 2, marginRight: 0, paddingLeft: 6, paddingRight: 4, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }, flatChatHeader]}>
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, minWidth: 0, alignSelf: 'stretch', maxWidth: '100%', alignItems: 'center', height: 24, marginLeft: 0, marginRight: 0, paddingVertical: 0, paddingLeft: 0, paddingRight: 0, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }, flatChatHeader]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
-            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
-            <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
+
           </View>
+        </FeedbackPressable>
           {(() => {
             const status = headerPresenceStatus({
               members: activeRoom.members,
@@ -9223,22 +9240,23 @@ export default function RoomChatScreen() {
               typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
             });
             return (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
-                {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 10, fontWeight: '600' }}>Secret</Text></View>}
-                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
-                  {Platform.OS === 'android' && status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
+              <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: Math.min(windowWidth - 24, 300), flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
+                {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 11, fontWeight: '600' }}>Secret ·</Text></View>}
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                  {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
                 </Text>
               </View>
             );
           })()}
-        </FeedbackPressable>
-        {windowWidth >= 700 && <View style={{ flex: 1 }} />}
+        </View>
+        <View style={{ width: 88, flexDirection: 'row', justifyContent: 'flex-end', transform: [{ translateY: -10 }] }}>
         <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
-          {showRoomSearch ? <X size={21} color={floatingGlass.text} strokeWidth={2} /> : <Search size={21} color={floatingGlass.text} strokeWidth={2} />}
+          {showRoomSearch ? <X size={21} color={dm.accent} strokeWidth={2} /> : <Search size={21} color={dm.accent} strokeWidth={2} />}
         </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
-          <MoreHorizontal size={23} color={floatingGlass.text} strokeWidth={2.2} />
+          <MoreHorizontal size={23} color={dm.accent} strokeWidth={2.2} />
         </FeedbackPressable>
+        </View>
       </View>
       {Platform.OS === 'android' && lastSeenIsland?.roomId === activeRoom.id ? (
         <AndroidLastSeenIsland
@@ -9269,6 +9287,7 @@ export default function RoomChatScreen() {
         return (
           <FeedbackPressable
             accessibilityLabel={`Pinned message ${pinIndex + 1} of ${pinnedIds.length}. Tap to jump. Long press to unpin`}
+            hitSlop={3}
             accessibilityState={{ disabled: busy, busy }}
             disabled={busy}
             onPress={() => {
@@ -9304,12 +9323,7 @@ export default function RoomChatScreen() {
             })}
             style={[styles.pinnedBanner, styles.floatingGlass, { top: floatingHeaderClearance + (showRoomSearch ? 60 : 0), backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill, borderColor: Platform.OS === 'android' ? dm.line : floatingGlass.border, opacity: busy ? 0.55 : 1 }, !customChatChrome && { borderRadius: 14, shadowOpacity: 0, elevation: 0, borderWidth: StyleSheet.hairlineWidth }]}
           >
-            <View style={{ flexDirection: 'column', gap: 2, width: 4 }}>
-              {pinnedIds.slice(0, 5).map((id, index) => (
-                <View key={id} style={{ width: 4, height: pinnedIds.length > 1 ? 7 : 22, borderRadius: 2, backgroundColor: index === pinIndex ? dm.accent : dm.surfaceStrong }} />
-              ))}
-            </View>
-            <Text style={{ fontSize: 13 }}>📌</Text>
+            <Pin size={17} color={dm.accent} strokeWidth={2.1} />
             <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, minWidth: 0, color: Platform.OS === 'android' ? dm.text : floatingGlass.text, fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: false }}>
               <Text style={{ color: dm.accent, fontWeight: '900' }}>Pinned </Text>
               {preview}
@@ -9320,9 +9334,9 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         );
       })()}
-      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), left: 18, right: 18, zIndex: 35, elevation: 8, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, textAlign: 'center', overflow: 'hidden' }]}>{error}</Text>}
+      {!!error && <Text accessibilityRole="alert" numberOfLines={2} style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), left: 18, right: 18, zIndex: 35, elevation: 8, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, textAlign: 'center', overflow: 'hidden' }]}>{error}</Text>}
       {loading && !messages.length ? <SkeletonBubbles topPadding={chatTopClearance} /> : null}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, marginTop: loading && !messages.length ? 0 : chatTopClearance }}>
       {!chatListReady ? <View style={{ flex: 1 }} /> : (
       <FlatList
         key={activeRoomId ?? 'room'}
@@ -9445,12 +9459,9 @@ export default function RoomChatScreen() {
         ref={listRef}
         data={visibleDisplayItems}
         keyExtractor={chatDisplayItemKey}
-        // Fixed list padding. Search, pinned and error bars and
-        // the upload bar are absolute overlays: growing the top
-        // or bottom padding when one appeared shifted every row
-        // under the finger. The bottom reserve is always there
-        // for the upload bar, the top only clears the header.
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76 }}
+        // The parent clears the fixed header and visible pin/search/error bars;
+        // constant list padding preserves the anchored row while scrolling.
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76 }}
         onScrollToIndexFailed={info => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           if (scrollToIndexRetryRef.current >= 2) return;
@@ -9463,7 +9474,7 @@ export default function RoomChatScreen() {
                 index: info.index,
                 animated: false,
                 viewPosition: 0,
-                viewOffset: chatTopClearance,
+                viewOffset: 8,
               });
             } catch { /* list not ready */ }
           });
@@ -10270,7 +10281,15 @@ export default function RoomChatScreen() {
               ))}
             </View>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Chat background</Text>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>The background will change for the whole group, and everyone will see the same one.</Text>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>Clean follows your phone. Showing the shared background is optional; choosing a new background still updates the whole room.</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {([{ label: 'Clean', shared: false }, { label: 'Shared background', shared: true }] as const).map(option => (
+                <FeedbackPressable key={option.label} accessibilityRole="button" accessibilityLabel={option.label} accessibilityState={{ selected: showSharedWallpaper === option.shared }} onPress={() => { saveWallpaper({ ...wallpaper, showShared: option.shared }); void hapticButtonPress(); }}
+                  style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: showSharedWallpaper === option.shared ? dm.accent : dm.surfaceStrong }}>
+                  <Text style={{ color: showSharedWallpaper === option.shared ? dm.accentText : dm.text, fontSize: 13, fontWeight: '700' }}>{option.label}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
             <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 6 }}>
                 {ANIMATED_CHAT_THEMES.map(item => {
@@ -10350,12 +10369,18 @@ export default function RoomChatScreen() {
         onSaved={() => showToast('Saved to Gallery')}
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
-        <GestureHandlerRootView style={{ flex: 1 }}>
         <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: colors.bg }}>
         <View style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
-          <GestureDetector gesture={fullImageGestures}>
-          <View collapsable={false} accessible accessibilityRole="button"
+          <View key={renderedFullImageRequest} collapsable={false} accessible accessibilityRole="button"
             accessibilityLabel="Full screen photo"
+            onStartShouldSetResponder={() => true}
+            onMoveShouldSetResponder={() => true}
+            onResponderTerminationRequest={() => false}
+            onTouchStart={event => fullImageGestures.start(renderedFullImageRequest, event)}
+            onTouchMove={event => fullImageGestures.move(renderedFullImageRequest, event)}
+            onTouchEnd={event => fullImageGestures.end(renderedFullImageRequest, event)}
+            onTouchCancel={() => fullImageGestures.cancel(renderedFullImageRequest)}
+            onResponderTerminate={() => fullImageGestures.cancel(renderedFullImageRequest)}
             accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
             onAccessibilityTap={handleFullImageTap}
             onLayout={event => { const { width, height } = event.nativeEvent.layout; if (width > 0 && height > 0) fullImageViewportRef.current = { width, height }; }}
@@ -10408,7 +10433,14 @@ export default function RoomChatScreen() {
               </View>
             )}
           </View>
-          </GestureDetector>
+
+          {!!fullImage && !!fullImageDiagnostics && (
+            <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 62, backgroundColor: 'rgba(0,0,0,0.82)', borderRadius: 8, padding: 8 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                {`Touch ${fullImageDiagnostics.touches}/${fullImageDiagnostics.peakTouches} · Start ${fullImageDiagnostics.starts} · Move ${fullImageDiagnostics.moves} · Pinch ${fullImageDiagnostics.pinches}\nWrite ${fullImageDiagnostics.writes} · Cancel ${fullImageDiagnostics.cancels} · Zoom ${fullImageDiagnostics.scale.toFixed(2)}\nPan ${Math.round(fullImageDiagnostics.x)}, ${Math.round(fullImageDiagnostics.y)}`}
+              </Text>
+            </View>
+          )}
 
           {!!fullImage && fullImage.status === 'failed' && (
             <View style={{ position: 'absolute', left: 24, right: 24, bottom: insets.bottom + 76, alignItems: 'center', gap: 10, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.58)', paddingHorizontal: 18, paddingVertical: 14 }}>
@@ -10433,14 +10465,16 @@ export default function RoomChatScreen() {
               >
                 <X size={22} color="#FFFFFF" strokeWidth={2.4} />
               </FeedbackPressable>
-              <View
-                pointerEvents="none"
+              <FeedbackPressable
+                accessibilityLabel="Photo count"
+                accessibilityHint="Long press to toggle touch diagnostics"
+                onLongPress={() => { const enabled = fullImageDiagnostics === null; fullImageGestures.setDiagnostics(enabled); if (!enabled) setFullImageDiagnostics(null); }}
                 style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 20, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
                   {fullImage.album?.length ? `${Math.max(1, viewerIndex(fullImage.album, fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
                 </Text>
-              </View>
+              </FeedbackPressable>
               <FeedbackPressable
                 accessibilityLabel="Save photo to Gallery"
                 disabled={fullImageSaveState === 'saving'}
@@ -10563,7 +10597,6 @@ export default function RoomChatScreen() {
           )}
         </View>
         </KeyboardAvoidingView>
-        </GestureHandlerRootView>
       </Modal>
     </KeyboardAvoidingView>
     </ChatTransition>
@@ -10595,12 +10628,12 @@ const styles = StyleSheet.create({
   iconButton: { width: 34, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   composerIcon: { width: 44, height: 44 },
   headerCircle: { flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: Platform.OS === 'android' ? 0 : 7 },
-  dayChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 4, marginVertical: 12 },
+  dayChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 3, marginVertical: 8 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 4 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9 },
+  bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 19, paddingHorizontal: 12, paddingVertical: 7 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
   reactionChip: { minHeight: 24, minWidth: 24, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },
   imageBox: { width: 236, maxWidth: '100%', aspectRatio: 1, borderRadius: 22, backgroundColor: '#111111' },
@@ -10618,7 +10651,7 @@ const styles = StyleSheet.create({
   attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 13, minWidth: 0, overflow: 'hidden' },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   headerIcon: { width: 40, height: 40, borderRadius: 20, flexShrink: 0, borderWidth: 0, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  pinnedBanner: { position: 'absolute', left: 12, right: 12, zIndex: 35, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  pinnedBanner: { position: 'absolute', left: 12, right: 12, zIndex: 35, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
   systemChip: { alignSelf: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 6, marginVertical: 6, maxWidth: '88%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },

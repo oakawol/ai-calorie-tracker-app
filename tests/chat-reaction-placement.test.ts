@@ -41,6 +41,6 @@ describe('chat reaction placement', () => {
     expect(roomChat).toContain('reactionChipAnchor(own)');
     expect(roomChat).toContain('reactionChipSummary(displayReactions)');
     expect(roomChat).not.toContain('borderColor: dm.line, left: 16');
-    expect(roomChat).toContain('marginTop: inlineTextMeta ? 1 : hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3');
+    expect(roomChat).toContain('marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3');
   });
 });

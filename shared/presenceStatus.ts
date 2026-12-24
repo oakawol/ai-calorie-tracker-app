@@ -1,3 +1,5 @@
+import { chatClockLabel } from './dates';
+
 export interface PresenceMember {
   userId: string;
   online: boolean;
@@ -34,7 +36,6 @@ export interface HeaderStatus {
 // Formatters are built once. toLocaleTimeString and toLocaleDateString
 // build a fresh Intl formatter on every call, and presence labels are
 // rebuilt on every chat header render.
-const LAST_SEEN_TIME = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' });
 const LAST_SEEN_DAY = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const LAST_SEEN_DAY_YEAR = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -52,7 +53,7 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   // A server clock a little ahead must not show a future time.
   const date = new Date(Math.min(at, now));
   const today = new Date(now);
-  const time = LAST_SEEN_TIME.format(date);
+  const time = chatClockLabel(date.getTime());
   const dayGap = Math.round((startOfDay(today) - startOfDay(date)) / 86400000);
   if (dayGap <= 0) return `Last seen today ${time}`;
   if (dayGap === 1) return `Last seen yesterday ${time}`;

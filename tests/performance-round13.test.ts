@@ -26,7 +26,7 @@ describe('audit round 13 dates', () => {
     for (let index = 0; index < 600; index += 1) {
       const at = now.getTime() - index * 37 * 60000 - index * 86400000;
       const date = new Date(at);
-      expect(chatClockLabel(at)).toBe(date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+      expect(chatClockLabel(at)).toBe(date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase().replace(/\s+/g, ' '));
       const dayLabel = chatDayLabel(at, 'plain', now);
       if (dayLabel !== 'Today' && dayLabel !== 'Yesterday') {
         expect(dayLabel).toBe(date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }));

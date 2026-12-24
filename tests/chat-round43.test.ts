@@ -114,7 +114,7 @@ describe('round43 fresh slide play once', () => {
       screen.indexOf('type RoomComposerHandle'),
     );
     expect(slide).toContain('chatSlideInClaimed(slideKey)');
-    expect(slide).toContain('fresh && !playedBeforeMount ? 0 : 1');
+    expect(slide).toContain('fresh && !playedBeforeMount && !reducedMotion ? 0 : 1');
     expect(slide).toContain('if (!claimChatSlideIn(slideKey))');
     expect(screen).toContain('slideKey={`${room.id}:${message.id}`}');
   });

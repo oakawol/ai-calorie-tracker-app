@@ -19,7 +19,7 @@ describe('audit round 12 dates', () => {
     for (let index = 0; index < 400; index += 1) {
       const at = new Date(2024, 0, 1, index % 24, index % 60).getTime() + index * 37 * 86400000;
       const date = new Date(at);
-      expect(chatClockLabel(at)).toBe(date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+      expect(chatClockLabel(at)).toBe(date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase().replace(/\s+/g, ' '));
       const dayLabel = chatDayLabel(at, 'plain', now);
       const weekdayLabel = chatDayLabel(at, 'weekday', now);
       if (dayLabel !== 'Today' && dayLabel !== 'Yesterday') {
@@ -40,7 +40,7 @@ describe('audit round 12 dates', () => {
     expect(chatDayLabel(at, 'plain', new Date(2034, 2, 15, 23))).toBe('Today');
     expect(chatTimeLabel(at, new Date(2034, 2, 16, 1))).toBe('Yesterday');
     expect(chatTimeLabel(at, new Date(2034, 2, 15, 23))).toBe(
-      new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+      new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase().replace(/\s+/g, ' '),
     );
     expect(chatClockLabel(Number.NaN)).toBe('Invalid Date');
     expect(chatDayLabel(Number.NaN)).toBe('Invalid Date');

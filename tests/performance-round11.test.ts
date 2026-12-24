@@ -44,7 +44,7 @@ describe('audit round 11 dates', () => {
     expect(chatDayLabel(at, 'plain', new Date(2033, 5, 11, 12))).toBe('Yesterday');
     expect(chatTimeLabel(at, new Date(2033, 5, 11, 12))).toBe('Yesterday');
     expect(chatTimeLabel(at, new Date(2033, 5, 10, 12))).toBe(
-      new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+      new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase().replace(/\s+/g, ' '),
     );
   });
 });

@@ -9,18 +9,18 @@ describe('floating chat header', () => {
   it('matches the approved preview sizes on a wide phone', () => {
     expect(floatingChatHeaderLayout(420)).toMatchObject({
       backSize: 52,
-      avatarSize: 52,
-      pillHeight: 56,
+      avatarSize: 36,
+      pillHeight: 84,
       actionSize: 48,
       paddingHorizontal: 16,
       actionGap: 4,
     });
-    expect(floatingChatHeaderClearance(420, 47)).toBe(123);
+    expect(floatingChatHeaderClearance(420, 47)).toBe(151);
   });
 
   it('keeps every action available on compact phones and tablets', () => {
-    expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 42, avatarSize: 42, actionSize: 42 });
-    expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 52, avatarSize: 52, actionSize: 48 });
+    expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 42, avatarSize: 34, actionSize: 42 });
+    expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 52, avatarSize: 36, actionSize: 48 });
     expect(roomChat).not.toContain('{!compactChat && (');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
     expect(roomProfile).toContain("label: 'Music party'");
@@ -40,11 +40,12 @@ describe('floating chat header', () => {
     expect(roomChat).toContain('floatingGlass.composer');
   });
 
-  it('lets messages scroll under the header and clears the unread divider', () => {
+  it('keeps messages below visible chrome and clears the unread divider', () => {
     expect(roomChat).toContain("roomHeader: { position: 'absolute'");
     expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance');
-    expect(roomChat).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
-    expect(roomChat).toContain('viewOffset: chatTopClearance');
+    expect(roomChat).toContain('paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
+    expect(roomChat).toContain('viewOffset: 8');
+    expect(roomChat).toContain('marginTop: loading && !messages.length ? 0 : chatTopClearance');
     expect(roomChat).toContain('backgroundColor: headerBackground');
   });
 

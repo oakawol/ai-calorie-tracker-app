@@ -58,7 +58,7 @@ describe('audit round 9 chat time label cache', () => {
   it('labels clock today yesterday and older days exactly', () => {
     const now = new Date(2031, 4, 6, 12, 0);
     const todayStamp = new Date(2031, 4, 6, 9, 5, 10).getTime();
-    const expectedClock = new Date(todayStamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const expectedClock = new Date(todayStamp).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase().replace(/\s+/g, ' ');
     expect(chatClockLabel(todayStamp)).toBe(expectedClock);
     expect(chatClockLabel(todayStamp + 40000)).toBe(expectedClock);
     expect(chatTimeLabel(todayStamp, now)).toBe(expectedClock);

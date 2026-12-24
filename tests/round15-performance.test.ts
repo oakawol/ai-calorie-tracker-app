@@ -56,7 +56,8 @@ describe('round 15 date strip and cached formatters', () => {
     expect(count(stepsDetail, 'new Intl.')).toBe(4);
     expect(count(stepsCard, 'new Intl.')).toBe(3);
     expect(count(roomProfile, 'new Intl.')).toBe(2);
-    expect(count(presence, 'new Intl.')).toBe(3);
+    expect(count(presence, 'new Intl.')).toBe(2);
+    expect(presence).toContain('chatClockLabel(date.getTime())');
     expect(count(journey, 'new Intl.')).toBe(2);
     expect(count(progress, 'new Intl.')).toBe(2);
     expect(count(weather, 'new Intl.')).toBe(1);

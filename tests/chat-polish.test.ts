@@ -9,10 +9,10 @@ describe('Instagram DM chat polish', () => {
   it('uses pure black and white system themes with neutral own bubbles', () => {
     expect(dmChatTheme('dark')).toBe(DM_CHAT_DARK);
     expect(dmChatTheme('light')).toBe(DM_CHAT_LIGHT);
-    expect(DM_CHAT_DARK.bg).toBe('#000000');
+    expect(DM_CHAT_DARK.bg).toBe('#09090B');
     expect(DM_CHAT_LIGHT.bg).toBe('#FFFFFF');
-    expect(DM_CHAT_DARK.own).toBe('#383838');
-    expect(DM_CHAT_LIGHT.own).toBe('#111111');
+    expect(DM_CHAT_DARK.own).toBe('#0068D9');
+    expect(DM_CHAT_LIGHT.own).toBe('#0068D9');
     expect(contrastRatio(DM_CHAT_DARK.ownText, DM_CHAT_DARK.own)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(DM_CHAT_LIGHT.ownText, DM_CHAT_LIGHT.own)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(DM_CHAT_DARK.ownMeta, DM_CHAT_DARK.own)).toBeGreaterThanOrEqual(4.5);

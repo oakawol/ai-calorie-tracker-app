@@ -107,8 +107,8 @@ describe('round 16 list and header', () => {
 
   it('pinned banner solid on android and header clears actions', () => {
     expect(screen).toContain("backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill");
-    expect(screen).toContain('paddingLeft: 6, paddingRight: 4');
-    expect(screen).toContain('{windowWidth >= 700 && <View style={{ flex: 1 }} />}');
+    expect(screen).toContain("alignSelf: 'stretch', maxWidth: '100%'");
+    expect(screen).toContain('width: 88');
     expect(screen).toContain('top={insets.top + 8 + floatingHeader.pillHeight + 8 + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)}');
   });
 
@@ -118,7 +118,7 @@ describe('round 16 list and header', () => {
   });
 
   it('upload pill and error reserve list space with a solid error pill', () => {
-    expect(screen).toContain('paddingTop: floatingHeaderClearance, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
+    expect(screen).toContain('paddingTop: 8, paddingBottom: keyboardOpen && !roomUploadBarVisible ? 12 : 76');
     expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
     expect(screen).toContain('(error ? 52 : 0)');
     expect(screen).toContain('backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10');

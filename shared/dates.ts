@@ -168,7 +168,8 @@ function clockLabel(date: Date): string {
   const minute = date.getHours() * 60 + date.getMinutes();
   let label = clockLabels[minute];
   if (label === undefined) {
-    label = formatLabel('clock', date);
+    const hour = date.getHours();
+    label = `${hour % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${hour >= 12 ? 'pm' : 'am'}`;
     clockLabels[minute] = label;
   }
   return label;

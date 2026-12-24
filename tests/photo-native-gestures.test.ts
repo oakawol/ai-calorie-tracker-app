@@ -1,92 +1,98 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
-
-const native = vi.hoisted(() => {
-  type Callback = (...args: any[]) => void;
-  const builder = (name: string) => {
-    const callbacks: Record<string, Callback> = {};
-    const result: any = { name, callbacks, config: {} };
-    for (const method of ['runOnJS', 'minDistance', 'maxPointers', 'maxDistance']) {
-      result[method] = (value: unknown) => { result.config[method] = value; return result; };
-    }
-    for (const method of ['onStart', 'onUpdate', 'onEnd', 'onFinalize', 'onBegin', 'onTouchesDown']) {
-      result[method] = (callback: Callback) => { callbacks[method] = callback; return result; };
-    }
-    return result;
-  };
-  return { Gesture: {
-    Pinch: () => builder('pinch'), Pan: () => builder('pan'), Tap: () => builder('tap'),
-    Race: (...gestures: any[]) => ({ name: 'race', gestures }),
-    Simultaneous: (...gestures: any[]) => ({ name: 'simultaneous', gestures }),
-  } };
-});
-vi.mock('react-native-gesture-handler', () => native);
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhotoViewerGestures, type PhotoGestureBridge, type PhotoTransform } from '../client/photoViewerGestures';
 
+const pt = (identifier: number, x: number, y = 400) => ({ identifier, pageX: x + 10, pageY: y + 30, locationX: x, locationY: y });
+type Touch = ReturnType<typeof pt>;
 function fixture() {
   let transform: PhotoTransform = { scale: 1, x: 0, y: 0 };
   let session: number | null = 1;
+  let taps = 0;
   const bridge: PhotoGestureBridge = {
     session: () => session, viewport: () => ({ width: 400, height: 800 }),
     transform: () => transform, begin: vi.fn(),
     write: vi.fn(next => { transform = next; }), reset: vi.fn(() => { transform = { scale: 1, x: 0, y: 0 }; }),
-    tap: vi.fn(), navigate: vi.fn(), close: vi.fn(),
+    tap: vi.fn(() => { if (++taps === 2) transform = { scale: 2.5, x: 0, y: 0 }; }),
+    navigate: vi.fn(), close: vi.fn(), diagnostics: vi.fn(),
   };
-  const root = createPhotoViewerGestures(() => bridge) as any;
-  const [sim, tap] = root.gestures;
-  const [pinch, pan] = sim.gestures;
-  const pt = (scale: number, focalX = 200, focalY = 400) => ({ scale, focalX, focalY });
-  const move = (translationX: number, translationY: number, numberOfPointers = 1, velocityY = 0) => ({ translationX, translationY, numberOfPointers, velocityY });
-  return { bridge, root, sim, pinch, pan, tap, pt, move, get: () => transform, session: (n: number | null) => { session = n; } };
+  const controller = createPhotoViewerGestures(() => bridge);
+  const event = (touches: Touch[], changedTouches = touches) => ({ nativeEvent: { touches, changedTouches } });
+  return { bridge, controller, get: () => transform, session: (n: number | null) => { session = n; },
+    start: (...touches: Touch[]) => controller.start(1,event(touches)),
+    move: (...touches: Touch[]) => controller.move(1,event(touches)),
+    end: (remaining: Touch[], ...changed: Touch[]) => controller.end(1,event(remaining,changed)),
+    event,
+  };
 }
-
-describe('native fullscreen photo gesture surface', () => {
-  it('uses actual native pinch and pan simultaneously with tap competing, without a parent Pressable', () => {
-    const f = fixture();
-    expect(f.root.name).toBe('race'); expect(f.sim.name).toBe('simultaneous');
-    expect(f.pinch.name).toBe('pinch'); expect(f.pan.name).toBe('pan'); expect(f.tap.name).toBe('tap');
-    expect(f.pinch.config.runOnJS).toBe(true); expect(f.pan.config.maxPointers).toBe(1);
+afterEach(() => vi.useRealTimers());
+describe('responder-owned fullscreen photo touch surface', () => {
+  it('wires raw touch events to the untransformed surface, with no competing parent recognizer', () => {
     const screen = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8').split('<Modal visible={!!fullImage}')[1]!.split('</Modal>')[0]!;
-    const surface = screen.split('<GestureDetector gesture={fullImageGestures}>')[1]!.split('</GestureDetector>')[0]!;
-    expect(screen).toContain('<GestureHandlerRootView style={{ flex: 1 }}>');
-    expect(surface).toContain('<View collapsable={false}');
+    const surface = screen.split('<View key={renderedFullImageRequest}')[1]!.split('          </View>')[0]!;
+    expect(screen).not.toContain('GestureDetector');
+    expect(screen).not.toContain('GestureHandlerRootView');
+    expect(surface).toContain('onStartShouldSetResponder={() => true}');
+    for (const handler of ['onTouchStart','onTouchMove','onTouchEnd','onTouchCancel','onResponderTerminate']) expect(surface).toContain(handler);
     expect(surface).not.toContain('FeedbackPressable');
-    expect(surface).not.toContain('panHandlers');
+    expect(surface).toContain('<Animated.View pointerEvents="none"');
+    expect(screen).toContain('Long press to toggle touch diagnostics');
   });
-  it('pinches to the native focal point, clamps zoom and resets when zooming out', () => {
-    const f = fixture(); f.pinch.callbacks.onStart(f.pt(1, 300));
-    f.pinch.callbacks.onUpdate(f.pt(2, 300));
+  it('preserves two taps and uses current 2.5x transform for one-finger pan', () => {
+    const f = fixture(); f.start(pt(1,200)); f.end([],pt(1,200)); f.start(pt(1,200)); f.end([],pt(1,200));
+    expect(f.bridge.tap).toHaveBeenCalledTimes(2);
+    expect(f.bridge.begin).not.toHaveBeenCalled();
+    f.start(pt(1,200)); f.move(pt(1,240,460)); f.end([],pt(1,240,460));
+    expect(f.get()).toEqual({ scale: 2.5, x: 40, y: 60 });
+    f.start(pt(2,200)); f.move(pt(2,999,-999)); f.end([],pt(2,999,-999));
+    expect(f.get()).toEqual({scale:2.5,x:300,y:-600});
+    expect(f.bridge.navigate).not.toHaveBeenCalled();
+  });
+  it('pins focal point even on shifted surface, matches stable IDs and clamps scale', () => {
+    const f = fixture(); f.start(pt(1,275)); f.start(pt(1,275),pt(2,325));
+    f.move(pt(2,350),pt(1,250));
     expect(f.get()).toEqual({ scale: 2, x: -100, y: 0 });
-    f.pinch.callbacks.onUpdate(f.pt(12, 300)); expect(f.get().scale).toBe(4);
-    f.pinch.callbacks.onFinalize();
-    f.pinch.callbacks.onStart(f.pt(1)); f.pinch.callbacks.onUpdate(f.pt(0.1));
-    expect(f.get()).toEqual({ scale: 1, x: 0, y: 0 });
-    f.pinch.callbacks.onFinalize(); expect(f.bridge.reset).toHaveBeenCalled();
+    f.move(pt(1,0),pt(2,600)); expect(f.get().scale).toBe(4);
+    f.move(pt(1,299),pt(2,301)); expect(f.get()).toEqual({ scale: 1, x: 0, y: 0 });
+    f.end([],pt(1,299),pt(2,301)); expect(f.bridge.reset).toHaveBeenCalled();
   });
-  it('normalizes a native pinch that activates with an initial non-unit scale', () => {
-    const f = fixture(); f.pinch.callbacks.onStart(f.pt(1.1)); f.pinch.callbacks.onUpdate(f.pt(2.2));
-    expect(f.get().scale).toBe(2);
+  it('transitions pan into pinch and ignores remaining single finger and replacement pair', () => {
+    const f = fixture(); f.start(pt(1,200)); f.move(pt(1,120));
+    f.start(pt(1,120),pt(2,220)); f.move(pt(1,70),pt(2,270));
+    const zoom = f.get(); expect(zoom.scale).toBe(2);
+    f.end([pt(1,70)],pt(2,270)); f.move(pt(1,70,600));
+    f.start(pt(1,70,600),pt(3,120)); f.move(pt(1,40,700),pt(3,300));
+    f.end([],pt(1,40,700),pt(3,300));
+    expect(f.get()).toEqual(zoom); expect(f.bridge.navigate).not.toHaveBeenCalled(); expect(f.bridge.close).not.toHaveBeenCalled(); expect(f.bridge.tap).not.toHaveBeenCalled();
   });
-  it('never swipes or dismisses when the second finger interrupts an active one-finger pan', () => {
-    const f = fixture(); f.pan.callbacks.onStart(f.move(0,0)); f.pan.callbacks.onUpdate(f.move(-80,0));
-    f.pinch.callbacks.onStart(f.pt(1)); f.pinch.callbacks.onUpdate(f.pt(2));
-    f.pan.callbacks.onUpdate(f.move(0,140,2)); f.pinch.callbacks.onFinalize();
-    f.pan.callbacks.onUpdate(f.move(0,180,1)); f.pan.callbacks.onEnd(f.move(0,180,1,1200), true); f.pan.callbacks.onFinalize({},true);
-    expect(f.get().scale).toBe(2); expect(f.bridge.close).not.toHaveBeenCalled(); expect(f.bridge.navigate).not.toHaveBeenCalled();
+  it('navigates album once and dismisses an unzoomed photo with downward swipe', () => {
+    const f = fixture(); f.start(pt(1,200)); f.move(pt(1,110)); f.end([],pt(1,105));
+    expect(f.bridge.navigate).toHaveBeenCalledExactlyOnceWith(1);
+    f.end([],pt(1,105)); expect(f.bridge.navigate).toHaveBeenCalledTimes(1);
+    f.start(pt(2,200)); f.move(pt(2,200,530)); f.end([],pt(2,200,530));
+    expect(f.bridge.close).toHaveBeenCalledTimes(1);
   });
-  it('one-finger pan on a zoomed photo is bounded; normal swipe and dismiss remain available', () => {
-    const f=fixture(); f.pinch.callbacks.onStart(f.pt(1)); f.pinch.callbacks.onUpdate(f.pt(2)); f.pinch.callbacks.onFinalize();
-    f.pan.callbacks.onStart(f.move(0,0)); f.pan.callbacks.onUpdate(f.move(999,-999)); f.pan.callbacks.onEnd(f.move(999,-999),true);f.pan.callbacks.onFinalize({},true);
-    expect(f.get()).toEqual({scale:2,x:200,y:-400}); expect(f.bridge.navigate).not.toHaveBeenCalled();
-    f.bridge.reset(); f.pan.callbacks.onStart(f.move(0,0)); f.pan.callbacks.onUpdate(f.move(-90,5)); f.pan.callbacks.onEnd(f.move(-90,5),true); f.pan.callbacks.onFinalize({},true);
-    expect(f.bridge.navigate).toHaveBeenCalledWith(1);
-    f.pan.callbacks.onStart(f.move(0,0)); f.pan.callbacks.onEnd(f.move(0,55,1,1000),true); f.pan.callbacks.onFinalize({},true); expect(f.bridge.close).toHaveBeenCalledTimes(1);
+  it('cancels without any swipe/tap, drops late events for an old session', () => {
+    const f = fixture(); f.start(pt(1,200)); f.move(pt(1,100)); f.controller.cancel(1); f.end([],pt(1,100));
+    expect(f.get()).toEqual({scale:1,x:0,y:0}); expect(f.bridge.navigate).not.toHaveBeenCalled();
+    f.start(pt(2,200)); f.session(2); f.bridge.reset();
+    f.move(pt(2,1)); f.end([],pt(2,1)); f.controller.cancel(1);
+    expect(f.get().scale).toBe(1); expect(f.bridge.tap).not.toHaveBeenCalled();
+    f.controller.start(2,f.event([pt(3,200)]));
+    f.controller.end(2,f.event([], [pt(3,200)]));
+    expect(f.bridge.tap).toHaveBeenCalledTimes(1);
   });
-  it('ignores old gesture callbacks after photo switch and cancelled/multifinger taps', () => {
-    const f=fixture(); f.pinch.callbacks.onStart(f.pt(1)); f.session(2); f.bridge.reset(); f.pinch.callbacks.onUpdate(f.pt(3)); f.pinch.callbacks.onFinalize();
-    expect(f.get().scale).toBe(1);
-    f.tap.callbacks.onBegin(); f.tap.callbacks.onTouchesDown({numberOfTouches:2}); f.tap.callbacks.onEnd({},true); expect(f.bridge.tap).not.toHaveBeenCalled();
-    f.tap.callbacks.onBegin(); f.tap.callbacks.onEnd({},false); expect(f.bridge.tap).not.toHaveBeenCalled();
-    f.tap.callbacks.onBegin(); f.tap.callbacks.onEnd({},true); expect(f.bridge.tap).toHaveBeenCalledTimes(1);
+  it('diagnostics are opt-in, throttled with trailing snapshot, and reset on clear', () => {
+    vi.useFakeTimers(); vi.setSystemTime(1000);
+    const f = fixture(); f.start(pt(1,200)); f.move(pt(1,100)); f.end([],pt(1,100));
+    expect(f.bridge.diagnostics).not.toHaveBeenCalled();
+    f.controller.setDiagnostics(true); expect(f.bridge.diagnostics).toHaveBeenCalledTimes(1);
+    f.start(pt(1,200)); f.start(pt(1,200),pt(2,250)); f.move(pt(1,175),pt(2,275));
+    f.move(pt(1,150),pt(2,300)); f.end([],pt(1,150),pt(2,300));
+    expect(f.bridge.diagnostics).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(250);
+    expect(f.bridge.diagnostics).toHaveBeenCalledTimes(2);
+    expect(f.bridge.diagnostics).toHaveBeenLastCalledWith(expect.objectContaining({touches:0,peakTouches:2,pinches:1,moves:2,scale:3,writes:3}));
+    f.start(pt(3,200)); f.controller.clear(); vi.advanceTimersByTime(300);
+    expect(f.bridge.diagnostics).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import Gamepad2 from 'lucide-react-native/icons/gamepad-2';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import Trophy from 'lucide-react-native/icons/trophy';
@@ -20,7 +19,7 @@ const GAME_EMOJI: Record<ChatGameState['gameType'], string> = {
   'number-guess': '🔢',
   'memory-match': '🃏',
 };
-const HOST_COLOR = '#F97316';
+const HOST_COLOR = '#0068D9';
 const GUEST_COLOR = '#8B5CF6';
 
 function DiceFace({ value, color, size = 54 }: { value: number | null; color: string; size?: number }) {
@@ -121,12 +120,14 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
   const label = CHAT_GAME_LABELS[game.gameType];
   const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? hostName || 'Player one' : value === 'guest' ? guestName || 'Player two' : 'Player');
   const myTurn = status === 'active' && !!side && board.turn === side;
-  const glass = Platform.OS === 'android' ? (dark ? '#16161C' : '#FFFFFF') : dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
-  const line = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,15,25,0.10)';
+  const glass = dark ? '#1C1C1E' : '#F2F2F7';
+  const line = dark ? '#38383A' : '#D1D1D6';
+  const hostText = dark ? '#64A9FF' : HOST_COLOR;
+  const guestText = dark ? '#C4B5FD' : '#6741B5';
   const cellBg = Platform.OS === 'android' ? (dark ? '#1E1E24' : '#F2F2F4') : dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,25,0.06)';
 
   const act = (action: ChatGameAction) => {
-    if (effectiveBusy || !me) return;
+    if (effectiveBusy || pendingRef.current || !me) return;
     void hapticStrongSelection();
     pendingRef.current = { version: game.version, game, sawDifferent: false, sawBusy: false };
     setPending(true);
@@ -168,21 +169,21 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
       onPress={() => act(action)}
       style={{
         flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44,
-        borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10,
+        borderRadius: 999, paddingHorizontal: 10, paddingVertical: 8,
         backgroundColor: primary ? HOST_COLOR : cellBg,
         borderWidth: 1, borderColor: primary ? HOST_COLOR : line,
         opacity: effectiveBusy || disabled ? 0.45 : 1,
       }}
     >
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: primary ? '#FFFFFF' : colors.text, fontSize: 14, fontWeight: '900' }}>{text}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: primary ? '#FFFFFF' : colors.text, fontSize: 14, fontWeight: '700' }}>{text}</Text>
     </FeedbackPressable>
   );
 
   const renderBoard = () => {
     if (status === 'invited' || status === 'declined' || status === 'expired') {
       return (
-        <View style={{ alignItems: 'center', paddingVertical: 14, gap: 6 }}>
-          <Text style={{ fontSize: 52, lineHeight: 60 }}>{GAME_EMOJI[game.gameType]}</Text>
+        <View style={{ alignItems: 'center', paddingVertical: 2, gap: 4 }}>
+          <Text style={{ fontSize: 27, lineHeight: 34 }}>{GAME_EMOJI[game.gameType]}</Text>
           <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' }}>
             {status === 'invited' ? 'The board opens here after accept' : 'Start a fresh invite from the plus menu'}
           </Text>
@@ -191,7 +192,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
     }
     if (game.gameType === 'tic-tac-toe') {
       return (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+        <View style={{ width: '100%', maxWidth: 208, alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
           {(board.cells || []).map((cell, index) => {
             const won = board.winLine?.includes(index);
             return (
@@ -205,13 +206,13 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
                 android_ripple={null}
                 onPress={() => act({ type: 'move', cell: index })}
                 style={{
-                  flexBasis: '31%', flexGrow: 1, aspectRatio: 1, borderRadius: 18,
+                  flexBasis: '31%', flexGrow: 1, aspectRatio: 1, borderRadius: 10,
                   alignItems: 'center', justifyContent: 'center',
-                  backgroundColor: won ? 'rgba(249,115,22,0.30)' : cellBg,
+                  backgroundColor: won ? 'rgba(0,104,217,0.18)' : cellBg,
                   borderWidth: won ? 2 : 1, borderColor: won ? HOST_COLOR : line,
                 }}
               >
-                <Text style={{ fontSize: 34, lineHeight: 40, fontWeight: '900', color: cell === 'host' ? HOST_COLOR : GUEST_COLOR }}>
+                <Text style={{ fontSize: 28, lineHeight: 34, fontWeight: '900', color: cell === 'host' ? hostText : guestText }}>
                   {cell === 'host' ? '✕' : cell === 'guest' ? '○' : ''}
                 </Text>
               </FeedbackPressable>
@@ -222,7 +223,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
     }
     if (game.gameType === 'connect-four') {
       return (
-        <View style={{ gap: 5, padding: 9, borderRadius: 20, backgroundColor: dark ? 'rgba(37,99,235,0.22)' : 'rgba(37,99,235,0.14)', borderWidth: 1, borderColor: line }}>
+        <View style={{ gap: 4, padding: 7, borderRadius: 13, backgroundColor: dark ? 'rgba(37,99,235,0.22)' : 'rgba(37,99,235,0.14)', borderWidth: 1, borderColor: line }}>
           {Array.from({ length: 6 }, (_, row) => (
             <View key={row} style={{ flexDirection: 'row', gap: 5 }}>
               {Array.from({ length: 7 }, (_, column) => {
@@ -258,12 +259,12 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
       const reveal = board.lastReveal;
       const emojiOf = (value?: string | null) => (value === 'rock' ? '✊' : value === 'paper' ? '✋' : value === 'scissors' ? '✌️' : '❔');
       return (
-        <View style={{ gap: 12 }}>
+        <View style={{ gap: 7 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' }}>
             {(['host', 'guest'] as const).map(value => (
               <View key={value} style={{ alignItems: 'center', gap: 5 }}>
-                <View style={{ width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
-                  <Text style={{ fontSize: 38, lineHeight: 46 }}>
+                <View style={{ width: 54, height: 54, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+                  <Text style={{ fontSize: 30, lineHeight: 36 }}>
                     {status === 'finished' || reveal && !board.chosen?.host && !board.chosen?.guest
                       ? emojiOf(reveal?.[value])
                       : board.chosen?.[value] ? '🔒' : '❔'}
@@ -283,9 +284,9 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
                   hitSlop={0}
                   disabled={effectiveBusy}
                   onPress={() => act({ type: 'move', choice })}
-                  style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 10, borderRadius: 18, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}
+                  style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 5, borderRadius: 12, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}
                 >
-                  <Text style={{ fontSize: 30, lineHeight: 36 }}>{emojiOf(choice)}</Text>
+                  <Text style={{ fontSize: 24, lineHeight: 30 }}>{emojiOf(choice)}</Text>
                   <Text style={{ color: colors.text, fontSize: 12, fontWeight: '900', textTransform: 'capitalize' }}>{choice}</Text>
                 </FeedbackPressable>
               ))}
@@ -305,11 +306,11 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
         : null;
       const rolledMine = side ? (side === 'host' ? board.rolled?.host : board.rolled?.guest) : false;
       return (
-        <View style={{ gap: 12 }}>
+        <View style={{ gap: 7 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' }}>
             {(['host', 'guest'] as const).map(value => (
               <View key={value} style={{ alignItems: 'center', gap: 6 }}>
-                <DiceFace value={rolls?.[value] ?? null} color={value === 'host' ? HOST_COLOR : GUEST_COLOR} size={66} />
+                <DiceFace value={rolls?.[value] ?? null} color={value === 'host' ? HOST_COLOR : GUEST_COLOR} size={52} />
                 <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '800', maxWidth: 96 }}>
                   {nameOf(value)}{board.rolled?.[value] ? ' · rolled' : ''}
                 </Text>
@@ -333,7 +334,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
       return (
         <View style={{ gap: 11 }}>
           <View style={{ alignItems: 'center', gap: 3 }}>
-            <Text style={{ fontSize: 40, lineHeight: 48 }}>{status === 'finished' ? '🎯' : '🔢'}</Text>
+            <Text style={{ fontSize: 25, lineHeight: 32 }}>{status === 'finished' ? '🎯' : '🔢'}</Text>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900' }}>
               {status === 'finished'
                 ? (typeof board.target === 'number' ? `The number was ${board.target}` : 'Round over')
@@ -345,7 +346,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
               {guesses.slice(-8).map((entry, index) => (
                 <View key={`${entry.side}-${entry.value}-${guesses.length - Math.min(8, guesses.length) + index}`} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
-                  <Text style={{ color: entry.side === 'host' ? HOST_COLOR : GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>
+                  <Text style={{ color: entry.side === 'host' ? hostText : guestText, fontSize: 12.5, fontWeight: '900' }}>
                     {entry.value} {entry.hint === 'correct' ? '🎯' : entry.hint === 'higher' ? '↑ higher' : '↓ lower'}
                   </Text>
                 </View>
@@ -365,7 +366,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
                 returnKeyType="done"
                 onSubmitEditing={() => { if (guessValid) act({ type: 'move', value: guessValue }); }}
                 style={{
-                  flex: 1, minHeight: 48, borderRadius: 999, paddingHorizontal: 16,
+                  flex: 1, minWidth: 0, minHeight: 44, borderRadius: 999, paddingHorizontal: 10,
                   color: colors.text, fontSize: 16, fontWeight: '800', textAlign: 'center',
                   backgroundColor: cellBg, borderWidth: 1, borderColor: line,
                 }}
@@ -380,7 +381,7 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
     }
     return (
       <View style={{ gap: 10 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+        <View style={{ width: '100%', maxWidth: 230, alignSelf: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
           {(board.deck || []).map((face, index) => {
             const matched = !!board.matched?.[index];
             const flipped = !!board.flipped?.includes(index);
@@ -399,14 +400,14 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
                 disabled={effectiveBusy || !myTurn || matched || (flipped && (board.flipped?.length ?? 0) < 2)}
                 onPress={() => act({ type: 'move', card: index })}
                 style={{
-                  flexBasis: '22%', flexGrow: 1, aspectRatio: 0.82, borderRadius: 16,
+                  flexBasis: '22%', flexGrow: 1, aspectRatio: 0.9, borderRadius: 11,
                   alignItems: 'center', justifyContent: 'center',
                   backgroundColor: matched ? 'rgba(34,197,94,0.22)' : face ? cellBg : HOST_COLOR,
                   borderWidth: 1, borderColor: matched ? '#22C55E' : line,
                   opacity: matched ? 0.75 : 1,
                 }}
               >
-                <Text style={{ fontSize: face ? 30 : 22, lineHeight: 38 }}>{face || '✦'}</Text>
+                <Text style={{ fontSize: face ? 25 : 19, lineHeight: 31 }}>{face || '✦'}</Text>
               </FeedbackPressable>
             );
           })}
@@ -420,24 +421,18 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
 
   return (
     <View style={{
-      width: 302, maxWidth: '100%', borderRadius: 26, overflow: 'hidden',
+      width: 280, maxWidth: '100%', borderRadius: 18, overflow: 'hidden',
       backgroundColor: glass, borderWidth: 1, borderColor: line,
-      shadowColor: '#000000', shadowOpacity: Platform.OS === 'android' ? 0 : dark ? 0.35 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: Platform.OS === 'android' ? 0 : 5,
+      shadowColor: '#000000', shadowOpacity: 0, shadowRadius: 0, shadowOffset: { width: 0, height: 8 }, elevation: 0,
     }}>
-      {Platform.OS !== 'android' && <LinearGradient
-        pointerEvents="none"
-        colors={dark ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.02)', 'rgba(249,115,22,0.10)'] : ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.10)', 'rgba(249,115,22,0.08)']}
-        locations={[0, 0.45, 1]}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-      />}
-      <View style={{ padding: 15, gap: 12 }}>
+      <View style={{ padding: 10, gap: 7 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <View style={{ width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(249,115,22,0.18)', borderWidth: 1, borderColor: 'rgba(249,115,22,0.38)' }}>
-            <Gamepad2 size={23} color={HOST_COLOR} strokeWidth={2.2} />
+          <View style={{ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,104,217,0.12)', borderWidth: 1, borderColor: 'rgba(0,104,217,0.22)' }}>
+            <Gamepad2 size={19} color={hostText} strokeWidth={2.2} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16.5, lineHeight: 21, fontWeight: '900' }}>{label}</Text>
-            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 15, lineHeight: 19, fontWeight: '700' }}>{label}</Text>
+            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>
               Round {game.round} · {statusText}
             </Text>
           </View>
@@ -447,12 +442,12 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
         </View>
 
         {!!game.guestId && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
-            <Text numberOfLines={1} style={{ flex: 1, color: HOST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{hostName}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: hostText, fontSize: 12.5, fontWeight: '900' }}>{hostName}</Text>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] }}>
               {game.score.host} : {game.score.guest}
             </Text>
-            <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{nameOf('guest')}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: guestText, fontSize: 12.5, fontWeight: '900' }}>{nameOf('guest')}</Text>
           </View>
         )}
 
@@ -481,12 +476,12 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
               }}
               style={{
                 flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44,
-                borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10,
+                borderRadius: 999, paddingHorizontal: 10, paddingVertical: 8,
                 backgroundColor: HOST_COLOR, borderWidth: 1, borderColor: HOST_COLOR,
                 opacity: effectiveBusy ? 0.45 : 1,
               }}
             >
-              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Reopen invite</Text>
+              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>Reopen invite</Text>
             </FeedbackPressable>
           </View>
         )}
@@ -499,8 +494,9 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
           </Text>
         )}
         {status === 'finished' && !!side && !opponentLeft && (
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-            <RotateCcw size={18} color={colors.muted} strokeWidth={2.2} />
+          <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
+            <RotateCcw size={21} color={colors.muted} strokeWidth={2} />
+            <View accessibilityElementsHidden importantForAccessibility="no" style={{ width: 1, height: 30, backgroundColor: line }} />
             {game.rematchRequestedBy === side
               ? button('Waiting for rematch', { type: 'rematch' }, false, true)
               : button(game.rematchRequestedBy ? 'Accept rematch' : 'Rematch', { type: 'rematch' }, true)}

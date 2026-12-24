@@ -39,10 +39,10 @@ describe('fullscreen photo v2', () => {
     expect(screen).toContain('buildViewerAlbum(message, album, messagesRef.current)');
     expect(screen).toContain('viewerCanPrev(fullImage.album, fullImage.message.id)');
     expect(screen).toContain('viewerCanNext(fullImage.album, fullImage.message.id)');
-    expect(gestures).toContain('Gesture.Pinch()');
-    expect(gestures).toContain('Gesture.Pan()');
-    expect(viewer).toContain('<GestureHandlerRootView');
-    expect(viewer).toContain('<GestureDetector gesture={fullImageGestures}>');
+    expect(gestures).toContain('updatePinch(s, touches)');
+    expect(gestures).toContain('updateOne(s, touch)');
+    expect(viewer).toContain('onStartShouldSetResponder={() => true}');
+    expect(viewer).toContain('onTouchMove={event => fullImageGestures.move(renderedFullImageRequest, event)}');
     expect(screen).toContain('fullImageViewportRef.current ?? fullImageWindowRef.current');
     expect(screen).toContain('now - fullImageLastTapRef.current < 300');
     expect(screen).toContain('fullImageScaleValueRef.current = 2.5');
