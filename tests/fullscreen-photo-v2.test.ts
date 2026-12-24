@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(path, 'utf8');
 const screen = read('client/screens/RoomChatScreen.tsx');
 const viewer = screen.slice(screen.indexOf('<Modal visible={!!fullImage}'));
+const gestures = read('client/photoViewerGestures.ts');
 const photoActions = read('src/lib/roomPhotoActions.ts');
 
 describe('fullscreen photo v2', () => {
@@ -33,13 +34,16 @@ describe('fullscreen photo v2', () => {
   });
 
   it('keeps swipe pinch pan double tap and tap to hide controls', () => {
-    expect(screen).toContain('viewerSwipeDirection(gesture.dx, gesture.dy)');
-    expect(screen).toContain('navigateFullImageRef.current(swipeDirection)');
+    expect(gestures).toContain('viewerSwipeDirection(x, y)');
+    expect(screen).toContain('navigateFullImageRef.current(direction)');
     expect(screen).toContain('buildViewerAlbum(message, album, messagesRef.current)');
     expect(screen).toContain('viewerCanPrev(fullImage.album, fullImage.message.id)');
     expect(screen).toContain('viewerCanNext(fullImage.album, fullImage.message.id)');
-    expect(screen).toContain('fullImagePinchDistanceRef');
-    expect(screen).toContain('fullImageWindowRef.current.width');
+    expect(gestures).toContain('Gesture.Pinch()');
+    expect(gestures).toContain('Gesture.Pan()');
+    expect(viewer).toContain('<GestureHandlerRootView');
+    expect(viewer).toContain('<GestureDetector gesture={fullImageGestures}>');
+    expect(screen).toContain('fullImageViewportRef.current ?? fullImageWindowRef.current');
     expect(screen).toContain('now - fullImageLastTapRef.current < 300');
     expect(screen).toContain('fullImageScaleValueRef.current = 2.5');
     expect(screen).toContain('setFullImageControls(!fullImageControlsVisibleRef.current)');

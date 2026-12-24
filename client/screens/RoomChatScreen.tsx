@@ -3,6 +3,8 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayo
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { createPhotoViewerGestures, type PhotoGestureBridge } from '../photoViewerGestures';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -60,7 +62,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
-import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed, viewerSwipeDirection } from '../../shared/photoViewer';
+import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
@@ -3292,6 +3294,7 @@ export default function RoomChatScreen() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const fullImageViewportRef = useRef<{ width: number; height: number } | null>(null);
   const fullImageWindowRef = useRef({ width: windowWidth, height: windowHeight });
   fullImageWindowRef.current = { width: windowWidth, height: windowHeight };
   const insets = useSafeAreaInsets();
@@ -7933,94 +7936,30 @@ export default function RoomChatScreen() {
 
   const navigateFullImageRef = useRef(navigateFullImage);
   navigateFullImageRef.current = navigateFullImage;
-  const fullImagePinchDistanceRef = useRef<number | null>(null);
-  const fullImagePinchScaleRef = useRef(1);
-  const fullImagePanStartRef = useRef({ x: 0, y: 0 });
-  const closeFullImageRef = useRef<() => void>(() => undefined);
-  closeFullImageRef.current = closeFullImage;
-  const fullImagePan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (event, gesture) => event.nativeEvent.touches.length === 2
-      || fullImageScaleValueRef.current > 1.01
-      || (Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4)
-      || (gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4),
-    onPanResponderGrant: event => {
+  const fullImageGestureBridgeRef = useRef<PhotoGestureBridge>(null!);
+  fullImageGestureBridgeRef.current = {
+    session: () => fullImageRef.current ? fullImageRequestRef.current : null,
+    viewport: () => fullImageViewportRef.current ?? fullImageWindowRef.current,
+    transform: () => ({ scale: fullImageScaleValueRef.current, ...fullImageTranslateValueRef.current }),
+    begin: () => {
       clearFullImageTap();
-      const [first, second] = event.nativeEvent.touches;
-      fullImagePanStartRef.current = { ...fullImageTranslateValueRef.current };
-      if (first && second) {
-        fullImagePinchDistanceRef.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
-        fullImagePinchScaleRef.current = fullImageScaleValueRef.current;
-      }
+      fullImageScale.stopAnimation();
+      fullImageTranslateX.stopAnimation();
+      fullImageTranslateY.stopAnimation();
     },
-    onPanResponderMove: (event, gesture) => {
-      const [first, second] = event.nativeEvent.touches;
-      if (first && second) {
-        const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
-        if (!fullImagePinchDistanceRef.current) {
-          if (distance > 0) {
-            fullImagePinchDistanceRef.current = distance;
-            fullImagePinchScaleRef.current = fullImageScaleValueRef.current;
-          }
-          return;
-        }
-        const next = Math.max(1, Math.min(4, fullImagePinchScaleRef.current * (distance / fullImagePinchDistanceRef.current)));
-        fullImageScaleValueRef.current = next;
-        fullImageScale.setValue(next);
-        const limitX = fullImageWindowRef.current.width * (next - 1) / 2;
-        const limitY = fullImageWindowRef.current.height * (next - 1) / 2;
-        const x = next <= 1.01 ? 0 : Math.max(-limitX, Math.min(limitX, fullImageTranslateValueRef.current.x));
-        const y = next <= 1.01 ? 0 : Math.max(-limitY, Math.min(limitY, fullImageTranslateValueRef.current.y));
-        fullImageTranslateValueRef.current = { x, y };
-        fullImageTranslateX.setValue(x);
-        fullImageTranslateY.setValue(y);
-        return;
-      }
-      // A pinch may end with one finger still down; do not jump back
-      // to the gesture's pre-pinch pan origin.
-      if (fullImagePinchDistanceRef.current !== null) return;
-      if (fullImageScaleValueRef.current > 1.01) {
-        const limitX = fullImageWindowRef.current.width * (fullImageScaleValueRef.current - 1) / 2;
-        const limitY = fullImageWindowRef.current.height * (fullImageScaleValueRef.current - 1) / 2;
-        const next = {
-          x: Math.max(-limitX, Math.min(limitX, fullImagePanStartRef.current.x + gesture.dx)),
-          y: Math.max(-limitY, Math.min(limitY, fullImagePanStartRef.current.y + gesture.dy)),
-        };
-        fullImageTranslateValueRef.current = next;
-        fullImageTranslateX.setValue(next.x);
-        fullImageTranslateY.setValue(next.y);
-      } else if (Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
-        fullImageTranslateX.setValue(gesture.dx);
-        fullImageTranslateY.setValue(0);
-      } else if (gesture.dy > 0) {
-        fullImageTranslateY.setValue(gesture.dy);
-        fullImageTranslateX.setValue(0);
-      }
+    write: next => {
+      fullImageScaleValueRef.current = next.scale;
+      fullImageTranslateValueRef.current = { x: next.x, y: next.y };
+      fullImageScale.setValue(next.scale);
+      fullImageTranslateX.setValue(next.x);
+      fullImageTranslateY.setValue(next.y);
     },
-    onPanResponderRelease: (_event, gesture) => {
-      const wasPinching = fullImagePinchDistanceRef.current !== null;
-      fullImagePinchDistanceRef.current = null;
-      if (wasPinching) {
-        if (fullImageScaleValueRef.current <= 1.01) resetFullImageZoom();
-        return;
-      }
-      if (fullImageScaleValueRef.current > 1.01) return;
-      if (gesture.dy > 110 || (gesture.dy > 40 && gesture.vy > 0.9)) {
-        closeFullImageRef.current();
-        return;
-      }
-      Animated.spring(fullImageTranslateY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-      Animated.spring(fullImageTranslateX, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-      const swipeDirection = viewerSwipeDirection(gesture.dx, gesture.dy);
-      if (swipeDirection !== 0) navigateFullImageRef.current(swipeDirection);
-    },
-    onPanResponderTerminate: () => {
-      fullImagePinchDistanceRef.current = null;
-      if (fullImageScaleValueRef.current <= 1.01) {
-        Animated.spring(fullImageTranslateY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-        Animated.spring(fullImageTranslateX, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
-      }
-    },
-  })).current;
+    reset: resetFullImageZoom,
+    tap: handleFullImageTap,
+    navigate: direction => navigateFullImageRef.current(direction),
+    close: closeFullImage,
+  };
+  const fullImageGestures = useMemo(() => createPhotoViewerGestures(() => fullImageGestureBridgeRef.current), []);
 
   const runImageAction = (input: RoomMessage, action: 'save' | 'share' | 'copy') => {
     if (!activeRoom) return;
@@ -10411,18 +10350,19 @@ export default function RoomChatScreen() {
         onSaved={() => showToast('Saved to Gallery')}
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
+        <GestureHandlerRootView style={{ flex: 1 }}>
         <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: colors.bg }}>
         <View style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
-          <FeedbackPressable
-            feedback={false}
-            android_ripple={null}
-            accessibilityLabel="Full screen photo" hitSlop={0}
+          <GestureDetector gesture={fullImageGestures}>
+          <View collapsable={false} accessible accessibilityRole="button"
+            accessibilityLabel="Full screen photo"
             accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
-            onPress={handleFullImageTap}
+            onAccessibilityTap={handleFullImageTap}
+            onLayout={event => { const { width, height } = event.nativeEvent.layout; if (width > 0 && height > 0) fullImageViewportRef.current = { width, height }; }}
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', backgroundColor: colors.bg }}
           >
             {!!fullImage && (
-              <Animated.View {...fullImagePan.panHandlers} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
+              <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
                 {!!fullImage.thumbUri && fullImage.thumbUri !== fullImage.uri && !fullImage.originalLoaded && (
                   <Image
                     key={`thumb-${fullImage.message.id}`}
@@ -10467,7 +10407,8 @@ export default function RoomChatScreen() {
                 <Text style={{ color: '#FFFFFF', fontWeight: '800', textAlign: 'center', lineHeight: 21, includeFontPadding: true }}>This photo preview could not load. Use the download button to get the original file.</Text>
               </View>
             )}
-          </FeedbackPressable>
+          </View>
+          </GestureDetector>
 
           {!!fullImage && fullImage.status === 'failed' && (
             <View style={{ position: 'absolute', left: 24, right: 24, bottom: insets.bottom + 76, alignItems: 'center', gap: 10, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.58)', paddingHorizontal: 18, paddingVertical: 14 }}>
@@ -10622,6 +10563,7 @@ export default function RoomChatScreen() {
           )}
         </View>
         </KeyboardAvoidingView>
+        </GestureHandlerRootView>
       </Modal>
     </KeyboardAvoidingView>
     </ChatTransition>

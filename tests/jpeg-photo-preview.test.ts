@@ -29,8 +29,8 @@ describe('JPEG photo preview fix', () => {
 
   it('keeps album swipe pinch save and automatic theme', () => {
     expect(screen).toContain('of ${fullImage.album.length}');
-    expect(screen).toContain('fullImagePinchDistanceRef');
-    expect(screen).toContain('navigateFullImageRef.current(swipeDirection)');
+    expect(screen).toContain('createPhotoViewerGestures');
+    expect(screen).toContain('navigateFullImageRef.current(direction)');
     expect(screen).toContain('Save photo to Gallery');
     expect(screen).toContain("showToast(result === 'saved'");
     expect(screen).toContain("'Saved original'");
