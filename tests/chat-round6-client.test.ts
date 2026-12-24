@@ -94,7 +94,8 @@ describe('deleted media and downloads cleanup', () => {
   it('save share and reply check the latest message', () => {
     expect(screen).toContain('const latestLiveMessage = useCallback');
     expect(screen).toContain('const message = latestLiveMessage(fullImage.message.id);');
-    expect(screen).toContain('if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }');
+    expect(screen).toContain('if (!currentViewer() || !latestLiveMessage(messageId)) return;');
+    expect(screen).not.toContain('if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }');
     expect(screen).toContain('isLiveMessage={isLiveMessage}');
   });
 

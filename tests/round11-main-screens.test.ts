@@ -44,7 +44,7 @@ describe('round eleven main screens track', () => {
     expect(store).toContain('if (diaryValuesEqual(updated, existing)) return current;');
     expect(store).toContain('current.milestones.some(m => m.id === milestoneId) ?');
     expect(store).toContain('return logsChanged || historyChanged || savedChanged');
-    expect(store).toContain('if (result.before !== result.next) { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth');
+    expect(store).toContain('if (currentMutation(result) && result.before !== result.next) { const owner = result.owner; void healthWrite(() => writeWeightToHealth');
     expect(store).toContain('if (!deleted) return;');
     expect(store).toContain('void healthWrite(() => removeWeightFromHealth(date, deleted.weight, owner), owner);');
   });

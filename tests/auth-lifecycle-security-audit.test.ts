@@ -136,3 +136,40 @@ it('rejects unversioned or invalid successful saves instead of losing sync base'
   vi.stubGlobal('fetch',vi.fn(async()=>success({updatedAt:100})));
   await expect(auth.oracleSaveDiary({})).resolves.toBe(100);
 });
+
+describe('private photo and diary operation ownership', () => {
+  it('rejects diary requests explicitly pinned to an inactive token without any network call', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    const network=vi.fn(async()=>success({}));
+    vi.stubGlobal('fetch',network);
+    await expect(auth.oracleLoadDiary('other-token')).rejects.toThrow('account changed');
+    await expect(auth.oracleSaveDiary({},null,undefined,'other-token')).rejects.toThrow('account changed');
+    await expect(auth.oracleDeletePhoto('photo-id','other-token')).rejects.toThrow('account changed');
+    await expect(auth.oracleUploadProfilePhoto('photo','other-token')).rejects.toThrow('account changed');
+    expect(network).not.toHaveBeenCalled();
+  });
+  it('rejects a successful late diary response from an older session', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    let reply!:(response:Response)=>void;
+    const transport=vi.fn(async()=>new Promise<Response>(resolve=>{reply=resolve;}));
+    vi.stubGlobal('fetch',transport);
+    const result=auth.oracleLoadDiary('old-session').catch(error=>error);
+    await vi.waitFor(()=>expect(reply).toBeDefined());
+    vi.stubGlobal('fetch',vi.fn(async()=>login()));
+    await auth.verifyEmailOtp('new@example.test','123456');
+    reply(success({data:{logs:[]},updatedAt:1}));
+    expect(await result).toMatchObject({message:expect.stringContaining('account changed')});
+  });
+  it('rejects late successful old profile photo upload after a new login', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    let reply!:(response:Response)=>void;
+    const transport=vi.fn(async()=>new Promise<Response>(resolve=>{reply=resolve;}));
+    vi.stubGlobal('fetch',transport);
+    const result=auth.oracleUploadProfilePhoto('photo','old-session').catch(error=>error);
+    await vi.waitFor(()=>expect(reply).toBeDefined());
+    vi.stubGlobal('fetch',vi.fn(async()=>login()));
+    await auth.verifyEmailOtp('new@example.test','123456');
+    reply(success({updatedAt:1}));
+    expect(await result).toMatchObject({message:expect.stringContaining('account changed')});
+  });
+});

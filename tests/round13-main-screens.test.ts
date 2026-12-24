@@ -9,7 +9,7 @@ describe('round thirteen main screens track', () => {
     const store = read('src/store.tsx');
     expect(store).toContain('if (!deleted) return;');
     expect(store).toContain('if (!current.weights.some(w => w.date === date)) return current;');
-    expect(store).toContain('if (result && result.before !== result.next) {');
+    expect(store).toContain('if (result && currentMutation(result) && result.before !== result.next) {');
     expect(store).not.toContain('if (deleted && result) {');
   });
 

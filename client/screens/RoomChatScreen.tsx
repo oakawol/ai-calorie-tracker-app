@@ -2808,6 +2808,7 @@ export default function RoomChatScreen() {
   const [albumDraft, setAlbumDraft] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<AlbumUploadTrack | null>(null);
   const fullImageRequestRef = useRef(0);
+  const renderedFullImageRequest = fullImageRequestRef.current;
   const fullImageOpenedAtRef = useRef(0);
   const fullImageLastNavRef = useRef(0);
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
@@ -3497,6 +3498,9 @@ export default function RoomChatScreen() {
     setToastText('');
     setToastAction(null);
     fullImageRequestRef.current += 1;
+    fullImageSaveMessageRef.current = '';
+    setFullImageReplySending(false);
+    setFullImageSaveState('idle');
     setFullImage(null);
     setFullVideo(null);
     setAlbumDraft(null);
@@ -3937,6 +3941,9 @@ export default function RoomChatScreen() {
     // them open let a reply or save target the new room with the old
     // room photo, and a notification tap could switch rooms under them.
     fullImageRequestRef.current += 1;
+    fullImageSaveMessageRef.current = '';
+    setFullImageReplySending(false);
+    setFullImageSaveState('idle');
     setFullImage(null);
     setFullVideo(null);
     setAlbumDraft(null);
@@ -7517,6 +7524,7 @@ export default function RoomChatScreen() {
     resetFullImageZoomInstant();
     resetFullImageSave();
     setFullImageReply('');
+    setFullImageReplySending(false);
     setFullImageReplySent(false);
     Keyboard.dismiss();
     setFullImageControls(true);
@@ -7537,6 +7545,7 @@ export default function RoomChatScreen() {
     clearFullImageTap();
     fullImageOpenedAtRef.current = Date.now();
     if (fullImage?.message.id !== message.id) { resetFullImageSave(message); setFullImageReply(''); setFullImageReplySent(false); }
+    setFullImageReplySending(false);
     setFullImageControls(true);
     resetFullImageZoomInstant();
     const labelMimeType = resolveRoomImageMimeType({
@@ -7725,24 +7734,27 @@ export default function RoomChatScreen() {
     loadFullImage(fullImage.message, fullImage.album, fullImage.attempt + 1, true, fullImage.previewUri);
   };
 
-  const handleFullImageLoad = (messageId: string) => {
-    if (fullImage?.message.id !== messageId) return;
-    // Soft crossfade from preview to original. Same photo, same crop,
-    // so it only looks like the photo becoming sharp.
+  const handleFullImageLoad = (messageId: string, uri: string, attempt: number, request: number) => {
+    const isCurrent = () => fullImageRequestRef.current === request && fullImageRef.current?.message.id === messageId
+      && fullImageRef.current.uri === uri && fullImageRef.current.attempt === attempt;
+    if (!isCurrent()) return;
+    // Keep previews painted underneath until the original is opaque.
     Animated.timing(fullImageOriginalOpacity, {
       toValue: 1,
       duration: reducedMotion ? 0 : 220,
       useNativeDriver: true,
-    }).start();
-    setFullImage(current => current?.message.id === messageId ? {
-      ...current,
-      originalLoaded: true,
-      status: 'ready',
-    } : current);
+    }).start(({ finished }) => {
+      if (!finished || !isCurrent()) return;
+      setFullImage(current => current?.message.id === messageId && current.uri === uri && current.attempt === attempt ? {
+        ...current,
+        originalLoaded: true,
+        status: 'ready',
+      } : current);
+    });
   };
 
-  const handleFullImageError = (messageId: string) => {
-    if (!fullImage || fullImage.message.id !== messageId) return;
+  const handleFullImageError = (messageId: string, uri: string, attempt: number, request: number) => {
+    if (!fullImage || fullImage.message.id !== messageId || fullImage.uri !== uri || fullImage.attempt !== attempt || fullImageRequestRef.current !== request) return;
     // A supported photo gets one fresh original download before any error.
     // This repairs an old partial file or a wrong cache extension.
     if (!fullImage.message.queued && fullImage.attempt === 0) {
@@ -7837,7 +7849,10 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const messageId = fullImage.message.id;
-    if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }
+    const request = fullImageRequestRef.current;
+    const currentViewer = () => isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId
+      && fullImageRequestRef.current === request && fullImageRef.current?.message.id === messageId;
+    if (!currentViewer() || !latestLiveMessage(messageId)) return;
     setFullImageReplySending(true);
     setFullImageReplySent(false);
     void (async () => {
@@ -7845,25 +7860,27 @@ export default function RoomChatScreen() {
       // It clears the reply and sends nothing.
       // The viewer stays open either way.
       if (await runChatToggleCommand(roomId, text, captured)) {
-        if (!isCapturedAccountCurrent(captured)) return;
+        if (!currentViewer()) return;
         setFullImageReply('');
         setFullImageReplySent(false);
         return;
       }
-      await enqueueMessage({
+      if (!currentViewer()) return;
+      const queued = await enqueueMessage({
         clientId: newClientMessageId(), roomId, kind: 'text',
         text, replyTo: messageId, createdAt: Date.now(), attempts: 0,
       }, captured);
-      if (!isCapturedAccountCurrent(captured)) return;
+      if (!currentViewer()) return;
+      if (!queued) throw new Error('Reply could not be queued. Please try again.');
       if (!latestLiveMessage(messageId)) return;
       setFullImageReply('');
       setFullImageReplySent(true);
       void hapticStrongSelection();
     })().catch(error => {
-      if (isCapturedAccountCurrent(captured)) {
+      if (currentViewer()) {
         setError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
       }
-    }).finally(() => { if (isCapturedAccountCurrent(captured)) setFullImageReplySending(false); });
+    }).finally(() => { if (currentViewer()) setFullImageReplySending(false); });
   };
 
   const saveFullImage = () => {
@@ -7871,9 +7888,11 @@ export default function RoomChatScreen() {
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const message = latestLiveMessage(fullImage.message.id);
-    if (!message) { handleDeletedMessage(roomId, fullImage.message.id, fullImage.message); return; }
+    if (!message || activeRoomRef.current !== roomId || fullImageRef.current?.message.id !== message.id) return;
     const token = `${message.id}:${Date.now()}`;
     fullImageSaveMessageRef.current = token;
+    const currentViewer = () => fullImageSaveMessageRef.current === token && isCapturedAccountCurrent(captured)
+      && activeRoomRef.current === roomId && fullImageRef.current?.message.id === message.id;
     void hapticStrongSelection();
     setFullImageControls(true);
     setFullImageSaveState('saving');
@@ -7884,21 +7903,20 @@ export default function RoomChatScreen() {
       fraction: 0,
     });
     void saveRoomPhotoWithProgress(roomId, message, next => {
-      if (fullImageSaveMessageRef.current !== token || !isCapturedAccountCurrent(captured) || !latestLiveMessage(message.id)) return;
+      if (!currentViewer()) return;
       setFullImageSaveProgress(current => {
         const percentChanged = Math.round(current.fraction * 100) !== Math.round(next.fraction * 100);
         return percentChanged || next.fraction >= 1 ? next : current;
       });
     }).then(result => {
-      if (fullImageSaveMessageRef.current !== token || !isCapturedAccountCurrent(captured)) return;
-      if (!latestLiveMessage(message.id)) { handleDeletedMessage(roomId, message.id, message); return; }
+      if (!currentViewer()) return;
       if (result === 'saved') {
         const totalBytes = message.originalBytes || message.bytes || 0;
         setFullImageSaveProgress({ writtenBytes: totalBytes, totalBytes, fraction: 1 });
         setFullImageSaveState('saved');
         void hapticStrongSelection();
         setTimeout(() => {
-          if (fullImageSaveMessageRef.current === token) setFullImageSaveState('idle');
+          if (currentViewer()) setFullImageSaveState('idle');
         }, 2600);
       } else if (result === 'permission') {
         setFullImageSaveState('permission');
@@ -7907,7 +7925,7 @@ export default function RoomChatScreen() {
         showToast('You need the latest app update to save. Save it from the share sheet.');
       }
     }).catch(error => {
-      if (fullImageSaveMessageRef.current !== token || !isCapturedAccountCurrent(captured)) return;
+      if (!currentViewer()) return;
       setFullImageSaveError(error instanceof Error ? error.message : 'Photo could not be saved. Please try again.');
       setFullImageSaveState('error');
     });
@@ -7936,18 +7954,30 @@ export default function RoomChatScreen() {
     },
     onPanResponderMove: (event, gesture) => {
       const [first, second] = event.nativeEvent.touches;
-      if (first && second && fullImagePinchDistanceRef.current) {
+      if (first && second) {
         const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        if (!fullImagePinchDistanceRef.current) {
+          if (distance > 0) {
+            fullImagePinchDistanceRef.current = distance;
+            fullImagePinchScaleRef.current = fullImageScaleValueRef.current;
+          }
+          return;
+        }
         const next = Math.max(1, Math.min(4, fullImagePinchScaleRef.current * (distance / fullImagePinchDistanceRef.current)));
         fullImageScaleValueRef.current = next;
         fullImageScale.setValue(next);
-        if (next <= 1.01) {
-          fullImageTranslateValueRef.current = { x: 0, y: 0 };
-          fullImageTranslateX.setValue(0);
-          fullImageTranslateY.setValue(0);
-        }
+        const limitX = fullImageWindowRef.current.width * (next - 1) / 2;
+        const limitY = fullImageWindowRef.current.height * (next - 1) / 2;
+        const x = next <= 1.01 ? 0 : Math.max(-limitX, Math.min(limitX, fullImageTranslateValueRef.current.x));
+        const y = next <= 1.01 ? 0 : Math.max(-limitY, Math.min(limitY, fullImageTranslateValueRef.current.y));
+        fullImageTranslateValueRef.current = { x, y };
+        fullImageTranslateX.setValue(x);
+        fullImageTranslateY.setValue(y);
         return;
       }
+      // A pinch may end with one finger still down; do not jump back
+      // to the gesture's pre-pinch pan origin.
+      if (fullImagePinchDistanceRef.current !== null) return;
       if (fullImageScaleValueRef.current > 1.01) {
         const limitX = fullImageWindowRef.current.width * (fullImageScaleValueRef.current - 1) / 2;
         const limitY = fullImageWindowRef.current.height * (fullImageScaleValueRef.current - 1) / 2;
@@ -10420,8 +10450,8 @@ export default function RoomChatScreen() {
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImageOriginalOpacity }}
                     resizeMode="contain"
                     fadeDuration={0}
-                    onLoad={() => handleFullImageLoad(fullImage.message.id)}
-                    onError={() => handleFullImageError(fullImage.message.id)}
+                    onLoad={() => handleFullImageLoad(fullImage.message.id, fullImage.uri!, fullImage.attempt, renderedFullImageRequest)}
+                    onError={() => handleFullImageError(fullImage.message.id, fullImage.uri!, fullImage.attempt, renderedFullImageRequest)}
                   />
                 )}
               </Animated.View>

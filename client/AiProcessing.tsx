@@ -451,6 +451,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   const aiCoachChatOpenRef = useRef(false);
   aiCoachChatOpenRef.current = aiCoachChatOpenCount > 0;
   const aiJobOwnerRef = useRef<string | null>(null);
+  const aiJobOwnerGenerationRef = useRef(0);
 
   const setAiCoachChatOpen = useCallback((open: boolean) => {
     setAiCoachChatOpenCount(current => Math.max(0, current + (open ? 1 : -1)));
@@ -483,6 +484,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   }, [sync]);
 
   const dropAiJobsExceptOwner = useCallback((ownerKey: string) => {
+    if (aiJobOwnerRef.current !== ownerKey) aiJobOwnerGenerationRef.current += 1;
     aiJobOwnerRef.current = ownerKey;
     let changed = false;
     jobsRef.current.forEach(job => {
@@ -508,7 +510,11 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     if (fromPill && job.resultRoute) {
       try { router.navigate(job.resultRoute as never); } catch { /* Result still opens in place. */ }
     }
-    void Promise.resolve(job.onResult(result as never)).catch(error => {
+    const ownerGeneration = aiJobOwnerGenerationRef.current;
+    // Invoking inside the async callback captures synchronous throws too.
+    // A result failure after account switch or provider teardown is stale.
+    void (async () => job.onResult(result as never))().catch(error => {
+      if (ownerGeneration !== aiJobOwnerGenerationRef.current) return;
       const message = error instanceof Error ? error.message : 'The result could not be opened. Please try again.';
       const failed: InternalJob = {
         ...job,
@@ -651,6 +657,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   }, [removeJob]);
 
   useEffect(() => () => {
+    aiJobOwnerGenerationRef.current += 1;
     jobsRef.current.forEach(job => {
       if (job.showTimer) clearTimeout(job.showTimer);
       job.cancelled = true;

@@ -254,11 +254,12 @@ export async function verifyEmailOtp(email: string, code: string): Promise<Oracl
   await setToken(body.token);
   return user;
 }
-export async function oracleCurrentUser(): Promise<OracleUser | null> {
-  const usedToken = await getToken();
+export async function oracleCurrentUser(expectedToken?: string): Promise<OracleUser | null> {
+  const usedToken = expectedToken === undefined ? await getToken() : await requireExpectedSession(expectedToken);
   if (!usedToken) return null;
   try {
     const body = await call('/me', {}, true, 30000, AUTH_MESSAGES, usedToken);
+    if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
     const user = body.user as OracleUser | undefined;
     if (typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) {
       throw new Error('The Oakawol server returned an invalid account response. Please try again.');
@@ -269,8 +270,10 @@ export async function oracleCurrentUser(): Promise<OracleUser | null> {
     throw error;
   }
 }
-export async function oracleLoadDiary<T>(): Promise<{ data: T | null; updatedAt: number | null }> {
-  const body = await call('/diary', {}, true);
+export async function oracleLoadDiary<T>(expectedToken?: string): Promise<{ data: T | null; updatedAt: number | null }> {
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
+  const body = await call('/diary', {}, true, 30000, undefined, expectedToken);
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
   if (body.data === null && body.updatedAt === null) return { data: null, updatedAt: null };
   if (body.data === null || typeof body.data !== 'object' || Array.isArray(body.data) ||
       typeof body.updatedAt !== 'number' || !Number.isSafeInteger(body.updatedAt) || body.updatedAt <= 0) {
@@ -278,9 +281,11 @@ export async function oracleLoadDiary<T>(): Promise<{ data: T | null; updatedAt:
   }
   return { data: body.data as T, updatedAt: body.updatedAt };
 }
-export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null, dataJson?: string): Promise<number | null> {
+export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null, dataJson?: string, expectedToken?: string): Promise<number | null> {
   const payload = dataJson ? `{"data":${dataJson},"baseUpdatedAt":${JSON.stringify(baseUpdatedAt ?? null)}}` : JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt ?? null });
-  const body = await call('/diary', { method: 'PUT', body: payload }, true);
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
+  const body = await call('/diary', { method: 'PUT', body: payload }, true, 30000, undefined, expectedToken);
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
   if (typeof body.updatedAt !== 'number' || !Number.isSafeInteger(body.updatedAt) || body.updatedAt <= 0) {
     throw new Error('The Oakawol server returned an invalid diary save response. Please try again.');
   }
@@ -292,19 +297,29 @@ export async function oracleLogout(): Promise<void> {
   await clearTokenIfSame(usedToken);
 }
 
-export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
+// Private media operations must never adopt a newer account's token while
+// waiting for image preparation, retry backoff or transport completion.
+async function requireExpectedSession(expectedToken?: string): Promise<string> {
+  const token = await getToken();
+  if (expectedToken !== undefined && token !== expectedToken) throw new Error('Your account changed. Please try again.');
+  if (!token) throw new Error('Sign in again.');
+  return token;
+}
+export async function oracleUploadPhoto(rawBase64: string, expectedToken?: string): Promise<string> {
+  const token = await requireExpectedSession(expectedToken);
   let imageBase64: string;
   try { imageBase64 = stripJpegMetadataBase64(rawBase64); }
   catch { throw new Error('That photo could not be saved. Try another photo, or take a fresh camera photo.'); }
   let body: Record<string, unknown>;
   try {
     try {
-      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000);
+      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000, undefined, token);
     } catch (firstError) {
       const status = (firstError as { status?: number })?.status;
       if (status !== undefined && status !== 408 && status !== 429 && status < 500) throw firstError;
       await new Promise(resolve => setTimeout(resolve, 1200));
-      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000);
+      await requireExpectedSession(token);
+      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000, undefined, token);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
@@ -313,6 +328,7 @@ export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
     }
     throw error;
   }
+  await requireExpectedSession(token);
   const photo = body.photo as { id?: string } | undefined;
   if (!photo?.id) throw new Error('Your meal photo could not be saved. Please try again.');
   return photo.id;
@@ -364,8 +380,9 @@ export async function oracleDownloadPhotoDataUri(photoId: string): Promise<strin
   const { bytes, mimeType } = await oracleDownloadPhotoBytes(photoId);
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
-export async function oracleDeletePhoto(photoId: string): Promise<void> {
-  await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true);
+export async function oracleDeletePhoto(photoId: string, expectedToken?: string): Promise<void> {
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
+  await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true, 30000, undefined, expectedToken);
 }
 export async function oracleDeleteAccount(): Promise<void> {
   const usedToken = await getToken();
@@ -762,19 +779,23 @@ export async function oracleDeleteCoachMemory(id: string): Promise<void> {
   }
 }
 
-export async function oracleUploadProfilePhoto(rawBase64: string): Promise<number> {
+export async function oracleUploadProfilePhoto(rawBase64: string, expectedToken?: string): Promise<number> {
+  const token = await requireExpectedSession(expectedToken);
   let imageBase64: string;
   // Best effort only. The server strips metadata and crops square itself,
   // so a normal photo must never fail here just because local parsing did.
   try { imageBase64 = stripJpegMetadataBase64(rawBase64); }
   catch { imageBase64 = rawBase64; }
-  const body = await call('/profile-photo', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+  const body = await call('/profile-photo', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 30000, undefined, token);
+  await requireExpectedSession(token);
   if (typeof body.updatedAt !== 'number') throw new Error('Your profile photo could not be saved. Please try again.');
   return body.updatedAt;
 }
 
-export async function oracleDeleteProfilePhoto(): Promise<void> {
-  await call('/profile-photo', { method: 'DELETE' }, true);
+export async function oracleDeleteProfilePhoto(expectedToken?: string): Promise<void> {
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
+  await call('/profile-photo', { method: 'DELETE' }, true, 30000, undefined, expectedToken);
+  if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
 }
 
 export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt: number): Promise<{ bytes: Uint8Array; mimeType: string }> {

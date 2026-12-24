@@ -316,7 +316,8 @@ describe('private photo cache wiring', () => {
     expect(store).toContain('setActivePrivatePhotoCacheAccount(oracleUser.id)');
     expect(store).toContain('setActivePrivatePhotoCacheAccount(null)');
     expect(store.match(/clearPrivatePhotoCache\(/g)).toHaveLength(4);
-    expect(store).toContain('removeCachedPrivatePhoto(photoId, userRef.current?.id)');
+    expect(store).toContain('removeCachedPrivatePhoto(photoId, owner)');
+    expect(store).toContain('currentMutation({ owner, turn })');
     expect(store).toContain('seedCachedPrivatePhoto(photoId');
   });
 

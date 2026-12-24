@@ -94,3 +94,22 @@ export function pruneHealthExportMap(
 export function isImportedHealthWeight(note: string | undefined): boolean {
   return Boolean(note?.startsWith('Imported from Apple Health (') || note?.startsWith('Imported from Health Connect ('));
 }
+
+/** An edit or deletion while a previous native export awaits must win over the
+ * originally captured list. Keep an identity set and rebuild only after edits. */
+export function* currentHealthExportRecords<T extends { date: string }>(
+  read: () => readonly T[], first: string,
+): Generator<T> {
+  const snapshot = read();
+  let live = snapshot;
+  let identities: Set<T> | undefined;
+  for (const record of snapshot) {
+    if (record.date < first) continue;
+    const next = read();
+    if (next !== live) {
+      live = next;
+      identities = next === snapshot ? undefined : new Set(next);
+    }
+    if (!identities || identities.has(record)) yield record;
+  }
+}

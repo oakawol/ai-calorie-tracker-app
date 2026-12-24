@@ -5,6 +5,7 @@ const mock = vi.hoisted(() => ({
   os: 'android' as string,
   storage: new Map<string,string>(),
   getItem: vi.fn<(key:string)=>Promise<string|null>>(),
+  multiGet: vi.fn<(keys:string[])=>Promise<[string,string|null][]>>(),
   getSdkStatus: vi.fn<()=>Promise<number>>(),
   initialize: vi.fn<()=>Promise<boolean>>(),
   getGrantedPermissions: vi.fn<()=>Promise<{accessType:string;recordType:string}[]>>(),
@@ -20,7 +21,7 @@ const mock = vi.hoisted(() => ({
 vi.mock('react-native',()=>({Platform:{get OS(){return mock.os;}}}));
 vi.mock('expo',()=>({isRunningInExpoGo:()=>false}));
 vi.mock('@react-native-async-storage/async-storage',()=>({default:{
-  getItem:mock.getItem,
+  getItem:mock.getItem,multiGet:mock.multiGet,
   setItem:async(key:string,value:string)=>{mock.storage.set(key,value);},
 }}));
 vi.mock('react-native-health-connect',()=>({
@@ -39,6 +40,7 @@ const allowed=[{accessType:'read',recordType:'Steps'}];
 beforeEach(()=>{
   vi.resetModules(); vi.clearAllMocks(); mock.storage.clear(); mock.os='android';
   mock.getItem.mockReset().mockImplementation(async key=>mock.storage.get(key)??null);
+  mock.multiGet.mockReset().mockImplementation(async keys=>keys.map(key=>[key,mock.storage.get(key)??null]));
   mock.getSdkStatus.mockReset().mockResolvedValue(3);
   mock.initialize.mockReset().mockResolvedValue(true);
   mock.aggregateRecord.mockReset().mockResolvedValue({COUNT_TOTAL:100});
@@ -157,5 +159,35 @@ describe('health summary refresh',()=>{
     old.resolve({COUNT_TOTAL:100});
     await reading.catch(()=>undefined);
     expect((await health.readHealthConnectSummary('2026-12-21','a')).steps).toBeNull();
+  });
+});
+
+describe('Apple Health batch cache invalidation', () => {
+  it.each([false, true])('ignores an old snapshot after setting enabled=%s', async enabled => {
+    mock.os='ios';
+    const health=await import('../src/services/healthKit');
+    let keys: string[] = [];
+    const old=deferred<[string,string|null][]>();
+    mock.multiGet.mockImplementationOnce(input => { keys=input; return old.promise; });
+    const priming=health.primeHealthSyncReads('a');
+    await vi.waitFor(()=>expect(mock.multiGet).toHaveBeenCalledTimes(1));
+    const status=await health.setHealthEnabled(enabled,'a');
+    expect(status.enabled).toBe(enabled);
+    old.resolve(keys.map((key,index)=>[key,index===0?String(!enabled):null]));
+    await priming;
+    expect((await health.getHealthStatus('a')).enabled).toBe(enabled);
+  });
+  it('ignores an old snapshot after clearing the owner cache', async () => {
+    mock.os='ios';
+    const health=await import('../src/services/healthKit');
+    let keys: string[] = [];
+    const old=deferred<[string,string|null][]>();
+    mock.multiGet.mockImplementationOnce(input=>{keys=input; return old.promise;});
+    const priming=health.primeHealthSyncReads('a');
+    await vi.waitFor(()=>expect(mock.multiGet).toHaveBeenCalledTimes(1));
+    health.clearHealthSyncCaches('a');
+    old.resolve(keys.map((key,index)=>[key,index===0?'true':null]));
+    await priming;
+    expect((await health.getHealthStatus('a')).enabled).toBe(false);
   });
 });

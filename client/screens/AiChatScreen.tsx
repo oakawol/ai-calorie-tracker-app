@@ -494,6 +494,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const recordingRef = useRef(false);
   const focusedRef = useRef(true);
   const dictationBusyRef = useRef(false);
+  const attachmentBusyRef = useRef(false);
+  const conversationIntentRef = useRef(0);
+  const newChatBusyRef = useRef(false);
+  const dictationJobRef = useRef<number | null>(null);
   const dictationGenerationRef = useRef(0);
   const dictationNativeStartingRef = useRef(false);
   const dictationCleanupRef = useRef<Promise<void> | null>(null);
@@ -512,6 +516,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (dictationCleanupRef.current === cleanup) dictationCleanupRef.current = null;
     });
   }, [recorder]);
+  const invalidateCoachComposer = useCallback(() => {
+    conversationIntentRef.current += 1;
+    cancelDictation();
+    if (dictationJobRef.current !== null) {
+      dictationJobRef.current = null;
+      setBusy(false);
+      setVoiceNote('');
+    }
+    return conversationIntentRef.current;
+  }, [cancelDictation]);
   const [screenFocused, setScreenFocused] = useState(true);
   const [coachScrolling, setCoachScrolling] = useState(false);
   coachGestureRef.current = coachScrolling;
@@ -564,6 +578,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   useEffect(() => {
     if (previousOwnerRef.current === owner) return;
     previousOwnerRef.current = owner;
+    invalidateCoachComposer();
     cancelCoachScroll();
     coachAtBottomRef.current = true;
     activeIdRef.current = null;
@@ -607,7 +622,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     sendingRef.current = false;
     setBusy(false);
     composerRef.current?.clear();
-  }, [owner, cancelCoachScroll, cancelDictation]);
+  }, [owner, cancelCoachScroll, cancelDictation, invalidateCoachComposer]);
 
   // Android pauses Expo recorders on background rather than releasing them.
   // A permission prompt may temporarily background the activity before prepare.
@@ -668,6 +683,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   const openConversation = useCallback(async (id: string) => {
     const ownerAtOpen = ownerRef.current;
+    const intent = invalidateCoachComposer();
+    const current = () => conversationIntentRef.current === intent && activeIdRef.current === id && ownerRef.current === ownerAtOpen;
     cancelCoachScroll();
     coachAtBottomRef.current = true;
     activeIdRef.current = id;
@@ -687,16 +704,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setVoiceActionMessageId(null);
     try {
       const result = await oracleChatConversationMessages(id, { limit: 20 });
-      if (activeIdRef.current !== id || ownerRef.current !== ownerAtOpen) return;
+      if (!current()) return;
       setHasMoreHistory(result.hasMore);
       setMessages(mergeChatMessages(result.messages, localMessagesRef.current.get(id) ?? []));
     } catch (e) {
-      if (activeIdRef.current !== id || ownerRef.current !== ownerAtOpen) return;
+      if (!current()) return;
       setError(e instanceof Error ? e.message : 'That chat could not be opened.');
     } finally {
-      if (activeIdRef.current === id && ownerRef.current === ownerAtOpen) setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [cancelCoachScroll]);
+  }, [cancelCoachScroll, invalidateCoachComposer]);
 
   const loadEarlierMessages = useCallback(async () => {
     if (!signedIn || !activeId || !hasMoreHistory || loadingMoreRef.current || !messages.length) return;
@@ -872,17 +889,22 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, []);
 
   async function newChat() {
-    if (sendingRef.current || busy) return;
+    if (sendingRef.current || busy || newChatBusyRef.current) return;
     const ownerAtStart = ownerRef.current;
+    const intent = invalidateCoachComposer();
+    const current = () => conversationIntentRef.current === intent && ownerRef.current === ownerAtStart;
+    newChatBusyRef.current = true;
     setDrawer(false);
     setError('');
     try {
       const conversation = await oracleCreateChatConversation();
       if (ownerRef.current !== ownerAtStart) return;
+      localMessagesRef.current.delete(conversation.id);
+      setConversations(items => [conversation, ...items.filter(item => item.id !== conversation.id)]);
+      if (!current()) return;
       cancelCoachScroll();
       coachAtBottomRef.current = true;
-      localMessagesRef.current.delete(conversation.id);
-      setConversations(current => [conversation, ...current.filter(item => item.id !== conversation.id)]);
+      setLoading(false);
       activeIdRef.current = conversation.id;
       setActiveId(conversation.id);
       setMessages([]);
@@ -893,8 +915,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       setPhoto(null);
       composerRef.current?.clear();
     } catch (e) {
-      if (ownerRef.current !== ownerAtStart) return;
-      setError(e instanceof Error ? e.message : 'A new chat could not be created.');
+      if (!current()) return;
+      if (loading && activeIdRef.current) await openConversation(activeIdRef.current);
+      if (ownerRef.current === ownerAtStart) setError(e instanceof Error ? e.message : 'A new chat could not be created.');
+    } finally {
+      newChatBusyRef.current = false;
     }
   }
 
@@ -1605,24 +1630,35 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   sendRef.current = send;
 
   async function attachPhoto(fromCamera: boolean) {
+    if (attachmentBusyRef.current) return;
+    attachmentBusyRef.current = true;
     const ownerAtStart = ownerRef.current;
+    const intent = conversationIntentRef.current;
+    const conversation = activeIdRef.current;
+    const current = () => ownerRef.current === ownerAtStart
+      && conversationIntentRef.current === intent && activeIdRef.current === conversation;
     try {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) { setError('Photo permission was not granted.'); return; }
+      // The system single-photo picker grants access to selected photos.
+      // Only camera capture needs an upfront permission request.
+      if (fromCamera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!current()) return;
+        if (!permission.granted) { setError('Camera permission was not granted.'); return; }
+      }
       const picked = fromCamera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, exif: true })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, exif: true });
+      if (!current()) return;
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
-      if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) { setError('Please keep the photo under 4 MB.'); return; }
       const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif);
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!current()) return;
+      if (Math.ceil(base64.length * 3 / 4) > 4 * 1024 * 1024) { setError('Please keep the photo under 4 MB.'); return; }
       setPhoto({ uri: `data:image/jpeg;base64,${base64}`, base64, mimeType: 'image/jpeg' });
     } catch {
-      if (ownerRef.current !== ownerAtStart) return;
-      setError('That photo could not be attached 🐣 Please try again.');
+      if (current()) setError('That photo could not be attached 🐣 Please try again.');
+    } finally {
+      attachmentBusyRef.current = false;
     }
   }
 
@@ -1647,7 +1683,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         const recordedUri = recorder.uri;
         setBusy(true);
         setVoiceNote('Writing down your voice…');
-        aiProcessing.startAiJob({
+        const intent = conversationIntentRef.current;
+        const conversation = activeIdRef.current;
+        dictationJobRef.current = intent;
+        const currentJob = () => ownerRef.current === ownerAtStart
+          && conversationIntentRef.current === intent && activeIdRef.current === conversation
+          && dictationJobRef.current === intent;
+        const started = aiProcessing.startAiJob({
           ownerKey: ownerAtStart ?? 'guest',
           key: aiJobKey('ai-chat-dictation', `${recordedUri}-${Date.now()}`),
           title: 'Writing down your voice',
@@ -1661,24 +1703,32 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
           },
           onResult: transcript => {
-            if (ownerRef.current !== ownerAtStart) return;
+            if (!currentJob()) return;
+            dictationJobRef.current = null;
             if (transcript) composerRef.current?.append(transcript);
             setVoiceNote('');
             setBusy(false);
           },
           onError: () => {
-            if (ownerRef.current !== ownerAtStart) return;
+            if (!currentJob()) return;
+            dictationJobRef.current = null;
             setVoiceNote('');
             setError('Dictation did not work 🐣 Please type your message instead.');
             setBusy(false);
           },
           onCancel: () => {
-            if (ownerRef.current !== ownerAtStart) return;
+            if (!currentJob()) return;
+            dictationJobRef.current = null;
             setVoiceNote('');
             setError('Dictation was cancelled.');
             setBusy(false);
           },
         });
+        if (!started && currentJob()) {
+          dictationJobRef.current = null;
+          setVoiceNote('');
+          setBusy(false);
+        }
         return;
       }
       if (busy || voiceOpen) return;
@@ -2410,6 +2460,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                     void hapticDelete();
                     setConversations(current => current.filter(item => item.id !== target.id));
                     if (activeIdRef.current === target.id) {
+                      invalidateCoachComposer();
+                      setPhoto(null);
                       activeIdRef.current = null;
                       setActiveId(null);
                       setMessages([]);

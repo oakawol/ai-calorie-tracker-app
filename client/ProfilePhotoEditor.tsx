@@ -7,7 +7,7 @@ import Crop from 'lucide-react-native/icons/crop';
 import Images from 'lucide-react-native/icons/images';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import { useNutritionPick } from '../src/store';
-import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteProfilePhoto, oracleSessionToken, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
 import { prepareOrientedPhoto } from '../src/services/preparePhoto';
@@ -21,7 +21,13 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const userRef = useRef(n.user?.id);
-  userRef.current = n.user?.id;
+  const generationRef = useRef(0);
+  const workingRef = useRef(false);
+  if (userRef.current !== n.user?.id) {
+    generationRef.current += 1;
+    userRef.current = n.user?.id;
+    workingRef.current = false;
+  }
   const messageAccountRef = useRef(n.user?.id);
   React.useEffect(() => {
     if (messageAccountRef.current === n.user?.id) return;
@@ -31,8 +37,8 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   }, [n.user?.id]);
   const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
-  const saveAsset = async (asset: ImagePicker.ImagePickerAsset) => {
-    const owner = n.user?.id;
+  const saveAsset = async (asset: ImagePicker.ImagePickerAsset, owner: string | undefined, token: string | undefined, current: () => boolean) => {
+    if (!current()) return;
     const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height });
     const side = Math.min(oriented.width, oriented.height);
     const cropped = await manipulateAsync(
@@ -43,31 +49,44 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       ],
       { compress: 0.82, format: SaveFormat.JPEG, base64: true },
     );
+    if (!current()) return;
     if (!cropped.base64) throw new Error('That photo could not be prepared. Try another photo.');
     if (owner) {
-      const updatedAt = await oracleUploadProfilePhoto(cropped.base64);
-      if (userRef.current !== owner) throw new Error('Account changed. Your photo was not applied to the new account.');
+      const updatedAt = await oracleUploadProfilePhoto(cropped.base64, token);
+      if (!current()) return;
       await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
+      if (!current()) return;
       setMessage('Profile photo saved to your private account.');
     } else {
-      if (userRef.current !== owner) throw new Error('Account changed. Your photo was not applied to the new account.');
+      if (!current()) return;
       await n.updateProfile({
         profilePhotoUpdatedAt: undefined,
         profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
       });
+      if (!current()) return;
       setMessage('Profile photo saved on this device. It will sync to your account when you sign in.');
     }
     void hapticStrongSelection();
   };
 
   const choose = async (source: 'camera' | 'gallery') => {
-    if (busy) return;
+    if (workingRef.current) return;
+    const owner = userRef.current;
+    const generation = generationRef.current;
+    const current = () => generationRef.current === generation && userRef.current === owner;
+    workingRef.current = true;
     setBusy(true);
     setMessage('');
     try {
+      const token = owner ? await oracleSessionToken() : undefined;
+      if (!current()) return;
+      if (owner && !token) throw new Error('Sign in again.');
+      if (owner && token && (await oracleCurrentUser(token))?.id !== owner) throw new Error('Your account changed. Please try again.');
+      if (!current()) return;
       const permission = source === 'camera'
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!current()) return;
       if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission is off.' : 'Photo permission is off.');
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
@@ -79,29 +98,39 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       const result = source === 'camera'
         ? await ImagePicker.launchCameraAsync(options)
         : await ImagePicker.launchImageLibraryAsync(options);
-      if (!result.canceled && result.assets[0]) await saveAsset(result.assets[0]);
+      if (current() && !result.canceled && result.assets[0]) await saveAsset(result.assets[0], owner, token ?? undefined, current);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Your profile photo could not be saved.');
+      if (current()) setMessage(error instanceof Error ? error.message : 'Your profile photo could not be saved.');
     } finally {
-      setBusy(false);
+      if (current()) { workingRef.current = false; setBusy(false); }
     }
   };
 
   const remove = async () => {
-    if (busy || !hasPhoto) return;
+    if (workingRef.current || !hasPhoto || userRef.current !== n.user?.id) return;
     const owner = n.user?.id;
+    const generation = generationRef.current;
+    const current = () => generationRef.current === generation && userRef.current === owner;
+    workingRef.current = true;
     setBusy(true);
     setMessage('');
     try {
-      if (owner && n.profile.profilePhotoUpdatedAt) await oracleDeleteProfilePhoto();
-      if (userRef.current !== owner) throw new Error('Account changed. Photo removal was not applied to the new account.');
+      if (owner && n.profile.profilePhotoUpdatedAt) {
+        const token = await oracleSessionToken();
+        if (!current()) return;
+        if (!token) throw new Error('Sign in again.');
+        if ((await oracleCurrentUser(token))?.id !== owner || !current()) throw new Error('Your account changed. Please try again.');
+        await oracleDeleteProfilePhoto(token);
+      }
+      if (!current()) return;
       await n.updateProfile({ profilePhotoUpdatedAt: undefined, profilePhotoDataUri: undefined });
+      if (!current()) return;
       setMessage('Profile photo removed.');
       void hapticStrongSelection();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Your profile photo could not be removed.');
+      if (current()) setMessage(error instanceof Error ? error.message : 'Your profile photo could not be removed.');
     } finally {
-      setBusy(false);
+      if (current()) { workingRef.current = false; setBusy(false); }
     }
   };
 

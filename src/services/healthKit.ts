@@ -59,6 +59,7 @@ async function loadHealthKit(): Promise<HealthKit | null> {
 const OPT_IN_CACHE_MS = 60 * 1000;
 const optInCache = new Map<string, { value: boolean; at: number }>();
 const optInInFlight = new Map<string, Promise<boolean>>();
+const primeReadsInFlight = new Map<string, object>();
 const statusInFlight = new Map<string, Promise<HealthStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthSummary>>();
 // Short owner and date keyed summary cache. Tab switches and focus
@@ -84,6 +85,7 @@ function dedupeHealth<T>(map: Map<string, Promise<T>>, key: string, work: (curre
   return job;
 }
 function invalidateHealthCaches(accountId?: string): void {
+  primeReadsInFlight.delete(scope(accountId));
   optInCache.delete(scope(accountId));
   optInInFlight.delete(scope(accountId));
   statusInFlight.clear();
@@ -546,14 +548,14 @@ function parseExportedMap(raw: string | null): Record<string, string> {
   pruneHealthExportMap(map);
   return map;
 }
-async function loadExported(accountId?: string): Promise<Record<string, string>> {
+async function loadExported(accountId?: string, current: () => boolean = () => true): Promise<Record<string, string>> {
   const account = scope(accountId);
   if (exportedCache?.account === account) return exportedCache.map;
   // The single in-memory map changes owners only after the old
   // owner's pending fingerprint write has settled.
   await flushExportedPersist();
   const map = parseExportedMap(await AsyncStorage.getItem(exportedKey(accountId)).catch(() => null));
-  exportedCache = { account, map };
+  if (current()) exportedCache = { account, map };
   return map;
 }
 function flushExportedPersist(): Promise<unknown> {
@@ -742,39 +744,49 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
   const pendingKey = Platform.OS === 'android'
     ? `@reshape/health-connect/${account}/pending-meal-deletes/v1`
     : pendingDeleteKey(accountId);
-  const cacheAtRead = exportedCache;
-  const diskAtRead = exportedPersistQueue;
-  await diskAtRead;
-  const entries = await AsyncStorage.multiGet([
-    healthOptInKey(accountId), weightTombstoneKey(accountId), pendingKey, exportedKey(accountId),
-  ]).catch(() => null);
-  if (!entries) return;
-  const raw = new Map(entries);
-  const opted = raw.get(healthOptInKey(accountId)) === 'true';
-  if (Platform.OS === 'android') seedHealthConnectOptIn(accountId, opted);
-  else optInCache.set(account, { value: opted, at: Date.now() });
-  if (!tombstoneCache.has(account)) {
-    tombstoneCache.set(account, parseWeightTombstones(raw.get(weightTombstoneKey(accountId)) ?? null));
-  }
-  if (Platform.OS === 'android') {
-    seedHealthConnectPendingDeletes(accountId, raw.get(pendingKey) ?? null);
-  } else if (!pendingDeleteCache.has(account)) {
-    try { pendingDeleteCache.set(account, parsePendingDeletes(raw.get(pendingKey) ?? null)); }
-    catch { /* Damaged outbox still errors on read. */ }
-  }
-  if (exportedCache?.account !== account) {
-    await exportOrdered(async () => {
-      if (exportedCache?.account !== account) {
-        // Keep the one batched read when no owner or disk writer changed
-        // while it was pending. Otherwise reload the latest disk map.
-        if (exportedCache === cacheAtRead && exportedPersistQueue === diskAtRead) {
-          await flushExportedPersist();
-          exportedCache = { account, map: parseExportedMap(raw.get(exportedKey(accountId)) ?? null) };
-        } else {
-          await loadExported(accountId);
+  // A batched read can resolve after an opt-in change or account deletion.
+  // Never repopulate the invalidated caches with its old snapshot.
+  const marker = {};
+  primeReadsInFlight.set(account, marker);
+  const current = () => primeReadsInFlight.get(account) === marker;
+  try {
+    const cacheAtRead = exportedCache;
+    const diskAtRead = exportedPersistQueue;
+    await diskAtRead;
+    const entries = await AsyncStorage.multiGet([
+      healthOptInKey(accountId), weightTombstoneKey(accountId), pendingKey, exportedKey(accountId),
+    ]).catch(() => null);
+    if (!entries || !current()) return;
+    const raw = new Map(entries);
+    const opted = raw.get(healthOptInKey(accountId)) === 'true';
+    if (Platform.OS === 'android') seedHealthConnectOptIn(accountId, opted);
+    else optInCache.set(account, { value: opted, at: Date.now() });
+    if (!tombstoneCache.has(account)) {
+      tombstoneCache.set(account, parseWeightTombstones(raw.get(weightTombstoneKey(accountId)) ?? null));
+    }
+    if (Platform.OS === 'android') {
+      seedHealthConnectPendingDeletes(accountId, raw.get(pendingKey) ?? null);
+    } else if (!pendingDeleteCache.has(account)) {
+      try { pendingDeleteCache.set(account, parsePendingDeletes(raw.get(pendingKey) ?? null)); }
+      catch { /* Damaged outbox still errors on read. */ }
+    }
+    if (exportedCache?.account !== account) {
+      await exportOrdered(async () => {
+        if (current() && exportedCache?.account !== account) {
+          // Keep the one batched read when no owner or disk writer changed
+          // while it was pending. Otherwise reload the latest disk map.
+          if (exportedCache === cacheAtRead && exportedPersistQueue === diskAtRead) {
+            await flushExportedPersist();
+            if (!current()) return;
+            exportedCache = { account, map: parseExportedMap(raw.get(exportedKey(accountId)) ?? null) };
+          } else {
+            await loadExported(accountId, current);
+          }
         }
-      }
-    });
+      });
+    }
+  } finally {
+    if (current()) primeReadsInFlight.delete(account);
   }
 }
 
@@ -782,6 +794,7 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
 export function clearHealthSyncCaches(accountId?: string): void {
   healthIntents.cancel(scope(accountId));
   const account = scope(accountId);
+  primeReadsInFlight.delete(account);
   optInCache.delete(account);
   optInInFlight.delete(account);
   authorizedTypesCache.delete(account);
