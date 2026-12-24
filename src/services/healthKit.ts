@@ -590,33 +590,31 @@ async function writeWithFingerprint(
   write: () => Promise<void>,
   before?: () => Promise<void>,
 ): Promise<void> {
-  return exportOrdered(async () => {
-    if (before) await before();
-    // Never mark a record exported while health sync is off. Enabling
-    // it later must still export the full history.
-    // Cached opt in: one storage read per minute at most, refreshed
-    // immediately by connect and disconnect, not one per record.
-    const opted = await optedIn(accountId).catch(() => false);
-    if (!opted) { await write(); return; }
-    const map = await loadExported(accountId);
-    const key = healthExportKey(kind, id);
-    if (!options?.force && map[key] === fingerprint) {
-      // Seen again inside the export window: refresh insertion order
-      // so pruning drops records that fell out of the window first,
-      // never a record the current sync is still skipping by.
-      delete map[key];
-      map[key] = fingerprint;
-      return;
-    }
-    await write();
-    // Refresh insertion order so trimming keeps recent records.
+  if (before) await before();
+  // Never mark a record exported while health sync is off. Enabling
+  // it later must still export the full history.
+  // Cached opt in: one storage read per minute at most, refreshed
+  // immediately by connect and disconnect, not one per record.
+  const opted = await optedIn(accountId).catch(() => false);
+  if (!opted) { await write(); return; }
+  const map = await loadExported(accountId);
+  const key = healthExportKey(kind, id);
+  if (!options?.force && map[key] === fingerprint) {
+    // Seen again inside the export window: refresh insertion order
+    // so pruning drops records that fell out of the window first,
+    // never a record the current sync is still skipping by.
     delete map[key];
     map[key] = fingerprint;
-    // Prune the live map too, not only the persisted copy, so memory
-    // and storage hold the same capped window.
-    pruneHealthExportMap(map);
-    scheduleExportedPersist(accountId);
-  });
+    return;
+  }
+  await write();
+  // Refresh insertion order so trimming keeps recent records.
+  delete map[key];
+  map[key] = fingerprint;
+  // Prune the live map too, not only the persisted copy, so memory
+  // and storage hold the same capped window.
+  pruneHealthExportMap(map);
+  scheduleExportedPersist(accountId);
 }
 async function forgetExported(kind: 'meal' | 'weight', id: string, accountId?: string): Promise<void> {
   const map = await loadExported(accountId);
@@ -821,32 +819,36 @@ export function clearHealthSyncCaches(accountId?: string): void {
   clearHealthConnectSyncCaches(accountId);
 }
 
-export async function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
-  if (Platform.OS === 'android') {
-    return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
-  }
-  // The fingerprint carries the authorized write types.
-  // A partial meal export can never pass as complete later.
-  const module = await connected(accountId);
-  let authorizedTypes: readonly string[] = [];
-  if (module) {
-    const key = scope(accountId);
-    const cached = authorizedTypesCache.get(key);
-    if (cached && Date.now() - cached.at < AUTHORIZED_TYPES_CACHE_MS) {
-      authorizedTypes = cached.types;
-    } else {
-      authorizedTypes = ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type));
-      authorizedTypesCache.set(key, { types: authorizedTypes, at: Date.now() });
+export function writeMealToHealth(log: FoodLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
+  // Reserve the shared export queue before the first permission or
+  // opt-in read. A later delete/edit cannot be overtaken by this write.
+  return exportOrdered(async () => {
+    if (Platform.OS === 'android') {
+      return writeWithFingerprint('meal', log.id, mealExportFingerprint(log), accountId, options, () => writeMealNow(log, accountId));
     }
-  }
-  return writeWithFingerprint(
-    'meal',
-    log.id,
-    mealExportFingerprintForTypes(log, authorizedTypes),
-    accountId,
-    options,
-    () => writeMealNow(log, accountId),
-  );
+    // The fingerprint carries the authorized write types.
+    // A partial meal export can never pass as complete later.
+    const module = await connected(accountId);
+    let authorizedTypes: readonly string[] = [];
+    if (module) {
+      const key = scope(accountId);
+      const cached = authorizedTypesCache.get(key);
+      if (cached && Date.now() - cached.at < AUTHORIZED_TYPES_CACHE_MS) {
+        authorizedTypes = cached.types;
+      } else {
+        authorizedTypes = ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type));
+        authorizedTypesCache.set(key, { types: authorizedTypes, at: Date.now() });
+      }
+    }
+    return writeWithFingerprint(
+      'meal',
+      log.id,
+      mealExportFingerprintForTypes(log, authorizedTypes),
+      accountId,
+      options,
+      () => writeMealNow(log, accountId),
+    );
+  });
 }
 export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
   return exportOrdered(async () => {
@@ -856,11 +858,11 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
 }
 export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
   summaryCache.delete(`${scope(accountId)}:${log.date}`);
-  return writeWithFingerprint(
+  return exportOrdered(() => writeWithFingerprint(
     'weight', log.date, weightExportFingerprint(log), accountId, options,
     () => writeWeightNow(log, accountId),
     () => clearWeightTombstone(log.date, accountId),
-  );
+  ));
 }
 export function removeWeightFromHealth(date: string, weight: number | undefined, accountId?: string): Promise<void> {
   summaryCache.delete(`${scope(accountId)}:${date}`);

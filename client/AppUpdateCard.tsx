@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Text } from 'react-native';
 import * as Updates from 'expo-updates';
 import {
@@ -32,15 +32,13 @@ export function AppUpdateCard() {
   const targetVersion = getUpdateTargetVersion(updates.downloadedUpdate) ?? getUpdateTargetVersion(updates.availableUpdate);
   const [localState, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
   const [message, setMessage] = useState('');
+  const runningRef = useRef(false);
   // The card follows the live native update state.
   // A background check or download must show here at once.
   const state = appUpdateCardState(localState, updates);
-  useEffect(() => {
-    if (localState === 'error' && state !== 'error') {
-      setState('idle');
-      setMessage('');
-    }
-  }, [localState, state]);
+  // A failed apply can leave the native downloaded-update flag set.
+  // Keep the actionable error alongside the ready/retry button until
+  // a fresh explicit attempt clears it.
   const percent = downloadPercent(updates.downloadProgress);
   const busy = state === 'checking' || state === 'downloading' || state === 'applying';
   const stateText = state === 'downloading' && percent !== null
@@ -50,12 +48,16 @@ export function AppUpdateCard() {
       : STATE_TEXT[state];
 
   const run = async (action: () => Promise<void>) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setMessage('');
     try {
       await action();
     } catch (error) {
       setState('error');
       setMessage(error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      runningRef.current = false;
     }
   };
 

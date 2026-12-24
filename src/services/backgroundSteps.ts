@@ -456,24 +456,29 @@ export async function disableBackgroundSteps(): Promise<string> {
   // New epoch first, before any await, so in flight work loses even
   // when its write reaches the queue after this one.
   const epoch = ++configEpoch;
-  await writeConfig(
+  const configWrite = writeConfig(
     { enabled: false, accountId: undefined, lastCheckAt: undefined, lastSteps: null },
     epoch,
   );
+  // Reserve the iOS observer queue before waiting for storage. A later
+  // Enable can complete its permissions immediately and must never
+  // enqueue native setup ahead of this earlier teardown.
+  const iosDisable = Platform.OS === 'ios' ? enqueueIos(async module => {
+    await configWrite;
+    if (!configStillCurrent(epoch)) return;
+    iosSubscription?.remove();
+    iosSubscription = null;
+    await module.clearBackgroundTypes().catch(() => false);
+    await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
+  }).catch(() => undefined) : null;
+  await configWrite;
   if (Platform.OS === 'android') {
     try {
       const BackgroundTask = await import('expo-background-task');
       await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
     } catch { /* already unregistered */ }
   }
-  if (Platform.OS === 'ios') {
-    await enqueueIos(async module => {
-      iosSubscription?.remove();
-      iosSubscription = null;
-      await module.clearBackgroundTypes().catch(() => false);
-      await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
-    }).catch(() => undefined);
-  }
+  if (iosDisable) await iosDisable;
   return 'Background Steps is off.';
 }
 

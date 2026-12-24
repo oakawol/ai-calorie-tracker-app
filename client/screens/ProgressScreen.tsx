@@ -20,7 +20,7 @@ import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { latestBodyPerField, newestProgressPhotos } from '../../shared/progressLatest';
 import { calculateWeeklySummary, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { calendarDayNumber, localDate, parseLocalDate, shiftDate, weekDates } from '../../shared/dates';
-import { visibleStepsSnapshot } from '../../shared/stepsDetail';
+import { createStepsRefreshClock, visibleStepsSnapshot } from '../../shared/stepsDetail';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
@@ -148,6 +148,8 @@ export default function ProgressScreen() {
   const [goalCelebration, setGoalCelebration] = useState(0);
   const focused = useIsFocused();
   const appActive = useMotionAppState() === 'active';
+  const stepsVisibleRef = useRef(focused && appActive);
+  stepsVisibleRef.current = focused && appActive;
 
   const rangeStart = shiftDate(today, -range + 1);
   const weekDays = useMemo(() => weekDates(today), [today]);
@@ -230,10 +232,12 @@ export default function ProgressScreen() {
   ];
   const goalReached = n.profile.goal === 'lose' ? current <= n.profile.targetWeight : n.profile.goal === 'gain' ? current >= n.profile.targetWeight : Math.abs(current - n.profile.targetWeight) < 0.05;
   const loadSteps = useCallback(async () => {
+    if (!stepsVisibleRef.current) return;
     const request = ++stepsRequest.current;
     const owner = n.user?.id;
     const date = localDate();
-    const isCurrent = () => request === stepsRequest.current && userRef.current === owner;
+    const isCurrent = () => request === stepsRequest.current && userRef.current === owner
+      && stepsVisibleRef.current && localDate() === date;
     try {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
@@ -244,7 +248,9 @@ export default function ProgressScreen() {
       const summary = await readHealthSummary(date, owner);
       if (!isCurrent()) return;
       if (summary.date !== date) return;
-      setStepsSnapshot({ owner, date, steps: summary.steps, note: summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.` });
+      const note = summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`;
+      setStepsSnapshot(previous => previous?.owner === owner && previous?.date === date && previous.steps === summary.steps && previous.note === note
+        ? previous : { owner, date, steps: summary.steps, note });
     } catch {
       if (!isCurrent()) return;
       setStepsSnapshot({ owner, date, steps: null, note: `${HEALTH_PROVIDER_NAME} steps could not load right now.` });
@@ -266,18 +272,22 @@ export default function ProgressScreen() {
     setGoalCelebration(0);
     setSavingWeight(false);
   }, [n.user?.id]);
-  useEffect(() => { if (focused && appActive) void loadSteps(); }, [focused, appActive, loadSteps, n.healthSyncMessage, today]);
+  useEffect(() => {
+    if (!focused || !appActive) return;
+    void loadSteps();
+    return () => { stepsRequest.current += 1; };
+  }, [focused, appActive, loadSteps, n.healthSyncMessage, today]);
   // Focus and foreground gated day clock: no half minute tick while
   // Progress is hidden or the app is backgrounded. Returning checks once.
   useEffect(() => {
     if (!appActive) return undefined;
     if (!focused) return undefined;
-    let day = localDate();
+    const next = createStepsRefreshClock(localDate());
     const tick = () => {
-      const nextDay = localDate();
-      if (nextDay !== day) { day = nextDay; setStepsSnapshot(null); void loadSteps(); }
+      const due = next(localDate());
+      if (due === 'day') setStepsSnapshot(null);
+      if (due) void loadSteps();
     };
-    tick();
     const timer = setInterval(tick, 30000);
     return () => clearInterval(timer);
   }, [appActive, focused, loadSteps]);

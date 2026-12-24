@@ -26,10 +26,10 @@ describe('round42 main', () => {
     const deleteAccount = store.slice(start, store.indexOf('healthSyncMessage, runWeeklyCoach,', start));
     expect(deleteAccount).toContain('const guestBelongsToOwner = claimedBy === owner;');
     expect(deleteAccount).toContain(
-      '...(guestBelongsToOwner ? [corruptBackupKey(GUEST_KEY), GUEST_KEY, GUEST_DRAFT_KEY, personalInfoKey()] : []),',
+      '...(stillCurrent && guestBelongsToOwner ? [corruptBackupKey(GUEST_KEY), GUEST_KEY, GUEST_DRAFT_KEY, personalInfoKey()] : []),',
     );
     expect(deleteAccount).not.toContain('LAST_ORACLE_USER_KEY, GUEST_KEY,');
-    expect(deleteAccount).toContain('if (guestBelongsToOwner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY)');
+    expect(deleteAccount).toContain('if (guestBelongsToOwner && await stillSignedOutAccount()) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY)');
   });
 
   it('guest phone and date of birth migrate only to the claiming account', () => {

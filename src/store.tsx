@@ -1586,9 +1586,19 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async deleteAccount() {
       if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.');
       const owner = userRef.current.id;
+      const turn = revision.current;
+      const token = accountSessionRef.current?.owner === owner ? accountSessionRef.current.token : null;
+      const current = () => currentMutation({ owner, turn });
+      if (!token) throw new Error('Your account could not be verified. Please try again.');
       cancelOracleSync();
-      await unregisterChatNotifications().catch(() => undefined);
-      await oracleDeleteAccount();
+      await unregisterChatNotifications(token).catch(() => undefined);
+      if (!current() || await oracleSessionToken() !== token || !current()) throw new Error('Your account changed. Please try again.');
+      await oracleDeleteAccount(token);
+      // The remote account deletion affected only this pinned session.
+      // Do not clear global state or transition a newer account to guest.
+      const stillSignedOutAccount = async () => current() && await oracleSessionToken() === null && current();
+      // These caches are strictly owner-scoped and must be cleared even
+      // when a different account signed in during the confirmed deletion.
       clearAvatarCache(owner);
       clearHealthSyncCaches(owner);
       clearChatMediaCache(owner);
@@ -1610,7 +1620,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // and weekly report feedback and companion seen lines and
       // the coach chat theme all belong to this account alone.
       const scope = sha256(owner).slice(0, 24);
-      await clearAllScannerSettings().catch(() => undefined);
+      if (await stillSignedOutAccount()) await clearAllScannerSettings().catch(() => undefined);
       await import('./services/backgroundSteps').then(module => module.deleteBackgroundStepsData(owner)).catch(() => undefined);
       // Goal celebration seen days and step milestone seen days
       // carry the account id in a key prefix with one key per
@@ -1619,27 +1629,29 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
       const guestBelongsToOwner = claimedBy === owner;
       const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+      const stillCurrent = await stillSignedOutAccount();
       const dayKeys = storedKeys.filter(key =>
         key.startsWith(`oakawol.phase1.goalCelebrations.${owner}.`)
         || key.startsWith(`@oakawol/step-milestones/${owner}/`));
       await AsyncStorage.multiRemove([
-        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)), LAST_ORACLE_USER_KEY,
+        accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)),
+        ...(stillCurrent ? [LAST_ORACLE_USER_KEY] : []),
         onboardingDraftKey(owner),
-        ...(guestBelongsToOwner ? [corruptBackupKey(GUEST_KEY), GUEST_KEY, GUEST_DRAFT_KEY, personalInfoKey()] : []),
+        ...(stillCurrent && guestBelongsToOwner ? [corruptBackupKey(GUEST_KEY), GUEST_KEY, GUEST_DRAFT_KEY, personalInfoKey()] : []),
         personalInfoKey(owner),
         `@reshape/reminders/${scope}/v1`, `@oakawol/reminder-prompt/${scope}/v1`,
         `@reshape/apple-health/${scope}/v1`, `@reshape/apple-health/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-connect/${scope}/v1`, `@reshape/health-connect/${scope}/pending-meal-deletes/v1`,
         `@reshape/health-weight-tombstones/${scope}/v1`,
         `@reshape/health-exported/${scope}/v1`,
-        `oakawol.weeklyReport.feedback.v2.${scope}`, 'oakawol.weeklyReport.feedback.v1',
+        `oakawol.weeklyReport.feedback.v2.${scope}`, ...(stillCurrent ? ['oakawol.weeklyReport.feedback.v1'] : []),
         companionSeenKey(owner),
         `oakawol.aiChatTheme.${owner}`,
         `oakawol.coachVoice.v1.${scope}`, `reshape.chatWallpaper.${owner}`,
         ...dayKeys,
       ]).catch(() => undefined);
-      if (guestBelongsToOwner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
-      await loadGuestAccount();
+      if (guestBelongsToOwner && await stillSignedOutAccount()) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
+      if (await stillSignedOutAccount()) await loadGuestAccount();
     },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {
@@ -2014,13 +2026,30 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await loadOracleAccount(oracleUser);
     },
     async signOut() {
+      const owner = userRef.current?.id;
+      const turn = revision.current;
+      const kind = authKind.current;
+      const current = () => currentMutation({ owner, turn });
+      const verified = accountSessionRef.current;
+      const token = kind === 'oracle' ? await oracleSessionToken() : null;
+      if (!current()) return;
+      // A cached offline account may not have a verified token yet.
+      // Allow local sign-out, but do not send logout or unregister to
+      // an unverified server account.
+      const verifiedToken = verified && verified.owner === owner ? verified.token : null;
+      if (verifiedToken && token !== verifiedToken) throw new Error('Your account changed. Please try again.');
+      cancelOracleSync();
+      if (kind === 'oracle') {
+        if (verifiedToken) await unregisterChatNotifications(verifiedToken).catch(() => undefined);
+        if (!current()) return;
+        await oracleLogout(token, !verifiedToken);
+      }
+      const stillSignedOutAccount = async () => current() && (kind !== 'oracle' || await oracleSessionToken() === null) && current();
+      if (!await stillSignedOutAccount()) return;
       // Widget nutrition clears before the guest account loads.
       clearWidgetSnapshot();
-      const owner = userRef.current?.id;
-      if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
-      if (authKind.current === 'oracle') await oracleLogout();
       await clearAllScannerSettings().catch(() => undefined);
-      cancelOracleSync();
+      if (!await stillSignedOutAccount()) return;
       if (owner) {
         clearAvatarCache(owner);
         clearChatMediaCache(owner);
@@ -2029,8 +2058,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         // and messages included. Other accounts keep theirs.
         await clearRoomCache(owner).catch(() => undefined);
       }
+      if (!await stillSignedOutAccount()) return;
       await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
-      await loadGuestAccount();
+      if (await stillSignedOutAccount()) await loadGuestAccount();
     },
   };
   const dataValue = useMemo<NutritionData>(() => ({

@@ -38,7 +38,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
-import { combineFoods, findSavedFoodRoutine, foodHistoryKey, sameSavedFood, savedFoodNeedsUpdate } from '../../shared/foodHistory';
+import { combineFoods, createSavedFoodLookup, foodHistoryKey, savedFoodNeedsUpdate } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { foodFromScannerEstimate } from '../../shared/scannerFood';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
@@ -78,23 +78,6 @@ const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? m
 // these match the en-US short weekday and month names exactly.
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-type SavedFoodCandidate = { serving: string; barcode: string; foodId: string; calories: number; protein: number; carbs: number; fat: number };
-const savedCandidate = (food: Food): SavedFoodCandidate => ({
-  serving: food.serving.normalize('NFKC').toLowerCase().replace(/\s+/g, ''),
-  barcode: (food.barcode ?? '').replace(/[\s-]/g, '').trim(),
-  foodId: (food.foodId ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(),
-  calories: food.macros.calories,
-  protein: food.macros.protein,
-  carbs: food.macros.carbs,
-  fat: food.macros.fat,
-});
-const couldMatchSaved = (candidate: SavedFoodCandidate, item: SavedFoodCandidate): boolean =>
-  candidate.serving === item.serving
-  && ((candidate.barcode !== '' && candidate.barcode === item.barcode)
-    || (candidate.foodId !== '' && candidate.foodId === item.foodId)
-    || (candidate.calories === item.calories && candidate.protein === item.protein
-      && candidate.carbs === item.carbs && candidate.fat === item.fat));
-
 // Content surfaces stay still; animation is reserved for a meaningful
 // change (progress, a press or a confirmed save), not a permanent glow.
 function MealEmptyVisual() {
@@ -911,10 +894,7 @@ export default function LogScreen() {
     if (routine.foods.length < 2) return [];
     try { return [{ routine, combined: combineFoods(routine.name, routine.foods) }]; } catch { return []; }
   }), [n.savedFoods]);
-  const savedCandidates = useMemo(() => [
-    ...n.savedFoods.flatMap(routine => routine.foods.length === 1 && routine.foods[0] ? [savedCandidate(routine.foods[0])] : []),
-    ...combinedSavedRoutines.map(entry => savedCandidate(entry.combined)),
-  ], [combinedSavedRoutines, n.savedFoods]);
+  const findSavedRoutine = useMemo(() => createSavedFoodLookup(n.savedFoods, combinedSavedRoutines), [combinedSavedRoutines, n.savedFoods]);
   // Quantity parsing reads serving text with many patterns.
   // Food identity keeps that work off every preview render.
   const baseQuantity = useMemo(
@@ -961,11 +941,7 @@ export default function LogScreen() {
   const currentScanTarget = (item: Food | null) => scanTarget && item && scanTarget.foodId === item.id
     ? { date: scanTarget.date, meal: scanTarget.meal }
     : captureScanTarget();
-  const findOriginalRoutine = (item: Food): SavedFood | undefined => {
-    const single = findSavedFoodRoutine(n.savedFoods, item);
-    if (single) return single;
-    return combinedSavedRoutines.find(entry => sameSavedFood(entry.combined, item))?.routine;
-  };
+  const findOriginalRoutine = (item: Food): SavedFood | undefined => findSavedRoutine(item);
   const syncFavoriteRoutine = async (item: Food, mealForRoutine: MealType, favoriteAtTap: boolean, original: SavedFood | null, replaceOriginal = false) => {
     const exact = findOriginalRoutine(item);
     if (!favoriteAtTap) {
@@ -1849,10 +1825,7 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const isLiked = (item: Food) => {
-    const candidate = savedCandidate(item);
-    return savedCandidates.some(saved => couldMatchSaved(saved, candidate)) && Boolean(findOriginalRoutine(item));
-  };
+  const isLiked = (item: Food) => Boolean(findOriginalRoutine(item));
   const toggleLike = async (item: Food) => {
     void hapticButtonPress();
     const existing = findOriginalRoutine(item);
@@ -1888,7 +1861,7 @@ export default function LogScreen() {
     />
   // isLiked reads the current saved foods.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [savedCandidates, stablePreview, stableToggleLike]);
+  ), [findSavedRoutine, stablePreview, stableToggleLike]);
 
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>

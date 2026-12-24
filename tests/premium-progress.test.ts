@@ -55,7 +55,8 @@ describe('Premium progress viewport and performance', () => {
     expect(save).toMatch(/await preparePhotoBase64\(uri, undefined, undefined, 720\);\s*assertOwner\(\);\s*photoId = await n.uploadMealPhoto/);
     expect(save).toMatch(/assertOwner\(\);\s*await n.addProgressPhoto/);
     expect(progress).toContain('if (refreshingRef.current) return;');
-    expect(progress).toContain('if (focused && appActive) void loadSteps();');
+    expect(progress).toContain('if (!focused || !appActive) return;');
+    expect(progress).toContain('void loadSteps();');
     expect(progress).toContain('if (!appActive) return undefined;');
   });
 });

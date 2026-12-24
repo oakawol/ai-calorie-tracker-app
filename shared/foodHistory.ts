@@ -119,6 +119,56 @@ export function savedFoodNeedsUpdate(saved: Food, item: Food): boolean {
 export function findSavedFoodRoutine(savedFoods: readonly SavedFood[], food: Food): SavedFood | undefined {
   return savedFoods.find(routine => routine.foods.length === 1 && routine.foods[0] !== undefined && sameSavedFood(routine.foods[0], food));
 }
+/** Candidate keys are a superset of exact saved-food equality. The
+ * exact comparator still resolves precedence (barcodes before food ids,
+ * then history identity/name) and the lowest original order wins. */
+function savedLookupKeys(food: Food): string[] {
+  const serving = normalizeServing(food.serving);
+  const barcode = normalizeBarcode(food.barcode);
+  const foodId = normalize(food.foodId ?? '');
+  const macros = [food.macros.calories, food.macros.protein, food.macros.carbs, food.macros.fat];
+  const brand = normalize(food.brand ?? '');
+  const keys = [
+    JSON.stringify(['identity', normalize(food.foodId ?? food.name), brand, serving, ...macros]),
+    JSON.stringify(['name', normalize(food.name), brand, serving, ...macros]),
+  ];
+  if (barcode) keys.push(JSON.stringify(['barcode', barcode, serving]));
+  if (foodId) keys.push(JSON.stringify(['id', foodId, serving]));
+  return keys;
+}
+export function createSavedFoodLookup(
+  savedFoods: readonly SavedFood[],
+  combined: readonly { routine: SavedFood; combined: Food }[] = [],
+): (food: Food) => SavedFood | undefined {
+  const buckets = new Map<string, { order: number; routine: SavedFood; food: Food }[]>();
+  let order = 0;
+  const add = (routine: SavedFood, food: Food) => {
+    const entry = { order: order++, routine, food };
+    for (const key of savedLookupKeys(food)) {
+      let bucket = buckets.get(key);
+      if (!bucket) { bucket = []; buckets.set(key, bucket); }
+      bucket.push(entry);
+    }
+  };
+  // Exact single-food matches must take priority over combined ones.
+  for (const routine of savedFoods) {
+    if (routine.foods.length === 1 && routine.foods[0]) add(routine, routine.foods[0]);
+  }
+  for (const entry of combined) add(entry.routine, entry.combined);
+  return food => {
+    let best: { order: number; routine: SavedFood; food: Food } | undefined;
+    const tested = new Set<number>();
+    for (const key of savedLookupKeys(food)) {
+      for (const candidate of buckets.get(key) ?? []) {
+        if (best && candidate.order >= best.order) break;
+        if (tested.has(candidate.order)) continue;
+        tested.add(candidate.order);
+        if (sameSavedFood(candidate.food, food)) best = candidate;
+      }
+    }
+    return best?.routine;
+  };
+}
 const HISTORY_ID = /^history:[0-9a-f]{64}$/;
 function entryKey(entry: FoodHistoryEntry): string {
   // Snapshot entries carry their key as the id so no hash is needed

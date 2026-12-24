@@ -173,3 +173,17 @@ describe('private photo and diary operation ownership', () => {
     expect(await result).toMatchObject({message:expect.stringContaining('account changed')});
   });
 });
+
+it('explicit deletion and logout never adopt a newer global credential', async()=>{
+  const auth=await import('../src/lib/oracleAuth');
+  vi.stubGlobal('fetch',vi.fn(async()=>login()));
+  await auth.verifyEmailOtp('new@example.test','123456');
+  const network=vi.fn(async()=>success({ok:true}));
+  vi.stubGlobal('fetch',network);
+  await expect(auth.oracleDeleteAccount('old-session')).rejects.toThrow('account changed');
+  await expect(auth.oracleLogout('old-session')).rejects.toThrow('account changed');
+  expect(network).not.toHaveBeenCalled();
+  await auth.oracleLogout('new-session',true);
+  expect(network).not.toHaveBeenCalled();
+  expect(await auth.oracleSessionToken()).toBeNull();
+});

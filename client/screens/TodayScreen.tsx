@@ -172,6 +172,7 @@ export default function TodayScreen() {
   const [healthSnapshot, setHealthSnapshot] = useState<{ owner: string | undefined; date: string; connected: boolean; summary: Pick<HealthSummary, 'date' | 'steps' | 'activeCalories'> | null } | null>(null);
   const appState = useMotionAppState();
   const reducedMotion = useReducedMotion();
+  const focused = useIsFocused();
   const foreground = appState !== 'background' && appState !== 'inactive';
   const [burnOpen, setBurnOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
@@ -217,21 +218,23 @@ export default function TodayScreen() {
   }, [foreground]));
   // Validate the rendered value as well as the async request; a mounted
   // tab must not briefly paint the previous user's or previous day's steps.
-  const health = healthSnapshot?.owner === owner && healthSnapshot?.date === clock.date ? healthSnapshot : null;
+  const health = healthSnapshot?.owner === owner && healthSnapshot?.date === clock.date && clock.date === localDate() ? healthSnapshot : null;
   const healthConnected = health ? health.connected : null;
   const healthSummary = health?.summary ?? null;
   useEffect(() => {
     setHealthSnapshot(previous => previous && (previous.owner !== owner || previous.date !== clock.date) ? null : previous);
   }, [owner, clock.date]);
-  const healthScopeRef = useRef({ owner, date: clock.date, foreground });
-  healthScopeRef.current = { owner, date: clock.date, foreground };
+  const healthScopeRef = useRef({ owner, date: clock.date, foreground, focused });
+  healthScopeRef.current = { owner, date: clock.date, foreground, focused };
   const refreshHealth = useCallback(async () => {
-    if (!foreground) return;
+    if (!foreground || !focused || localDate() !== clock.date) return;
     const request = ++healthRequestRef.current;
     const isCurrent = () => request === healthRequestRef.current
       && healthScopeRef.current.owner === owner
       && healthScopeRef.current.date === clock.date
-      && healthScopeRef.current.foreground;
+      && healthScopeRef.current.foreground
+      && healthScopeRef.current.focused
+      && localDate() === clock.date;
     try {
       const status = await getHealthStatus(owner);
       if (!isCurrent()) return;
@@ -244,7 +247,7 @@ export default function TodayScreen() {
     } catch {
       if (isCurrent()) setHealthSnapshot(null);
     }
-  }, [clock.date, foreground, owner]);
+  }, [clock.date, focused, foreground, owner]);
   useFocusEffect(useCallback(() => {
     if (!foreground) return undefined;
     void n.healthSyncMessage;

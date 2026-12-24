@@ -278,7 +278,7 @@ describe('round seventeen coach weather and hidden animations', () => {
     const progress = read('client/screens/ProgressScreen.tsx');
     expect(today).toContain('useFocusEffect(useCallback(() => {\n    if (!foreground) return undefined;\n    const tick = () => {');
     expect(today).toContain('const timer = setInterval(tick, 30000);');
-    expect(progress).toContain('if (!focused) return undefined;\n    let day = localDate();');
+    expect(progress).toContain('if (!focused) return undefined;\n    const next = createStepsRefreshClock(localDate());');
     expect(progress).toContain('const timer = setInterval(tick, 30000);');
   });
 });

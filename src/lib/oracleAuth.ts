@@ -291,9 +291,13 @@ export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | nu
   }
   return body.updatedAt;
 }
-export async function oracleLogout(): Promise<void> {
-  const usedToken = await getToken();
-  try { await call('/auth/logout', { method: 'POST', body: '{}' }, true, 30000, undefined, usedToken ?? undefined); } catch { /* clear locally anyway */ }
+export async function oracleLogout(expectedToken?: string | null, localOnly = false): Promise<void> {
+  const activeToken = await getToken();
+  if (expectedToken !== undefined && activeToken !== expectedToken) throw new Error('Your account changed. Please try again.');
+  const usedToken = activeToken;
+  if (usedToken && !localOnly) {
+    try { await call('/auth/logout', { method: 'POST', body: '{}' }, true, 30000, undefined, usedToken); } catch { /* clear locally anyway */ }
+  }
   await clearTokenIfSame(usedToken);
 }
 
@@ -384,9 +388,9 @@ export async function oracleDeletePhoto(photoId: string, expectedToken?: string)
   if (expectedToken !== undefined) await requireExpectedSession(expectedToken);
   await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true, 30000, undefined, expectedToken);
 }
-export async function oracleDeleteAccount(): Promise<void> {
-  const usedToken = await getToken();
-  await call('/account', { method: 'DELETE' }, true, 30000, undefined, usedToken ?? undefined);
+export async function oracleDeleteAccount(expectedToken?: string): Promise<void> {
+  const usedToken = await requireExpectedSession(expectedToken);
+  await call('/account', { method: 'DELETE' }, true, 30000, undefined, usedToken);
   await clearTokenIfSame(usedToken);
 }
 

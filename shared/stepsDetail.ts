@@ -758,3 +758,18 @@ export function deriveWalkingSessions(
       };
     });
 }
+
+/** Check every 30 seconds for a new local day, and only refresh the
+ * same day's native reading every 60 seconds. The caller owns the
+ * focus/foreground lifetime and creates a new clock on re-entry. */
+export function createStepsRefreshClock(dayAtStart: string): (day: string) => 'day' | 'interval' | null {
+  let day = dayAtStart;
+  let ticks = 0;
+  return nextDay => {
+    if (nextDay !== day) { day = nextDay; ticks = 0; return 'day'; }
+    ticks += 1;
+    if (ticks < 2) return null;
+    ticks = 0;
+    return 'interval';
+  };
+}

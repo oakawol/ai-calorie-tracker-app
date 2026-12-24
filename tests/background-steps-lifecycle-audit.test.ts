@@ -3,16 +3,18 @@ const mocked=vi.hoisted(()=>({
   os:'android',store:new Map<string,string>(), summary:vi.fn<()=>Promise<{steps:number|null}>>(),
   milestone:vi.fn<(steps:number|null,goal:number,accountId?:string,current?:()=>boolean)=>Promise<string|null>>(async()=> 'goal'), register:vi.fn(async()=>undefined), unregister:vi.fn(async()=>undefined),
   taskDefined:vi.fn(()=>true),taskRegistered:vi.fn(async()=>true),
+  setItem:vi.fn<(key:string,value:string)=>Promise<void>>(),
+  configure:vi.fn(async()=>true), subscribe:vi.fn(()=>({remove:()=>undefined})), clear:vi.fn(async()=>true), disable:vi.fn(async()=>true),
 }));
 vi.mock('react-native',()=>({Platform:{get OS(){return mocked.os;}}}));
 vi.mock('@kingstinct/react-native-healthkit',()=>({
-  isHealthDataAvailable:()=>true,UpdateFrequency:{hourly:1},configureBackgroundTypes:async()=>true,
-  enableBackgroundDelivery:async()=>true,clearBackgroundTypes:async()=>true,disableBackgroundDelivery:async()=>true,
-  subscribeToChanges:()=>({remove:()=>undefined}),
+  isHealthDataAvailable:()=>true,UpdateFrequency:{hourly:1},configureBackgroundTypes:mocked.configure,
+  enableBackgroundDelivery:async()=>true,clearBackgroundTypes:mocked.clear,disableBackgroundDelivery:mocked.disable,
+  subscribeToChanges:mocked.subscribe,
 }));
 vi.mock('expo',()=>({isRunningInExpoGo:()=>false}));
 vi.mock('@react-native-async-storage/async-storage',()=>({default:{
-  getItem:async(k:string)=>mocked.store.get(k)??null,setItem:async(k:string,v:string)=>{mocked.store.set(k,v);},
+  getItem:async(k:string)=>mocked.store.get(k)??null,setItem:mocked.setItem,
   getAllKeys:async()=>[...mocked.store.keys()],multiRemove:async(keys:string[])=>{keys.forEach(k=>mocked.store.delete(k));},
 }}));
 vi.mock('../src/services/healthConnect',()=>({getHealthConnectBackgroundStatus:async()=>({granted:true,featureAvailable:true}),readHealthConnectSummary:mocked.summary,requestHealthConnectBackgroundAccess:async()=>true}));
@@ -25,6 +27,7 @@ beforeEach(()=>{
   vi.resetModules();vi.clearAllMocks();mocked.store.clear();mocked.os='android';
   mocked.store.set(key,JSON.stringify({enabled:true,goal:8000,accountId:'old'}));
   mocked.summary.mockReset().mockResolvedValue({steps:9000});
+  mocked.setItem.mockReset().mockImplementation(async(key,value)=>{mocked.store.set(key,value);});
 });
 describe('background steps owner and resource lifecycle',()=>{
   it('a wake in flight cannot post a milestone after the active account changes',async()=>{
@@ -90,4 +93,28 @@ describe('background steps owner and resource lifecycle',()=>{
     await service.runBackgroundStepCheck();
     expect(mocked.milestone.mock.calls[0]?.[1]).toBe(8000);
   });
+});
+
+it('iOS re-enable during a slow disable write ends registered and enabled', async()=>{
+  mocked.os='ios';
+  const service=await import('../src/services/backgroundSteps');
+  await vi.waitFor(()=>expect(mocked.subscribe).toHaveBeenCalledTimes(1));
+  service.setBackgroundStepsAccount('old');
+  let release!:()=>void;
+  mocked.setItem.mockImplementationOnce(async(key,value)=>{
+    await new Promise<void>(resolve=>{release=resolve;});
+    mocked.store.set(key,value);
+  });
+  const disabling=service.disableBackgroundSteps();
+  await vi.waitFor(()=>expect(release).toBeDefined());
+  const enabling=service.enableBackgroundSteps(9000,'old');
+  // Neither registration nor teardown may overtake the pending disable.
+  await new Promise(resolve=>setTimeout(resolve,30));
+  expect(mocked.configure).not.toHaveBeenCalled();
+  release();
+  await Promise.all([disabling,enabling]);
+  expect(mocked.clear).toHaveBeenCalledTimes(1);
+  expect(mocked.configure).toHaveBeenCalledTimes(1);
+  expect((await service.getBackgroundStepsStatus('old'))).toMatchObject({enabled:true,registered:true});
+  expect(JSON.parse(mocked.store.get(key)!)).toMatchObject({enabled:true,accountId:'old',goal:9000});
 });

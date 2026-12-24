@@ -140,7 +140,7 @@ describe('round40 main', () => {
   it('progress steps load is guarded by owner and request', () => {
     const progress = read('client/screens/ProgressScreen.tsx');
     expect(progress).toContain(
-      'const isCurrent = () => request === stepsRequest.current && userRef.current === owner;',
+      'const isCurrent = () => request === stepsRequest.current && userRef.current === owner\n      && stepsVisibleRef.current && localDate() === date;',
     );
     expect(progress.match(/if \(!isCurrent\(\)\) return;/g)).toHaveLength(3);
     expect(progress).toContain('stepsRequest.current += 1;');

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
@@ -23,6 +23,9 @@ export default function UpdatePill() {
   const { downloadProgress, downloadedUpdate, availableUpdate } = updates;
   const [dismissedKey, setDismissedKey] = useState('');
   const [dots, setDots] = useState(1);
+  const [applyFailure, setApplyFailure] = useState<{ key: string; message: string } | null>(null);
+  const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
   const updateKey = downloadedUpdate?.updateId ?? availableUpdate?.updateId ?? 'update';
   const targetVersion = getUpdateTargetVersion(downloadedUpdate) ?? getUpdateTargetVersion(availableUpdate);
   const state = appUpdatePillState(updates);
@@ -58,7 +61,24 @@ export default function UpdatePill() {
   if (!supported || state === 'idle' || state === 'checking' || dismissedKey === `${updateKey}:${state}`) return null;
 
   const percent = downloadPercent(downloadProgress);
-  const label = updatePillLabel(state, targetVersion, percent, dots);
+  const failure = state === 'ready' && applyFailure?.key === updateKey ? applyFailure.message : null;
+  const label = state === 'ready' && applying ? 'Restarting…' : failure
+    ? 'Restart failed · tap to retry' : updatePillLabel(state, targetVersion, percent, dots);
+  const apply = async () => {
+    if (applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    setApplyFailure(null);
+    try {
+      void hapticGoalCelebration();
+      await applyAppUpdate();
+    } catch (error) {
+      setApplyFailure({ key: updateKey, message: error instanceof Error ? error.message : 'Could not restart. Try again.' });
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
   const pillWidth = Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32)));
 
   return (
@@ -85,12 +105,10 @@ export default function UpdatePill() {
           </View>
           <FeedbackPressable
             accessibilityRole="button"
-            accessibilityLabel={state === 'ready' ? `${label}. Tap to restart.` : label}
-            disabled={state !== 'ready'}
-            onPress={() => {
-              void hapticGoalCelebration();
-              void applyAppUpdate().catch(() => undefined);
-            }}
+            accessibilityLabel={failure ? `${label}. ${failure}` : state === 'ready' && !applying ? `${label}. Tap to restart.` : label}
+            accessibilityLiveRegion="polite"
+            disabled={state !== 'ready' || applying}
+            onPress={() => void apply()}
             style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
           >
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{label}</Text>

@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, AppState, Easing, PanResponder, useColorScheme, View } from 'react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { useReducedMotion } from './Motion';
@@ -18,12 +18,20 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
   const widthRef = useRef(1);
   const pulse = useStableAnimatedValue(0);
   const clamped = Math.min(1, Math.max(0, progress));
-  const nextPlayedCount = Math.min(bars.length, Math.max(0, Math.round(clamped * bars.length)));
-  const [playedCount, setPlayedCount] = useState(nextPlayedCount);
-
-  useEffect(() => {
-    setPlayedCount(current => (current === nextPlayedCount ? current : nextPlayedCount));
-  }, [nextPlayedCount]);
+  const playedCount = Math.min(bars.length, Math.max(0, Math.round(clamped * bars.length)));
+  // The native interpolation nodes depend on the waveform, not the
+  // playback position that updates ten times a second.
+  const geometry = useMemo(() => bars.map((rawLevel, i) => {
+    const level = Math.min(1, Math.max(0, Number.isFinite(rawLevel) ? rawLevel : 0));
+    const even = i % 2 === 0;
+    return {
+      height: 5 + Math.round(level * 16),
+      scaleY: pulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, even ? 1 + 0.14 * (0.4 + level) : 1 - 0.1 * (0.4 + level)],
+      }),
+    };
+  }), [bars, pulse]);
 
   useEffect(() => {
     if (!playing || reducedMotion) {
@@ -56,14 +64,16 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
     return () => { sub.remove(); stopLoop(); };
   }, [playing, pulse, reducedMotion]);
 
-  const seekFromX = (x: number) => onSeekRef.current(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
-  const pan = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: event => seekFromX(event.nativeEvent.locationX),
-    onPanResponderMove: event => seekFromX(event.nativeEvent.locationX),
-  })).current;
+  const pan = useMemo(() => {
+    const seekFromX = (x: number) => onSeekRef.current(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: event => seekFromX(event.nativeEvent.locationX),
+      onPanResponderMove: event => seekFromX(event.nativeEvent.locationX),
+    });
+  }, []);
 
   return (
     <View
@@ -78,14 +88,8 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
       {...pan.panHandlers}
       style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flex: 1, minWidth: 0, height: 30, overflow: 'hidden' }}
     >
-      {bars.map((rawLevel, i) => {
-        const level = Math.min(1, Math.max(0, Number.isFinite(rawLevel) ? rawLevel : 0));
+      {geometry.map(({ height, scaleY }, i) => {
         const played = i < playedCount;
-        const even = i % 2 === 0;
-        const scaleY = pulse.interpolate({
-          inputRange: [0, 1],
-          outputRange: [1, even ? 1 + 0.14 * (0.4 + level) : 1 - 0.1 * (0.4 + level)],
-        });
         return (
           <Animated.View
             key={i}
@@ -99,7 +103,7 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
               flexBasis: 0,
               minWidth: 1,
               maxWidth: 3,
-              height: 5 + Math.round(level * 16),
+              height,
               borderRadius: 2,
               backgroundColor: played ? (own ? '#FFFFFF' : dm.accent) : own ? 'rgba(255,255,255,0.55)' : dm.muted,
               transform: [{ scaleY }],

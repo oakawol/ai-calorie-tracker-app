@@ -27,7 +27,7 @@ describe('round eleven main screens track', () => {
     expect(sameSavedFood(food({}), food({ name: ' paneer ', serving: '100g' }))).toBe(true);
     expect(sameSavedFood(food({}), food({ macros: { calories: 266, protein: 18, carbs: 3.6, fat: 20 } }))).toBe(false);
     const log = read('client/screens/LogScreen.tsx');
-    expect(log).toContain('savedCandidates.some(saved => couldMatchSaved(saved, candidate))');
+    expect(log).toContain('createSavedFoodLookup(n.savedFoods, combinedSavedRoutines)');
     expect(log).toContain('const liked = isLiked(item);');
     expect(log).not.toContain('color={isLiked(item)');
     const library = read('client/FoodLibrary.tsx');
