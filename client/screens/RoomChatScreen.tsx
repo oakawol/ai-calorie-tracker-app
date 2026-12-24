@@ -107,7 +107,7 @@ import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
-import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate } from '../../shared/dates';
+import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate, sameChatTimestampMinute } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { resolveFiberGoalG, resolveWaterGoalMl, stepsKcal, sumMacros } from '../../shared/nutrition';
 import { waterIsFloor } from '../../shared/water';
@@ -246,7 +246,7 @@ function isEmojiOnly(text: string): boolean {
   return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
-type ChatRowFlags = { day: string; showDay: boolean; firstOfRun: boolean; lastOfRun: boolean };
+type ChatRowFlags = { day: string; showDay: boolean; showTime: boolean; firstOfRun: boolean; lastOfRun: boolean };
 type ChatDisplayItem =
   | ({ kind: 'message'; message: RoomMessage } & ChatRowFlags)
   | ({ kind: 'stack'; key: string; messages: RoomMessage[] } & ChatRowFlags)
@@ -423,10 +423,10 @@ function chatItemEqual(a: ChatDisplayItem, b: ChatDisplayItem): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'unread' && b.kind === 'unread') return a.key === b.key && a.count === b.count;
   if (a.kind === 'message' && b.kind === 'message') {
-    return a.message === b.message && a.day === b.day && a.showDay === b.showDay && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun;
+    return a.message === b.message && a.day === b.day && a.showDay === b.showDay && a.showTime === b.showTime && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun;
   }
   if ((a.kind === 'album' || a.kind === 'stack') && (b.kind === 'album' || b.kind === 'stack')) {
-    return a.key === b.key && a.day === b.day && a.showDay === b.showDay
+    return a.key === b.key && a.day === b.day && a.showDay === b.showDay && a.showTime === b.showTime
       && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun
       && (a.kind !== 'album' || b.kind !== 'album' || a.message === b.message)
       && a.messages.length === b.messages.length
@@ -8306,6 +8306,7 @@ export default function RoomChatScreen() {
     let dayStart = Number.POSITIVE_INFINITY;
     let dayEnd = Number.NEGATIVE_INFINITY;
     let cachedDay = '';
+    let lastTimestampAt: number | null = null;
     return items.map((item, index) => {
       if (item.kind === 'unread') return item;
       const message = item.kind === 'stack' ? item.messages[item.messages.length - 1]! : item.message;
@@ -8318,6 +8319,12 @@ export default function RoomChatScreen() {
       const day = cachedDay;
       const showDay = day !== lastDay;
       lastDay = day;
+      // Bubble runs keep sender-based corners/tails and receipts. The
+      // chronological time separator is shared by both directions, albums
+      // and deleted messages; an unread divider or system stack emits no
+      // clock label and must not reset it.
+      const showTime = item.kind !== 'stack' && !sameChatTimestampMinute(lastTimestampAt, message.createdAt);
+      if (item.kind !== 'stack') lastTimestampAt = message.createdAt;
       const prevItem = items[index - 1];
       const nextItem = items[index + 1];
       const prevMessage = prevItem?.kind === 'message' ? prevItem.message : null;
@@ -8326,6 +8333,7 @@ export default function RoomChatScreen() {
         ...item,
         day,
         showDay,
+        showTime,
         firstOfRun: !prevMessage || !sameMinuteChatRun(prevMessage, message),
         lastOfRun: !nextMessage || !sameMinuteChatRun(message, nextMessage),
       } as ChatDisplayItem;
@@ -8573,7 +8581,7 @@ export default function RoomChatScreen() {
   return (
     <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
-      {(showDay || (message.kind !== 'system' && firstOfRun)) && (
+      {(showDay || item.showTime) && (
         <View style={[styles.dayChip, activeTheme?.premiumArt && { backgroundColor: WALLPAPER_CONTRAST.pillBackground }]}>
           <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{showDay ? `${day}${message.kind === 'system' ? '' : ` ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
         </View>

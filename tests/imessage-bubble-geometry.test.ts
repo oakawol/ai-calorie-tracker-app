@@ -35,7 +35,7 @@ describe('iMessage V2 grouped text geometry', () => {
     expect(sameMinuteChatRun(first, { ...first, id: 'two', userId: 'other' })).toBe(false);
     expect(sameMinuteChatRun(first, { ...first, id: 'two', createdAt: time + 60000 })).toBe(false);
     expect(chatClockLabel(time)).toBe('7:36 pm');
-    expect(source).toContain("message.kind !== 'system' && firstOfRun");
+    expect(source).toContain("(showDay || item.showTime)");
     expect(source).toContain("own && (lastOfRun || tick === 'queued')");
     expect(source).toContain('chatClockLabel(message.createdAt)');
     expect(source).toContain('<View style={[styles.dayChip, activeTheme?.premiumArt && { backgroundColor: WALLPAPER_CONTRAST.pillBackground }]}>');

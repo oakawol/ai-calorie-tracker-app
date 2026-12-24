@@ -24,7 +24,7 @@ describe('premium room chat',()=>{
   it('keeps text timestamp above group, receipts below, and correct viewport reserve',()=>{
     const rows=screen.slice(screen.indexOf('const renderChatRow ='),screen.indexOf('const renderChatRowRef'));
     expect(rows).not.toContain('inlineTextMeta');
-    expect(rows).toContain("message.kind !== 'system' && firstOfRun");
+    expect(rows).toContain("(showDay || item.showTime)");
     expect(rows).toContain("{own && (lastOfRun || tick === 'queued')");
     expect(rows).toContain('{messageMeta}');
     expect(screen).toContain('marginTop: chatTopClearance');

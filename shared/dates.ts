@@ -230,6 +230,12 @@ export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now
   return label;
 }
 
+/** Time separators are chronological, independent of who sent the message. */
+export function sameChatTimestampMinute(previous: number | null, next: number): boolean {
+  return previous !== null && Number.isFinite(previous) && Number.isFinite(next)
+    && Math.floor(previous / 60_000) === Math.floor(next / 60_000);
+}
+
 export function chatClockLabel(at: number): string {
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) {
