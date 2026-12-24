@@ -111,18 +111,18 @@ describe('round 26 finding 3 unread jump highlight border reserve album flags', 
   });
 });
 
-describe('round 26 finding 4 emoji attach music in flow not cover', () => {
+describe('round 26 finding 4 emoji music in flow and floating attachment cover', () => {
   it('in flow panels do not cover, expanded music modal does', () => {
     const covered = screen.slice(
       screen.indexOf('const chatCovered ='),
       screen.indexOf('chatCoveredRef.current = chatCovered;'),
     );
     expect(covered).not.toContain('showEmoji');
-    expect(covered).not.toContain('showAttach');
+    expect(covered).toContain('showAttach');
     expect(covered).not.toContain('stickerMode');
     expect(covered).toContain('musicExpanded');
     expect(covered).toContain('showRoomSearch');
-    expect(screen).toContain('Emoji, sticker and attach panels sit in flow above the');
+    expect(screen).toContain('Emoji and sticker panels remain in flow. The attachment popover');
   });
 });
 

@@ -8,6 +8,7 @@ import {
   type UnreadMessageLike,
 } from '../shared/unreadChat';
 import { resolveAlbumReaction } from '../shared/chatReactions';
+import { attachmentPopoverLayout } from '../shared/attachmentPopover';
 
 const screen = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
@@ -107,8 +108,8 @@ describe('round 16 list and header', () => {
 
   it('pinned banner solid on android and header clears actions', () => {
     expect(screen).toContain("backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill");
-    expect(screen).toContain("alignSelf: 'stretch', maxWidth: '100%'");
-    expect(screen).toContain('width: 88');
+    expect(screen).toContain("alignSelf: 'center', maxWidth: '100%'");
+    expect(screen).toContain('width: floatingHeader.sideWidth');
     expect(screen).toContain('top={insets.top + 8 + floatingHeader.pillHeight + 8 + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)}');
   });
 
@@ -165,11 +166,14 @@ describe('round 16 sync and layout details', () => {
   });
 
   it('attach scrolls capped, mentions cap and shrink, composer 106', () => {
-    expect(screen).toContain('maxHeight: Math.min(430, windowHeight * 0.52)');
+    expect(screen).toContain("position: 'absolute', ...attachmentLayout");
+    const layout = attachmentPopoverLayout(390, 460, 44, 34, 106);
+    expect(layout.maxHeight).toBe(252);
+    expect(layout.bottom + layout.maxHeight).toBeLessThanOrEqual(460 - 44 - 16);
     expect(screen).toContain('.slice(0, 5)');
     expect(screen).toContain('maxHeight: 248');
     expect(screen).toContain("flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800'");
-    expect(screen).toContain('minHeight: 42, maxHeight: keyboardOpen ? 66 : 106');
+    expect(screen).toContain('minHeight: 44, maxHeight: keyboardOpen ? 66 : 106');
   });
 
   it('caption widths tie to media and badges sit top right', () => {

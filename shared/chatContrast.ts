@@ -25,7 +25,7 @@ export function contrastRatio(foreground: string, background: string): number {
 }
 
 export const DM_CHAT_DARK = {
-  bg: '#09090B', surface: '#121214', surfaceStrong: '#1C1C1E', line: '#38383A',
+  bg: '#000000', surface: '#121214', surfaceStrong: '#1C1C1E', line: '#38383A',
   text: '#FFFFFF', muted: '#A8A8A8', accent: '#0068D9', accentText: '#FFFFFF',
   own: '#0068D9', ownText: '#FFFFFF', ownMeta: '#FFFFFF',
   other: '#29292C', otherText: '#FFFFFF', otherMeta: '#D1D1D6',

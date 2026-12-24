@@ -61,6 +61,7 @@ describe('Android chat hardware back and platform picker entry points', () => {
     const registerHandler = (fn: () => (() => void) | undefined) => { cleanup = fn(); };
     const context = {
       activeRoomId: 'room', showAiChat: false, leaveChat,
+      showAttach: false, attachPanel: 'main', setShowAttach: vi.fn(), setAttachPanel: vi.fn(),
       useCallback: (fn: unknown) => fn,
       // Navigation mounts screens even when blurred. Ordinary effects run
       // at mount; focus effects only subscribe on focus.
@@ -76,6 +77,15 @@ describe('Android chat hardware back and platform picker entry points', () => {
     context.useFocusEffect = registerHandler;
     execute(source, context);
     expect(currentHandler?.()).toBe(true);
+    expect(leaveChat).toHaveBeenCalledOnce();
+    context.showAttach = true;
+    context.attachPanel = 'games';
+    expect(currentHandler?.()).toBe(true);
+    expect(context.setAttachPanel).toHaveBeenCalledWith('main');
+    expect(leaveChat).toHaveBeenCalledOnce();
+    context.attachPanel = 'main';
+    expect(currentHandler?.()).toBe(true);
+    expect(context.setShowAttach).toHaveBeenCalledWith(false);
     expect(leaveChat).toHaveBeenCalledOnce();
     cleanup?.();
     expect(currentHandler).toBeUndefined();

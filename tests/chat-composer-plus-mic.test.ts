@@ -15,7 +15,7 @@ describe('chat composer plus and mic', () => {
     expect(composer).toContain("outputRange: ['0deg', '45deg']");
   });
 
-  it('opens one glass sheet with only the approved actions', () => {
+  it('opens one floating glass popover with only the approved actions', () => {
     for (const label of ['Media', 'Documents', 'Camera', 'Steps', 'Games']) {
       expect(roomChat).toContain(`label: '${label}'`);
     }
@@ -23,7 +23,8 @@ describe('chat composer plus and mic', () => {
       expect(roomChat).not.toContain(`label: '${label}'`);
     }
     expect(roomChat).toContain('Add to chat');
-    expect(roomChat).toContain('Media and more together');
+    expect(roomChat).toContain('accessibilityViewIsModal={showAttach}');
+    expect(roomChat).toContain('attachmentPopoverLayout(windowWidth, windowHeight, insets.top, composerBottomTarget, attachmentAnchorHeight)');
     expect(roomChat).toContain("sendGalleryMedia(['images', 'videos'])");
     expect(roomChat).not.toContain("sendGalleryMedia(['images'])");
     expect(roomChat).not.toContain("sendGalleryMedia(['videos'])");
@@ -33,9 +34,10 @@ describe('chat composer plus and mic', () => {
   });
 
   it('uses layered translucent glass with spring rise and reduced motion fade', () => {
-    expect(roomChat).toContain("backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'");
+    expect(roomChat).toContain("backgroundColor: colorScheme === 'light' ? 'rgba(250,250,252,0.96)' : 'rgba(30,30,33,0.96)'");
     expect(roomChat).toContain('LinearGradient');
-    expect(roomChat).toContain('shadowRadius: 24');
+    expect(roomChat).toContain('borderRadius: 30');
+    expect(roomChat).toContain("minHeight: 48, flexDirection: 'row'");
     expect(roomChat).toContain('Animated.spring(attachAnim');
     expect(roomChat).toContain('reducedMotion');
     expect(roomChat).not.toContain('Send something');

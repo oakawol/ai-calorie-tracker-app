@@ -29,7 +29,7 @@ describe('premium room chat',()=>{
     expect(rows).toContain('{messageMeta}');
     expect(screen).toContain('marginTop: loading && !messages.length ? 0 : chatTopClearance');
     expect(screen).toContain('viewOffset: 8');
-    expect(floatingChatHeaderClearance(320,24)).toBe(128);
+    expect(floatingChatHeaderClearance(320,24)).toBe(154);
     expect(screen).toContain('const showSharedWallpaper = wallpaper.showShared === true');
     expect(screen).toContain('const activeThemeId = !showSharedWallpaper ? null');
     expect(screen).toContain("label: 'Clean', shared: false");

@@ -7,6 +7,7 @@ import { createPhotoViewerGestures, type PhotoGestureBridge, type PhotoGestureDi
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import { attachmentPopoverLayout } from '../../shared/attachmentPopover';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, type RecordingOptions } from 'expo-audio';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import Ban from 'lucide-react-native/icons/ban';
@@ -61,6 +62,8 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
+import Svg, { Path } from 'react-native-svg';
+import { CHAT_BUBBLE_TAIL_PATH, groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
@@ -96,7 +99,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
-import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
+import { directChatPeer, floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
@@ -2201,9 +2204,10 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   onSend: () => void;
   onRecord: () => void;
   onAttach: () => void;
+  onAttachmentAnchorLayout: (height: number) => void;
 }>(function RoomComposer({
   initialValue, busy, attachOpen, composerBottom, dm, floatingGlass, blurTint, safeMode = false,
-  keyboardOpen, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach,
+  keyboardOpen, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach, onAttachmentAnchorLayout,
 }, ref) {
   const [text, setText] = useState(initialValue);
   const inputRef = useRef<TextInput | null>(null);
@@ -2222,13 +2226,14 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <Animated.View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12, marginBottom: composerBottom }}>
-      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: dm.surfaceStrong, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+    <Animated.View onLayout={event => onAttachmentAnchorLayout(event.nativeEvent.layout.height)} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12, marginBottom: composerBottom }}>
+      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: floatingGlass.circle, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        {!safeMode && !keyboardOpen && <GuardedBlurView intensity={36} tint={blurTint} fallbackColor={floatingGlass.circle} />}
         <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
           <Plus size={24} color={floatingGlass.text} strokeWidth={2.4} />
         </Animated.View>
       </FeedbackPressable>
-      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: keyboardOpen ? dm.input : floatingGlass.composer }}>
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer }}>
       {!safeMode && !keyboardOpen && <GuardedBlurView intensity={36} tint={blurTint} fallbackColor={floatingGlass.composer} />}
       <TextInput
         ref={inputRef}
@@ -2239,7 +2244,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={floatingGlass.muted}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 8, paddingBottom: 8, paddingLeft: 13, paddingRight: 4 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 44, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 10, paddingBottom: 10, paddingLeft: 14, paddingRight: 4 }}
         onFocus={onFocus}
         onBlur={onBlur}
         onChangeText={value => {
@@ -2634,6 +2639,10 @@ export default function RoomChatScreen() {
   const [showAttach, setShowAttach] = useState(false);
   const [attachMounted, setAttachMounted] = useState(false);
   const [attachPanel, setAttachPanel] = useState<'main' | 'games'>('main');
+  const [attachmentAnchorHeight, setAttachmentAnchorHeight] = useState(44);
+  const onAttachmentAnchorLayout = useCallback((height: number) => {
+    if (Number.isFinite(height) && height > 0) setAttachmentAnchorHeight(current => Math.abs(current - height) < 1 ? current : height);
+  }, []);
   // Busy is per game message, never room wide: one slow move
   // used to grey every game card in the chat and block a move
   // on any other game until it landed.
@@ -2652,8 +2661,9 @@ export default function RoomChatScreen() {
       return () => animation.stop();
     }
     const animation = Animated.timing(attachAnim, { toValue: 0, duration: reducedMotion ? 90 : 170, easing: Easing.in(Easing.quad), useNativeDriver: true });
-    animation.start(({ finished }) => { if (finished) { setAttachMounted(false); setAttachPanel('main'); } });
-    return () => animation.stop();
+    let current = true;
+    animation.start(({ finished }) => { if (finished && current) setAttachMounted(false); });
+    return () => { current = false; animation.stop(); };
   }, [showAttach, attachAnim, reducedMotion]);
   const [showCreate, setShowCreate] = useState(false);
   const [notificationRoomId, setNotificationRoomId] = useState<string | null>(null);
@@ -3355,19 +3365,24 @@ export default function RoomChatScreen() {
   useLayoutEffect(() => {
     if (!screenFocused && (recordingRef.current || voiceStartingRef.current !== null) && !voicePreviewRef.current) cancelVoiceSession();
   }, [cancelVoiceSession, screenFocused]);
-  // Emoji, sticker and attach panels sit in flow above the
-  // composer and shrink the list, so the rows still viewable
-  // are really seen and swipes still work. Only true overlays
-  // cover the chat: sheets, viewers, search, another tab and
-  // the expanded music modal. The music mini player is in
-  // flow too and never covers.
-  const chatCovered = !screenFocused || showAiChat || showRoomSearch
+  // Emoji and sticker panels remain in flow. The attachment popover
+  // now floats over the chat, so pause viewability/read tracking while
+  // it covers messages without moving the message list.
+  const chatCovered = !screenFocused || showAiChat || showRoomSearch || showAttach
     || !!actionFor || !!reactionFor || !!fullImage || !!fullVideo
     || !!albumDraft || !!pfpView || showMembers || showWallpaper
     || showIcon || showCamera || !!notificationRoomId
     || musicExpanded
     || !!voicePreview;
   chatCoveredRef.current = chatCovered;
+  useEffect(() => {
+    if (!screenFocused || !activeRoomId || recording || voicePreview) setShowAttach(false);
+  }, [screenFocused, activeRoomId, recording, voicePreview]);
+  useEffect(() => {
+    if (!showAttach) return;
+    const listener = AppState.addEventListener('change', state => { if (state !== 'active') setShowAttach(false); });
+    return () => listener.remove();
+  }, [showAttach]);
 
   useEffect(() => {
     const nextExpiryAt = nextPresenceExpiryAt(typersByRoom, voiceRecorders);
@@ -3559,11 +3574,16 @@ export default function RoomChatScreen() {
   useFocusEffect(useCallback(() => {
     if (!activeRoomId && !showAiChat) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showAttach) {
+        if (attachPanel === 'games') setAttachPanel('main');
+        else setShowAttach(false);
+        return true;
+      }
       leaveChat();
       return true;
     });
     return () => subscription.remove();
-  }, [activeRoomId, showAiChat, leaveChat]));
+  }, [activeRoomId, showAiChat, leaveChat, showAttach, attachPanel]));
 
   useEffect(() => {
     const captured = captureAccount();
@@ -8342,8 +8362,8 @@ export default function RoomChatScreen() {
     return (
       <View>
         {showDay && (
-          <View style={[styles.dayChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
+          <View style={styles.dayChip}>
+            <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{day}</Text>
           </View>
         )}
         <FeedbackPressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
@@ -8391,6 +8411,9 @@ export default function RoomChatScreen() {
   const day = item.day;
   const showDay = item.showDay;
   const bareEmoji = message.kind === 'text' && !hasReply && !message.deleted && !message.forwarded && isEmojiOnly(message.text);
+  const bubbleFill = own ? (activeTheme ? activeTheme.txGrad[0] : dm.own) : (activeTheme ? activeTheme.rxBg : dm.other);
+  const textBubble = message.kind === 'text' && !message.deleted && !bareEmoji;
+  const bubbleTail = showGroupedTextTail(message.kind, lastOfRun, !!message.deleted, bareEmoji, bubbleFill);
   const pinned = pinnedIdSet.has(message.id) || (!!message.albumCanonicalId && pinnedIdSet.has(message.albumCanonicalId));
   const metaColor = wallpaperContrast ? WALLPAPER_CONTRAST.pillText : presetWallpaper ? '#5B4A2F' : dm.muted;
   const tick = roomTickState(message);
@@ -8400,7 +8423,7 @@ export default function RoomChatScreen() {
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 3, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
       {pinned && <Pin size={11} color={metaColor} accessibilityLabel="Pinned message" />}
       {!!message.editedAt && !message.deleted && <Text style={{ color: metaColor, fontSize: 11 }}>Edited</Text>}
-      {own && (lastOfRun || tick === 'queued') && <Text accessibilityLabel={tick === 'queued' ? 'Queued. It will send when you are back online' : receipt} style={{ color: metaColor, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>{receipt}</Text>}
+      {own && (lastOfRun || tick === 'queued') && <Text accessibilityLabel={tick === 'queued' ? 'Queued. It will send when you are back online' : receipt} style={{ color: metaColor, fontSize: 11, lineHeight: 14, fontWeight: '400' }}>{receipt}</Text>}
     </View>
   ) : null;
 
@@ -8408,8 +8431,8 @@ export default function RoomChatScreen() {
     <SlideInMessage fresh={!heavyChat && freshIds.has(message.id)} slideKey={`${room.id}:${message.id}`}>
     <View>
       {(showDay || (message.kind !== 'system' && firstOfRun)) && (
-        <View style={[styles.dayChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-          <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '600' }}>{showDay ? `${day}${message.kind === 'system' ? '' : ` · ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
+        <View style={styles.dayChip}>
+          <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{showDay ? `${day}${message.kind === 'system' ? '' : ` ${chatClockLabel(message.createdAt)}`}` : chatClockLabel(message.createdAt)}</Text>
         </View>
       )}
       {message.kind === 'system' ? (
@@ -8437,7 +8460,7 @@ export default function RoomChatScreen() {
         setReplyTo(replyTarget); setEditing(null); composerRef.current?.focus();
       } }} onReact={() => { if (!message.deleted && !message.queued && !chatCoveredRef.current) setReactionFor(reactionTarget); }}>
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 3 : 1, marginBottom: hasReactions ? 8 : lastOfRun ? 4 : 1 }]}>
-        {!own && message.kind !== 'voice' && (
+        {!own && room.memberCount !== 2 && message.kind !== 'voice' && (
           <View style={{ width: 28, height: lastOfRun ? 28 : 0, flexShrink: 0, marginBottom: lastOfRun && showMessageMeta ? (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) : 0 }}>
             {lastOfRun && <FeedbackPressable feedback={false} android_ripple={BUBBLE_NESTED_RIPPLE} accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
           </View>
@@ -8451,13 +8474,11 @@ export default function RoomChatScreen() {
           style={[
             styles.bubble,
             { maxWidth: '100%' },
-            own
+            textBubble ? groupedTextBubbleCorners(own, firstOfRun, lastOfRun) : own
               ? { borderTopRightRadius: firstOfRun ? 19 : 6, borderBottomRightRadius: lastOfRun ? 6 : 19 }
               : { borderTopLeftRadius: firstOfRun ? 19 : 6, borderBottomLeftRadius: lastOfRun ? 6 : 19 },
             bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : bareEmoji ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null,
-            own
-              ? { backgroundColor: bareMedia || bareEmoji ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own }
-              : { backgroundColor: bareMedia || bareEmoji ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other },
+            { backgroundColor: bareMedia || bareEmoji ? 'transparent' : bubbleFill },
             // Border space is always reserved and the highlight
             // color applies last. The own and other styles used
             // to override the highlight border away, and a border
@@ -8470,6 +8491,13 @@ export default function RoomChatScreen() {
                 : 'transparent',
             },
           ]}>
+          {bubbleTail && (
+            <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.bubbleTail, own ? styles.bubbleTailOwn : styles.bubbleTailOther]}>
+              <Svg width={12} height={14} viewBox="0 0 12 14">
+                <Path d={CHAT_BUBBLE_TAIL_PATH} fill={bubbleFill} />
+              </Svg>
+            </View>
+          )}
           {!!message.forwarded && !message.deleted && (
             <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
           )}
@@ -9149,10 +9177,17 @@ export default function RoomChatScreen() {
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
   const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
-  const flatChatHeader = { backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 } as const;
+  const headerPeer = directChatPeer(activeRoom, me);
+  const firstOther = me ? activeRoom.members.find(member => member.userId !== me) : undefined;
+  const headerCircleStyle = {
+    overflow: 'hidden' as const, width: floatingHeader.actionSize, height: floatingHeader.actionSize,
+    borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border,
+    shadowOpacity: 0, elevation: 0,
+  };
   // Restrict the actual viewport below chrome: the pinned/search bars
   // cannot cover messages or intercept taps in the scrolling list.
   const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
+  const attachmentLayout = attachmentPopoverLayout(windowWidth, windowHeight, insets.top, composerBottomTarget, attachmentAnchorHeight);
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
@@ -9206,16 +9241,20 @@ export default function RoomChatScreen() {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
       {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling} />}
       {chatListReady && !heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: floatingGlass.border, elevation: 0 }]}>
-        <View style={{ width: 88, alignItems: 'flex-start', justifyContent: 'center', transform: [{ translateY: -10 }] }}>
-        <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
-          <ChevronLeft size={floatingHeader.backIconSize} color={colorScheme === 'light' && !wallpaperContrast ? dm.accent : '#58A6FF'} strokeWidth={2.2} />
+      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
+        <View style={{ width: floatingHeader.sideWidth, alignItems: 'flex-start', alignSelf: 'flex-start', marginTop: floatingHeader.actionTop }}>
+        <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle]}>
+          <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>
         </View>
-        <View style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: 1 }}>
-        <FeedbackPressable hitSlop={4} accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { const other = activeRoom.members.find(member => member.userId !== me); if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (other) setPfpView({ name: memberDisplayName(other) || other.displayName, userId: other.userId, avatarRef: other.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
-          <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }, flatChatHeader]}>
-            <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
+        <View style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: floatingHeader.pillGap }}>
+        <FeedbackPressable hitSlop={0} accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer), userId: headerPeer.userId, avatarRef: headerPeer.avatarId }); else if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (firstOther) setPfpView({ name: memberDisplayName(firstOther), userId: firstOther.userId, avatarRef: firstOther.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+          <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border, shadowOpacity: 0, elevation: 0 }]}>
+            {headerPeer ? (
+              <ProfileAvatar name={memberDisplayName(headerPeer)} userId={headerPeer.userId} avatarRef={headerPeer.avatarId} size={floatingHeader.avatarSize} />
+            ) : (
+              <RoomIconView room={activeRoom} accountId={me} fallbackName={firstOther ? memberDisplayName(firstOther) : activeRoom.name} fallbackUserId={firstOther?.userId} fallbackAvatarRef={firstOther?.avatarId} size={floatingHeader.avatarSize - 2} />
+            )}
           </View>
           {activeRecorders.length ? (
             <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
@@ -9225,10 +9264,10 @@ export default function RoomChatScreen() {
             <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, minWidth: 0, alignSelf: 'stretch', maxWidth: '100%', alignItems: 'center', height: 24, marginLeft: 0, marginRight: 0, paddingVertical: 0, paddingLeft: 0, paddingRight: 0, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }, flatChatHeader]}>
+        <FeedbackPressable accessibilityLabel="Open chat profile" hitSlop={{ top: 0, bottom: 16, left: 0, right: 0 }} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, minWidth: 0, alignSelf: 'center', maxWidth: '100%', alignItems: 'center', height: floatingHeader.namePillHeight, paddingVertical: 0, paddingHorizontal: 10, borderWidth: StyleSheet.hairlineWidth, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
             <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
-
+            <ChevronRight size={14} color={floatingGlass.muted} strokeWidth={2.4} />
           </View>
         </FeedbackPressable>
           {(() => {
@@ -9242,19 +9281,19 @@ export default function RoomChatScreen() {
             return (
               <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: Math.min(windowWidth - 24, 300), flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
                 {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 11, fontWeight: '600' }}>Secret ·</Text></View>}
-                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '500', includeFontPadding: false }}>
                   {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
                 </Text>
               </View>
             );
           })()}
         </View>
-        <View style={{ width: 88, flexDirection: 'row', justifyContent: 'flex-end', transform: [{ translateY: -10 }] }}>
-        <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
-          {showRoomSearch ? <X size={21} color={dm.accent} strokeWidth={2} /> : <Search size={21} color={dm.accent} strokeWidth={2} />}
+        <View style={{ width: floatingHeader.sideWidth, flexDirection: 'row', justifyContent: 'flex-end', alignSelf: 'flex-start', marginTop: floatingHeader.actionTop, gap: floatingHeader.actionGap }}>
+        <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} hitSlop={0} style={[styles.headerCircle, headerCircleStyle]}>
+          {showRoomSearch ? <X size={21} color={floatingGlass.text} strokeWidth={2} /> : <Search size={21} color={floatingGlass.text} strokeWidth={2} />}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, { width: 44, height: 44 }, flatChatHeader]}>
-          <MoreHorizontal size={23} color={dm.accent} strokeWidth={2.2} />
+        <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, headerCircleStyle]}>
+          <MoreHorizontal size={23} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>
         </View>
       </View>
@@ -9792,122 +9831,6 @@ export default function RoomChatScreen() {
       )}
       <VideoUploadCards accountId={accountId} roomId={activeRoom.id} heavyChat={heavyChat} customWallpaper={!!(activeTheme || presetWallpaper || showWallpaperPhoto)} glass={floatingGlass}
         accent={dm.accent} danger={colors.danger} blurTint={headerBlurTint} scheme={colorScheme} />
-      {attachMounted && !recording && !voicePreview && (
-        <Animated.View
-          accessibilityLabel="Add to chat"
-          style={{
-            marginHorizontal: 10,
-            marginBottom: 8,
-            borderRadius: 30,
-            overflow: 'hidden',
-            borderWidth: 1,
-            borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.22)',
-            backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)',
-            shadowColor: '#000000',
-            shadowOpacity: colorScheme === 'light' ? 0.16 : 0.5,
-            shadowRadius: 24,
-            shadowOffset: { width: 0, height: 10 },
-            elevation: 14,
-            opacity: attachAnim,
-            transform: [
-              { translateY: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 34, 0] }) },
-              { scale: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 1 : 0.96, 1] }) },
-            ],
-          }}
-        >
-          {!heavyChat && <GuardedBlurView intensity={56} tint={colorScheme === 'light' ? 'light' : 'dark'} fallbackColor={colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'} />}
-          <LinearGradient
-            pointerEvents="none"
-            colors={colorScheme === 'light' ? ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.12)', 'rgba(249,115,22,0.08)'] : ['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.03)', 'rgba(249,115,22,0.10)']}
-            locations={[0, 0.45, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 24, right: 24, height: 1, backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.38)' }} />
-          <ScrollView style={{ maxHeight: Math.min(430, windowHeight * 0.52) }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 12 }}>
-            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.22)' : 'rgba(255,255,255,0.32)' }} />
-            <View>
-              <Text style={{ color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.3 }}>Add to chat</Text>
-              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>Media and more together</Text>
-            </View>
-            {attachPanel === 'main' && (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {([
-                  { label: 'Media', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
-                  { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
-                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { if (busyRef.current) return; setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, replyToId: replyTo?.id, sourceDraft: draftRef.current }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId && !busyRef.current) setShowCamera(true); }, 350); } },
-                  { label: 'Steps', color: '#22C55E', Icon: Footprints, onPress: () => void sendSteps() },
-                  { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
-                ] as const).map(({ label, color, Icon, onPress }) => (
-                  <FeedbackPressable
-                    key={label}
-                    accessibilityLabel={label}
-                    accessibilityState={{ disabled: busy, busy }}
-                    disabled={busy}
-                    onPress={() => { void hapticStrongSelection(); onPress(); }}
-                    style={{
-                      opacity: busy ? 0.45 : 1,
-                      flexBasis: '30%',
-                      flexGrow: 1,
-                      alignItems: 'center',
-                      gap: 7,
-                      paddingVertical: 12,
-                      paddingHorizontal: 2,
-                      borderRadius: 20,
-                      borderWidth: 1,
-                      borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)',
-                      backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)',
-                    }}
-                  >
-                    <View style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}2E`, borderWidth: 1, borderColor: `${color}55` }}>
-                      <Icon size={24} color={color} strokeWidth={2.1} />
-                    </View>
-                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '800' }}>{label}</Text>
-                  </FeedbackPressable>
-                ))}
-              </View>
-            )}
-            {attachPanel === 'games' && (
-              <View style={{ gap: 8 }}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {CHAT_GAME_TYPES.map(gameType => (
-                    <FeedbackPressable
-                      key={gameType}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Start ${CHAT_GAME_LABELS[gameType]}`}
-                      accessibilityState={{ disabled: busy, busy }}
-                      disabled={busy}
-                      onPress={() => { void hapticStrongSelection(); void startChatGame(gameType); }}
-                      style={{
-                        opacity: busy ? 0.45 : 1,
-                        flexBasis: '30%', flexGrow: 1, alignItems: 'center', gap: 5,
-                        paddingVertical: 13, paddingHorizontal: 4, borderRadius: 20, borderWidth: 1,
-                        borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)',
-                        backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)',
-                      }}
-                    >
-                      <Text style={{ fontSize: 30, lineHeight: 36 }}>
-                        {gameType === 'tic-tac-toe' ? '❌' : gameType === 'connect-four' ? '🔴' : gameType === 'rock-paper-scissors' ? '✊' : gameType === 'dice' ? '🎲' : gameType === 'number-guess' ? '🔢' : '🃏'}
-                      </Text>
-                      <Text numberOfLines={2} style={{ color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900', textAlign: 'center' }}>
-                        {CHAT_GAME_LABELS[gameType]}
-                      </Text>
-                      <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 10.5, lineHeight: 14, textAlign: 'center' }}>
-                        {CHAT_GAME_HINTS[gameType]}
-                      </Text>
-                    </FeedbackPressable>
-                  ))}
-                </View>
-                <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17, textAlign: 'center' }}>
-                  Invite opens in chat. First player to accept joins the game
-                </Text>
-                <FeedbackPressable accessibilityLabel="Back to all attachments" onPress={() => setAttachPanel('main')} style={{ alignItems: 'center', paddingVertical: 11, borderRadius: 999, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.06)' : 'rgba(255,255,255,0.08)' }}>
-                  <Text style={{ color: colors.text, fontWeight: '900', fontSize: 14 }}>Back</Text>
-                </FeedbackPressable>
-              </View>
-            )}
-          </ScrollView>
-        </Animated.View>
-      )}
       {!!activeRoom.silentSend && (
         <View accessibilityLabel="Silent mode on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <BellOff size={14} color={dm.accent} strokeWidth={2.5} />
@@ -9997,10 +9920,86 @@ export default function RoomChatScreen() {
             updateMentionQuery(draftRef.current, cursor);
           }}
           attachOpen={showAttach}
+          onAttachmentAnchorLayout={onAttachmentAnchorLayout}
           onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) { composerFollowRoomRef.current = activeRoom.id; followComposerViewport(); } void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
-          onAttach={() => { void hapticStrongSelection(); if (!showAttach) Keyboard.dismiss(); setShowAttach(current => !current); }}
+          onAttach={() => { void hapticStrongSelection(); if (!showAttach) { Keyboard.dismiss(); setAttachPanel('main'); } setShowAttach(current => !current); }}
         />
+      )}
+      {attachMounted && !recording && !voicePreview && (
+        <View pointerEvents={showAttach ? 'box-none' : 'none'} accessibilityViewIsModal={showAttach}
+          accessibilityElementsHidden={!showAttach} importantForAccessibility={showAttach ? 'yes' : 'no-hide-descendants'}
+          style={{ ...StyleSheet.absoluteFillObject, zIndex: 65, elevation: 65 }}>
+          <FeedbackPressable feedback={false} accessibilityRole="button" accessibilityLabel="Close attachments"
+            onPress={() => setShowAttach(false)} style={StyleSheet.absoluteFill}>
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: attachAnim, bottom: composerBottomTarget + attachmentAnchorHeight, backgroundColor: colorScheme === 'light' ? 'rgba(0,0,0,0.13)' : 'rgba(0,0,0,0.35)' }]} />
+          </FeedbackPressable>
+          <Animated.View accessibilityLabel="Add to chat" style={{
+            position: 'absolute', ...attachmentLayout,
+            borderRadius: 30, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
+            borderColor: colorScheme === 'light' ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.24)',
+            backgroundColor: colorScheme === 'light' ? 'rgba(250,250,252,0.96)' : 'rgba(30,30,33,0.96)',
+            opacity: attachAnim,
+            transform: [
+              { translateY: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 12, 0] }) },
+              { scale: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 1 : 0.97, 1] }) },
+            ],
+          }}>
+            {!heavyChat && <GuardedBlurView intensity={36} tint={colorScheme === 'light' ? 'light' : 'dark'} fallbackColor={colorScheme === 'light' ? 'rgba(250,250,252,0.96)' : 'rgba(30,30,33,0.96)'} androidParentSurface />}
+            <LinearGradient pointerEvents="none"
+              colors={colorScheme === 'light' ? ['rgba(255,255,255,0.24)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.06)', 'rgba(255,255,255,0)']}
+              style={StyleSheet.absoluteFill} />
+            <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 14, gap: 5 }}>
+              {attachPanel === 'main' && (
+                <View style={{ gap: 5 }}>
+                {([
+                  { label: 'Camera', color: '#626268', Icon: Camera, onPress: () => { if (busyRef.current) return; setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, replyToId: replyTo?.id, sourceDraft: draftRef.current }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId && !busyRef.current) setShowCamera(true); }, 350); } },
+                  { label: 'Media', color: '#8B5CF6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
+                  { label: 'Documents', color: '#2589F5', Icon: FileText, onPress: () => void sendDocument() },
+                  { label: 'Steps', color: '#F97316', Icon: Footprints, onPress: () => void sendSteps() },
+                  { label: 'Games', color: '#43A047', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
+                ] as const).map(({ label, color, Icon, onPress }) => (
+                    <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={label}
+                      accessibilityState={{ disabled: busy, busy }} disabled={busy}
+                      onPress={() => { if (!busyRef.current) { void hapticStrongSelection(); onPress(); } }}
+                      style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 16, opacity: busy ? 0.45 : 1 }}>
+                      <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: color, flexShrink: 0 }}>
+                        <Icon size={22} color="#FFFFFF" strokeWidth={2.1} />
+                      </View>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+                        style={{ color: colorScheme === 'light' ? '#151518' : '#FAFAFA', flex: 1, minWidth: 0, fontSize: 17, lineHeight: 23, fontWeight: '600' }}>{label}</Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+              )}
+              {attachPanel === 'games' && (
+                <View style={{ gap: 5 }}>
+                  <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to all attachments" onPress={() => setAttachPanel('main')}
+                    style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 }}>
+                    <ChevronLeft size={22} color={dm.accent} />
+                    <Text style={{ color: colorScheme === 'light' ? '#151518' : '#FAFAFA', fontWeight: '700', fontSize: 16 }}>Games</Text>
+                  </FeedbackPressable>
+                  {CHAT_GAME_TYPES.map(gameType => (
+                    <FeedbackPressable key={gameType} accessibilityRole="button" accessibilityLabel={`Start ${CHAT_GAME_LABELS[gameType]}`}
+                      accessibilityState={{ disabled: busy, busy }} disabled={busy}
+                      onPress={() => { if (!busyRef.current) { void hapticStrongSelection(); void startChatGame(gameType); } }}
+                      style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4, paddingHorizontal: 6, opacity: busy ? 0.45 : 1, borderRadius: 16 }}>
+                      <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colorScheme === 'light' ? '#E7E7EC' : '#414145', flexShrink: 0 }}>
+                        <Text style={{ fontSize: 22, lineHeight: 29 }}>{gameType === 'tic-tac-toe' ? '❌' : gameType === 'connect-four' ? '🔴' : gameType === 'rock-paper-scissors' ? '✊' : gameType === 'dice' ? '🎲' : gameType === 'number-guess' ? '🔢' : '🃏'}</Text>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={2} style={{ color: colorScheme === 'light' ? '#151518' : '#FAFAFA', fontSize: 15, lineHeight: 20, fontWeight: '700' }}>{CHAT_GAME_LABELS[gameType]}</Text>
+                        <Text numberOfLines={2} style={{ color: colorScheme === 'light' ? '#616167' : '#B6B6BC', fontSize: 12, lineHeight: 15 }}>{CHAT_GAME_HINTS[gameType]}</Text>
+                      </View>
+                    </FeedbackPressable>
+                  ))}
+                  <Text style={{ color: colorScheme === 'light' ? '#616167' : '#B6B6BC', fontSize: 12, lineHeight: 16, paddingHorizontal: 6 }}>Invite opens in chat. First player to accept joins the game</Text>
+                </View>
+              )}
+            </ScrollView>
+          </Animated.View>
+        </View>
       )}
       {!!toastText && (
         <View style={{ position: 'absolute', alignSelf: 'center', bottom: Platform.OS === 'ios' && keyboardOpen ? keyboardHeight + 84 : 130, zIndex: 45, elevation: 12, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: dm.system, borderColor: 'transparent', borderWidth: 0, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '92%' }}>
@@ -10628,11 +10627,16 @@ const styles = StyleSheet.create({
   iconButton: { width: 34, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   composerIcon: { width: 44, height: 44 },
   headerCircle: { flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: Platform.OS === 'android' ? 0 : 7 },
-  dayChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 3, marginVertical: 8 },
+  dayChip: { alignSelf: 'center', paddingHorizontal: 5, marginVertical: 9 },
+  dayLabel: { fontSize: 12, lineHeight: 16, fontWeight: '500', textAlign: 'center' },
+  wallpaperLabelShadow: { textShadowColor: '#000000', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 4 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
+  bubbleTail: { position: 'absolute', bottom: -2, width: 12, height: 14 },
+  bubbleTailOwn: { right: -7 },
+  bubbleTailOther: { left: -7, transform: [{ scaleX: -1 }] },
   bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 19, paddingHorizontal: 12, paddingVertical: 7 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
   reactionChip: { minHeight: 24, minWidth: 24, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },
