@@ -15,6 +15,7 @@ import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync'
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 import { roomDisplayTitle } from '../shared/chatProfile';
+import { createActivationTracker, createActivationFlight } from '../shared/resumeWork';
 
 // Inactive is a banner or a call screen over the app. The person is
 // still here. Only background means they left.
@@ -150,8 +151,11 @@ export default function ChatNotificationBridge() {
 
   useEffect(() => {
     if (!signedIn) return;
+    const activation = createActivationTracker(AppState.currentState);
+    const deliveryFlight = createActivationFlight(syncRoomDeliveryReceipts);
+    const ntfyFlight = createActivationFlight(refreshNtfyCompanionStatus);
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
-    void refreshNtfyCompanionStatus().catch(() => undefined);
+    void ntfyFlight(activation.epoch()).catch(() => undefined);
     // Cold start and sign in flush the saved offline queue here in
     // the bridge. It used to wait until the Social screen mounted,
     // so a queued message sat unsent while the person used Home.
@@ -319,7 +323,7 @@ export default function ChatNotificationBridge() {
     }, live => {
       if (!live || ownerRef.current !== capturedOwner) return;
       scheduleBadgeSync();
-      void syncRoomDeliveryReceipts().catch(() => undefined);
+      void deliveryFlight(activation.epoch()).catch(() => undefined);
       if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
       // Reconnect sends presence once. The server ping refreshes
       // it after that so no repeating presence timer runs.
@@ -347,12 +351,12 @@ export default function ChatNotificationBridge() {
     const unsubscribeRoom = subscribeActiveChatRoom(() => sendPresenceState());
     const subscription = AppState.addEventListener('change', state => {
       sendPresenceState();
-      if (state === 'active') {
+      if (activation.observe(state)) {
         scheduleBadgeSync();
-        void syncRoomDeliveryReceipts().catch(() => undefined);
+        void deliveryFlight(activation.epoch()).catch(() => undefined);
         if (capturedOwner) void flushRoomOfflineQueue(capturedOwner).catch(() => undefined);
         void registerChatNotifications({ ask: false }).catch(() => undefined);
-        void refreshNtfyCompanionStatus().catch(() => undefined);
+        void ntfyFlight(activation.epoch()).catch(() => undefined);
       }
     });
     return () => {
@@ -385,11 +389,12 @@ export default function ChatNotificationBridge() {
     setBackgroundStepsAccount(owner);
     let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
     const cancelDefer = deferNonUrgent(() => {
+      const activation = createActivationTracker(AppState.currentState);
       void syncBackgroundSteps(stepsGoal, owner);
       void syncFestivalAppIcon().catch(() => undefined);
       void registerFestivalIconBackgroundTask();
       subscription = AppState.addEventListener('change', state => {
-        if (state === 'active') void syncFestivalAppIcon().catch(() => undefined);
+        if (activation.observe(state)) void syncFestivalAppIcon().catch(() => undefined);
       });
     });
     return () => { cancelDefer(); subscription?.remove(); };
@@ -413,9 +418,10 @@ export default function ChatNotificationBridge() {
       finally { checking = false; }
     };
     const cancelDefer = deferNonUrgent(() => {
+      const activation = createActivationTracker(AppState.currentState);
       void checkSteps();
       subscription = AppState.addEventListener('change', state => {
-        if (state === 'active') void checkSteps();
+        if (activation.observe(state)) void checkSteps();
       });
     });
     return () => { alive = false; cancelDefer(); subscription?.remove(); };

@@ -12,6 +12,7 @@ import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider, useNutritionPick } from '../src/store';
 import { enqueueIdleWork, scheduleAfterUiIdle } from '../src/utils/uiIdle';
+import { StartupWarmContext } from '../client/StartupWarmContext';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import ThemeLogo from '../client/ThemeLogo';
 import { getSplashAppIconSlug } from '../src/services/appIcon';
@@ -307,7 +308,9 @@ function RootNavigator() {
   return (
     <AiProcessingProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
+      <StartupWarmContext.Provider value={bridgesReady}>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
+      </StartupWarmContext.Provider>
       <ChatNotificationBridge />
       {bridgesReady && <VideoUploadBridge />}
       {bridgesReady && <ReminderPrompt />}

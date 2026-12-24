@@ -8,6 +8,7 @@ import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/util
 import { hapticStreakMilestone, hapticTabSelect } from '../src/utils/haptics';
 import { Card, s } from './ui';
 import { FeedbackPressable, useReducedMotion } from './Motion';
+import { useMotionAppState } from './motionEnvironment';
 
 const STAGE_LABEL: Record<CropStage, string> = {
   0: 'Seed',
@@ -24,18 +25,19 @@ const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropS
   const pulse = useSharedValue(1);
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
+  const appActive = useMotionAppState() === 'active';
 
   useEffect(() => {
     // Visited tabs stay attached while hidden, so the harvest pulse must
     // stop on blur instead of looping behind another tab.
-    if (stage === 3 && !reducedMotion && focused) {
+    if (stage === 3 && !reducedMotion && focused && appActive) {
       pulse.value = withRepeat(withSequence(withTiming(1.08, { duration: 900 }), withTiming(1, { duration: 900 })), -1, true);
     } else {
       cancelAnimation(pulse);
       pulse.value = 1;
     }
     return () => cancelAnimation(pulse);
-  }, [focused, pulse, reducedMotion, stage]);
+  }, [focused, appActive, pulse, reducedMotion, stage]);
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 

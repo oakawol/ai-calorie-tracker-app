@@ -16,7 +16,7 @@ describe('unread opening and Android chat load', () => {
   });
 
   it('unread chat opens at first unread and album bubble counts whole album', () => {
-    expect(screen).toContain('jumpToMessageRef.current(openingAnchorId)');
+    expect(screen).toContain('jumpToMessageRef.current(latest.anchorId, true)');
     expect(screen).toContain("item.kind === 'album' ? item.messages.map(message => message.id)");
     expect(screen).toContain('const arrivalShown = true;');
   });

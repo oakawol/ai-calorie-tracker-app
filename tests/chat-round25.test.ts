@@ -121,7 +121,7 @@ describe('round 25 finding 2 hidden album read socket overlay cover', () => {
   });
 
   it('socket and viewable paths gate on cover and hidden album', () => {
-    expect(screen).toContain('const chatCovered = !screenFocused || showAiChat || showRoomSearch');
+    expect(screen).toContain('const chatCovered = openingHidden || !screenFocused || showAiChat || showRoomSearch');
     expect(screen).toContain('|| !!actionFor || !!reactionFor || !!fullImage || !!fullVideo');
     expect(screen).toContain('const arrivalShown = true;');
     expect(screen).toContain('tileShown: arrivalShown,');

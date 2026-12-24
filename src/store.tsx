@@ -1,3 +1,4 @@
+import { createActivationTracker } from '../shared/resumeWork';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
@@ -36,6 +37,7 @@ import { CoalescingPersistQueue } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
 import { clearWidgetSnapshot } from './services/widgetSync';
 import { companionSeenKey } from '../shared/companionEvents';
+import { readGuestStartup, resolveStartupIdentity, verifiedStartupUser, type OracleAccountLoadOptions } from './lib/diaryStartup';
 export { pickNutritionFields };
 
 export interface AppUser { id: string; email?: string }
@@ -300,7 +302,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const sessionExpiredOwnerRef = useRef<string | null>(null);
   const diaryBaseLoadTurnRef = useRef<number | null>(null);
   const dataRevisionRef = useRef(0);
-  const loadOracleAccountRef = useRef<((user: AppUser, options?: { preserveLocal?: boolean; attempt?: number }) => Promise<void>) | null>(null);
+  const loadOracleAccountRef = useRef<((user: AppUser, options?: OracleAccountLoadOptions) => Promise<void>) | null>(null);
   const [syncStatus, setSyncStatusState] = useState<NutritionContext['syncStatus']>('local');
   const syncStatusRef = useRef<NutritionContext['syncStatus']>('local');
   const setSyncStatus = useCallback((status: NutritionContext['syncStatus']) => { syncStatusRef.current = status; setSyncStatusState(status); }, []);
@@ -759,7 +761,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     assertCurrent();
     return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures, firstError };
   }, []);
-  const loadOracleAccount = useCallback(async (oracleUser: AppUser, options?: { preserveLocal?: boolean; attempt?: number }) => {
+  const loadOracleAccount = useCallback(async (oracleUser: AppUser, options?: OracleAccountLoadOptions) => {
     const preserveLocal = Boolean(options?.preserveLocal && userRef.current?.id === oracleUser.id && diaryLoadedRef.current);
     cancelOracleSync();
     if (!preserveLocal) {
@@ -818,7 +820,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const sessionToken = await oracleSessionToken();
       if (turn !== revision.current) return;
       if (!sessionToken) throw new Error('Sign in again.');
-      const verifiedUser = await oracleCurrentUser(sessionToken);
+      const verifiedUser = verifiedStartupUser(options?.verifiedStartup, oracleUser.id, sessionToken)
+        ?? await oracleCurrentUser(sessionToken);
       if (turn !== revision.current) return;
       if (!verifiedUser) { await handleSessionExpired(oracleUser.id); return; }
       if (verifiedUser.id !== oracleUser.id) {
@@ -1056,8 +1059,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     sessionExpiredOwnerRef.current = null;
     userRef.current = null; setUser(null); setReady(false); setError(null);
     try {
-      const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-      const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
+      const { claimedBy, guestRaw } = await readGuestStartup(AsyncStorage, GUEST_CLAIMED_KEY, GUEST_KEY);
       if (turn !== revision.current) return;
       const guestData = readData(guestRaw);
       const corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw, guestData);
@@ -1086,15 +1088,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, [apply, cancelOracleSync, persist, preserveCorruptRaw, setAuthKind, setMealAddStatus, setSyncStatus]);
   useEffect(() => {
     let active = true;
+    const bootTurn = revision.current;
     void (async () => {
-      let oracleUser: AppUser | null = null;
-      const saved = await AsyncStorage.getItem(LAST_ORACLE_USER_KEY).catch(() => null);
-      try { oracleUser = saved ? JSON.parse(saved) as AppUser : null; } catch { oracleUser = null; }
-      if (!oracleUser?.id) {
-        try { oracleUser = await oracleCurrentUser(); } catch { oracleUser = null; }
-      }
-      if (!active) return;
-      if (oracleUser?.id) await loadOracleAccount(oracleUser);
+      const identity = await resolveStartupIdentity({
+        readSaved: () => AsyncStorage.getItem(LAST_ORACLE_USER_KEY),
+        readToken: oracleSessionToken,
+        verify: oracleCurrentUser,
+      });
+      if (!active || bootTurn !== revision.current) return;
+      if (identity.user) await loadOracleAccount(identity.user, { verifiedStartup: identity.verified });
       else await loadGuestAccount();
     })();
     const rollDate = () => {
@@ -1106,8 +1108,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         setToday(next);
       }
     };
+    const activation = createActivationTracker(AppState.currentState);
     const listener = AppState.addEventListener('change', state => {
-      if (state === 'active') { rollDate(); setForegroundTick(tick => tick + 1); }
+      if (activation.observe(state)) { rollDate(); setForegroundTick(tick => tick + 1); }
     });
     const calendarTimer = setInterval(rollDate, 30000);
     return () => { active = false; listener.remove(); clearInterval(calendarTimer); };

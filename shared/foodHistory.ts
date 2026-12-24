@@ -216,7 +216,7 @@ export function recordFoodHistory(history: readonly FoodHistoryEntry[], food: Fo
  * New writes must use recordFoodHistory, not sum these overlapping snapshots.
  */
 export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly FoodHistoryEntry[] = []): FoodHistoryEntry[] {
-  const visible = new Map<string, { entry: FoodHistoryEntry; time: number }>();
+  const visible = new Map<string, { source: Food; loggedAt: string; logCount: number; time: number }>();
   // Repeat logs of one food share one hash through this cache
   const keyCache = new Map<string, string>();
   const cachedKey = (food: Food): string => {
@@ -226,33 +226,50 @@ export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly Fo
     if (!key) { key = 'history:' + sha256(identity); keyCache.set(identity, key); }
     return key;
   };
+  // Preserve validation for every snapshot the former per-log builder
+  // would materialize, including malformed JSON lists on older winners.
+  // The actual detached nutrition/ingredient copy is only needed once
+  // for the final winner per identity.
+  const validateSnapshotLists = (food: Food) => {
+    for (const list of [food.missingNutrients, food.nutritionWarnings, food.scanSourceBadges]) {
+      if (list && typeof list[Symbol.iterator] !== 'function') throw new TypeError('Invalid food history list.');
+    }
+    if (food.ingredients && typeof food.ingredients.map !== 'function') throw new TypeError('Invalid food history ingredients.');
+  };
   for (const log of logs) {
     const key = cachedKey(log);
     const time = timestamp(log.createdAt);
     const previous = visible.get(key);
-    const newer = !previous || time >= previous.time;
-    visible.set(key, {
-      entry: newer
-        ? { ...snapshot(log, key), lastLoggedAt: log.createdAt, logCount: (previous?.entry.logCount ?? 0) + 1 }
-        : { ...previous!.entry, logCount: previous!.entry.logCount + 1 },
-      time: newer ? time : previous!.time,
-    });
+    if (!previous) {
+      validateSnapshotLists(log);
+      visible.set(key, { source: log, loggedAt: log.createdAt, logCount: 1, time });
+    } else {
+      if (time >= previous.time) {
+        validateSnapshotLists(log);
+        previous.source = log; previous.loggedAt = log.createdAt; previous.time = time;
+      }
+      previous.logCount++;
+    }
   }
   for (const entry of existing) {
     const key = entryKey(entry);
     const time = timestamp(entry.lastLoggedAt);
     if (!Number.isInteger(entry.logCount) || entry.logCount < 1) throw new RangeError('Food history counts must be positive integers.');
     const previous = visible.get(key);
-    const newer = !previous || time >= previous.time;
-    const logCount = Math.max(entry.logCount, previous?.entry.logCount ?? 0);
-    visible.set(key, {
-      entry: newer
-        ? { ...snapshot(entry, key), lastLoggedAt: entry.lastLoggedAt, logCount }
-        : { ...previous!.entry, logCount },
-      time: newer ? time : previous!.time,
-    });
+    if (!previous) {
+      validateSnapshotLists(entry);
+      visible.set(key, { source: entry, loggedAt: entry.lastLoggedAt, logCount: entry.logCount, time });
+    } else {
+      if (time >= previous.time) {
+        validateSnapshotLists(entry);
+        previous.source = entry; previous.loggedAt = entry.lastLoggedAt; previous.time = time;
+      }
+      previous.logCount = Math.max(entry.logCount, previous.logCount);
+    }
   }
-  return sortRecent([...visible.values()].map(item => item.entry));
+  return [...visible.entries()]
+    .sort(([aKey, a], [bKey, b]) => b.time - a.time || b.logCount - a.logCount || aKey.localeCompare(bKey))
+    .map(([key, item]) => ({ ...snapshot(item.source, key), lastLoggedAt: item.loggedAt, logCount: item.logCount }));
 }
 interface FrequentCandidate { entry: FoodHistoryEntry; time: number; index: number }
 /** Negative when a ranks before b: count, then recency, then id, then input order. */

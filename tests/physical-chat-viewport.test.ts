@@ -9,7 +9,7 @@ describe('physical Android viewport regressions', () => {
     const open = room.slice(room.indexOf('const openRoom = useCallback'), room.indexOf('// Layout effect so old account rooms'));
     expect(open.indexOf('setLoading(true);')).toBeLessThan(open.indexOf('await loadCachedRoomMessages'));
     expect(open).toContain('loadCachedRoomMessages(captured.accountId, room.id).catch(() => null)');
-    expect(room).toContain('loading && !messages.length ? <SkeletonBubbles');
+    expect(room).toContain('openingHidden && <View style={StyleSheet.absoluteFill}');
   });
   it('leaves chat without restoring tab chrome before the scene exits', () => {
     const leave = room.slice(room.indexOf('const leaveChat = useCallback'), room.indexOf('secretHideCleanupRef.current ='));
@@ -36,7 +36,8 @@ describe('physical Android viewport regressions', () => {
     expect(room).toContain('resetChatViewport();\n    flushRoomMessageCache();');
     expect(room).toContain('activeRoomRef.current !== activeRoomId || chatCoveredRef.current');
     expect(room).toContain('cancelComposerFollow();\n          chatDraggingRef.current = true;');
-    expect(room).toContain('const jumpToMessage = useCallback((messageId: string) => {\n    cancelComposerFollow();');
+    expect(room).toContain('const jumpToMessage = useCallback((messageId: string, opening = false) => {');
+    expect(room).toContain('if (!opening) revealOpeningPosition(jumpToken);\n    cancelComposerFollow();')
     expect(room).toContain('maxHeight: keyboardOpen ? 66 : 106');
     expect(room).toContain('paddingBottom: chatListBottomPadding');
     const list = room.slice(room.indexOf('{!chatListReady ?'), room.indexOf('{(replyTo || editing) && (', room.indexOf('{!chatListReady ?')));

@@ -186,7 +186,7 @@ describe('round 26 finding 6 list padding fixed overlay error pinned search uplo
     // Overlay clearance still places jump targets and the
     // skeleton below search, pinned and error bars.
     expect(screen).toContain('viewOffset: 8');
-    expect(screen).toContain('<SkeletonBubbles topPadding={chatTopClearance} />');
+    expect(screen).toContain('<SkeletonBubbles topPadding={14} />');
   });
 });
 

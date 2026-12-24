@@ -1,33 +1,116 @@
 import { readFileSync } from 'node:fs';
-import { transpileModule, ScriptTarget } from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const screen=readFileSync('client/screens/RoomChatScreen.tsx','utf8');
-const a=screen.indexOf('  const hasOpeningMessages');
-const b=screen.indexOf('  // New messages follow',a);
-const js=transpileModule(screen.slice(a,b),{compilerOptions:{target:ScriptTarget.ES2022}}).outputText;
-function fixture(){
- const jump=vi.fn(), bottom=vi.fn();
- let previous:unknown[]|undefined,cleanup:(()=>void)|undefined;
- const useEffect=(work:()=>void|(()=>void),deps:unknown[])=>{
-   if(previous&&deps.every((dep,i)=>Object.is(dep,previous![i]))) return;
-   cleanup?.(); previous=deps; cleanup=work()??undefined;
- };
- const env={activeRoomId:'room',chatListReady:true,positionedKeyRef:{current:''},chatDraggingRef:{current:false},
-   openingSettleUntilRef:{current:0},openRoomTokenRef:{current:1},activeRoomRef:{current:'room'},
-   atBottomRef:{current:false},trulyAtEndRef:{current:false},setChatAtBottom:vi.fn(),useEffect,
-   jumpToMessageRef:{current:jump},listRef:{current:{scrollToEnd:bottom}},
- };
- const render=new Function('messages','unreadAnchor',...Object.keys(env),js);
- return {env,jump,bottom,render:(length:number,unread:boolean)=>render(Array.from({length}),unread?{roomId:'room',firstUnreadId:'id'}:null,...Object.values(env))};
+import { transpileModule, ScriptTarget } from 'typescript';
+import { openingPositionAction, type OpeningPositionSnapshot } from '../shared/chatOpeningPosition';
+
+const screen = readFileSync('client/screens/RoomChatScreen.tsx','utf8');
+const base: OpeningPositionSnapshot = { pending:true,listReady:true,loading:false,awaitingUnread:false,rows:30,anchorId:null,anchorIndex:-1,targetVisible:false,latestVisible:false,viewport:600,content:3200,offset:0,fallback:false };
+describe('chat initial position lifecycle', () => {
+  it('does not reveal at old cache start or an estimated bottom without newest row', () => {
+    expect(openingPositionAction(base)).toBe('bottom');
+    expect(openingPositionAction({...base,offset:2600})).toBe('bottom');
+    expect(openingPositionAction({...base,offset:2500,latestVisible:true})).toBe('bottom');
+    expect(openingPositionAction({...base,offset:2600,latestVisible:true})).toBe('reveal');
+  });
+  it('reveals short chats only after last row viewability and handles empty/offline completion', () => {
+    expect(openingPositionAction({...base,content:200,latestVisible:false})).toBe('bottom');
+    expect(openingPositionAction({...base,content:200,latestVisible:true})).toBe('reveal');
+    expect(openingPositionAction({...base,loading:true,rows:0,content:0})).toBe('wait');
+    expect(openingPositionAction({...base,rows:0,content:0})).toBe('reveal');
+  });
+  it('keeps unread chat hidden until the actual unread row is loaded and visible', () => {
+    const unread={...base,anchorId:'first-unread'};
+    expect(openingPositionAction(unread)).toBe('loadUnread');
+    expect(openingPositionAction({...base,awaitingUnread:true})).toBe('wait');
+    expect(openingPositionAction({...base,awaitingUnread:true,fallback:true})).toBe('bottom');
+    expect(openingPositionAction({...unread,anchorIndex:4,latestVisible:true,offset:2600})).toBe('unread');
+    expect(openingPositionAction({...unread,anchorIndex:4,targetVisible:true})).toBe('reveal');
+    expect(openingPositionAction({...unread,fallback:true,latestVisible:true,offset:2600})).toBe('reveal');
+  });
+  it('data arrival cannot trigger a new opening position after reveal, and pending layout gates scroll', () => {
+    expect(openingPositionAction({...base,pending:false,rows:31})).toBe('wait');
+    expect(openingPositionAction({...base,listReady:false})).toBe('wait');
+    expect(openingPositionAction({...base,viewport:0})).toBe('wait');
+  });
+  it('actual room list gates visibility, accessibility, read marking and stale callbacks on generation', () => {
+    expect(screen).toContain("style={{ opacity: openingHidden ? 0 : 1 }}");
+    expect(screen).toContain("pointerEvents={openingHidden ? 'none' : 'auto'}");
+    expect(screen).toContain('accessibilityElementsHidden={openingHidden}');
+    expect(screen).toContain('const chatCovered = openingHidden ||');
+    expect(screen).toContain('if (revealedOpeningRef.current !== token) { requestOpeningPosition(token); return; }');
+    expect(screen).toContain('if (token !== openRoomTokenRef.current || latest.token !== token || revealedOpeningRef.current === token');
+    expect(screen).toContain('clearOpeningWork();\n    positionedKeyRef.current');
+    expect(screen).toContain('if (opening) return true;');
+    expect(screen).toContain('opening && revealedOpeningRef.current === jumpToken');
+    expect(screen).toContain('elapsed >= 2400');
+    expect(screen).not.toContain('[0, 90, 240, 480]');
+    expect(screen).toContain('if (revealedOpeningRef.current !== token) {\n          atBottomRef.current = true;');
+  });
+});
+
+// Execute the real scheduling callback from RoomChatScreen with a fake
+// list and deterministic native geometry/viewability events.
+const scheduleSource = screen.slice(screen.indexOf('  const requestOpeningPosition = useCallback'), screen.indexOf('  useEffect(() => {', screen.indexOf('  const requestOpeningPosition = useCallback')));
+const schedulerJs = transpileModule(scheduleSource, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
+function scheduledFixture() {
+  const ref = <T>(current: T) => ({ current });
+  const rows = [{ id: 'old' }, { id: 'new' }];
+  const revealedOpeningRef = ref<number|null>(null), openingFrameRef = ref<number|null>(null), openingRetryRef = ref<ReturnType<typeof setTimeout>|null>(null);
+  const lastViewableRef = ref({roomId:'room', info:{viewableItems:[{item:rows[0]!}]}});
+  const latest = ref({token:1,ready:true,loading:false,awaitingUnread:false,anchorId:null as string|null});
+  const openRoomTokenRef=ref(1), listOffsetYRef=ref(0), listContentHeightRef=ref(3200), listLayoutHeightRef=ref(600);
+  const bottom=vi.fn(), jump=vi.fn(), index=vi.fn();
+  const revealOpeningPosition=vi.fn((token:number)=>{
+    revealedOpeningRef.current=token;
+    if(openingFrameRef.current!==null) clearTimeout(openingFrameRef.current);
+    if(openingRetryRef.current!==null) clearTimeout(openingRetryRef.current);
+    openingFrameRef.current=null; openingRetryRef.current=null;
+  });
+  const env={ openRoomTokenRef, revealedOpeningRef, openingFrameRef, openingRetryRef,
+    openingLatestRef:latest, openingWatchRef:ref(null), openingVisibleRef:ref(null), displayItemsRef:ref(rows), activeRoomRef:ref('room'),
+    lastViewableRef, listOffsetYRef, listLayoutHeightRef, listContentHeightRef, positionedKeyRef:ref(''),
+    heavyCappedRef:ref(false), atBottomRef:ref(false), trulyAtEndRef:ref(false), setChatAtBottom:vi.fn(),
+    listRef:ref({scrollToEnd:bottom,scrollToIndex:index}), jumpToMessageRef:ref(jump),
+    requestAnimationFrame:(work:()=>void)=>setTimeout(work,16), useCallback:(work:unknown)=>work,
+    chatDisplayItemKey:(item:{id:string})=>item.id, displayItemMessageIds:(item:{id:string})=>[item.id],
+    chatDistanceFromEnd:(c:number,l:number,o:number)=>Math.max(0,c-l-o), CHAT_TRULY_AT_END_DISTANCE_PX:3,
+    openingPositionAction, revealOpeningPosition,
+  };
+  const request=new Function(...Object.keys(env),schedulerJs+';return requestOpeningPosition;')(...Object.values(env)) as (token:number)=>void;
+  return {env,rows,request,bottom,jump,index,reveal:revealOpeningPosition};
 }
 afterEach(()=>vi.useRealTimers());
-describe('chat initial scroll lifecycle',()=>{
- it('cached unread jump survives append and equivalent new anchor before timer',()=>{
-   vi.useFakeTimers();const f=fixture();f.render(1,true);f.render(2,true);vi.advanceTimersByTime(100);
-   expect(f.jump).toHaveBeenCalledExactlyOnceWith('id');
- });
- it('read-chat settle survives append but never jumps after a drag',()=>{
-   vi.useFakeTimers();const f=fixture();f.render(1,false);f.render(2,false);vi.advanceTimersByTime(100);expect(f.bottom).toHaveBeenCalledTimes(2);
-   f.env.chatDraggingRef.current=true;vi.advanceTimersByTime(500);expect(f.bottom).toHaveBeenCalledTimes(2);
- });
+describe('actual room opening scheduler',()=>{
+  it('does not reveal cache old rows; reveals on native measured latest and never scrolls again',()=>{
+    vi.useFakeTimers(); const f=scheduledFixture(); f.request(1); vi.advanceTimersByTime(16);
+    expect(f.bottom).toHaveBeenCalledTimes(1); expect(f.reveal).not.toHaveBeenCalled();
+    f.env.listOffsetYRef.current=2600;
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1);vi.advanceTimersByTime(16);expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    f.request(1);vi.advanceTimersByTime(3000);expect(f.bottom).toHaveBeenCalledTimes(1);
+  });
+  it('opening probe confirms a tall latest row without marking stale read rows',()=>{
+    vi.useFakeTimers();const f=scheduledFixture();f.env.listOffsetYRef.current=2600;
+    // Simulate a distinct native opening-only visibility threshold.
+    Object.assign(f.env.openingVisibleRef,{current:{token:1,keys:new Set(['new'])}});
+    f.request(1);vi.advanceTimersByTime(16);expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.env.lastViewableRef.current).toBeNull();
+  });
+  it('stale room generation drops all pending scrolls even if same room reopened',()=>{
+    vi.useFakeTimers();const f=scheduledFixture();f.request(1);f.env.openRoomTokenRef.current=2;vi.advanceTimersByTime(3000);
+    expect(f.bottom).not.toHaveBeenCalled();expect(f.reveal).not.toHaveBeenCalled();
+  });
+  it('requests missing unread at most once and does not reveal a different row',()=>{
+    vi.useFakeTimers();const f=scheduledFixture();f.env.openingLatestRef.current.anchorId='unloaded';f.request(1);vi.advanceTimersByTime(300);
+    expect(f.jump).toHaveBeenCalledExactlyOnceWith('unloaded',true);expect(f.reveal).not.toHaveBeenCalled();
+    f.rows.push({id:'unloaded'});f.request(1);vi.advanceTimersByTime(16);expect(f.index).toHaveBeenCalled();
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[2]!}];f.request(1);vi.advanceTimersByTime(16);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+  });
+  it('native callback starvation has bounded fail-open and no post-reveal scrolls',()=>{
+    vi.useFakeTimers(); const f=scheduledFixture();f.request(1);vi.advanceTimersByTime(2600);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.env.lastViewableRef.current).toBeNull();
+    const count=f.bottom.mock.calls.length;vi.advanceTimersByTime(5000);expect(f.bottom).toHaveBeenCalledTimes(count);
+  });
 });

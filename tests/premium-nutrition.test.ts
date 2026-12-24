@@ -78,8 +78,10 @@ describe('nutrition premium polish and search responsiveness', () => {
   it('avoids repeating meal totals and fasting ticks when adding food', () => {
     expect(screen).toContain('const caloriesByMeal = useMemo(');
     expect(screen).toContain('const entriesWaterFloor = useMemo(');
-    expect(screen).toContain('if (!focused || mode !== null || !n.appSettings.fastingTracker');
-    expect(screen).toContain('[focused, mode, n.appSettings.fastingTracker, n.selectedDate, today]');
+    expect(screen).toContain('if (!focused || !logForeground || mode !== null || !n.appSettings.fastingTracker');
+    expect(screen).toContain('[focused, logForeground, mode, n.appSettings.fastingTracker, n.selectedDate, today]');
     expect(screen).toContain('caloriesByMeal.get(m.id)');
+    expect(screen).toContain('setFastTick(tick => tick + 1);');
+    expect(screen).toContain('return () => clearInterval(timer);');
   });
 });

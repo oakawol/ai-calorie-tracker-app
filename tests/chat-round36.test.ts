@@ -199,7 +199,7 @@ describe('round 36 at bottom 90 snap truly end', () => {
   it('screen passes the pre change distance from content and layout', () => {
     expect(screen).toContain('scrollChatToEndIfNeeded(false, distanceBefore);');
     expect(screen.match(/scrollChatToEndIfNeeded\(false, distanceBefore\)/g)).toHaveLength(2);
-    expect(screen).toContain(') < CHAT_AT_BOTTOM_DISTANCE_PX);');
+    expect(screen).toContain(') < CHAT_AT_BOTTOM_DISTANCE_PX;');
     expect(screen).not.toContain('contentOffset.y < 90');
   });
 });

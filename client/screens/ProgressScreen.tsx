@@ -467,7 +467,7 @@ export default function ProgressScreen() {
       </Card>
       </Deferred>
 
-      <Deferred cacheKey="progress-below-fold" minHeight={1500} delayMs={120}>
+      <Deferred cacheKey="progress-below-fold" minHeight={1500}>
       <Card style={{ gap: 14 }}>
         <Text accessibilityRole="header" style={s.label}>Activity</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>

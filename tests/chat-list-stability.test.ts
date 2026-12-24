@@ -19,9 +19,9 @@ describe('chat list stability', () => {
   });
 
   it('opens unread at first unread and read at newest', () => {
-    expect(room).toContain('Unread chat opens at the first unread message');
-    expect(room).toContain('[0, 90, 240, 480]');
-    expect(room).toContain('openingSettleUntilRef');
+    expect(room).toContain('targetVisible: anchorIndex >= 0');
+    expect(room).not.toContain('[0, 90, 240, 480]');
+    expect(room).toContain('revealedOpeningRef.current');
     expect(room).not.toContain('Unread chats land on the New messages divider');
   });
 

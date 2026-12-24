@@ -13,6 +13,8 @@ describe('instant diary open', () => {
     expect(readyAt).toBeLessThan(remoteAt);
   });
   it('boots from saved user before network session check', () => {
-    expect(store.indexOf('LAST_ORACLE_USER_KEY')).toBeLessThan(store.lastIndexOf('oracleCurrentUser()'));
+    const helper = readFileSync('src/lib/diaryStartup.ts', 'utf8');
+    expect(helper.indexOf('await input.readSaved()')).toBeLessThan(helper.indexOf('await input.verify(token)'));
+    expect(store).toContain('readSaved: () => AsyncStorage.getItem(LAST_ORACLE_USER_KEY)');
   });
 });

@@ -26,12 +26,12 @@ describe('Social and chat open performance guards', () => {
   });
 
   it('opens unread at first unread and read at newest', () => {
-    expect(roomChat).toContain('if (!activeRoomId || !hasOpeningMessages || !chatListReady) return;');
-    expect(roomChat).toContain('jumpToMessageRef.current(openingAnchorId)');
-    expect(roomChat).toContain('openingSettleUntilRef.current = Date.now() + 900;');
-    expect(roomChat).toContain('const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {');
+    expect(roomChat).toContain('if (!activeRoomId || !chatListReady || !openingHidden) return;');
+    expect(roomChat).toContain('jumpToMessageRef.current(latest.anchorId, true)');
+    expect(roomChat).toContain('openingPositionAction({');
+    expect(roomChat).not.toContain('[0, 90, 240, 480]');
     expect(roomChat).toContain('listRef.current?.scrollToEnd({ animated: false })');
-    expect(roomChat).toContain('onScrollBeginDrag={() => {\n          openingSettleUntilRef.current = 0;');
+    expect(roomChat).toContain('revealOpeningPosition(renderedOpeningToken);');
     expect(roomChat).not.toContain('scrollToIndex({ index: dividerIndex');
   });
 

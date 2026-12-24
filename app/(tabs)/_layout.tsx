@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from '../../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Redirect, Tabs, router, usePathname } from 'expo-router';
-import { AccessibilityInfo, Animated, AppState, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Redirect, Tabs, router, useFocusEffect, usePathname } from 'expo-router';
+import { Animated, AppState, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Apple from 'lucide-react-native/icons/apple';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
@@ -28,6 +28,10 @@ import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons
 import { getAppIconState, subscribeAppIconState } from '../../src/services/appIcon';
 import { getSocialUnreadRevision, resetSocialUnread, setSocialUnread, subscribeSocialUnread } from '../../shared/socialUnread';
 import { getUnreadSummary } from '../../src/lib/roomChat';
+import { enqueueIdleWork } from '../../src/utils/uiIdle';
+import { loadTabScreen, nextWarmTab, tabScreenLoaded } from '../../client/tabModules';
+import { useStartupWarmReady } from '../../client/StartupWarmContext';
+import { useMotionLowPower } from '../../client/LottiePlayer';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
@@ -143,6 +147,24 @@ export default function TabLayout() {
   const navLayout = navigationBarLayout(n.appSettings.navigationStyle, insets.bottom);
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = TABS.findIndex(tab => tab.path === cleanPath);
+  const startupWarmReady = useStartupWarmReady();
+  const lowPower = useMotionLowPower();
+  // Warm one likely module only after a real ready paint and idle. Never
+  // preload/mount a hidden navigator screen or run its effects. A quick
+  // tap, sign-out or route change cancels queued work.
+  const warmIntent = useRef('');
+  const owner = n.user?.id;
+  const warmAllowed = startupWarmReady && lowPower === false && n.ready && n.profile.onboardingCompleted;
+  warmIntent.current = warmAllowed ? JSON.stringify([owner, cleanPath]) : '';
+  useFocusEffect(useCallback(() => {
+    if (!startupWarmReady || lowPower !== false || !n.ready || !n.profile.onboardingCompleted) return;
+    const target = nextWarmTab(cleanPath);
+    if (!target) return;
+    const intent = warmIntent.current;
+    return enqueueIdleWork(async () => {
+      if (intent && warmIntent.current === intent && !tabScreenLoaded(target)) loadTabScreen(target);
+    });
+  }, [cleanPath, startupWarmReady, lowPower, n.ready, n.profile.onboardingCompleted, owner]));
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
@@ -175,8 +197,9 @@ export default function TabLayout() {
   const [fullBleed, setFullBleed] = useState(false);
   useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   useEffect(() => {
-    let timers: ReturnType<typeof setTimeout>[] = [];
     const unsubscribe = subscribeChatImmersive(next => {
       setImmersive(next);
       if (immersiveSeenRef.current === null) {
@@ -186,29 +209,26 @@ export default function TabLayout() {
       }
       if (immersiveSeenRef.current === next) return;
       immersiveSeenRef.current = next;
-      timers.forEach(clearTimeout);
-      timers = [];
+      immersiveAnim.stopAnimation();
       if (!next) {
-        // Leaving chat is instant. The header and navbar are already normal
-        // with no reverse animation. The back action gives one light haptic.
-        immersiveAnim.stopAnimation();
+        // Leaving chat is instant and never queues a reverse animation.
         immersiveAnim.setValue(0);
         return;
       }
-      AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-        if (immersiveSeenRef.current !== next) return;
-        const duration = chatChromeDurationMs(true, reduced);
-        immersiveAnim.stopAnimation();
-        Animated.timing(immersiveAnim, { toValue: 1, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
-        void hapticTabSelect();
-      }).catch(() => {
-        if (immersiveSeenRef.current !== next) return;
-        immersiveAnim.stopAnimation();
-        Animated.timing(immersiveAnim, { toValue: 1, duration: CHAT_CHROME_ANIMATION.durationMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
-      });
+      // Shared Reduce Motion snapshot, no extra asynchronous native
+      // query or late reply that can restart a newer entrance animation.
+      const duration = chatChromeDurationMs(true, reducedMotionRef.current);
+      if (duration === 0) immersiveAnim.setValue(1);
+      else Animated.timing(immersiveAnim, { toValue: 1, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
+      void hapticTabSelect();
     });
-    return () => { timers.forEach(clearTimeout); unsubscribe(); };
+    return () => { immersiveAnim.stopAnimation(); unsubscribe(); };
   }, [immersiveAnim]);
+  useEffect(() => {
+    if (!reducedMotion || !immersiveSeenRef.current) return;
+    immersiveAnim.stopAnimation();
+    immersiveAnim.setValue(1);
+  }, [immersiveAnim, reducedMotion]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
   const tabWidth = barWidth > 12 ? (barWidth - 12) / totalSlots : 0;

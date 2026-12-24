@@ -27,7 +27,7 @@ describe('premium room chat',()=>{
     expect(rows).toContain("message.kind !== 'system' && firstOfRun");
     expect(rows).toContain("{own && (lastOfRun || tick === 'queued')");
     expect(rows).toContain('{messageMeta}');
-    expect(screen).toContain('marginTop: loading && !messages.length ? 0 : chatTopClearance');
+    expect(screen).toContain('marginTop: chatTopClearance');
     expect(screen).toContain('viewOffset: 8');
     expect(floatingChatHeaderClearance(320,24)).toBe(154);
     expect(screen).toContain('const showSharedWallpaper = wallpaper.showShared === true');

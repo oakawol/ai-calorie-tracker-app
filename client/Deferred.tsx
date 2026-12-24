@@ -1,79 +1,69 @@
-import React, { useEffect, useState } from 'react';
-import { InteractionManager, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { AppState, InteractionManager, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useMotionAppState } from './motionEnvironment';
+import { createTabRevealQueue } from '../shared/tabRevealQueue';
 
 /**
- * Below-fold deferral for tab screens.
- *
- * The first frame of a tab switch should only pay for what is on screen:
- * greeting, calorie card, search box, top stats. Heavy sections under the
- * fold (meal lists, charts, photos, badges, food library) mount one beat
- * later, after the current interaction settles and one animation frame has
- * painted the above-fold content. A timeout fallback guarantees the section
- * can never stay stuck hidden if an interaction handle is never released.
- *
- * Once shown it stays shown for the life of this mount, so switching away
- * and back to an already visited tab never replays the deferral. With a
- * cacheKey it also stays instant across remounts (for example leaving the
- * Nutrition add flow and coming back), because the expensive first mount
- * already happened once this session.
- *
- * The placeholder keeps an approximate height so the scroll position and
- * total scroll height do not jump when the real section lands.
+ * Keep first paint focused on real above-fold content. Below-fold sections
+ * wait for interactions, then share a one-section-per-frame reveal queue.
+ * A starvation fallback guarantees focused content appears even if a native
+ * interaction handle never releases. Hidden/background tabs never start
+ * new deferred mounts; returning resumes the queue. Once shown, keep the
+ * section mounted and remember a warmed cache key across remounts.
  */
 const shownKeys = new Set<string>();
+const enqueueReveal = createTabRevealQueue(
+  callback => requestAnimationFrame(callback),
+  handle => cancelAnimationFrame(handle),
+);
 
-export default function Deferred({
-  children,
-  minHeight = 320,
-  timeoutMs = 900,
-  delayMs = 0,
-  cacheKey,
-}: {
-  children: React.ReactNode;
-  /** Approximate height of the deferred section, held by the placeholder. */
-  minHeight?: number;
-  /** Hard fallback: reveal by this long even if interactions never settle. */
-  timeoutMs?: number;
-  /** Extra stagger after interactions, to spread several heavy sections. */
-  delayMs?: number;
-  /** Once revealed under this key, later remounts render instantly. */
-  cacheKey?: string;
+function PendingDeferred({ minHeight, timeoutMs, onReveal }: {
+  minHeight: number;
+  timeoutMs: number;
+  onReveal: () => void;
 }) {
-  const [shown, setShown] = useState(() => (cacheKey ? shownKeys.has(cacheKey) : false));
-
-  useEffect(() => {
-    if (shown) return undefined;
+  const appState = useMotionAppState();
+  useFocusEffect(useCallback(() => {
+    if (appState === 'background' || appState === 'inactive') return;
     let cancelled = false;
-    let frame = 0;
-    let delayTimer: ReturnType<typeof setTimeout> | null = null;
+    let queued = false;
+    let cancelQueued: (() => void) | undefined;
     const reveal = () => {
-      if (cancelled) return;
-      if (cacheKey) shownKeys.add(cacheKey);
-      setShown(true);
-    };
-    const task = InteractionManager.runAfterInteractions(() => {
-      frame = requestAnimationFrame(() => {
-        if (delayMs > 0) delayTimer = setTimeout(reveal, delayMs);
-        else reveal();
+      if (cancelled || queued) return;
+      queued = true;
+      cancelQueued = enqueueReveal(() => {
+        if (cancelled || AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
+        onReveal();
       });
-    });
+    };
+    const task = InteractionManager.runAfterInteractions(reveal);
     const fallback = setTimeout(reveal, timeoutMs);
     return () => {
       cancelled = true;
       clearTimeout(fallback);
-      if (delayTimer) clearTimeout(delayTimer);
-      cancelAnimationFrame(frame);
       task.cancel();
+      cancelQueued?.();
     };
-  }, [cacheKey, delayMs, shown, timeoutMs]);
+  }, [appState, onReveal, timeoutMs]));
 
+  return <View pointerEvents="none" accessibilityElementsHidden
+    importantForAccessibility="no-hide-descendants" style={{ minHeight, width: '100%' }} />;
+}
+export default function Deferred({
+  children, minHeight = 320, timeoutMs = 900, cacheKey,
+}: {
+  children: React.ReactNode;
+  minHeight?: number;
+  timeoutMs?: number;
+  cacheKey?: string;
+}) {
+  const [shown, setShown] = useState(() => (cacheKey ? shownKeys.has(cacheKey) : false));
+  const onReveal = useCallback(() => {
+    if (cacheKey) shownKeys.add(cacheKey);
+    setShown(true);
+  }, [cacheKey]);
+  // The finished section has no focus/app-state subscription.
   if (shown) return <>{children}</>;
-  return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ minHeight, width: '100%' }}
-    />
-  );
+  return <PendingDeferred minHeight={minHeight} timeoutMs={timeoutMs} onReveal={onReveal} />;
 }

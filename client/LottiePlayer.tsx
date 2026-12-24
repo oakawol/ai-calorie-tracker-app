@@ -67,11 +67,11 @@ function loadLottie(): LottieComponent | null {
  * Reduced motion, app state and low power used to subscribe per icon.
  * A screen with many animations now pays for one listener set only.
  */
-let lowPower = false;
+let lowPower: boolean | null = null;
 let batteryStarted = false;
 const batteryListeners = new Set<() => void>();
-function updateBattery(value: boolean) {
-  if (value === lowPower) return;
+function updateBattery(value: unknown) {
+  if (typeof value !== 'boolean' || value === lowPower) return;
   lowPower = value; batteryListeners.forEach(listener => listener());
 }
 function subscribeBattery(listener: () => void) {
@@ -85,9 +85,9 @@ function subscribeBattery(listener: () => void) {
           addPowerStateListener: (listener: (state: { lowPowerMode: boolean }) => void) => { remove: () => void };
         };
         let eventSeen = false;
-        Battery.addPowerStateListener(state => { eventSeen = true; updateBattery(Boolean(state.lowPowerMode)); });
+        Battery.addPowerStateListener(state => { eventSeen = true; updateBattery(state.lowPowerMode); });
         void Battery.getPowerStateAsync().then(state => {
-          if (!eventSeen) updateBattery(Boolean(state.lowPowerMode));
+          if (!eventSeen) updateBattery(state.lowPowerMode);
         }).catch(() => undefined);
       }
     } catch { /* diagnostic only */ }
@@ -95,6 +95,11 @@ function subscribeBattery(listener: () => void) {
   return () => { batteryListeners.delete(listener); };
 }
 const batterySnapshot = () => lowPower;
+/** System low-power mode is an explicit workload hint, not a device-speed
+ * classification. Visible animations remain unchanged. */
+export function useMotionLowPower() {
+  return useSyncExternalStore(subscribeBattery, batterySnapshot, batterySnapshot);
+}
 
 export default React.memo(function LottiePlayer({
   source,
@@ -138,7 +143,7 @@ export default React.memo(function LottiePlayer({
   const [loaded, setLoaded] = useState(false);
   const reducedMotion = useReducedMotion();
   const appState = useMotionAppState();
-  const lowPower = useSyncExternalStore(subscribeBattery, batterySnapshot, batterySnapshot);
+  const lowPower = useMotionLowPower() === true;
   const appActive = appState === 'active' || appState === 'unknown';
   const playing = progressValue === undefined && (forcePlay || (active && appActive && !reducedMotion));
   const style = useMemo(() => ({ width, height }), [width, height]);

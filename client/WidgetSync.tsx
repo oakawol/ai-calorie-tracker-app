@@ -1,16 +1,21 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { buildWidgetSnapshot } from '../shared/widgetData';
-import { localDate } from '../shared/dates';
+import { diaryDateFor } from '../shared/appSettingsLogic';
 import { useNutritionPick } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { clearWidgetSnapshot, syncWidgetSnapshot } from '../src/services/widgetSync';
 import { microSummary, useFoodCatalogueReady } from './MicronutrientsCard';
 
 export default function WidgetSync() {
-  const n = useNutritionPick(['baseGoals', 'goals', 'logs', 'profile', 'ready', 'todayDate', 'appSettings']);
+  const n = useNutritionPick(['baseGoals', 'goals', 'logs', 'profile', 'ready', 'todayDate', 'appSettings', 'user']);
   const { mode } = useAppTheme();
   const catalogueReady = useFoodCatalogueReady();
+  const currentOwner = n.user?.id;
+  const ownerRef = useRef(currentOwner);
+  const readyRef = useRef(n.ready);
+  ownerRef.current = currentOwner;
+  readyRef.current = n.ready;
 
   // catalogueReady is a real dependency: microSummary reads the lazily
   // loaded catalogue for fiber, so the widget must resync once it lands.
@@ -22,21 +27,28 @@ export default function WidgetSync() {
       clearWidgetSnapshot();
       return;
     }
+    // Build once per committed diary/theme/day/catalogue snapshot. On
+    // resume retry the same immutable payload; native write dedupe still
+    // decides if it needs recovery after a failed write or clear.
+    const date = n.todayDate;
+    const entries = n.logs.filter(log => log.date === date);
+    const summary = microSummary(entries);
+    const snapshot = buildWidgetSnapshot({
+      logs: entries.map(entry => ({ ...entry, fiber: undefined })),
+      goals: n.goals,
+      baseGoals: n.baseGoals,
+      profile: n.profile,
+      theme: mode,
+      date,
+      fiberEaten: summary.fiberG,
+      fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100,
+      dayCutoffHour: n.appSettings.dayCutoffHour,
+    });
     const sync = () => {
-      const date = n.todayDate;
-      const entries = n.logs.filter(log => log.date === date);
-      const summary = microSummary(entries);
-      const snapshot = buildWidgetSnapshot({
-        logs: entries.map(entry => ({ ...entry, fiber: undefined })),
-        goals: n.goals,
-        baseGoals: n.baseGoals,
-        profile: n.profile,
-        theme: mode,
-        date,
-        fiberEaten: summary.fiberG,
-        fiberKnown: entries.length === 0 || (summary.rows.find(row => row.key === 'fiber_g')?.coveragePct ?? 0) >= 100,
-        dayCutoffHour: n.appSettings.dayCutoffHour,
-      });
+      // The store rolls its local diary date on foreground. Avoid writing
+      // an old day before that React update commits, or after a new owner
+      // rendered but before this effect's old listener was removed.
+      if (!readyRef.current || ownerRef.current !== currentOwner || diaryDateFor(new Date(), n.appSettings.dayCutoffHour) !== date) return;
       syncWidgetSnapshot(snapshot);
     };
     // Diary changes and foreground returns cover every real update.
@@ -48,7 +60,7 @@ export default function WidgetSync() {
     return () => {
       listener.remove();
     };
-  }, [catalogueReady, mode, n.appSettings.dayCutoffHour, n.baseGoals, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
+  }, [catalogueReady, currentOwner, mode, n.appSettings.dayCutoffHour, n.baseGoals, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
 
   return null;
 }

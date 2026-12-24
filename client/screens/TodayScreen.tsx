@@ -488,7 +488,7 @@ export default function TodayScreen() {
       </Card>
       </Deferred>
 
-      <Deferred cacheKey="today-below-fold" minHeight={980} delayMs={120}>
+      <Deferred cacheKey="today-below-fold" minHeight={980}>
       <RoutinesCard key={owner ?? 'guest'} compact={compact} />
 
       <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>

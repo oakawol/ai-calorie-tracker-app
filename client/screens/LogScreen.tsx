@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
 import Deferred from '../Deferred';
+import { useMotionAppState } from '../motionEnvironment';
 import { waterIsFloor, waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
@@ -691,6 +692,7 @@ export default function LogScreen() {
   const logsRef = useRef<FoodLog[]>([]);
   const updateFoodLogRef = useRef(n.updateFoodLog);
   const [focused, setFocused] = useState(true);
+  const logForeground = useMotionAppState() === 'active';
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
   const latch = useRef(false);
@@ -837,10 +839,12 @@ export default function LogScreen() {
   useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
   // The fasting clock keeps moving while this screen stays open.
   useEffect(() => {
-    if (!focused || mode !== null || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
+    if (!focused || !logForeground || mode !== null || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
+    // Refresh immediately on resume instead of waiting another minute.
+    setFastTick(tick => tick + 1);
     const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
     return () => clearInterval(timer);
-  }, [focused, mode, n.appSettings.fastingTracker, n.selectedDate, today]);
+  }, [focused, logForeground, mode, n.appSettings.fastingTracker, n.selectedDate, today]);
   // The strip ends at today, so open it scrolled to the selected day
   // instead of showing two weeks ago with today off screen.
   useEffect(() => {
@@ -2353,7 +2357,7 @@ export default function LogScreen() {
       : <>
           <Text accessibilityRole="header" style={{ color: C.text, fontSize: 21, lineHeight: 28, letterSpacing: -0.45, fontWeight: '700' }}>Nutrition summary</Text>
           {nutritionSummaryCards}
-          <Deferred cacheKey="log-below-fold" minHeight={1150} delayMs={80}>
+          <Deferred cacheKey="log-below-fold" minHeight={1150}>
           {fasting}
           <View style={{ gap: 2 }}>
             <Text accessibilityRole="header" style={{ color: C.text, fontSize: 21, lineHeight: 28, letterSpacing: -0.45, fontWeight: '700', marginBottom: 4 }}>Meals</Text>
