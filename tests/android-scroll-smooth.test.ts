@@ -66,7 +66,7 @@ describe('android scroll smoothness', () => {
     for (const file of ['client/screens/RoomChatScreen.tsx', 'client/screens/AiChatScreen.tsx']) {
       expect(read(file)).not.toContain('scrollEventThrottle={16}');
       expect(read(file)).toContain(file.endsWith('RoomChatScreen.tsx')
-        ? "scrollEventThrottle={openingHidden && Platform.OS === 'android' ? 16 : 64}"
+        ? "scrollEventThrottle={keyboardOpen || (openingHidden && Platform.OS === 'android') ? 16 : 64}"
         : 'scrollEventThrottle={64}');
     }
     expect(read('client/ui.tsx')).toContain(

@@ -101,7 +101,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -5158,7 +5158,8 @@ export default function RoomChatScreen() {
       composerFollowFrameRef.current = requestAnimationFrame(() => {
         composerFollowFrameRef.current = null;
         if (composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active') {
-          listRef.current?.scrollToEnd({ animated: false });
+          const offset = composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+          if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: false });
         }
       });
     }
@@ -5337,11 +5338,15 @@ export default function RoomChatScreen() {
       }
       const ownLast = last?.userId === meRef.current;
       const ownMedia = ownLast && !!last && last.kind !== 'text';
+      // Composer and list geometry settle together. Never schedule a second
+      // animation 80ms later for the same text send/arrival.
+      if (!ownMedia && followComposerViewport()) return;
       const timers = [80, ...(ownMedia ? [260] : [])].map(delay => setTimeout(() => {
         // Recheck at scroll time. A drag that began after
         // the arrival still wins over the follow scroll.
         if (activeRoomRef.current !== activeRoomId || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
         if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;
+        if (!ownMedia && followComposerViewport()) return;
         // A tall photo or video row may not be measured yet.
         // Animated scroll into that unmeasured area showed a
         // blank chat on Android. Land directly, then settle
@@ -5350,7 +5355,7 @@ export default function RoomChatScreen() {
       }, delay));
       return () => timers.forEach(clearTimeout);
     }
-  }, [messages, activeRoomId, chatListReady, openingHidden]);
+  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport]);
 
   const applyViewedChange = useCallback((roomId: string, messagesOverride?: RoomMessage[]) => {
     // A socket arrival seen at the bottom is not in messagesRef
@@ -6035,7 +6040,7 @@ export default function RoomChatScreen() {
   }, [persistQueue, refreshRooms, captureAccount, isCapturedAccountCurrent, reportUploadProgress, startUploadProgress, clearUploadProgress, unsendMessagesPersisted, retryPendingUnsends]);
   flushQueueRef.current = flushQueue;
 
-  const enqueueMessage = useCallback(async (entry: QueuedRoomEntry, captured: CapturedAccount = captureAccount()) => {
+  const enqueueMessage = useCallback(async (entry: QueuedRoomEntry, captured: CapturedAccount = captureAccount(), onQueued?: () => void) => {
     // Reserve this tap queue place before the async file copy,
     // so a later tap that copies faster cannot send first.
     const reservation = reserveQueueOrder(entry.roomId);
@@ -6073,6 +6078,9 @@ export default function RoomChatScreen() {
         ? current
         : resortQueuedBubbles([...current, queuedToMessage(next)]));
     }
+    // Clear the sent composer/reply in the same render as the optimistic row,
+    // before flush can confirm the message or an await splits the layout.
+    onQueued?.();
     return true;
     } finally {
       reservation.release();
@@ -6330,6 +6338,12 @@ export default function RoomChatScreen() {
       setShowEmoji(false);
       return;
     }
+    const finishSentDraft = () => {
+      if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
+      // Never erase a newer draft saved during a room switch.
+      if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
+      setShowEmoji(false);
+    };
     if (sentEditingId) {
       const updated = await editRoomMessage(sentRoomId, sentEditingId, sentDraft.trim());
       if (!isCapturedAccountCurrent(captured)) return;
@@ -6341,19 +6355,17 @@ export default function RoomChatScreen() {
           : item));
       }
       setEditing(current => current?.id === sentEditingId ? null : current);
+      finishSentDraft();
     } else {
       await enqueueMessage({
         clientId: newClientMessageId(), roomId: sentRoomId, kind: 'text',
         text: sentDraft.trim(), replyTo: sentReplyToId, createdAt: Date.now(), attempts: 0,
-      }, captured);
-      if (!isCapturedAccountCurrent(captured)) return;
-      setReplyTo(current => current?.id === sentReplyToId ? null : current);
+      }, captured, () => {
+        if (!isCapturedAccountCurrent(captured)) return;
+        setReplyTo(current => current?.id === sentReplyToId ? null : current);
+        finishSentDraft();
+      });
     }
-    if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
-    // Same guard for the saved draft on edit and normal send: a
-    // newer draft saved by a room switch during the send stays.
-    if (draftsByRoomRef.current.get(sentRoomId) === sentDraft) draftsByRoomRef.current.delete(sentRoomId);
-    setShowEmoji(false);
   });
 
   const startChatGame = (gameType: ChatGameType) => act(async () => {
@@ -9597,7 +9609,7 @@ export default function RoomChatScreen() {
           if (!heavyChatRef.current) setChatScrolling(false);
         }}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
-        scrollEventThrottle={openingHidden && Platform.OS === 'android' ? 16 : 64}
+        scrollEventThrottle={keyboardOpen || (openingHidden && Platform.OS === 'android') ? 16 : 64}
         bounces={Platform.OS !== 'android'}
         initialNumToRender={Platform.OS === 'android' ? 10 : 12}
         maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}
@@ -10061,7 +10073,7 @@ export default function RoomChatScreen() {
           }}
           attachOpen={showAttach}
           onAttachmentAnchorLayout={onAttachmentAnchorLayout}
-          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) { composerFollowRoomRef.current = activeRoom.id; followComposerViewport(); } void hapticButtonPress(); void sendText(); }}
+          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) composerFollowRoomRef.current = activeRoom.id; void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
           onAttach={() => { void hapticStrongSelection(); if (!showAttach) { Keyboard.dismiss(); setAttachPanel('main'); } setShowAttach(current => !current); }}
         />

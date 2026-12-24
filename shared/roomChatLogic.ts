@@ -1123,6 +1123,15 @@ export function chatDistanceFromEnd(
   return contentHeight - layoutHeight - offsetY;
 }
 
+// A focused composer follows the measured native end, not VirtualizedList's
+// last-cell estimate (which excludes trailing padding). Native layout clamps
+// overscroll when a viewport grows; only a real positive end gap needs a command.
+export function composerFollowEndOffset(contentHeight: number, layoutHeight: number, offsetY: number): number | null {
+  if (![contentHeight, layoutHeight, offsetY].every(Number.isFinite) || layoutHeight <= 0 || contentHeight <= 0) return null;
+  const end = Math.max(0, contentHeight - layoutHeight);
+  return end - Math.max(0, offsetY) >= CHAT_TRULY_AT_END_DISTANCE_PX ? end : null;
+}
+
 export function shouldSnapChatToEndOnLayoutChange(input: {
   atBottom: boolean;
   distanceBefore: number;

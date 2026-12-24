@@ -165,6 +165,6 @@ describe('Android native measured opening', () => {
   });
   it('mounts Android list on the next frame and samples native opening scroll sooner without changing steady-state throttle', () => {
     expect(screen).toContain("if (Platform.OS === 'android') {\n      const frame = requestAnimationFrame(() => setChatListReadyRoomId(activeRoomId));");
-    expect(screen).toContain("scrollEventThrottle={openingHidden && Platform.OS === 'android' ? 16 : 64}");
+    expect(screen).toContain("scrollEventThrottle={keyboardOpen || (openingHidden && Platform.OS === 'android') ? 16 : 64}");
   });
 });
