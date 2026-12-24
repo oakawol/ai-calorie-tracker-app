@@ -185,7 +185,8 @@ describe('round 16 sync and layout details', () => {
   });
 
   it('sheets pad for the safe area and queued replies keep the quote', () => {
-    expect(screen.match(/paddingBottom: Math\.max\(28, insets\.bottom \+ 16\)/g)).toHaveLength(6);
+    expect(screen.match(/paddingBottom: Math\.max\(28, insets\.bottom \+ 16\)/g)).toHaveLength(5);
+    expect(screen).not.toContain('visible={showIcon}');
     expect(screen).toContain('const replyTarget = entry.replyTo');
     expect(screen).toContain('replyTo: replyTarget ? {');
   });

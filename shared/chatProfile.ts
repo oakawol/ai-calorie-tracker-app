@@ -9,7 +9,23 @@ export interface NamedRoomMember {
 }
 
 export function memberDisplayName(member?: NamedRoomMember | null): string {
-  return member?.nickname?.trim() || member?.displayName?.trim() || 'Friend';
+  const nickname = typeof member?.nickname === 'string' ? member.nickname.trim() : '';
+  const displayName = typeof member?.displayName === 'string' ? member.displayName.trim() : '';
+  return nickname || displayName || 'Friend';
+}
+
+/** Every chat surface represents the first actual *other* participant in
+ * server/member order, never a shared icon or the current account. An
+ * unknown account must not guess which member is the other person. */
+export function chatRoomPeer<T extends { userId: string }>(
+  room: { members: readonly T[] }, me: string,
+): T | undefined {
+  if (typeof me !== 'string' || !me.trim() || !Array.isArray(room.members)) return undefined;
+  const owner = me.trim();
+  return room.members.find(member =>
+    typeof member?.userId === 'string' && !!member.userId.trim()
+    && member.userId === member.userId.trim() && member.userId !== owner,
+  );
 }
 
 export function roomDisplayTitle(
@@ -17,8 +33,8 @@ export function roomDisplayTitle(
   me: string,
 ): string {
   if (room.memberCount === 2) {
-    const other = room.members.find(member => member.userId !== me);
-    if (other?.nickname?.trim()) return other.nickname.trim();
+    const peer = chatRoomPeer(room, me);
+    if (peer) return memberDisplayName(peer);
   }
   return room.name;
 }
@@ -111,6 +127,6 @@ export function roomLibraryLinkEntries(message: {
 
 export const CHAT_PROFILE_TABS = [
   { id: 'documents', label: 'Documents' },
-  { id: 'media', label: 'Images and videos' },
+  { id: 'media', label: 'Media' },
   { id: 'links', label: 'Links' },
 ] as const;

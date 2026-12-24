@@ -50,7 +50,7 @@ import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, peekRoomLinkPreviewImageUri, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, pinChatRoom, pinRoomMessage, reactToMessage, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
@@ -91,7 +91,7 @@ import ReactionBurstOverlay, { type ReactionBurstEvent } from '../ReactionBurstO
 import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion, useStableAnimatedValue } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
-import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
+import { chatRoomPeer, memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { cachedReadyChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
@@ -99,7 +99,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
 import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
-import { directChatPeer, floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
+import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
 import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
@@ -125,7 +125,6 @@ import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
-import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
@@ -199,12 +198,12 @@ const RoomListSearch = React.memo(function RoomListSearch({ value, onChange, res
   return <View style={[styles.searchBox, { backgroundColor: glassCardBg, borderColor: focused ? colors.text : glassBorder, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' }]}>
     <Search size={16} color={focused ? colors.text : colors.muted} />
     <TextInput
-      accessibilityLabel="Search rooms"
+      accessibilityLabel="Search chats or people"
       value={text}
       onChangeText={change}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      placeholder="Search rooms or people"
+      placeholder="Search chats or people"
       placeholderTextColor={colors.muted}
       style={{ flex: 1, color: colors.text, fontSize: 15 }}
     />
@@ -231,7 +230,7 @@ const RoomMessageSearch = React.memo(function RoomMessageSearch({ value, onChang
   const { text, change } = useDebouncedSearchText(value, onChange, resetKey);
   return <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', ...positionStyle, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor, borderColor }]}>
     <Search size={17} color={mutedColor} />
-    <TextInput accessibilityLabel="Search messages in room" autoFocus value={text} onChangeText={change}
+    <TextInput accessibilityLabel="Search messages in chat" autoFocus value={text} onChangeText={change}
       placeholder="Search in chat" placeholderTextColor={mutedColor}
       style={{ flex: 1, flexBasis: 0, minWidth: 0, color: textColor, fontSize: 16, lineHeight: 21, includeFontPadding: true }} />
     <Text style={{ color: mutedColor, fontSize: 12, fontWeight: '700' }}>{countLabel}</Text>
@@ -855,38 +854,9 @@ function isHeavyRoom(room?: ChatRoom | null): boolean {
   return Boolean(room?.largeAlbum) || (room?.imageCount ?? 0) >= 50;
 }
 
-function RoomIconView({ room, accountId, fallbackName, fallbackUserId, fallbackAvatarRef, size }: { room: ChatRoom; accountId?: string; fallbackName?: string; fallbackUserId?: string; fallbackAvatarRef?: string; size: number }) {
-  const icon = room.icon;
-  const version = icon?.kind === 'photo' ? icon.updatedAt || 1 : 0;
-  // First frame comes from the phone file cache. No blank lazy load.
-  const [shown, setShown] = useState<{ roomId: string; uri: string | null }>(() => ({
-    roomId: room.id,
-    uri: cachedAvatarUriSync('group', room.id, version, accountId),
-  }));
-  const uri = shown.roomId === room.id
-    ? shown.uri ?? cachedAvatarUriSync('group', room.id, version, accountId)
-    : cachedAvatarUriSync('group', room.id, version, accountId);
-  useEffect(() => {
-    let alive = true;
-    if (icon?.kind !== 'photo' || !accountId) {
-      setShown({ roomId: room.id, uri: null });
-      return () => { alive = false; };
-    }
-    const stored = cachedAvatarUriSync('group', room.id, version, accountId);
-    if (stored) setShown(current => (
-      current.roomId === room.id && current.uri === stored ? current : { roomId: room.id, uri: stored }
-    ));
-    if (hasExactCachedAvatar('group', room.id, version, accountId)) return () => { alive = false; };
-    // A changed group icon downloads behind the stored older icon.
-    // The visible icon swaps only when the new file is ready.
-    void loadCachedAvatarUri('group', room.id, version, () => roomIconBytes(room.id), accountId)
-      .then(value => { if (alive) setShown({ roomId: room.id, uri: value }); })
-      .catch(() => undefined);
-    return () => { alive = false; };
-  }, [accountId, icon?.kind, room.id, version]);
-  if (icon?.kind === 'emoji' && icon.value) return <Text style={{ fontSize: size * 0.62 }}>{icon.value}</Text>;
-  if (icon?.kind === 'photo' && uri) return <FastImage uri={uri} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
-  return <ProfileAvatar name={fallbackName || room.name} userId={fallbackUserId} avatarRef={fallbackAvatarRef} size={size} />;
+function RoomPeerAvatar({ room, me, size }: { room: ChatRoom; me: string; size: number }) {
+  const peer = chatRoomPeer(room, me);
+  return <ProfileAvatar name={peer ? memberDisplayName(peer) : room.name} userId={peer?.userId} avatarRef={peer?.avatarId} size={size} />;
 }
 
 type VoicePlayerHandle = {
@@ -2672,10 +2642,9 @@ export default function RoomChatScreen() {
   const notificationBusyRef = useRef(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
-  const [pfpView, setPfpView] = useState<{ name: string; userId?: string; avatarRef?: string; roomIcon?: boolean } | null>(null);
+  const [pfpView, setPfpView] = useState<{ name: string; userId?: string; avatarRef?: string } | null>(null);
   const [chatFontSize, setChatFontSize] = useState(16);
   const [showWallpaper, setShowWallpaper] = useState(false);
-  const [showIcon, setShowIcon] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [cameraSession, setCameraSession] = useState(0);
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
@@ -3394,7 +3363,7 @@ export default function RoomChatScreen() {
   const chatCovered = openingHidden || !screenFocused || showAiChat || showRoomSearch || showAttach
     || !!actionFor || !!reactionFor || !!fullImage || !!fullVideo
     || !!albumDraft || !!pfpView || showMembers || showWallpaper
-    || showIcon || showCamera || !!notificationRoomId
+    || showCamera || !!notificationRoomId
     || musicExpanded
     || !!voicePreview;
   chatCoveredRef.current = chatCovered;
@@ -3532,7 +3501,6 @@ export default function RoomChatScreen() {
     setShowMembers(false);
     setPfpView(null);
     setShowWallpaper(false);
-    setShowIcon(false);
     setShowCamera(false);
     setShowAttach(false);
     setShowEmoji(false);
@@ -3999,6 +3967,11 @@ export default function RoomChatScreen() {
     setFullImage(null);
     setFullVideo(null);
     setAlbumDraft(null);
+    // A notification can open another chat while contact details are
+    // still open. Close the previous participant's photo and handoff.
+    profileHandoffRef.current = null;
+    setShowMembers(false);
+    setPfpView(null);
     setExpandedStacks(new Set());
     setHighlightId(null);
     setRoomSearch('');
@@ -4162,7 +4135,7 @@ export default function RoomChatScreen() {
       }
     } catch (e) {
       // Offline with cache keeps the chat readable. No error wall.
-      if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured) && !cachedMessages.length) setError(e instanceof Error ? e.message : 'Could not open the room.');
+      if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured) && !cachedMessages.length) setError(e instanceof Error ? e.message : 'Could not open the chat.');
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
@@ -4267,7 +4240,6 @@ export default function RoomChatScreen() {
       setShowMembers(false);
       setPfpView(null);
       setShowWallpaper(false);
-      setShowIcon(false);
       setShowCamera(false);
       setPinnedIds([]);
       setPinCycle(0);
@@ -4482,7 +4454,7 @@ export default function RoomChatScreen() {
     // notification registration and the rooms refresh run behind it.
     // A cold start with no rooms still loads right away.
     const loadRooms = () => refreshRooms()
-      .catch(e => setError(e instanceof Error ? e.message : 'Could not load rooms.'))
+      .catch(e => setError(e instanceof Error ? e.message : 'Could not load chats.'))
       .finally(() => setLoading(false));
     const cancelDeferredFocus = roomsRef.current.length
       ? runAfterInteractions(() => {
@@ -6254,7 +6226,7 @@ export default function RoomChatScreen() {
       ...pendingQueueOrderReservationRoomIds(),
     ];
     if (chatToggleBlockedByQueue(command, previous, queuedRoomIds, roomId)) {
-      throw new Error('Wait for queued messages in this room to send first.');
+      throw new Error('Wait for queued messages in this chat to send first.');
     }
     applyRooms(
       roomsRef.current.map(room => room.id === roomId ? { ...room, [field]: command.value } : room),
@@ -7348,49 +7320,6 @@ export default function RoomChatScreen() {
     if (activeRoomRef.current === roomId) {
       setMessages(current => insertMessageInOrder(current, result.message));
       setShowWallpaper(false);
-    }
-  });
-
-  const applyRoomIcon = (fn: () => Promise<{ room: ChatRoom; message: RoomMessage }>) => act(async () => {
-    const captured = captureAccount();
-    const roomId = activeRoomRef.current;
-    const result = await fn();
-    if (!isCapturedAccountCurrent(captured)) return;
-    applyRooms(roomsRef.current.map(room => room.id === result.room.id ? mergeRoomSnapshotFields(room, result.room, ['icon']) : room), undefined, { captured });
-    if (roomId && activeRoomRef.current === roomId && result.room.id === roomId) {
-      setMessages(current => insertMessageInOrder(current, result.message));
-      setShowIcon(false);
-    }
-  });
-
-  const pickRoomIconPhoto = (fromCamera: boolean) => act(async () => {
-    if (!activeRoom) return;
-    const captured = captureAccount();
-    const roomId = activeRoom.id;
-    const wasSecret = activeRoom.secret === true;
-    const picked = await withSystemPicker(async () => {
-      if (fromCamera || Platform.OS !== 'android') {
-        const permission = fromCamera
-          ? await ImagePicker.requestCameraPermissionsAsync()
-          : await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) throw new Error('Photo permission was not granted.');
-      }
-      return fromCamera
-        ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
-        : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
-    });
-    const asset = picked.canceled ? null : picked.assets[0];
-    if (!asset?.uri || !isCapturedAccountCurrent(captured)) return;
-    if (!secretPickerStillOpen(roomId, wasSecret)) return;
-    const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif);
-    if (!isCapturedAccountCurrent(captured)) return;
-    if (!secretPickerStillOpen(roomId, wasSecret)) return;
-    const result = await setRoomIconPhoto(roomId, 'image/jpeg', base64);
-    if (!isCapturedAccountCurrent(captured)) return;
-    applyRooms(roomsRef.current.map(room => room.id === roomId ? mergeRoomSnapshotFields(room, result.room, ['icon']) : room), undefined, { captured });
-    if (activeRoomRef.current === roomId) {
-      setMessages(current => insertMessageInOrder(current, result.message));
-      setShowIcon(false);
     }
   });
 
@@ -8776,9 +8705,9 @@ export default function RoomChatScreen() {
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 118, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
           <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
-            <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text, lineHeight: 37 }]}>Social</Text>
+            <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text, lineHeight: 37 }]}>Chats</Text>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>
-              Your AI Coach and chat rooms, all in one place.
+              Your AI Coach and conversations, all in one place.
             </Text>
           </View>
           <FeedbackPressable
@@ -8813,10 +8742,10 @@ export default function RoomChatScreen() {
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <Users size={24} color={dm.accent} />
-              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '900' }}>Chat Rooms</Text>
+              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '900' }}>Chats</Text>
             </View>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
-              Create a room with friends and send photos, voice notes and videos. Sign in with email to get started.
+              Start a chat with friends and send photos, voice notes and videos. Sign in with email to get started.
             </Text>
             <FeedbackPressable
               accessibilityRole="button"
@@ -8851,12 +8780,11 @@ export default function RoomChatScreen() {
     // after mount, so unrelated rerenders of this screen and list
     // reorders do not rerender every visible glass row.
     socialRowRenderRef.current = (room, _index) => {
-            const other = room.members.find(member => member.userId !== me);
             const actionsOpen = expandedRoomActionsId === room.id;
             return (
                 <View style={{ marginHorizontal: 20, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, backgroundColor: colors.bg }}>
                   <FeedbackPressable
-                    accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
+                    accessibilityLabel={`Open chat ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
                     onPress={() => {
                       if (actionsOpen) { setExpandedRoomActionsId(null); return; }
                       void openRoom(room);
@@ -8867,14 +8795,15 @@ export default function RoomChatScreen() {
                     }}
                     style={[styles.roomRow, { marginHorizontal: 0, marginVertical: 0, paddingHorizontal: 0, backgroundColor: 'transparent', borderWidth: 0 }]}
                   >
+                    {room.unread > 0 && <View pointerEvents="none" accessible={false} style={{ position: 'absolute', left: -12, top: '50%', marginTop: -4, width: 8, height: 8, borderRadius: 4, backgroundColor: dm.accent }} />}
                     <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: glassBorder }]}>
-                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                      <RoomPeerAvatar room={room} me={me} size={44} />
                       {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '700' : '600' }}>{roomDisplayTitle(room, me)}</Text>
-                        {!!room.pinned && <Pin accessibilityLabel="Pinned room" size={13} color={colors.muted} />}
+                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 17, fontWeight: room.unread > 0 ? '700' : '600' }}>{roomDisplayTitle(room, me)}</Text>
+                        {!!room.pinned && <Pin accessibilityLabel="Pinned chat" size={13} color={colors.muted} />}
                         {!!room.secret && (
                           <View accessibilityLabel="Secret chat" style={{ flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 999, borderWidth: 1, borderColor: glassBorder, backgroundColor: colors.cardInner, paddingHorizontal: 7, paddingVertical: 2 }}>
                             <Lock size={10} color={colors.muted} strokeWidth={2.6} />
@@ -8900,7 +8829,7 @@ export default function RoomChatScreen() {
                             return roomTypers.length ? (
                               <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
                             ) : (
-                              <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '700' : '400' }}>{previewText(room.lastMessage, me, room.memberCount, room.members)}</Text>
+                              <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 14, fontWeight: room.unread > 0 ? '600' : '400' }}>{previewText(room.lastMessage, me, room.memberCount, room.members)}</Text>
                             );
                           })();
                         })()}
@@ -8915,7 +8844,7 @@ export default function RoomChatScreen() {
                           </View>
                         )}
                         {room.unread > 0 && (
-                          <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                          <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
                             <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
                           </View>
                         )}
@@ -8925,7 +8854,7 @@ export default function RoomChatScreen() {
                   {actionsOpen && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 14, paddingBottom: 11, paddingTop: 6, borderTopWidth: 1, borderTopColor: glassBorder }}>
                       <FeedbackPressable
-                        accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'}
+                        accessibilityLabel={room.pinned ? 'Unpin chat' : 'Pin chat'}
                         accessibilityState={{ disabled: busy, busy }}
                         disabled={busy}
                         onPress={() => void toggleRoomPin(room, () => setExpandedRoomActionsId(null))}
@@ -8935,7 +8864,7 @@ export default function RoomChatScreen() {
                         <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '800' }}>{room.pinned ? 'Unpin' : 'Pin'}</Text>
                       </FeedbackPressable>
                       <FeedbackPressable
-                        accessibilityLabel={room.muted ? 'Unmute room' : 'Mute room'}
+                        accessibilityLabel={room.muted ? 'Unmute chat' : 'Mute chat'}
                         accessibilityState={{ disabled: notificationBusy, busy: notificationBusy }}
                         disabled={notificationBusy}
                         onPress={() => { void updateRoomNotifications(room, !room.muted, room.mentionNotifications !== false); setExpandedRoomActionsId(null); }}
@@ -8945,12 +8874,12 @@ export default function RoomChatScreen() {
                         <Text style={{ color: colors.text, fontSize: 11, fontWeight: '800' }}>{room.muted ? 'Unmute' : 'Mute'}</Text>
                       </FeedbackPressable>
                       <FeedbackPressable
-                        accessibilityLabel="Leave room"
+                        accessibilityLabel="Leave chat"
                         accessibilityState={{ disabled: busy, busy }}
                         disabled={busy}
-                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
                           { text: 'Cancel', style: 'cancel' },
-                          { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setExpandedRoomActionsId(null); }) },
+                          { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setExpandedRoomActionsId(null); }) },
                         ])}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(239,68,68,0.16)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.40)', opacity: busy ? 0.45 : 1 }}
                       >
@@ -8964,33 +8893,33 @@ export default function RoomChatScreen() {
     };
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <View style={styles.listHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.bigTitle, { color: colors.text }]}>Social</Text>
+        <View style={[styles.listHeader, { flexWrap: 'wrap' }]}>
+          <View style={{ flexGrow: 1, flexBasis: windowWidth < 348 ? '100%' : 90 }}>
+            <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text }]}>Chats</Text>
           </View>
-          <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
-            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
+          <FeedbackPressable accessibilityLabel="Enter invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
+            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }} maxFontSizeMultiplier={1.15}>Enter code</Text>
           </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, overflow: 'hidden' }]}>
-            <View style={{ backgroundColor: colors.text, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 9 }}>
+          <FeedbackPressable accessibilityLabel="New chat" onPress={() => setShowCreate(true)} style={[styles.headerButton, { paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, overflow: 'hidden' }]}>
+            <View style={{ backgroundColor: colors.text, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, minHeight: 44, justifyContent: 'center' }}>
               <Plus size={17} color={colors.bg} />
-              <Text style={{ color: colors.bg, fontWeight: '700', fontSize: 13 }}>Room</Text>
+              <Text style={{ color: colors.bg, fontWeight: '700', fontSize: 13 }} maxFontSizeMultiplier={1.15}>New chat</Text>
             </View>
           </FeedbackPressable>
         </View>
         <RoomListSearch value={search} onChange={setSearch} resetKey={accountId} colors={colors} glassCardBg={glassCardBg} glassBorder={glassBorder} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, marginBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: glassBorder }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginHorizontal: 20, marginBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: glassBorder }}>
           {([
             { id: 'all', label: 'All' },
             { id: 'unread', label: unreadRoomCount > 0 ? `Unread · ${unreadRoomCount}` : 'Unread' },
-            { id: 'groups', label: 'Groups' },
+            { id: 'groups', label: 'Shared chats' },
           ] as const).map(tab => {
             const active = roomFilter === tab.id;
             return (
               <FeedbackPressable
                 key={tab.id}
                 accessibilityRole="tab"
-                accessibilityLabel={tab.id === 'unread' ? `Unread rooms ${unreadRoomCount}` : tab.label}
+                accessibilityLabel={tab.id === 'unread' ? `Unread chats ${unreadRoomCount}` : tab.label}
                 accessibilityState={{ selected: active }}
                 onPress={() => {
                   void hapticTabSelect();
@@ -9027,19 +8956,51 @@ export default function RoomChatScreen() {
                   alignItems: 'center',
                   gap: 5,
                   paddingHorizontal: 12,
-                  paddingVertical: 10,
+                  minHeight: 44,
+                  justifyContent: 'center',
                   borderBottomWidth: active ? 2 : 0,
                   borderBottomColor: colors.text,
                   backgroundColor: 'transparent',
                 }}
               >
-                <Text style={{ color: active ? colors.text : colors.muted, fontSize: 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
+                <Text maxFontSizeMultiplier={1.15} style={{ color: active ? colors.text : colors.muted, fontSize: 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
               </FeedbackPressable>
             );
           })}
         </View>
-        {!secretRevealed && (
-        <View style={{ marginHorizontal: 16, marginBottom: 12 }}>
+        {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
+        {loading && !rooms.length ? <SkeletonBubbles /> : null}
+        <FlatList
+          onScroll={roomListScroll}
+          scrollEventThrottle={64}
+          bounces={Platform.OS !== 'android'}
+          initialNumToRender={Platform.OS === 'android' ? 6 : 8}
+          maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}
+          windowSize={Platform.OS === 'android' ? 3 : 3}
+          updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
+          removeClippedSubviews={false}
+          data={visibleRooms}
+          keyExtractor={room => room.id}
+          contentContainerStyle={{ paddingBottom: 116 }}
+          ListEmptyComponent={!loading ? (
+            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
+              <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
+                <Users size={34} color={dm.accent} />
+              </View>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
+                {secretRevealed && !search.trim() ? 'No secret chats' : roomFilter === 'all' && !search.trim() ? 'No chats yet' : 'No matching chats'}
+              </Text>
+              <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
+                {secretRevealed && !search.trim()
+                  ? 'Open a chat and send /secret to hide it here.'
+                  : roomFilter === 'all' && !search.trim()
+                    ? 'Tap New chat to start a conversation and share its invite code, or tap Enter code to join a chat.'
+                    : 'Try clearing the search or switching back to All.'}
+              </Text>
+            </View></EnterMotion>
+          ) : null}
+          ListFooterComponent={!secretRevealed ? (
+        <View style={{ marginHorizontal: 16, marginTop: 16, marginBottom: 12 }}>
             <View
               style={{ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, backgroundColor: glassCardBg }}
             >
@@ -9100,38 +9061,7 @@ export default function RoomChatScreen() {
               </View>
             </View>
         </View>
-        )}
-        {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
-        {loading && !rooms.length ? <SkeletonBubbles /> : null}
-        <FlatList
-          onScroll={roomListScroll}
-          scrollEventThrottle={64}
-          bounces={Platform.OS !== 'android'}
-          initialNumToRender={Platform.OS === 'android' ? 6 : 8}
-          maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}
-          windowSize={Platform.OS === 'android' ? 3 : 3}
-          updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
-          removeClippedSubviews={false}
-          data={visibleRooms}
-          keyExtractor={room => room.id}
-          contentContainerStyle={{ paddingBottom: 116 }}
-          ListEmptyComponent={!loading ? (
-            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
-              <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-                <Users size={34} color={dm.accent} />
-              </View>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
-                {secretRevealed && !search.trim() ? 'No secret chats' : roomFilter === 'all' && !search.trim() ? 'No rooms yet' : 'No matching rooms'}
-              </Text>
-              <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-                {secretRevealed && !search.trim()
-                  ? 'Open a chat and send /secret to hide it here.'
-                  : roomFilter === 'all' && !search.trim()
-                    ? 'Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.'
-                    : 'Try clearing the search or switching back to All.'}
-              </Text>
-            </View></EnterMotion>
-          ) : null}
+        ) : null}
           renderItem={renderSocialItem}
 
         />
@@ -9142,7 +9072,6 @@ export default function RoomChatScreen() {
         )}
         {(() => {
           const room = rooms.find(item => item.id === notificationRoomId) ?? null;
-          const other = room?.members.find(member => member.userId !== me);
           const mentionsOn = room?.mentionNotifications !== false;
           const toggle = (on: boolean) => (
             <View style={{ width: 58, height: 32, borderRadius: 16, padding: 4, backgroundColor: on ? '#23CD69' : '#969DAA', alignItems: on ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>
@@ -9155,7 +9084,7 @@ export default function RoomChatScreen() {
                 <View style={[styles.sheet, { backgroundColor: colorScheme !== 'light' ? '#12141E' : '#FFFFFF', borderColor: colors.line, gap: 14 , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                     <View style={[styles.roomAvatar, { width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                      <RoomPeerAvatar room={room} me={me} size={44} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={{ color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900' }}>{roomDisplayTitle(room, me)}</Text>
@@ -9184,16 +9113,16 @@ export default function RoomChatScreen() {
                   </FeedbackPressable>
                   <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Unread and double tick stay same</Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <FeedbackPressable accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void toggleRoomPin(room, () => setNotificationRoomId(null))}
+                    <FeedbackPressable accessibilityLabel={room.pinned ? 'Unpin chat' : 'Pin chat'} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void toggleRoomPin(room, () => setNotificationRoomId(null))}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: busy ? 0.45 : 1 }}>
-                      <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin room' : 'Pin room'}</Text>
+                      <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin chat' : 'Pin chat'}</Text>
                     </FeedbackPressable>
-                    <FeedbackPressable accessibilityLabel="Leave room" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                    <FeedbackPressable accessibilityLabel="Leave chat" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
                       { text: 'Cancel', style: 'cancel' },
-                      { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setNotificationRoomId(null); }) },
+                      { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setNotificationRoomId(null); }) },
                     ])}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,92,92,0.12)', borderColor: 'rgba(255,92,92,0.35)', borderWidth: 1, opacity: busy ? 0.45 : 1 }}>
-                      <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave room</Text>
+                      <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave chat</Text>
                     </FeedbackPressable>
                   </View>
                 </View>
@@ -9203,17 +9132,17 @@ export default function RoomChatScreen() {
         })()}
         <SheetModal visible={showCreate} onClose={() => {
           if (!newRoomName.trim()) { setShowCreate(false); return; }
-          Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
+          Alert.alert('Chat name entered', 'Closing will discard the chat name you entered. Close anyway?', [
             { text: 'Keep it', style: 'cancel' },
             { text: 'Yes, close', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
           ]);
         }}>
             <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Create a new room</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Start a new chat</Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room name, for example Gym Friends"
+                <TextInput accessibilityLabel="Chat name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Chat name, for example Weekend plans"
                   placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
-                <FeedbackPressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
+                <FeedbackPressable accessibilityLabel="Paste chat name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
                   style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></FeedbackPressable>
               </View>
               <FeedbackPressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
@@ -9226,11 +9155,11 @@ export default function RoomChatScreen() {
                 if (!isCapturedAccountCurrent(captured)) return;
                 await openRoom(room);
               })} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || !newRoomName.trim() ? 0.5 : 1 }]}>
-                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Create room</Text>
+                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Create chat</Text>
               </FeedbackPressable>
               <CloseSheetButton onPress={() => {
                 if (!newRoomName.trim()) { setShowCreate(false); return; }
-                Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
+                Alert.alert('Chat name entered', 'Closing will discard the chat name you entered. Close anyway?', [
                   { text: 'Keep it', style: 'cancel' },
                   { text: 'Yes, close', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
                 ]);
@@ -9266,7 +9195,7 @@ export default function RoomChatScreen() {
                   await refreshRooms();
                   if (!isCapturedAccountCurrent(captured)) return;
                   await openRoom(joined.room);
-                  if (joined.alreadyMember && isCapturedAccountCurrent(captured)) showToast('You are already a member of this room 🐣');
+                  if (joined.alreadyMember && isCapturedAccountCurrent(captured)) showToast('You are already in this chat 🐣');
                 } catch (e) {
                   if (!isCapturedAccountCurrent(captured)) return;
                   setJoinError(e instanceof Error ? e.message : 'Could not join. Check the code.');
@@ -9292,8 +9221,8 @@ export default function RoomChatScreen() {
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
   const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
-  const headerPeer = directChatPeer(activeRoom, me);
-  const firstOther = me ? activeRoom.members.find(member => member.userId !== me) : undefined;
+  const headerPeer = chatRoomPeer(activeRoom, me);
+  const viewHeaderPeer = () => { if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer), userId: headerPeer.userId, avatarRef: headerPeer.avatarId }); };
   const headerCircleStyle = {
     overflow: 'hidden' as const, width: floatingHeader.actionSize, height: floatingHeader.actionSize,
     borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border,
@@ -9366,13 +9295,9 @@ export default function RoomChatScreen() {
         </FeedbackPressable>
         </View>
         <View style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: floatingHeader.pillGap }}>
-        <FeedbackPressable hitSlop={0} accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer), userId: headerPeer.userId, avatarRef: headerPeer.avatarId }); else if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (firstOther) setPfpView({ name: memberDisplayName(firstOther), userId: firstOther.userId, avatarRef: firstOther.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+        <FeedbackPressable hitSlop={0} accessibilityLabel="View profile photo" disabled={!headerPeer} onPress={viewHeaderPeer} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
           <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border, shadowOpacity: 0, elevation: 0 }]}>
-            {headerPeer ? (
-              <ProfileAvatar name={memberDisplayName(headerPeer)} userId={headerPeer.userId} avatarRef={headerPeer.avatarId} size={floatingHeader.avatarSize} />
-            ) : (
-              <RoomIconView room={activeRoom} accountId={me} fallbackName={firstOther ? memberDisplayName(firstOther) : activeRoom.name} fallbackUserId={firstOther?.userId} fallbackAvatarRef={firstOther?.avatarId} size={floatingHeader.avatarSize - 2} />
-            )}
+            <RoomPeerAvatar room={activeRoom} me={me} size={floatingHeader.avatarSize} />
           </View>
           {activeRecorders.length ? (
             <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
@@ -10334,9 +10259,7 @@ export default function RoomChatScreen() {
       />
       <Modal visible={!!pfpView} transparent animationType="fade" onRequestClose={() => setPfpView(null)}>
         <FeedbackPressable accessibilityLabel="Close profile photo" onPress={() => setPfpView(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.88)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          {pfpView?.roomIcon ? (
-            <RoomIconView room={activeRoom} accountId={me} fallbackName={pfpView.name} size={Math.min(windowWidth - 48, 340)} />
-          ) : pfpView ? (
+          {pfpView ? (
             <ProfileAvatar name={pfpView.name} userId={pfpView.userId} avatarRef={pfpView.avatarRef} localPhotoUri={pfpView.userId === me ? n.profile.profilePhotoDataUri : undefined} size={Math.min(windowWidth - 48, 340)} />
           ) : null}
           <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 26, fontWeight: '900', marginTop: 18 }}>{pfpView?.name}</Text>
@@ -10348,22 +10271,13 @@ export default function RoomChatScreen() {
         room={activeRoom}
         title={roomDisplayTitle(activeRoom, me)}
         me={me}
-        avatar={(
-          <RoomIconView
-            room={activeRoom}
-            accountId={me}
-            fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name}
-            fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId}
-            fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId}
-            size={104}
-          />
-        )}
+        avatar={<RoomPeerAvatar room={activeRoom} me={me} size={104} />}
         onClose={() => { profileHandoffRef.current = null; setShowMembers(false); }}
         onDismiss={finishProfileHandoff}
         onSearch={() => handoffRoomProfile(() => setShowRoomSearch(true))}
         onMusic={() => handoffRoomProfile(() => setMusicExpanded(true))}
         onCustomize={() => handoffRoomProfile(() => setShowWallpaper(true))}
-        onChangeIcon={() => handoffRoomProfile(() => setShowIcon(true))}
+        onViewAvatar={headerPeer ? () => handoffRoomProfile(viewHeaderPeer) : undefined}
         onCopyInvite={() => void copyInviteCode()}
         onOpenImage={message => handoffRoomProfile(() => openFullImage(message))}
         onNicknameSaved={(room, members) => {
@@ -10418,7 +10332,7 @@ export default function RoomChatScreen() {
               ))}
             </View>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Chat background</Text>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>Clean follows your phone. Showing the shared background is optional; choosing a new background still updates the whole room.</Text>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>Clean follows your phone. Showing the shared background is optional; choosing a new background still updates everyone in this chat.</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {([{ label: 'Clean', shared: false }, { label: 'Shared background', shared: true }] as const).map(option => (
                 <FeedbackPressable key={option.label} accessibilityRole="button" accessibilityLabel={option.label} accessibilityState={{ selected: showSharedWallpaper === option.shared }} onPress={() => { saveWallpaper({ ...wallpaper, showShared: option.shared }); void hapticButtonPress(); }}
@@ -10455,37 +10369,6 @@ export default function RoomChatScreen() {
             </ScrollView>
             <CloseSheetButton onPress={() => setShowWallpaper(false)} colors={colors} />
           </View>
-      </SheetModal>
-      <SheetModal visible={showIcon} onClose={() => setShowIcon(false)}>
-        <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
-          <Text style={[styles.sheetTitle, { color: colors.text }]}>Change group icon</Text>
-          <View style={{ alignItems: 'center' }}>
-            <View style={[styles.roomAvatar, { width: 84, height: 84, borderRadius: 42, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-              <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={66} />
-            </View>
-            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>The icon will be visible to the whole group</Text>
-          </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-            {['🥗', '💪', '🔥', '🍎', '☕', '🎉', '🏋️', '🌻', '🐣', '🍓'].map(emoji => (
-              <FeedbackPressable key={emoji} accessibilityLabel={`Group icon ${emoji}`} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void applyRoomIcon(() => setRoomIconEmoji(activeRoom.id, emoji))}
-                style={[styles.iconChoice, { backgroundColor: colors.cardInner, borderColor: colors.line, opacity: busy ? 0.45 : 1 }]}>
-                <Text style={{ fontSize: 24 }}>{emoji}</Text>
-              </FeedbackPressable>
-            ))}
-          </View>
-          <FeedbackPressable accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void pickRoomIconPhoto(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner, opacity: busy ? 0.45 : 1 }]}>
-            <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from gallery</Text>
-          </FeedbackPressable>
-          <FeedbackPressable accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void pickRoomIconPhoto(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner, opacity: busy ? 0.45 : 1 }]}>
-            <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from camera</Text>
-          </FeedbackPressable>
-          {!!activeRoom.icon && (
-            <FeedbackPressable accessibilityLabel="Remove group icon" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void applyRoomIcon(() => removeRoomIcon(activeRoom.id))} style={[styles.attachRow, { backgroundColor: colors.cardInner, opacity: busy ? 0.45 : 1 }]}>
-              <Trash2 size={22} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Remove group icon</Text>
-            </FeedbackPressable>
-          )}
-          <CloseSheetButton onPress={() => setShowIcon(false)} colors={colors} />
-        </View>
       </SheetModal>
       {showCamera && <ChatCamera
         key={cameraSession}
@@ -10745,8 +10628,8 @@ const styles = StyleSheet.create({
   emptyCard: { marginHorizontal: 22, marginTop: 54, alignItems: 'center', gap: 12, padding: 28, borderRadius: 28, borderWidth: 1.5, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 },
   emptyIcon: { width: 76, height: 76, borderRadius: 38, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   bigTitle: { fontSize: 32, fontWeight: '700', letterSpacing: -0.9 },
-  listHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8 },
-  headerButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingVertical: 11, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+  listHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },
+  headerButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, minHeight: 44, justifyContent: 'center', borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
   searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginBottom: 10, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 14, borderWidth: 0 },
   error: { marginHorizontal: 18, marginVertical: 6, fontSize: 13 },
   roomRow: { flexDirection: 'row', alignItems: 'center', gap: 13, marginHorizontal: 8, marginVertical: 2, paddingHorizontal: 12, paddingVertical: 13, borderRadius: 0, borderWidth: 0 },
@@ -10795,7 +10678,6 @@ const styles = StyleSheet.create({
   headerIcon: { width: 40, height: 40, borderRadius: 20, flexShrink: 0, borderWidth: 0, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   pinnedBanner: { position: 'absolute', left: 12, right: 12, zIndex: 35, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
   systemChip: { alignSelf: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 6, marginVertical: 6, maxWidth: '88%' },
-  iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
   fullImageWrap: { flex: 1, overflow: 'hidden' },
 });

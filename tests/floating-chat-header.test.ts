@@ -50,9 +50,9 @@ describe('floating chat header', () => {
     expect(directChatPeer({ ...room, memberCount: 3 }, me.userId)).toBeUndefined();
     expect(directChatPeer({ ...room, members: [me] }, me.userId)).toBeUndefined();
     expect(directChatPeer(room, '')).toBeUndefined();
-    expect(roomChat).toContain('<ProfileAvatar name={memberDisplayName(headerPeer)} userId={headerPeer.userId} avatarRef={headerPeer.avatarId}');
+    expect(roomChat).toContain('<RoomPeerAvatar room={activeRoom} me={me} size={floatingHeader.avatarSize} />');
     expect(roomChat).toContain('if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer)');
-    expect(roomChat).toContain("else if (activeRoom.icon?.kind === 'photo') setPfpView");
+    expect(roomChat).not.toContain("activeRoom.icon?.kind === 'photo'");
   });
 
   it('uses solid neutral default chrome and preserves explicit wallpaper glass', () => {

@@ -94,7 +94,7 @@ describe('photo orientation', () => {
     expect(actions).toContain('info.size === expectedBytes');
   });
 
-  it('covers food profile AI wallpaper icon album and chat camera paths', () => {
+  it('covers food profile AI wallpaper album and chat camera paths', () => {
     const food = read('client/FoodCamera.tsx');
     expect(food).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, undefined, asset.exif)');
     expect(food).toContain('preparePhotoBase64(photo.uri, photo.width, photo.height, undefined, photo.exif)');
@@ -109,7 +109,7 @@ describe('photo orientation', () => {
     expect(coach).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif)');
     const room = read('client/screens/RoomChatScreen.tsx');
     expect(room).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, 1600, asset.exif)');
-    expect(room).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif)');
+    expect(room).not.toContain('const pickRoomIconPhoto');
     expect(room).toContain('photo.displayUri ?? photo.uri');
     expect(room).toContain('orientedPhotoDisplayUri(info.uri, { maxSide: 4096, quality: 0.94 })');
     const camera = read('client/ChatCamera.tsx');

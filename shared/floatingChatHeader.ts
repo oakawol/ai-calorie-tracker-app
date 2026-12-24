@@ -1,3 +1,5 @@
+import { chatRoomPeer } from './chatProfile';
+
 export interface FloatingChatHeaderLayout {
   backSize: number;
   avatarSize: number;
@@ -47,8 +49,7 @@ export function directChatPeer<T extends { userId: string }>(
 ): T | undefined {
   // A two-person room's header represents the actual peer, even if a
   // shared room icon exists. Never show the signed-in user's own photo.
-  if (!me || room.memberCount !== 2) return undefined;
-  return room.members.find(member => !!member.userId && member.userId !== me);
+  return room.memberCount === 2 ? chatRoomPeer(room, me) : undefined;
 }
 
 export function floatingChatHeaderClearance(width: number, safeTop: number): number {

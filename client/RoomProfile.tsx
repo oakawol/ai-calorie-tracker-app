@@ -9,6 +9,7 @@ import {
   Pressable,
   ScrollView,
   Share,
+  StyleSheet,
   Text,
   TextInput,
   useColorScheme,
@@ -23,7 +24,6 @@ import Copy from 'lucide-react-native/icons/copy';
 import Download from 'lucide-react-native/icons/download';
 import FileText from 'lucide-react-native/icons/file-text';
 import ImageIcon from 'lucide-react-native/icons/image';
-import LayoutGrid from 'lucide-react-native/icons/layout-grid';
 import Link2 from 'lucide-react-native/icons/link-2';
 import Music from 'lucide-react-native/icons/music';
 import Palette from 'lucide-react-native/icons/palette';
@@ -149,7 +149,7 @@ function MediaThumb({ roomId, message, size, onPress }: {
     <FeedbackPressable
       accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
       onPress={onPress}
-      style={{ width: size, height: size, backgroundColor: dm.surfaceStrong, overflow: 'hidden' }}
+      style={{ width: size, height: size, borderRadius: 12, backgroundColor: dm.surfaceStrong, overflow: 'hidden' }}
     >
       {uri ? (
         <FastImage uri={uri} resizeMode="cover" style={{ width: size, height: size }} />
@@ -183,7 +183,7 @@ export default function RoomProfile({
   onSearch,
   onMusic,
   onCustomize,
-  onChangeIcon,
+  onViewAvatar,
   onCopyInvite,
   onOpenImage,
   onNicknameSaved,
@@ -201,7 +201,7 @@ export default function RoomProfile({
   onSearch: () => void;
   onMusic: () => void;
   onCustomize: () => void;
-  onChangeIcon: () => void;
+  onViewAvatar?: () => void;
   onCopyInvite: () => void;
   onOpenImage: (message: RoomMessage) => void;
   onNicknameSaved: (room: ChatRoom, members: RoomMember[]) => void;
@@ -475,7 +475,7 @@ export default function RoomProfile({
       openUrl: entry.openUrl,
       isPreview: entry.isPreview,
     }))), [current.items]);
-  const mediaSize = Math.floor((width - 4) / 3);
+  const mediaSize = Math.max(1, Math.floor((width - 32 - 8) / 3));
 
   const header = (
     <View style={{ backgroundColor: dm.bg }}>
@@ -483,104 +483,98 @@ export default function RoomProfile({
         <FeedbackPressable
           accessibilityLabel="Back to chat"
           onPress={onClose}
-          style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong }}
+          style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line }}
         >
-          <ChevronLeft size={30} color={dm.text} strokeWidth={2.2} />
+          <ChevronLeft size={25} color={dm.text} strokeWidth={2.2} />
         </FeedbackPressable>
       </View>
       <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingTop: 4 }}>
         <FeedbackPressable
-          accessibilityLabel="Change group icon"
-          onPress={onChangeIcon}
-          style={{ width: 104, height: 104, borderRadius: 52, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong, borderWidth: 3, borderColor: '#FF8A3D' }}
+          accessibilityLabel="View profile photo"
+          disabled={!onViewAvatar}
+          onPress={onViewAvatar}
+          style={{ width: 104, height: 104, borderRadius: 52, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong, borderWidth: 0 }}
         >
           {avatar}
         </FeedbackPressable>
         <Text
           numberOfLines={2}
           maxFontSizeMultiplier={1.15}
-          style={{ color: dm.text, fontSize: 25, lineHeight: 31, fontWeight: '800', textAlign: 'center', marginTop: 14, includeFontPadding: true }}
+          style={{ color: dm.text, fontSize: 26, lineHeight: 32, fontWeight: '700', textAlign: 'center', marginTop: 14, includeFontPadding: true }}
         >
           {title}
         </Text>
         <FeedbackPressable
           accessibilityLabel="Copy invite code"
           onPress={onCopyInvite}
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 5, minHeight: 28 }}
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 8, minHeight: 44, paddingHorizontal: 16, borderRadius: 999, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line }}
         >
           <Text
             numberOfLines={1}
             maxFontSizeMultiplier={1.1}
-            style={{ color: dm.accent, fontSize: 16, lineHeight: 21, fontWeight: '800', letterSpacing: 3, includeFontPadding: true }}
+            style={{ color: dm.text, fontSize: 15, lineHeight: 20, fontWeight: '700', letterSpacing: 1, includeFontPadding: true }}
           >
             {room.inviteCode}
           </Text>
-          <Copy size={16} color={dm.accent} strokeWidth={2.3} />
+          <Copy size={17} color={dm.text} strokeWidth={2.3} />
         </FeedbackPressable>
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 70, paddingTop: 22, paddingBottom: 18 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginHorizontal: 16, paddingTop: 18, paddingBottom: 18 }}>
         {[
           { label: 'Search', icon: Search, action: onSearch },
           { label: 'Music party', icon: Music, action: onMusic },
         ].map(item => (
-          <FeedbackPressable key={item.label} accessibilityLabel={item.label} onPress={item.action} style={{ alignItems: 'center', width: 82 }}>
-            <View style={{ height: 36, alignItems: 'center', justifyContent: 'center' }}>
-              <item.icon size={31} color={dm.text} strokeWidth={2.1} />
+          <FeedbackPressable key={item.label} accessibilityLabel={item.label} onPress={item.action} style={{ flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 20, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line }}>
+            <View style={{ height: 28, alignItems: 'center', justifyContent: 'center' }}>
+              <item.icon size={21} color={dm.text} strokeWidth={2.1} />
             </View>
-            <Text maxFontSizeMultiplier={1.1} style={{ color: dm.text, fontSize: 14, lineHeight: 18, fontWeight: '600', marginTop: 5, includeFontPadding: true }}>
+            <Text maxFontSizeMultiplier={1.1} style={{ color: dm.text, fontSize: 14, lineHeight: 18, fontWeight: '600', flexShrink: 1, includeFontPadding: true }}>
               {item.label}
             </Text>
           </FeedbackPressable>
         ))}
       </View>
-      <View>
-        <FeedbackPressable accessibilityLabel="Customize" onPress={onCustomize} style={{ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20 }}>
-          <Palette size={27} color="#F59E0B" strokeWidth={2.1} />
+      <View style={{ marginHorizontal: 16, borderRadius: 18, overflow: 'hidden', backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line }}>
+        <FeedbackPressable accessibilityLabel="Customize" onPress={onCustomize} style={{ minHeight: 59, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: dm.line }}>
+          <Palette size={23} color={dm.text} strokeWidth={2.1} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text maxFontSizeMultiplier={1.15} style={{ color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '700', includeFontPadding: true }}>Customize</Text>
             <Text maxFontSizeMultiplier={1.15} style={{ color: dm.muted, fontSize: 13, lineHeight: 18, includeFontPadding: true }}>Theme and font</Text>
           </View>
           <ChevronRight size={21} color={dm.muted} />
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Nicknames" onPress={() => setShowNicknames(true)} style={{ minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20 }}>
-          <UserRound size={27} color="#8B5CF6" strokeWidth={2.1} />
+        <FeedbackPressable accessibilityLabel="Nicknames" onPress={() => setShowNicknames(true)} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 }}>
+          <UserRound size={23} color={dm.text} strokeWidth={2.1} />
           <Text maxFontSizeMultiplier={1.15} style={{ flex: 1, color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '700', includeFontPadding: true }}>Nicknames</Text>
           <ChevronRight size={21} color={dm.muted} />
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Change group icon" onPress={onChangeIcon} style={{ minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20 }}>
-          <ImageIcon size={27} color="#22C55E" strokeWidth={2.1} />
-          <Text maxFontSizeMultiplier={1.15} style={{ flex: 1, color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '700', includeFontPadding: true }}>Change group icon</Text>
-          <ChevronRight size={21} color={dm.muted} />
-        </FeedbackPressable>
       </View>
-      <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: dm.line, marginTop: 10 }}>
+      <View style={{ flexDirection: 'row', backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, padding: 3, marginHorizontal: 16, marginVertical: 17 }}>
         {CHAT_PROFILE_TABS.map(item => {
           const selected = tab === item.id;
-          const Icon = item.id === 'documents' ? FileText : item.id === 'media' ? LayoutGrid : Link2;
           return (
             <FeedbackPressable
               key={item.id}
+              accessibilityRole="tab"
               accessibilityLabel={item.label}
               accessibilityState={{ selected }}
               onPress={() => selectTab(item.id)}
               style={{
                 flex: 1,
-                minHeight: 58,
+                minHeight: 44,
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 3,
-                borderBottomWidth: 3,
-                borderBottomColor: selected ? '#FF7A1A' : 'transparent',
+                borderRadius: 999,
+                backgroundColor: selected ? dm.accent : 'transparent',
                 paddingHorizontal: 4,
               }}
             >
-              <Icon size={21} color={selected ? '#FF7A1A' : dm.muted} strokeWidth={2.2} />
               <Text
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.78}
                 maxFontSizeMultiplier={1.05}
-                style={{ color: selected ? '#FF7A1A' : dm.muted, fontSize: 12.5, lineHeight: 16, fontWeight: selected ? '800' : '600', includeFontPadding: true }}
+                style={{ color: selected ? dm.accentText : dm.text, fontSize: 13, lineHeight: 16, fontWeight: selected ? '800' : '600', includeFontPadding: true }}
               >
                 {item.label}
               </Text>
@@ -684,8 +678,8 @@ export default function RoomProfile({
     );
   };
 
-  const mediaColumnWrapperStyle = useMemo(() => ({ gap: 2 }), []);
-  const mediaContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18, gap: 2 }), [insets.bottom]);
+  const mediaColumnWrapperStyle = useMemo(() => ({ gap: 4, paddingHorizontal: 16 }), []);
+  const mediaContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18, gap: 4 }), [insets.bottom]);
   const listContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18 }), [insets.bottom]);
   const renderMediaItem = useCallback(({ item }: { item: RoomMessage }) => (
     <MediaThumb

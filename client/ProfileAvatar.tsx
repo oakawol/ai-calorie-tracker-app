@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import FastImage from './FastImage';
 import { profileInitials, profilePhotoUpdatedAtFromAvatarRef } from '../shared/profilePhoto';
@@ -28,9 +28,16 @@ function ProfileAvatar({
     identity,
     uri: localPhotoUri ?? cachedAvatarUriSync('profile', userId, updatedAt),
   }));
-  const uri = localPhotoUri ?? (shown.identity === identity
+  // If the server removes the photo, never paint the previous one for
+  // one frame while the effect clears state. Keep the existing versioned
+  // cache fallback only when there is a real current photo reference.
+  const uri = localPhotoUri ?? (!userId || !updatedAt ? null : shown.identity === identity
     ? shown.uri ?? cachedAvatarUriSync('profile', userId, updatedAt)
     : cachedAvatarUriSync('profile', userId, updatedAt));
+  const [failedPhoto, setFailedPhoto] = useState<{ identity: string; uri: string; version: number | null | undefined } | null>(null);
+  const photoFailed = failedPhoto?.identity === identity && failedPhoto.uri === uri && failedPhoto.version === updatedAt;
+  const currentPhotoRef = useRef({ identity, uri, version: updatedAt });
+  currentPhotoRef.current = { identity, uri, version: updatedAt };
 
   useEffect(() => {
     let live = true;
@@ -72,8 +79,11 @@ function ProfileAvatar({
         borderColor: '#737373',
       }}
     >
-      {uri ? (
-        <FastImage uri={uri} resizeMode="cover" style={{ width: size, height: size }} />
+      {uri && !photoFailed ? (
+        <FastImage uri={uri} resizeMode="cover" style={{ width: size, height: size }} onError={() => {
+          const current = currentPhotoRef.current;
+          if (current.identity === identity && current.uri === uri && current.version === updatedAt) setFailedPhoto({ identity, uri, version: updatedAt });
+        }} />
       ) : (
         <Text style={{ color: C.coral, fontSize: Math.max(11, Math.round(size * 0.34)), lineHeight: Math.max(14, Math.round(size * 0.42)), fontWeight: '900', includeFontPadding: true }}>
           {profileInitials(name)}

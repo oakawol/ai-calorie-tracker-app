@@ -44,10 +44,11 @@ describe('round 37 secret picker background guard recheck', () => {
   it('every system picker rechecks the secret guard on return', () => {
     expect(screen).toContain('const secretPickerStillOpen = useCallback((roomId: string, wasSecret: boolean)');
     expect(screen).toContain('activeRoomRef.current === roomId && secretActiveRoomRef.current');
-    // Gallery, album draft, add more, document, wallpaper and
-    // icon pickers all recheck before sending or applying.
-    expect(screen.match(/secretPickerStillOpen\(/g)?.length).toBeGreaterThanOrEqual(8);
-    expect(screen.match(/const wasSecret = activeRoom\.secret === true;/g)?.length).toBe(4);
+    // Gallery, album draft, add more, document and wallpaper
+    // pickers all recheck before sending or applying. Legacy icon picker removed.
+    expect(screen.match(/secretPickerStillOpen\(/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(screen.match(/const wasSecret = activeRoom\.secret === true;/g)?.length).toBe(3);
+    expect(screen).not.toContain('const pickRoomIconPhoto');
     expect(screen).toContain('secretPickerStillOpen(albumDraft.roomId, draftRoomSecret)');
     // The recheck sits before the album draft can reopen.
     const gallery = screen.slice(

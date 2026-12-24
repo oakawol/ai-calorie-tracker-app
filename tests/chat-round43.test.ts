@@ -34,7 +34,7 @@ describe('round43 toggle queue order', () => {
     expect(runner).toContain("videoUploadsRef.current.filter(record => record.state !== 'done'");
     expect(runner).toContain('chatToggleBlockedByQueue(command, previous, queuedRoomIds, roomId)');
     expect(runner.indexOf('chatToggleBlockedByQueue')).toBeLessThan(runner.indexOf('applyRooms('));
-    expect(runner).toContain('Wait for queued messages in this room to send first.');
+    expect(runner).toContain('Wait for queued messages in this chat to send first.');
   });
 });
 

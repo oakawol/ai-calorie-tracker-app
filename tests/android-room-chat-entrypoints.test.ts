@@ -32,8 +32,7 @@ function pickerHarness(platform: string) {
   };
   const actions = [
     [screen, '  const pickGalleryAssets = ', '  const toPickedPhoto = ', 'pickGalleryAssets'],
-    [screen, '  const pickWallpaperPhoto = ', '  const applyRoomIcon = ', 'pickWallpaperPhoto'],
-    [screen, '  const pickRoomIconPhoto = ', '  // One merge path', 'pickRoomIconPhoto'],
+    [screen, '  const pickWallpaperPhoto = ', '  // One merge path', 'pickWallpaperPhoto'],
     [camera, '  const openGallery = ', '  const sendPreview = ', 'openGallery'],
   ] as const;
   for (const [source, begin, end, name] of actions) {
@@ -44,7 +43,7 @@ function pickerHarness(platform: string) {
     execute(source.slice(start, stop) + '\nObject.assign(globalThis, { ' + name + ' });', ctx);
   }
   return {
-    ctx: ctx as typeof ctx & { pickGalleryAssets(limit: number): Promise<unknown>; pickWallpaperPhoto(): Promise<unknown>; pickRoomIconPhoto(fromCamera: boolean): Promise<unknown>; openGallery(): Promise<unknown> },
+    ctx: ctx as typeof ctx & { pickGalleryAssets(limit: number): Promise<unknown>; pickWallpaperPhoto(): Promise<unknown>; openGallery(): Promise<unknown> },
     ImagePicker,
   };
 }
@@ -91,14 +90,13 @@ describe('Android chat hardware back and platform picker entry points', () => {
     expect(currentHandler).toBeUndefined();
   });
 
-  it('opens the Android system gallery from all four chat entry points with full media permission denied', async () => {
+  it('opens the Android system gallery from all remaining chat entry points with full media permission denied', async () => {
     const { ctx, ImagePicker } = pickerHarness('android');
     expect(await ctx.pickGalleryAssets(4)).toEqual([]);
     await ctx.pickWallpaperPhoto();
-    await ctx.pickRoomIconPhoto(false);
     await ctx.openGallery();
     expect(ImagePicker.requestMediaLibraryPermissionsAsync).not.toHaveBeenCalled();
-    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledTimes(4);
+    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledTimes(3);
     expect(isSystemPickerActive()).toBe(false);
     expect(ctx.setMessage).not.toHaveBeenCalled();
     ImagePicker.launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file://selected.jpg' }] });
@@ -106,11 +104,9 @@ describe('Android chat hardware back and platform picker entry points', () => {
     expect(ImagePicker.requestMediaLibraryPermissionsAsync).not.toHaveBeenCalled();
   });
 
-  it('still requires camera permission for a camera room icon, and preserves iOS permission flow', async () => {
-    const android = pickerHarness('android');
-    await expect(android.ctx.pickRoomIconPhoto(true)).rejects.toThrow('Photo permission was not granted.');
-    expect(android.ImagePicker.requestCameraPermissionsAsync).toHaveBeenCalledOnce();
-    expect(android.ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
+  it('removes room-icon picker while preserving iOS permission flow', async () => {
+    expect(screen).not.toContain('pickRoomIconPhoto');
+    expect(screen).not.toContain('setRoomIconPhoto');
     const ios = pickerHarness('ios');
     await expect(ios.ctx.pickGalleryAssets(4)).rejects.toThrow('Photo permission was not granted.');
     expect(ios.ImagePicker.requestMediaLibraryPermissionsAsync).toHaveBeenCalledOnce();

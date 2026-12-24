@@ -46,11 +46,12 @@ describe('persistent avatar cache', () => {
     expect(store).toContain('clearAvatarCache(owner)');
   });
 
-  it('renders group and profile icons from cache before any download', () => {
+  it('renders actual member profile photos from cache before any download', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
     const profileAvatar = read('client/ProfileAvatar.tsx');
-    expect(roomChat).toContain("cachedAvatarUriSync('group', room.id, version, accountId)");
-    expect(roomChat).toContain("loadCachedAvatarUri('group', room.id, version");
+    expect(roomChat).not.toContain("cachedAvatarUriSync('group'");
+    expect(roomChat).not.toContain("loadCachedAvatarUri('group'");
+    expect(roomChat).toContain('<RoomPeerAvatar room={room} me={me} size={44} />');
     expect(roomChat).not.toContain('roomIconDataUri');
     expect(profileAvatar).toContain("cachedAvatarUriSync('profile', userId, updatedAt)");
     expect(profileAvatar).toContain("loadCachedAvatarUri('profile', userId, updatedAt");
