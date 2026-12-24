@@ -324,6 +324,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // A secure token and the persisted last user live in separate stores.
   // Bind them only after /me confirms that credential's actual owner.
   const accountSessionRef = useRef<{ owner: string; token: string } | null>(null);
+  // The secure token is published before its native write settles.
+  // Keep local logout and destructive actions from confusing that
+  // in-between credential with the previously displayed account.
+  const authVerificationRef = useRef(false);
   const persistQueueRef = useRef<CoalescingPersistQueue | null>(null);
   if (!persistQueueRef.current) {
     persistQueueRef.current = new CoalescingPersistQueue((key, payload) => AsyncStorage.setItem(key, payload));
@@ -1584,6 +1588,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
     async deleteAccount() {
+      if (authVerificationRef.current) throw new Error('Sign in is still finishing. Please try again.');
       if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.');
       const owner = userRef.current.id;
       const turn = revision.current;
@@ -1592,11 +1597,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!token) throw new Error('Your account could not be verified. Please try again.');
       cancelOracleSync();
       await unregisterChatNotifications(token).catch(() => undefined);
-      if (!current() || await oracleSessionToken() !== token || !current()) throw new Error('Your account changed. Please try again.');
+      if (!current() || await oracleSessionToken() !== token || !current() || authVerificationRef.current) throw new Error('Your account changed. Please try again.');
       await oracleDeleteAccount(token);
       // The remote account deletion affected only this pinned session.
       // Do not clear global state or transition a newer account to guest.
-      const stillSignedOutAccount = async () => current() && await oracleSessionToken() === null && current();
+      const stillSignedOutAccount = async () => current() && !authVerificationRef.current && await oracleSessionToken() === null && current() && !authVerificationRef.current;
       // These caches are strictly owner-scoped and must be cleared even
       // when a different account signed in during the confirmed deletion.
       clearAvatarCache(owner);
@@ -2011,28 +2016,35 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async resetDemo() { if (userRef.current) throw new Error('Sign out to reset the sample diary.'); await mutate(() => createDemo()); },
     async requestOtp(email) { await requestEmailOtp(email); },
     async verifyOtp(email, code) {
-      const previousOwner = userRef.current?.id ?? null;
-      const oracleUser = await verifyEmailOtp(email, code);
-      revision.current += 1;
-      accountSessionRef.current = null;
-      cancelOracleSync();
-      if (previousOwner !== oracleUser.id) {
-        await clearAllScannerSettings().catch(() => undefined);
-        // Account switch clears the previous account room cache,
-        // secret rooms included, even when Social never mounted
-        // under the old account in this process.
-        if (previousOwner) await clearRoomCache(previousOwner).catch(() => undefined);
+      if (authVerificationRef.current) throw new Error('Sign in is already finishing. Please wait.');
+      authVerificationRef.current = true;
+      try {
+        const previousOwner = userRef.current?.id ?? null;
+        const oracleUser = await verifyEmailOtp(email, code);
+        revision.current += 1;
+        accountSessionRef.current = null;
+        cancelOracleSync();
+        if (previousOwner !== oracleUser.id) {
+          await clearAllScannerSettings().catch(() => undefined);
+          // Account switch clears the previous account room cache,
+          // secret rooms included, even when Social never mounted
+          // under the old account in this process.
+          if (previousOwner) await clearRoomCache(previousOwner).catch(() => undefined);
+        }
+        await loadOracleAccount(oracleUser);
+      } finally {
+        authVerificationRef.current = false;
       }
-      await loadOracleAccount(oracleUser);
     },
     async signOut() {
+      if (authVerificationRef.current) throw new Error('Sign in is still finishing. Please try again.');
       const owner = userRef.current?.id;
       const turn = revision.current;
       const kind = authKind.current;
       const current = () => currentMutation({ owner, turn });
       const verified = accountSessionRef.current;
       const token = kind === 'oracle' ? await oracleSessionToken() : null;
-      if (!current()) return;
+      if (!current() || authVerificationRef.current) return;
       // A cached offline account may not have a verified token yet.
       // Allow local sign-out, but do not send logout or unregister to
       // an unverified server account.
@@ -2041,10 +2053,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       cancelOracleSync();
       if (kind === 'oracle') {
         if (verifiedToken) await unregisterChatNotifications(verifiedToken).catch(() => undefined);
-        if (!current()) return;
+        if (!current() || authVerificationRef.current) return;
         await oracleLogout(token, !verifiedToken);
       }
-      const stillSignedOutAccount = async () => current() && (kind !== 'oracle' || await oracleSessionToken() === null) && current();
+      const stillSignedOutAccount = async () => current() && !authVerificationRef.current && (kind !== 'oracle' || await oracleSessionToken() === null) && current() && !authVerificationRef.current;
       if (!await stillSignedOutAccount()) return;
       // Widget nutrition clears before the guest account loads.
       clearWidgetSnapshot();

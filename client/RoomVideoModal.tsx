@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Linking,
   Modal,
   PanResponder,
@@ -59,6 +60,9 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     };
     instance.play();
   });
+  // Expo's playingChange reports actual AVPlayer playback; buffering
+  // is false even when play is still requested. Keep the tap intent
+  // separately so pause always works while the network catches up.
   const [playing, setPlaying] = useState(true);
   const [status, setStatus] = useState(player.status);
   const [currentTime, setCurrentTime] = useState(0);
@@ -102,12 +106,12 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
 
   useEffect(() => {
     const subscriptions = [
-      player.addListener('playingChange', ({ isPlaying }) => {
-        playingRef.current = isPlaying;
-        setPlaying(isPlaying);
-      }),
       player.addListener('statusChange', ({ status: nextStatus }) => {
         setStatus(nextStatus);
+        if (nextStatus === 'error') {
+          playingRef.current = false;
+          setPlaying(false);
+        }
         if (player.duration > 0) setDuration(player.duration);
       }),
       player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
@@ -121,12 +125,23 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
         setCurrentTime(player.duration > 0 ? player.duration : durationFallbackSeconds);
       }),
     ];
-    return () => subscriptions.forEach(subscription => subscription.remove());
+    const appState = AppState.addEventListener('change', state => {
+      if (state !== 'background') return;
+      // The native SDK suspends this player in background and does
+      // not replay it on foreground. Match that explicit lifecycle
+      // stop; unlike a buffer wait, it really needs another play tap.
+      playingRef.current = false;
+      setPlaying(false);
+      try { player.pause(); } catch { /* Native cleanup may already have paused it. */ }
+    });
+    return () => { subscriptions.forEach(subscription => subscription.remove()); appState.remove(); };
   }, [durationFallbackSeconds, player]);
 
   const togglePlayback = useCallback(() => {
     void hapticStrongSelection();
     if (playingRef.current) {
+      playingRef.current = false;
+      setPlaying(false);
       player.pause();
       showFlash(null, 'pause');
       return;
@@ -136,6 +151,8 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       player.currentTime = 0;
       setCurrentTime(0);
     }
+    playingRef.current = true;
+    setPlaying(true);
     player.playbackRate = speedRef.current;
     player.play();
     showFlash(null, 'play');
@@ -185,6 +202,8 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     const isCurrent = () => playerLifecycleRef.current === lifecycle;
     void hapticStrongSelection();
     setStatus('loading');
+    playingRef.current = true;
+    setPlaying(true);
     void (async () => {
       try {
         const nextSource = await onRetrySource().catch(() => source);
@@ -192,9 +211,14 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
         await player.replaceAsync(nextSource);
         if (!isCurrent()) return;
         player.playbackRate = speedRef.current;
-        player.play();
+        if (playingRef.current) player.play();
+        else player.pause();
       } catch {
-        if (isCurrent()) setStatus('error');
+        if (isCurrent()) {
+          setStatus('error');
+          playingRef.current = false;
+          setPlaying(false);
+        }
       } finally {
         if (isCurrent()) retryingRef.current = false;
       }
@@ -204,8 +228,8 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   const shownTime = scrubbing ? scrubTime : currentTime;
   const progressFraction = duration > 0 ? Math.min(1, Math.max(0, shownTime / duration)) : 0;
   const bufferedFraction = duration > 0 ? Math.min(1, Math.max(0, bufferedPosition / duration)) : 0;
-  const buffering = status === 'loading'
-    || (playing && duration > 0 && shownTime < duration - 0.5 && bufferedPosition >= 0 && bufferedPosition < shownTime + 0.2);
+  const buffering = playing && (status === 'loading'
+    || (duration > 0 && shownTime < duration - 0.5 && bufferedPosition >= 0 && bufferedPosition < shownTime + 0.2));
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>

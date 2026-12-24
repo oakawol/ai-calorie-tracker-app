@@ -90,3 +90,45 @@ describe('Android coach dictation recorder lifecycle', () => {
     expect(card).toMatch(/const payload = await audioUriToPayload\(recorder.uri\);\s*if \(generation !== generationRef.current\) return;\s*recordedPayloadRef.current = payload/);
   });
 });
+
+describe('Coach private dictation recording cleanup',()=>{
+  it('cleans a cancelled preparation after release and stop without starting it',async()=>{
+    let release!:()=>void;
+    let current=true;
+    let prepared=false;
+    const prepare=vi.fn(async()=>{await new Promise<void>(resolve=>{release=resolve;});prepared=true;});
+    const discardPrepared=vi.fn(async()=>undefined);
+    const recorder={
+      isRecording:false,getStatus:()=>({canRecord:prepared}),
+      prepareToRecordAsync:vi.fn(),recordForDuration:vi.fn(),
+      stop:vi.fn(async()=>{prepared=false;}),
+    };
+    const start=startCoachDictation(recorder,async()=>undefined,async()=>undefined,()=>current,{prepare,discardPrepared});
+    await vi.waitFor(()=>expect(prepare).toHaveBeenCalledTimes(1));
+    current=false;release();
+    expect(await start).toBe(false);
+    expect(recorder.recordForDuration).not.toHaveBeenCalled();
+    expect(recorder.stop).toHaveBeenCalledTimes(1);
+    expect(discardPrepared).toHaveBeenCalledTimes(1);
+    expect(recorder.stop.mock.invocationCallOrder[0]!).toBeLessThan(discardPrepared.mock.invocationCallOrder[0]!);
+  });
+  it('deletes a take after reading, including failure, without discarding its useful payload',async()=>{
+    const {consumeCoachDictationAudio}=await import('../shared/coachDictation');
+    const discard=vi.fn(async()=>undefined);
+    let finish!:(value:string)=>void;
+    const reading=consumeCoachDictationAudio('file:///take-a.m4a',()=>new Promise<string>(resolve=>{finish=resolve;}),discard);
+    expect(discard).not.toHaveBeenCalled();
+    finish('audio data');
+    expect(await reading).toBe('audio data');
+    expect(discard).toHaveBeenCalledExactlyOnceWith('file:///take-a.m4a');
+    await expect(consumeCoachDictationAudio('file:///take-b.m4a',async()=>{throw new Error('read failed');},discard)).rejects.toThrow('read failed');
+    expect(discard).toHaveBeenLastCalledWith('file:///take-b.m4a');
+  });
+});
+
+it('keeps the owned URI if a released native recorder throws when read',async()=>{
+  const {readCoachDictationUri}=await import('../shared/coachDictation');
+  const recorder={get uri():string{throw new Error('NativeSharedObjectNotFoundException');}};
+  expect(readCoachDictationUri(recorder,'file:///owned.m4a')).toBe('file:///owned.m4a');
+  expect(readCoachDictationUri(recorder)).toBeNull();
+});

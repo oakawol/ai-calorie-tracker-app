@@ -61,7 +61,7 @@ import {
 import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
-import { startCoachDictation, stopCoachDictation } from '../../shared/coachDictation';
+import { consumeCoachDictationAudio, readCoachDictationUri, startCoachDictation, stopCoachDictation } from '../../shared/coachDictation';
 import { waitForRoomRecordingForeground } from '../../shared/roomRecording';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
@@ -97,7 +97,11 @@ function listTimeLabel(at: number): string {
   return chatTimeLabel(at);
 }
 
-interface PendingSend { clientMessageId: string; content: string }
+interface PendingSend {
+  clientMessageId: string; content: string;
+  conversationId: string | null; mode: 'fast' | 'smart'; context: string;
+  photo: AttachedPhoto | null;
+}
 interface AttachedPhoto { uri: string; base64: string; mimeType: string }
 type ActionCardState =
   | { kind: 'water'; status: 'done' | 'busy' | 'undone'; amountMl: number; totalMl: number; waterLogId: string; waterLog?: WaterLog; date: string }
@@ -120,6 +124,8 @@ function trimNumber(value: number): string {
 export interface CoachComposerHandle {
   clear: () => void;
   append: (text: string) => void;
+  getDraft: () => string;
+  replaceDraft: (text: string) => void;
 }
 
 // Linear max by createdAt instead of copying and sorting. Strict
@@ -156,6 +162,8 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
 ) {
   const inputRef = useRef<TextInput | null>(null);
   const draftRef = useRef('');
+  const draftGenerationRef = useRef(0);
+  useEffect(() => () => { draftGenerationRef.current += 1; }, []);
   const [hasText, setHasText] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -166,8 +174,10 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   }, []);
 
   useImperativeHandle(ref, () => ({
-    clear: () => applyText(''),
+    clear: () => { draftGenerationRef.current += 1; applyText(''); },
     append: (text: string) => applyText(`${draftRef.current} ${text}`.trim()),
+    getDraft: () => draftRef.current,
+    replaceDraft: (text: string) => { draftGenerationRef.current += 1; applyText(text); },
   }), [applyText]);
 
   void themeMode; // rerender with fresh palette colors on theme change
@@ -184,7 +194,9 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
           </FeedbackPressable>
           <FeedbackPressable accessibilityLabel="Paste message" onPress={() => {
             setToolsOpen(false);
+            const generation = draftGenerationRef.current;
             void pasteClipboardText().then(text => {
+              if (generation !== draftGenerationRef.current) return;
               if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
               else onPasteEmpty();
             });
@@ -466,6 +478,17 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const sendingRef = useRef(false);
   const messagePhotoThumbsRef = useRef<Map<string, string>>(new Map());
   const composerRef = useRef<CoachComposerHandle | null>(null);
+  const conversationDraftsRef = useRef(new Map<string | null, string>());
+  const switchCoachDraft = useCallback((next: string | null, discardPrevious = false) => {
+    const previous = activeIdRef.current;
+    if (previous === next && !discardPrevious) return;
+    const drafts = conversationDraftsRef.current;
+    const text = composerRef.current?.getDraft() ?? '';
+    if (!discardPrevious && text) drafts.set(previous, text);
+    else drafts.delete(previous);
+    composerRef.current?.replaceDraft(drafts.get(next) ?? '');
+    drafts.delete(next);
+  }, []);
   const appliedInitialPromptRef = useRef<string | null>(null);
   useEffect(() => {
     const prompt = initialPrompt?.trim();
@@ -484,6 +507,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const voiceHandledActionAtRef = useRef(0);
   const drawerAnim = useStableAnimatedValue(0);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const deleteCoachDictationFile = useCallback(async (uri: string) => {
+    try {
+      const { File } = await import('expo-file-system');
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch { /* best-effort cleanup of the owned recording */ }
+  }, []);
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   const diaryRef = useRef(n);
@@ -500,6 +530,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const dictationJobRef = useRef<number | null>(null);
   const dictationGenerationRef = useRef(0);
   const dictationNativeStartingRef = useRef(false);
+  const activeDictationUriRef = useRef<string | null>(null);
   const dictationCleanupRef = useRef<Promise<void> | null>(null);
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelDictation = useCallback(() => {
@@ -510,12 +541,19 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     recordingRef.current = false;
     setRecording(false);
     setVoiceNote('');
-    const cleanup = stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })).catch(() => undefined);
+    const priorUri = readCoachDictationUri(recorder, activeDictationUriRef.current);
+    activeDictationUriRef.current = null;
+    const cleanup = stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }))
+      .catch(() => undefined)
+      .finally(async () => {
+        const uri = readCoachDictationUri(recorder, priorUri);
+        if (uri) await deleteCoachDictationFile(uri);
+      });
     dictationCleanupRef.current = cleanup;
     void cleanup.finally(() => {
       if (dictationCleanupRef.current === cleanup) dictationCleanupRef.current = null;
     });
-  }, [recorder]);
+  }, [recorder, deleteCoachDictationFile]);
   const invalidateCoachComposer = useCallback(() => {
     conversationIntentRef.current += 1;
     cancelDictation();
@@ -578,6 +616,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   useEffect(() => {
     if (previousOwnerRef.current === owner) return;
     previousOwnerRef.current = owner;
+    conversationDraftsRef.current.clear();
     invalidateCoachComposer();
     cancelCoachScroll();
     coachAtBottomRef.current = true;
@@ -681,12 +720,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     return result;
   }, []);
 
-  const openConversation = useCallback(async (id: string) => {
+  const openConversation = useCallback(async (id: string, adoptUnassignedDraft = false) => {
     const ownerAtOpen = ownerRef.current;
     const intent = invalidateCoachComposer();
     const current = () => conversationIntentRef.current === intent && activeIdRef.current === id && ownerRef.current === ownerAtOpen;
     cancelCoachScroll();
     coachAtBottomRef.current = true;
+    if (!(adoptUnassignedDraft && activeIdRef.current === null && !conversationDraftsRef.current.has(id))) switchCoachDraft(id);
     activeIdRef.current = id;
     setActiveId(id);
     setDrawer(false);
@@ -713,7 +753,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     } finally {
       if (current()) setLoading(false);
     }
-  }, [cancelCoachScroll, invalidateCoachComposer]);
+  }, [cancelCoachScroll, invalidateCoachComposer, switchCoachDraft]);
 
   const loadEarlierMessages = useCallback(async () => {
     if (!signedIn || !activeId || !hasMoreHistory || loadingMoreRef.current || !messages.length) return;
@@ -780,7 +820,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       void refreshConversations()
         .then(async list => {
           if (!active) return;
-          if (list.length && !activeIdRef.current) await openConversation(list[0]!.id);
+          if (list.length && !activeIdRef.current) await openConversation(list[0]!.id, true);
         })
         .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Chats could not be loaded.'); })
         .finally(() => { if (active) setLoading(false); });
@@ -905,6 +945,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       cancelCoachScroll();
       coachAtBottomRef.current = true;
       setLoading(false);
+      switchCoachDraft(conversation.id);
       activeIdRef.current = conversation.id;
       setActiveId(conversation.id);
       setMessages([]);
@@ -956,16 +997,19 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }
 
   async function ensureActionConversationKey(startKey: string): Promise<string> {
-    if (activeIdRef.current) return activeIdRef.current;
+    if (startKey !== 'local-new') return startKey;
     const ownerAtStart = ownerRef.current;
+    const intent = conversationIntentRef.current;
     try {
       const conversation = await oracleCreateChatConversation();
       if (ownerRef.current !== ownerAtStart) return startKey;
       const local = localMessagesRef.current.get(startKey) ?? [];
       if (local.length) localMessagesRef.current.set(conversation.id, mergeChatMessages(localMessagesRef.current.get(conversation.id) ?? [], local));
       localMessagesRef.current.delete(startKey);
+      const draft = conversationDraftsRef.current.get(null);
+      if (draft) { conversationDraftsRef.current.set(conversation.id, draft); conversationDraftsRef.current.delete(null); }
       setConversations(current => current.some(item => item.id === conversation.id) ? current : [conversation, ...current]);
-      if (activeIdRef.current === null || activeIdRef.current === startKey) {
+      if (conversationIntentRef.current === intent && activeIdRef.current === null) {
         activeIdRef.current = conversation.id;
         setActiveId(conversation.id);
       }
@@ -1225,7 +1269,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     void hapticButtonPress();
     setBusy(true);
     setError('');
-    composerRef.current?.clear();
+    if (!fromSplit) composerRef.current?.clear();
     setFailedSend(null);
     const clientMessageId = newClientId();
     const optimistic: ChatMessage = {
@@ -1491,18 +1535,21 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   async function send(text: string, retry?: PendingSend, fromSplit = false) {
     const message = (retry?.content ?? text).trim().slice(0, 1000);
-    if ((!message && !photo) || sendingRef.current || !signedIn) return;
+    const selectedPhoto = retry ? retry.photo : fromSplit ? null : photo;
+    if ((!message && !selectedPhoto) || sendingRef.current || !signedIn) return;
+    if (retry && retry.conversationId !== activeIdRef.current) return;
     if (!retry) {
       // A clear diary command must run in the app even if a photo is still
       // attached. Sending it to the model lets the model claim it logged
       // water or food when nothing was actually saved.
       const action = parseChatAction(message, { glassSizeMl: n.appSettings.glassSizeMl });
       if (action) {
-        setPhoto(null);
+        if (!fromSplit) setPhoto(null);
         const ownerAtAction = ownerRef.current;
+        const actionIntent = conversationIntentRef.current;
         await sendLocalAction(message, action, fromSplit);
         if ((action.kind === 'remember_memory' || action.kind === 'forget_memory')
-          && action.followUp && ownerRef.current === ownerAtAction) {
+          && action.followUp && ownerRef.current === ownerAtAction && conversationIntentRef.current === actionIntent) {
           await send(action.followUp, undefined, true);
         }
         return;
@@ -1512,12 +1559,18 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     void hapticButtonPress();
     setBusy(true);
     setError('');
-    composerRef.current?.clear();
-    const pending = retry ?? { clientMessageId: newClientId(), content: message || 'What is in this photo? How does this food look?' };
+    if (!retry && !fromSplit) composerRef.current?.clear();
+    const pending: PendingSend = retry ?? {
+      clientMessageId: newClientId(),
+      content: message || 'What is in this photo? How does this food look?',
+      conversationId: activeIdRef.current,
+      mode, context: buildCurrentContext(),
+      photo: selectedPhoto,
+    };
     setFailedSend(null);
-    if (photo) {
+    if (pending.photo) {
       messagePhotoThumbsRef.current.delete(pending.clientMessageId);
-      messagePhotoThumbsRef.current.set(pending.clientMessageId, photo.uri);
+      messagePhotoThumbsRef.current.set(pending.clientMessageId, pending.photo.uri);
       while (messagePhotoThumbsRef.current.size > 8) {
         const oldest = messagePhotoThumbsRef.current.keys().next().value;
         if (!oldest) break;
@@ -1528,20 +1581,21 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       id: `local-${pending.clientMessageId}`, clientMessageId: pending.clientMessageId,
       role: 'user', content: pending.content, createdAt: Date.now(),
     };
-    const conversationId = activeIdRef.current;
+    const conversationId = pending.conversationId;
     const ownerAtSend = ownerRef.current;
+    const sendIntent = conversationIntentRef.current;
     if (!retry && !fromSplit) appendLocalMessages([optimistic], conversationId ?? 'local-new', ownerAtSend);
     scrollToEnd(true);
-    const chatContext = buildCurrentContext();
-    const chatMode = mode;
-    const attachedPhoto = photo;
+    const chatContext = pending.context;
+    const chatMode = pending.mode;
+    const attachedPhoto = pending.photo;
     const finishSend = () => {
       if (ownerRef.current !== ownerAtSend) return;
       sendingRef.current = false;
       setBusy(false);
       scrollToEnd();
     };
-    aiProcessing.startAiJob({
+    const started = aiProcessing.startAiJob({
       ownerKey: ownerAtSend ?? 'guest',
       key: aiJobKey('ai-chat', pending.clientMessageId),
       title: attachedPhoto ? 'Looking at your photo' : 'AI is thinking of a reply',
@@ -1571,11 +1625,23 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           { id: `local-reply-${pending.clientMessageId}`, clientMessageId: `${pending.clientMessageId}:reply`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
         ];
         const targetId = result.conversationId ?? conversationId;
-        const stillHere = activeIdRef.current === conversationId
-          || (!conversationId && activeIdRef.current === null)
+        const stillHere = (conversationId !== null && activeIdRef.current === conversationId)
+          || (conversationId === null && activeIdRef.current === null && sendIntent === conversationIntentRef.current)
           || (targetId !== null && activeIdRef.current === targetId);
         if (targetId) {
           localMessagesRef.current.set(targetId, mergeChatMessages(localMessagesRef.current.get(targetId) ?? [], incoming));
+        }
+        if (result.conversationId && !conversationId) {
+          // A local-new chat gets its server identity even if the user
+          // switched tabs before the reply arrived. Move stored draft
+          // and optimistic history to the actual conversation now.
+          const draft = conversationDraftsRef.current.get(null);
+          if (draft) { conversationDraftsRef.current.set(result.conversationId, draft); conversationDraftsRef.current.delete(null); }
+          const local = localMessagesRef.current.get('local-new') ?? [];
+          if (local.length) {
+            localMessagesRef.current.set(result.conversationId, mergeChatMessages(localMessagesRef.current.get(result.conversationId) ?? [], local));
+            localMessagesRef.current.delete('local-new');
+          }
         }
         if (!stillHere) {
           // The reply belongs to the conversation it was sent in, not the
@@ -1586,13 +1652,6 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           return;
         }
         if (result.conversationId) {
-          if (!conversationId) {
-            const local = localMessagesRef.current.get('local-new') ?? [];
-            if (local.length) {
-              localMessagesRef.current.set(result.conversationId, mergeChatMessages(localMessagesRef.current.get(result.conversationId) ?? [], local));
-              localMessagesRef.current.delete('local-new');
-            }
-          }
           activeIdRef.current = result.conversationId;
           setActiveId(result.conversationId);
         }
@@ -1601,15 +1660,17 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           setVoiceNote('Smart mode is not on yet, so Fast mode answered instead 🐣');
         }
         setMessages(current => mergeChatMessages(current, incoming));
-        setPhoto(current => current === attachedPhoto ? null : current);
-        setFailedSend(null);
+        if (sendIntent === conversationIntentRef.current) {
+          setPhoto(current => current === attachedPhoto ? null : current);
+          setFailedSend(null);
+        }
         finishSend();
         void refreshConversations(true).catch(() => undefined);
         void refreshMemories(true).catch(() => undefined);
       },
       onError: sendError => {
         if (ownerRef.current !== ownerAtSend) return;
-        if (activeIdRef.current === conversationId || (!conversationId && activeIdRef.current === null)) {
+        if (sendIntent === conversationIntentRef.current && (activeIdRef.current === conversationId || (!conversationId && activeIdRef.current === null))) {
           setError(sendError.message || 'AI Coach could not reply. Tap Send again.');
           setFailedSend(pending);
         }
@@ -1618,13 +1679,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       },
       onCancel: () => {
         if (ownerRef.current !== ownerAtSend) return;
-        if (activeIdRef.current === conversationId || (!conversationId && activeIdRef.current === null)) {
+        if (sendIntent === conversationIntentRef.current && (activeIdRef.current === conversationId || (!conversationId && activeIdRef.current === null))) {
           setError('The AI reply was cancelled. Tap Send again.');
           setFailedSend(pending);
         }
         finishSend();
       },
     });
+    if (!started && ownerRef.current === ownerAtSend) {
+      if (sendIntent === conversationIntentRef.current) {
+        setFailedSend(pending);
+        setError('AI Coach could not start. Tap Send again.');
+      }
+      finishSend();
+    }
   }
 
   sendRef.current = send;
@@ -1669,6 +1737,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     dictationBusyRef.current = true;
     const ownerAtStart = ownerRef.current;
     const generation = dictationGenerationRef.current;
+    let disposableUri: string | null = null;
+    let ownsStoppedTake = false;
     const stillCurrent = () => ownerRef.current === ownerAtStart && focusedRef.current
       && generation === dictationGenerationRef.current;
     try {
@@ -1677,10 +1747,14 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         setRecording(false);
         if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
         dictationTimerRef.current = null;
+        ownsStoppedTake = true;
+        disposableUri = readCoachDictationUri(recorder, activeDictationUriRef.current);
+        activeDictationUriRef.current = null;
         await stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }));
+        disposableUri = readCoachDictationUri(recorder, disposableUri);
         if (!stillCurrent()) return;
-        if (!recorder.uri) { setVoiceNote(''); setError('No audio was recorded 🐣'); return; }
-        const recordedUri = recorder.uri;
+        if (!disposableUri) { setVoiceNote(''); setError('No audio was recorded 🐣'); return; }
+        const recordedUri = disposableUri;
         setBusy(true);
         setVoiceNote('Writing down your voice…');
         const intent = conversationIntentRef.current;
@@ -1699,7 +1773,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           showAfterMs: 2200,
           resultRoute: '/chat?coach=1',
           task: async signal => {
-            const payload = await audioUriToPayload(recordedUri);
+            const payload = await consumeCoachDictationAudio(recordedUri, audioUriToPayload, deleteCoachDictationFile);
             return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
           },
           onResult: transcript => {
@@ -1724,6 +1798,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             setBusy(false);
           },
         });
+        if (started) { disposableUri = null; ownsStoppedTake = false; } // the job now owns deletion after reading
         if (!started && currentJob()) {
           dictationJobRef.current = null;
           setVoiceNote('');
@@ -1738,17 +1813,36 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       const isActive = () => AppState.currentState === 'active';
       if (!await waitForRoomRecordingForeground(isActive, stillCurrent)) return;
       dictationNativeStartingRef.current = true;
+      const previousUri = readCoachDictationUri(recorder);
+      let preparedUri: string | null = null;
       const started = await startCoachDictation(
         recorder,
         () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
         () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
         () => stillCurrent() && isActive(),
+        {
+          // iOS SDK55 creates a fresh native recorder + UUID file when
+          // explicit options are provided. Older takes cannot be reused
+          // while their transcription is still reading or deleting.
+          prepare: async () => {
+            await recorder.prepareToRecordAsync(Platform.OS === 'ios' ? RecordingPresets.HIGH_QUALITY : undefined);
+            preparedUri = readCoachDictationUri(recorder);
+          },
+          discardPrepared: async () => {
+            const uri = readCoachDictationUri(recorder, preparedUri);
+            if (uri && uri !== previousUri) await deleteCoachDictationFile(uri);
+          },
+        },
       );
       if (!started) return;
       if (!stillCurrent() || !isActive()) {
+        ownsStoppedTake = true;
+        disposableUri = readCoachDictationUri(recorder, preparedUri);
         await stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })).catch(() => undefined);
+        disposableUri = readCoachDictationUri(recorder, disposableUri);
         return;
       }
+      activeDictationUriRef.current = readCoachDictationUri(recorder, preparedUri);
       recordingRef.current = true;
       setRecording(true);
       setError('');
@@ -1767,6 +1861,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         setError('Dictation did not work 🐣 Please type your message instead.');
       }
     } finally {
+      const uri = ownsStoppedTake ? readCoachDictationUri(recorder, disposableUri) : null;
+      if (uri) await deleteCoachDictationFile(uri);
       dictationNativeStartingRef.current = false;
       dictationBusyRef.current = false;
     }
@@ -2457,11 +2553,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                     await oracleDeleteChatConversation(target.id);
                     if (ownerRef.current !== ownerAtStart) return;
                     localMessagesRef.current.delete(target.id);
+                    conversationDraftsRef.current.delete(target.id);
                     void hapticDelete();
                     setConversations(current => current.filter(item => item.id !== target.id));
                     if (activeIdRef.current === target.id) {
                       invalidateCoachComposer();
                       setPhoto(null);
+                      switchCoachDraft(null, true);
                       activeIdRef.current = null;
                       setActiveId(null);
                       setMessages([]);
