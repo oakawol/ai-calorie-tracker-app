@@ -1132,6 +1132,30 @@ export function composerFollowEndOffset(contentHeight: number, layoutHeight: num
   return end - Math.max(0, offsetY) >= CHAT_TRULY_AT_END_DISTANCE_PX ? end : null;
 }
 
+/**
+ * Android virtual rows can alternate their estimates after a programmatic
+ * scroll. A content/scroll callback must never be able to arm the next
+ * correction itself. Only a new focus, input, keyboard or message intent
+ * replenishes this small budget, and an identical target is issued once.
+ */
+export function createBoundedComposerFollower() {
+  const targets: number[] = [];
+  let remaining = 0;
+  return {
+    arm() { remaining = 3; targets.length = 0; },
+    cancel() { remaining = 0; targets.length = 0; },
+    hasBudget() { return remaining > 0; },
+    take(contentHeight: number, layoutHeight: number, offsetY: number): number | null {
+      if (!remaining) return null;
+      const target = composerFollowEndOffset(contentHeight, layoutHeight, offsetY);
+      if (target === null || targets.some(previous => Math.abs(previous - target) < CHAT_TRULY_AT_END_DISTANCE_PX)) return null;
+      targets.push(target);
+      remaining -= 1;
+      return target;
+    },
+  };
+}
+
 export function shouldSnapChatToEndOnLayoutChange(input: {
   atBottom: boolean;
   distanceBefore: number;

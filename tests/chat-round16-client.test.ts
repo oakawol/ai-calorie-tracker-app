@@ -103,7 +103,8 @@ describe('round 16 list and header', () => {
     expect(screen).toContain("bounces={Platform.OS !== 'android'}");
     expect(screen).not.toContain('        bounces\n');
     expect(screen.match(/removeClippedSubviews=\{false\}/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(screen).toContain('maintainVisibleContentPosition={{ minIndexForVisible: 0 }}');
+    expect(screen).toContain('maintainVisibleContentPosition={Platform.OS === \'android\' && androidComposerFollowRoom === activeRoomId');
+    expect(screen).toContain('? undefined : { minIndexForVisible: 0 }}');
   });
 
   it('pinned banner solid on android and header clears actions', () => {

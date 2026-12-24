@@ -26,7 +26,7 @@ describe('physical Android viewport regressions', () => {
     expect(room).toContain('accessibilityLabel={status.label}');
   });
   it('follows the focused composer across keyboard and content resize, without overriding drag or history', () => {
-    expect(room).toContain('if (viewportChanged) followComposerViewport();');
+    expect(room).toContain('if (Platform.OS !== \'android\' && viewportChanged) followComposerViewport();');
     expect(room).not.toContain('if (viewportChanged && followComposerViewport()) return');
     expect(room).toContain('if (followComposerViewport()) {');
     expect(room).toContain('Actual viewability, not a scheduled snap, determines read receipts.');

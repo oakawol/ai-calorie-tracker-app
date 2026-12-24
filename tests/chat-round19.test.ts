@@ -67,7 +67,8 @@ describe('round 19 finding 1 android wobble', () => {
     expect(screen).toContain("maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}");
     expect(screen).toContain("windowSize={Platform.OS === 'android' ? 5 : 7}");
     expect(screen).toContain('removeClippedSubviews={false}');
-    expect(screen).toContain('maintainVisibleContentPosition={{ minIndexForVisible: 0 }}');
+    expect(screen).toContain('maintainVisibleContentPosition={Platform.OS === \'android\' && androidComposerFollowRoom === activeRoomId');
+    expect(screen).toContain('? undefined : { minIndexForVisible: 0 }}');
   });
 });
 

@@ -101,7 +101,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
-import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, sortChatViewableByDisplayOrder, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, typingLaneRemovalCompensationPx, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
@@ -3057,12 +3057,26 @@ export default function RoomChatScreen() {
   // or jumping to history always cancels that intent.
   const composerFollowRoomRef = useRef<string | null>(null);
   const composerFollowFrameRef = useRef<number | null>(null);
+  const [androidComposerFollower] = useState(createBoundedComposerFollower);
+  const [androidComposerFollowRoom, setAndroidComposerFollowRoom] = useState<string | null>(null);
+  const armComposerFollow = useCallback((roomId: string) => {
+    composerFollowRoomRef.current = roomId;
+    if (Platform.OS === 'android') {
+      androidComposerFollower.arm();
+      setAndroidComposerFollowRoom(roomId);
+    }
+  }, [androidComposerFollower]);
   const cancelComposerFollow = useCallback(() => {
     composerFollowRoomRef.current = null;
+    androidComposerFollower.cancel();
+    if (Platform.OS === 'android') setAndroidComposerFollowRoom(null);
     if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
     composerFollowFrameRef.current = null;
-  }, []);
-  useEffect(() => cancelComposerFollow, [cancelComposerFollow]);
+  }, [androidComposerFollower]);
+  useEffect(() => () => {
+    androidComposerFollower.cancel();
+    if (composerFollowFrameRef.current !== null) cancelAnimationFrame(composerFollowFrameRef.current);
+  }, [androidComposerFollower]);
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
   const lastMarkedReadSeqRef = useRef<number | undefined>(undefined);
@@ -3341,6 +3355,7 @@ export default function RoomChatScreen() {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
       keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
       setKeyboardOpen(true);
+      if (Platform.OS === 'android' && composerFollowRoomRef.current) androidComposerFollower.arm();
       const nextHeight = event.endCoordinates?.height ?? 0;
       setKeyboardHeight(current => Math.abs(current - nextHeight) > 0.5 ? nextHeight : current);
     });
@@ -3352,9 +3367,11 @@ export default function RoomChatScreen() {
       keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
       setKeyboardOpen(false);
       setKeyboardHeight(0);
+      // Android Back can hide the IME without firing TextInput onBlur.
+      if (Platform.OS === 'android') cancelComposerFollow();
     });
     return () => { show.remove(); frame.remove(); hide.remove(); };
-  }, []);
+  }, [androidComposerFollower, cancelComposerFollow]);
   const recordStartRef = useRef(0);
   const primedMediaSignatureRef = useRef('');
   const typingActiveRef = useRef(false);
@@ -5154,17 +5171,24 @@ export default function RoomChatScreen() {
   const followComposerViewport = useCallback(() => {
     const roomId = composerFollowRoomRef.current;
     if (!roomId || activeRoomRef.current !== roomId || chatDraggingRef.current || heavyCappedRef.current || showRoomSearchRef.current || chatCoveredRef.current || AppState.currentState !== 'active') return false;
+    // Opening already owns positioning until it reveals. Never start a
+    // competing correction while its hidden list is being measured.
+    if (revealedOpeningRef.current !== openRoomTokenRef.current) return true;
+    if (Platform.OS === 'android' && !androidComposerFollower.hasBudget()) return true;
     if (composerFollowFrameRef.current === null) {
+      const token = openRoomTokenRef.current;
       composerFollowFrameRef.current = requestAnimationFrame(() => {
         composerFollowFrameRef.current = null;
-        if (composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active') {
-          const offset = composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+        if (composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current && !heavyCappedRef.current && !showRoomSearchRef.current && !chatCoveredRef.current && AppState.currentState === 'active' && openRoomTokenRef.current === token && revealedOpeningRef.current === token) {
+          const offset = Platform.OS === 'android'
+            ? androidComposerFollower.take(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current)
+            : composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
           if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: false });
         }
       });
     }
     return true;
-  }, []);
+  }, [androidComposerFollower]);
 
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
     if (followComposerViewport()) {
@@ -5203,6 +5227,7 @@ export default function RoomChatScreen() {
   // A finger or momentum scroll always wins.
   const handlePresenceLaneRemoving = useCallback((laneHeight: number) => {
     if (chatDraggingRef.current) return;
+    if (Platform.OS === 'android' && followComposerViewport()) return;
     const distanceBefore = chatDistanceFromEnd(
       listContentHeightRef.current,
       listLayoutHeightRef.current,
@@ -5214,7 +5239,7 @@ export default function RoomChatScreen() {
       offset: Math.max(0, listOffsetYRef.current - compensation),
       animated: false,
     });
-  }, []);
+  }, [followComposerViewport]);
 
   // The native list may measure virtual rows in several passes. Keep
   // those intermediate offsets behind a skeleton, then reveal from
@@ -5340,12 +5365,17 @@ export default function RoomChatScreen() {
       const ownMedia = ownLast && !!last && last.kind !== 'text';
       // Composer and list geometry settle together. Never schedule a second
       // animation 80ms later for the same text send/arrival.
+      if (Platform.OS === 'android' && composerFollowRoomRef.current === activeRoomId) {
+        androidComposerFollower.arm();
+        if (followComposerViewport()) return;
+      }
       if (!ownMedia && followComposerViewport()) return;
       const timers = [80, ...(ownMedia ? [260] : [])].map(delay => setTimeout(() => {
         // Recheck at scroll time. A drag that began after
         // the arrival still wins over the follow scroll.
         if (activeRoomRef.current !== activeRoomId || chatCoveredRef.current || AppState.currentState !== 'active' || chatDraggingRef.current) return;
         if (!ownLast && !trulyAtEndRef.current && composerFollowRoomRef.current !== activeRoomId) return;
+        if (Platform.OS === 'android' && followComposerViewport()) return;
         if (!ownMedia && followComposerViewport()) return;
         // A tall photo or video row may not be measured yet.
         // Animated scroll into that unmeasured area showed a
@@ -5355,7 +5385,7 @@ export default function RoomChatScreen() {
       }, delay));
       return () => timers.forEach(clearTimeout);
     }
-  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport]);
+  }, [messages, activeRoomId, chatListReady, openingHidden, followComposerViewport, androidComposerFollower]);
 
   const applyViewedChange = useCallback((roomId: string, messagesOverride?: RoomMessage[]) => {
     // A socket arrival seen at the bottom is not in messagesRef
@@ -5545,12 +5575,17 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
     if (chatDraggingRef.current || !trulyAtEndRef.current) return;
+    if (Platform.OS === 'android' && composerFollowRoomRef.current) {
+      androidComposerFollower.arm();
+      if (followComposerViewport()) return;
+    }
     const timer = setTimeout(() => {
       if (chatDraggingRef.current || !trulyAtEndRef.current) return;
+      if (Platform.OS === 'android' && followComposerViewport()) return;
       listRef.current?.scrollToEnd({ animated: true });
     }, 60);
     return () => clearTimeout(timer);
-  }, [activeRecorderCount, activeTyperCount]);
+  }, [activeRecorderCount, activeTyperCount, followComposerViewport, androidComposerFollower]);
   const act = async (fn: () => Promise<void>) => {
     if (busyRef.current) return;
     const captured = captureAccount();
@@ -9392,7 +9427,9 @@ export default function RoomChatScreen() {
       anchorRef.current = null;
       void refreshRooms().catch(() => undefined);
     }}>
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
+    {/* Android's native adjustResize already owns IME resizing. A second
+        height avoider can shrink the chat again after a send/layout pass. */}
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} enabled={Platform.OS !== 'android'}>
       {chatListReady && !openingHidden && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={roomWallpaperPreference?.animation === false} />}
       {chatListReady && !openingHidden && !heavyChat && showWallpaperPhoto && <><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</>}
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
@@ -9528,15 +9565,22 @@ export default function RoomChatScreen() {
           const viewportChanged = Math.abs(listLayoutHeightRef.current - layoutMeasurement.height) > 1
             || Math.abs(listContentHeightRef.current - contentSize.height) > 1;
           listOffsetYRef.current = contentOffset.y;
-          listContentHeightRef.current = contentSize.height;
-          listLayoutHeightRef.current = layoutMeasurement.height;
+          // A scroll echo may carry an older virtual content estimate.
+          // During Android composer following, authoritative onLayout and
+          // onContentSizeChange own the geometry; native scroll only reports
+          // observed offset/read visibility and cannot drive another scroll.
+          const androidFollowing = Platform.OS === 'android' && composerFollowRoomRef.current === activeRoomId;
+          if (!androidFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
+            listContentHeightRef.current = contentSize.height;
+            listLayoutHeightRef.current = layoutMeasurement.height;
+          }
           if (revealedOpeningRef.current !== renderedOpeningToken) {
             requestOpeningPosition(renderedOpeningToken);
             return;
           }
           messageScroll(event);
           if (!positionedKeyRef.current) return;
-          if (viewportChanged) followComposerViewport();
+          if (Platform.OS !== 'android' && viewportChanged) followComposerViewport();
           const wasAtBottom = atBottomRef.current;
           atBottomRef.current = !heavyCappedRef.current
             && chatDistanceFromEnd(
@@ -9623,7 +9667,10 @@ export default function RoomChatScreen() {
         maxToRenderPerBatch={Platform.OS === 'android' ? 8 : 8}
         updateCellsBatchingPeriod={Platform.OS === 'android' ? 16 : 16}
         windowSize={Platform.OS === 'android' ? 5 : 7}
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+        // Do not let native history anchoring fight a measured bottom scroll.
+        // The anchor is restored on blur, keyboard dismissal, drag or room exit.
+        maintainVisibleContentPosition={Platform.OS === 'android' && androidComposerFollowRoom === activeRoomId
+          ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken) return;
           const distanceBefore = chatDistanceFromEnd(
@@ -10037,12 +10084,15 @@ export default function RoomChatScreen() {
           onFocus={() => {
             if (!heavyCappedRef.current && !showRoomSearchRef.current && !replyTo && !editing
               && (atBottomRef.current || chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current) < CHAT_AT_BOTTOM_DISTANCE_PX + 76)) {
-              composerFollowRoomRef.current = activeRoom.id;
+              armComposerFollow(activeRoom.id);
               followComposerViewport();
             }
           }}
           onBlur={cancelComposerFollow}
           onChangeText={value => {
+            // New user input may resize a multiline composer; callbacks
+            // caused by programmatic scrolling never replenish the budget.
+            if (Platform.OS === 'android' && composerFollowRoomRef.current === activeRoom.id && draftRef.current !== value) androidComposerFollower.arm();
             draftRef.current = value;
             updateMentionQuery(value, draftCursorRef.current);
 
@@ -10081,7 +10131,7 @@ export default function RoomChatScreen() {
           }}
           attachOpen={showAttach}
           onAttachmentAnchorLayout={onAttachmentAnchorLayout}
-          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) composerFollowRoomRef.current = activeRoom.id; void hapticButtonPress(); void sendText(); }}
+          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) armComposerFollow(activeRoom.id); void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
           onAttach={() => { void hapticStrongSelection(); if (!showAttach) { Keyboard.dismiss(); setAttachPanel('main'); } setShowAttach(current => !current); }}
         />
