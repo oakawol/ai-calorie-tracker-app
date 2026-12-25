@@ -10476,48 +10476,7 @@ export default function RoomChatScreen() {
           keyboard resizing cannot push it below the IME. The same wrapper
           stays mounted on both sides of the compact threshold. */}
       <View style={{ flex: 1, minHeight: 0, ...(compactChatChrome ? { overflow: 'hidden' as const } : {}) }}>
-      {keyboardLayout.compactCenteredHeader ? (
-        <View style={[styles.roomHeader, { paddingTop: insets.top + 3, paddingBottom: 2, paddingHorizontal: 8,
-          height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0, alignItems: 'flex-start', gap: 3 }]}>
-          <View style={{ width: 84, flexShrink: 0, alignItems: 'flex-start', marginTop: 3 }}>
-            <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={2}
-              style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
-              <ChevronLeft size={23} color={floatingGlass.text} strokeWidth={2.2} />
-            </FeedbackPressable>
-          </View>
-          <View accessibilityLabel="Compact centered chat header" style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
-            <FeedbackPressable accessibilityLabel="View profile photo" hitSlop={0} disabled={!headerPeer} onPress={viewHeaderPeer}
-              style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}>
-              <View style={[styles.floatingGlass, { width: 34, height: 34, borderRadius: 17, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
-                <RoomPeerAvatar room={activeRoom} me={me} size={34} />
-              </View>
-              {activeRecorders.length ? <View style={{ position: 'absolute', right: -5, bottom: -3 }}><RecordingMicPulse size={10} /></View>
-                : activeRoom.members.some(member => member.online && member.userId !== me) ? <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 9, height: 9, borderRadius: 5, borderWidth: 1, backgroundColor: dm.online, borderColor: colors.bg }} /> : null}
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
-              style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, alignSelf: 'center', height: 22, maxWidth: '100%', paddingVertical: 0, paddingHorizontal: 8, borderWidth: StyleSheet.hairlineWidth, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ color: floatingGlass.text, fontSize: 13, fontWeight: '700', lineHeight: 16, includeFontPadding: false, flexShrink: 1 }}>{roomDisplayTitle(activeRoom, me)}</Text>
-                <ChevronRight size={12} color={floatingGlass.muted} strokeWidth={2.4} />
-              </View>
-            </FeedbackPressable>
-            {!!compactStatus && <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minWidth: 0, maxWidth: '100%', height: 15 }}>
-              {!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on" size={10} color={floatingGlass.muted} />}
-              <Text accessibilityLabel={`${activeRoom.secret ? 'Secret · ' : ''}${compactStatus.label}`} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ color: compactStatus.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: 10, lineHeight: 13, fontWeight: '500', includeFontPadding: false, flexShrink: 1 }}>
-                {compactStatus.kind === 'lastSeen' ? compactLastSeenLabel(compactStatus.label) : compactStatus.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : compactStatus.label}
-              </Text>
-            </View>}
-          </View>
-          <View style={{ width: 84, flexShrink: 0, flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 3 }}>
-            <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} hitSlop={2} style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
-              {showRoomSearch ? <X size={20} color={floatingGlass.text} /> : <Search size={20} color={floatingGlass.text} />}
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={2} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
-              <MoreHorizontal size={22} color={floatingGlass.text} />
-            </FeedbackPressable>
-          </View>
-        </View>
-      ) : compactChatChrome ? (
+      {compactChatChrome && !keyboardLayout.compactCenteredHeader ? (
         <View style={[styles.roomHeader, { paddingTop: insets.top + 4, paddingBottom: 4, paddingHorizontal: 8,
           height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0, gap: 4 }]}>
           <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
@@ -10527,12 +10486,15 @@ export default function RoomChatScreen() {
             style={{ width: 28, height: 44, flexShrink: 0, justifyContent: 'center' }}>
             <RoomPeerAvatar room={activeRoom} me={me} size={28} />
           </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
+          <FeedbackPressable accessibilityLabel="Open chat profile" accessibilityHint={activeRoom.secret ? 'Secret chat' : undefined} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
             style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}>
-            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ color: floatingGlass.text, fontSize: 14, fontWeight: '700' }}>{roomDisplayTitle(activeRoom, me)}</Text>
-            {!!compactStatus && <Text accessibilityLabel={`${activeRoom.secret ? 'Secret · ' : ''}${compactStatus.label}`} numberOfLines={1}
+            <View style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 3 }}>
+              <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ color: floatingGlass.text, fontSize: 14, fontWeight: '700', flexShrink: 1 }}>{roomDisplayTitle(activeRoom, me)}</Text>
+              {!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on" size={12} color={floatingGlass.text} />}
+            </View>
+            {!!compactStatus && <Text accessibilityLabel={compactStatus.label} numberOfLines={1}
               maxFontSizeMultiplier={1.1} style={{ color: compactStatus.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: 11, fontWeight: '500' }}>
-              {activeRoom.secret ? '🔒 ' : ''}{compactStatus.kind === 'lastSeen' ? compactLastSeenLabel(compactStatus.label)
+              {compactStatus.kind === 'lastSeen' ? compactLastSeenLabel(compactStatus.label)
                 : compactStatus.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : compactStatus.label}
             </Text>}
           </FeedbackPressable>
@@ -10545,39 +10507,36 @@ export default function RoomChatScreen() {
             onPress={Keyboard.dismiss} hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
             {keyboardLayout.mentionOverlay ? <Text style={{ color: floatingGlass.text, fontWeight: '800', fontSize: 18 }}>@</Text> : <ChevronDown size={22} color={floatingGlass.text} />}
           </FeedbackPressable>}
-          <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }}
-            hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
-            {showRoomSearch ? <X size={20} color={floatingGlass.text} /> : <Search size={20} color={floatingGlass.text} />}
-          </FeedbackPressable>
           <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
             style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
             <MoreHorizontal size={22} color={floatingGlass.text} />
           </FeedbackPressable>
         </View>
       ) : (
-      <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
+      <View style={[styles.roomHeader, { paddingTop: insets.top + 4, paddingBottom: 2, paddingHorizontal: floatingHeader.paddingHorizontal, height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
         <View style={{ width: floatingHeader.sideWidth, alignItems: 'flex-start', alignSelf: 'flex-start', marginTop: floatingHeader.actionTop }}>
         <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle]}>
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>
         </View>
-        <View style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: floatingHeader.pillGap }}>
+        <View accessibilityLabel="Compact centered chat header" style={{ flex: 1, minWidth: 0, height: floatingHeader.pillHeight, alignItems: 'center', justifyContent: 'flex-start', gap: floatingHeader.pillGap }}>
         <FeedbackPressable hitSlop={0} accessibilityLabel="View profile photo" disabled={!headerPeer} onPress={viewHeaderPeer} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
           <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border, shadowOpacity: 0, elevation: 0 }]}>
             <RoomPeerAvatar room={activeRoom} me={me} size={floatingHeader.avatarSize} />
           </View>
           {activeRecorders.length ? (
-            <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
-              <RecordingMicPulse size={14} />
+            <View style={{ position: 'absolute', right: -5, bottom: -3 }}>
+              <RecordingMicPulse size={10} />
             </View>
           ) : activeRoom.members.some(member => member.online && member.userId !== me) ? (
-            <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
+            <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 9, height: 9, borderRadius: 5, borderWidth: 1, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" hitSlop={{ top: 0, bottom: 16, left: 0, right: 0 }} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, minWidth: 0, alignSelf: 'center', maxWidth: '100%', alignItems: 'center', height: floatingHeader.namePillHeight, paddingVertical: 0, paddingHorizontal: 10, borderWidth: StyleSheet.hairlineWidth, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+        <FeedbackPressable accessibilityLabel="Open chat profile" accessibilityHint={activeRoom.secret ? 'Secret chat' : undefined} hitSlop={{ top: 0, bottom: 16, left: 4, right: 4 }} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, minWidth: 0, alignSelf: 'center', maxWidth: '100%', alignItems: 'center', height: floatingHeader.namePillHeight, paddingVertical: 0, paddingHorizontal: 8, borderWidth: StyleSheet.hairlineWidth, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
-            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
-            <ChevronRight size={14} color={floatingGlass.muted} strokeWidth={2.4} />
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 16, fontWeight: '700', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
+            {!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on" size={12} color={floatingGlass.text} />}
+            <ChevronRight size={12} color={floatingGlass.muted} strokeWidth={2.4} />
           </View>
         </FeedbackPressable>
           {(() => {
@@ -10589,9 +10548,8 @@ export default function RoomChatScreen() {
               typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
             });
             return (
-              <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: Math.min(windowWidth - 24, 300), flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
-                {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 11, fontWeight: '600' }}>Secret ·</Text></View>}
-                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' ? '800' : '500', includeFontPadding: false }}>
+              <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: '100%', maxWidth: 300, height: 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', minWidth: 0, flexShrink: 1 }}>
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 14, letterSpacing: 0, fontWeight: status.kind === 'recording' ? '800' : '500', includeFontPadding: false }}>
                   {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label)
                     : status.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : status.label}
                 </Text>
@@ -10600,9 +10558,6 @@ export default function RoomChatScreen() {
           })()}
         </View>
         <View style={{ width: floatingHeader.sideWidth, flexDirection: 'row', justifyContent: 'flex-end', alignSelf: 'flex-start', marginTop: floatingHeader.actionTop, gap: floatingHeader.actionGap }}>
-        <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} hitSlop={0} style={[styles.headerCircle, headerCircleStyle]}>
-          {showRoomSearch ? <X size={21} color={floatingGlass.text} strokeWidth={2} /> : <Search size={21} color={floatingGlass.text} strokeWidth={2} />}
-        </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, headerCircleStyle]}>
           <MoreHorizontal size={23} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>

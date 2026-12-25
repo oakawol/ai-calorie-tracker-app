@@ -76,7 +76,7 @@ describe('Social and chat open performance guards', () => {
 
 describe('Android chat header and pinned bar guards', () => {
   it('keeps presence text small, single line and cleanly ellipsised', () => {
-    expect(roomChat).toContain("fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13)");
+    expect(roomChat).toContain("fontSize: floatingHeader.statusFontSize");
     expect(roomChat).toContain('ellipsizeMode="tail" maxFontSizeMultiplier={1.1}');
     expect(roomChat).toContain('maxFontSizeMultiplier={1.15}');
     // Name and presence both flex inside the pill instead of overflowing it.

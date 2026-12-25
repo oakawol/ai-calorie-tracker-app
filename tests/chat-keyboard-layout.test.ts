@@ -26,21 +26,33 @@ describe('adaptive chat keyboard layout', () => {
     }
   });
 
-  it('shrinks an ordinary phone to the approved centered iMessage header only while the keyboard is open', () => {
+  it('keeps the approved compact centered header at identical height on both platforms and keyboard states', () => {
     const normalPhone = { ...base, width: 390, safeTop: 47, bodyHeight: 844, composerBottom: 312 };
     const ios = availableChatKeyboardLayout(normalPhone);
     const android = availableChatKeyboardLayout({ ...normalPhone, platform: 'android', bodyHeight: 544, composerBottom: 12 });
     expect(ios).toEqual(android);
     expect(ios).toMatchObject({ compact: true, compactCenteredHeader: true, headerClearance: 131, pinClearance: 40, replyHeight: 44, composerFits: true });
-    expect(ios.headerClearance).toBeLessThan(floatingChatHeaderClearance(390,47));
+    expect(ios.headerClearance).toBe(floatingChatHeaderClearance(390,47));
     expect(ios.listBudget).toBeGreaterThanOrEqual(100);
     const closed=availableChatKeyboardLayout({ ...normalPhone, keyboardOpen:false, composerBottom:14 });
     expect(closed.compact).toBe(false); expect(closed.compactCenteredHeader).toBe(false);
-    expect(closed.headerClearance).toBe(floatingChatHeaderClearance(390,47));
+    expect(closed.headerClearance).toBe(ios.headerClearance);
     const compactFallback=availableChatKeyboardLayout(base);
     expect(compactFallback.compact).toBe(true); expect(compactFallback.compactCenteredHeader).toBe(false);
     const large=availableChatKeyboardLayout({ ...normalPhone, fontScale:2.5 });
-    expect(large.compactCenteredHeader).toBe(false);
+    expect(large.compactCenteredHeader).toBe(true);
+  });
+
+  it('does not change the permanent centered header when ordinary keyboards show or hide', () => {
+    for (const width of [320, 360, 390, 420, 834]) {
+      for (const platform of ['android','ios']) {
+        const bodyHeight=platform==='android'?410:710;
+        const open=availableChatKeyboardLayout({...base, width, safeTop:24, platform, bodyHeight, composerBottom:platform==='android'?12:312, replying:false, pinned:true});
+        const closed=availableChatKeyboardLayout({...base, width, safeTop:24, platform, bodyHeight:710, keyboardOpen:false, composerBottom:14, replying:false, pinned:true});
+        expect(open.headerClearance).toBe(closed.headerClearance);
+        expect(open.composerFits).toBe(true);
+      }
+    }
   });
 
   it('subtracts iOS IME once and does not subtract already resized Android', () => {

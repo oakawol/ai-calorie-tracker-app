@@ -43,10 +43,12 @@ describe('chat search Lottie icon', () => {
 
   it('opens the search field below the floating header', () => {
     const roomChat = read('client/screens/RoomChatScreen.tsx');
-    expect(roomChat).toContain('showRoomSearch ? <X size={21}');
-    expect(roomChat).toContain('<Search size={21}');
+    expect(roomChat).not.toContain('showRoomSearch ? <X size={21}');
+    expect(roomChat).toContain('<Search size={17} color={mutedColor}');
     expect(roomChat).not.toContain('<ChatSearchLottieIcon');
-    expect(roomChat).toContain("accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'}");
+    expect(roomChat).not.toContain("accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'}");
+    expect(roomChat).toContain('onSearch={() => handoffRoomProfile(() => setShowRoomSearch(true))}');
+    expect(roomChat).toContain('accessibilityLabel="Close search"');
     expect(roomChat).toContain('void hapticStrongSelection()');
     expect(roomChat).toContain('placeholder="Search in chat"');
     expect(roomChat).toContain("'0 of 0'");

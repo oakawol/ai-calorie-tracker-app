@@ -74,8 +74,10 @@ describe('global presentation follows the current immersive chat', () => {
     expect(update).toContain('top: insets.top + (onboarding ? 104 : 68)');
     for (const width of [360, 390, 430]) {
       const header = floatingChatHeaderLayout(width);
-      const nameTop = 8 + header.avatarSize + header.pillGap, nameBottom = nameTop + header.namePillHeight;
-      expect(Math.min(nameBottom, 114) - Math.max(nameTop, 68)).toBe(header.namePillHeight);
+      const statusTop = 4 + header.pillHeight - 16, statusBottom = statusTop + 15;
+      // The permanent compact header still needs overlay suppression:
+      // the legacy OTA pill overlaps its presence line / chat surface.
+      expect(Math.min(statusBottom, 114) - Math.max(statusTop, 68)).toBeGreaterThan(0);
     }
     const start = update.indexOf('  if (!supported || !canPresent || state ===');
     const end = update.indexOf('\n', start);

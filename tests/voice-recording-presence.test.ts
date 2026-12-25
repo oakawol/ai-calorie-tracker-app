@@ -39,7 +39,7 @@ describe('voice recording presence', () => {
     expect(roomChat).toContain('VOICE_RECORDING_HEARTBEAT_MS');
     expect(roomChat).toContain('RecordingMicPulse');
     expect(roomChat).toContain("recordingLabel: activeRecorders.length ? 'recording audio...' : undefined");
-    expect(roomChat).toContain('<RecordingMicPulse size={14} />');
+    expect(roomChat).toContain('<RecordingMicPulse size={10} />');
     expect(roomChat).toContain('voiceRecordingLabel(roomRecorders)');
     expect(roomChat).toContain('<RecordingBubble recorders={shownRecorders} members={members} colors={colors} />');
     expect(roomChat).toContain('<LiveRecordingWaveform samples={recordSamples} paused={paused} color={dm.text} />');

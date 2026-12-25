@@ -21,16 +21,19 @@ describe('header presence actions', () => {
     expect(roomChat).not.toContain('headerPresenceActionProgress');
     expect(roomChat).not.toContain('<HeaderPresenceActionSlot');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
-    expect(roomChat).toContain("'Search in chat'");
-    expect(roomChat).toContain("'Close search'");
+    expect(roomChat).toContain('placeholder="Search in chat"');
+    expect(roomChat).toContain('accessibilityLabel="Close search"');
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
     expect(roomChat).toContain('accessibilityLabel="View profile photo" disabled={!headerPeer} onPress={viewHeaderPeer}');
-    expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(3);
-    const centered = roomChat.slice(roomChat.indexOf("{keyboardLayout.compactCenteredHeader ? ("), roomChat.indexOf(") : compactChatChrome ? ("));
+    expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(2);
+    const centered = roomChat.slice(roomChat.indexOf('accessibilityLabel="Compact centered chat header"'), roomChat.indexOf('{showRoomSearch ? (\n        <RoomMessageSearch'));
     expect(centered).toContain('accessibilityLabel="Open chat profile"');
     expect(centered).toContain('accessibilityLabel="Chat menu"');
-    expect(centered).toContain('Search in chat'); // mutually exclusive compact and premium headers
+    expect(centered).not.toContain('Search in chat');
+    expect(centered).toContain('!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on"');
+    expect(centered).toContain('accessibilityLabel={status.label}');
+    expect(centered).not.toContain('Secret ·');
     expect(roomChat).toContain('accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}');
-    expect(roomChat).toContain('<Search size={21}');
+    expect(roomChat).toContain('onSearch={() => handoffRoomProfile(() => setShowRoomSearch(true))}');
   });
 });

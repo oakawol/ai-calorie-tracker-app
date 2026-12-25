@@ -8,24 +8,26 @@ const roomProfile = readFileSync('client/RoomProfile.tsx', 'utf8');
 describe('floating chat header', () => {
   it('matches the approved preview sizes on a wide phone', () => {
     expect(floatingChatHeaderLayout(420)).toMatchObject({
-      backSize: 46,
-      avatarSize: 60,
-      pillHeight: 112,
-      actionSize: 46,
+      backSize: 44,
+      avatarSize: 34,
+      pillHeight: 74,
+      actionSize: 44,
       paddingHorizontal: 16,
       actionGap: 4,
     });
-    expect(floatingChatHeaderClearance(420, 47)).toBe(179);
+    expect(floatingChatHeaderClearance(420, 47)).toBe(131);
   });
 
   it('keeps every action available on compact phones and tablets', () => {
-    expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 44, avatarSize: 58, actionSize: 44 });
-    expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 46, avatarSize: 60, actionSize: 46 });
+    expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 44, avatarSize: 32, actionSize: 44 });
+    expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 44, avatarSize: 34, actionSize: 44 });
     expect(roomChat).not.toContain('{!compactChat && (');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
     expect(roomProfile).toContain("label: 'Music party'");
-    expect(roomChat).toContain("'Search in chat'");
-    expect(roomChat).toContain("'Close search'");
+    expect(roomProfile).toContain("label: 'Search', icon: Search, action: onSearch");
+    expect(roomChat).toContain('onSearch={() => handoffRoomProfile(() => setShowRoomSearch(true))}');
+    expect(roomChat).not.toContain("accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'}");
+    expect(roomChat).toContain('accessibilityLabel="Close search"');
     expect(roomChat).toContain('<MoreHorizontal');
   });
 
@@ -34,10 +36,10 @@ describe('floating chat header', () => {
       const layout = floatingChatHeaderLayout(width);
       const center = width - 2 * (layout.paddingHorizontal + layout.sideWidth);
       expect(center).toBeGreaterThanOrEqual(120);
-      expect(layout.sideWidth).toBe(2 * layout.actionSize + layout.actionGap);
+      expect(layout.sideWidth).toBe(layout.actionSize);
       expect(layout.actionSize).toBeGreaterThanOrEqual(44);
-      expect(layout.pillHeight - layout.avatarSize - layout.namePillHeight).toBeGreaterThanOrEqual(24);
-      expect(layout.actionTop + layout.actionSize / 2).toBe(layout.avatarSize / 2);
+      expect(layout.pillHeight - layout.avatarSize - layout.namePillHeight).toBeGreaterThanOrEqual(18);
+      expect(layout.actionTop + layout.actionSize / 2).toBe(layout.pillHeight / 2);
     }
   });
 
@@ -80,9 +82,9 @@ describe('floating chat header', () => {
     expect(roomChat).toContain('width: floatingHeader.actionSize, height: floatingHeader.actionSize');
     expect(roomChat).not.toContain("status.kind === 'typing' ? '#4ADE80'");
     expect(roomChat).toContain("status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted");
-    expect(floatingChatHeaderLayout(420).statusFontSize).toBe(13.5);
-    expect(floatingChatHeaderLayout(390).statusFontSize).toBe(13);
-    expect(floatingChatHeaderLayout(360).statusFontSize).toBe(12.5);
+    expect(floatingChatHeaderLayout(420).statusFontSize).toBe(11);
+    expect(floatingChatHeaderLayout(390).statusFontSize).toBe(11);
+    expect(floatingChatHeaderLayout(360).statusFontSize).toBe(10.5);
     expect(roomChat).not.toContain('adjustsFontSizeToFit minimumFontScale={0.72}');
     expect(roomChat).toContain('styles.onlineDot');
   });

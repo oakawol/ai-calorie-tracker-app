@@ -19,28 +19,30 @@ export interface FloatingChatHeaderLayout {
 }
 
 export function floatingChatHeaderLayout(width: number): FloatingChatHeaderLayout {
-  const wide = width >= 410;
   const compact = width < 380;
-  const avatarSize = compact ? 58 : 60;
-  const actionSize = wide ? 46 : 44;
-  const actionGap = 4;
-  const namePillHeight = 28;
+  // Permanent iMessage header: the selected compact profile stack is the
+  // same with or without the keyboard. Only the emergency IME budget
+  // may choose a horizontal accessible escape on an exceptionally short screen.
+  const avatarSize = compact ? 32 : 34;
+  const actionSize = 44;
+  const namePillHeight = 22;
+  const pillHeight = avatarSize + namePillHeight + 18;
   return {
     backSize: actionSize,
     avatarSize,
-    pillHeight: avatarSize + namePillHeight + 24,
+    pillHeight,
     actionSize,
-    sideWidth: actionSize * 2 + actionGap,
+    sideWidth: actionSize,
     namePillHeight,
-    actionTop: (avatarSize - actionSize) / 2,
-    paddingHorizontal: wide ? 16 : compact ? 8 : 12,
-    pillGap: 2,
+    actionTop: (pillHeight - actionSize) / 2,
+    paddingHorizontal: width >= 410 ? 16 : compact ? 8 : 12,
+    pillGap: 1,
     actionOverlap: 0,
-    actionGap,
-    backIconSize: 25,
+    actionGap: 4,
+    backIconSize: 23,
     actionIconSize: 22,
-    nameFontSize: wide ? 16 : 15.5,
-    statusFontSize: wide ? 13.5 : compact ? 12.5 : 13,
+    nameFontSize: 13,
+    statusFontSize: compact ? 10.5 : 11,
   };
 }
 
@@ -54,7 +56,7 @@ export function directChatPeer<T extends { userId: string }>(
 
 export function floatingChatHeaderClearance(width: number, safeTop: number): number {
   const layout = floatingChatHeaderLayout(width);
-  return safeTop + 8 + layout.pillHeight + 12;
+  return safeTop + 4 + layout.pillHeight + 6;
 }
 
 export function floatingChatGlass(dark: boolean, wallpaper: boolean, customTheme = false) {

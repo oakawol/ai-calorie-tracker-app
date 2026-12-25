@@ -108,9 +108,9 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
   // On opening or while keyboard closed, preserve the existing layout.
   // The measured child body is independent of descendants, so compacting
   // chrome doesn't create a measurement feedback loop.
-  // Phones deliberately shrink the big centered header on keyboard open,
-  // even if the composer technically fits. Keep tablet/desktop normal
-  // unless its measured available space actually needs compaction.
+  // The chat header is already compact regardless of IME state. Retain
+  // the phone's compact accessory budgets while typing; only the extreme
+  // viewport fallback is allowed to change the header's fixed geometry.
   const compact = measured && input.keyboardOpen && (width < 600 || normalNeed > upperBudget);
   let compactCenteredHeader = false;
   let headerClearance = normalHeader;
@@ -134,10 +134,10 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
     // mode. Require meaningful remaining message space and all controls;
     // narrow, accessibility-scaled or very short screens keep the already
     // validated single-row escape rather than clip the composer.
-    const centeredClearance = safeTop + 84;
+    const centeredClearance = normalHeader;
     const centeredList = upperBudget - centeredClearance - pinClearance
       - searchClearance - errorClearance - replyHeight - replyMarginBottom - other - mentionBlock;
-    compactCenteredHeader = width >= 340 && width < 600 && scale <= 1.35 && centeredList >= 100;
+    compactCenteredHeader = width >= 320 && centeredList >= MIN_LIST && (scale <= 1.35 || centeredList >= 100);
     if (compactCenteredHeader) headerClearance = centeredClearance;
     const leftWithPin = upperBudget - headerClearance - pinClearance
       - searchClearance - errorClearance - replyHeight - replyMarginBottom - other;

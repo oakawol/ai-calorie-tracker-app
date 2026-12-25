@@ -168,7 +168,7 @@ describe('secret chat wiring', () => {
     expect(screen).toContain('accessibilityLabel="Secret chat"');
     expect(screen).toContain('>Secret</Text>');
     expect(screen).toContain('accessibilityLabel="Secret chat on"');
-    expect(screen).toContain('<Lock accessibilityLabel="Secret chat on" size={11}');
+    expect(screen).toContain('!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on" size={12}');
     expect(screen).not.toContain('>Secret chat</Text>');
   });
 });

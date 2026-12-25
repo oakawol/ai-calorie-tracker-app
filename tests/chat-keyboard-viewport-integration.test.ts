@@ -36,22 +36,23 @@ describe('actual RoomChatScreen keyboard layout integration',()=>{
     expect(ios).toMatchObject({compactChatChrome:true,actualHeaderClearance:76,actualPinClearance:40,chatTopClearance:116});
     expect(ios.keyboardLayout).toMatchObject({composerReserve:68,replyHeight:44,replyMarginBottom:4,listBudget:44,composerFits:true});
   });
-  it('uses compact centered premium header on a normal phone and restores the full header with keyboard closed',()=>{
+  it('uses the same centered compact header on normal phone before and after keyboard opens',()=>{
     const normal=geometry({bodyHeight:844,width:390,safeTop:47,bottom:312,pinned:true,reply:true});
     expect(normal.compactChatChrome).toBe(true);
     expect(normal.keyboardLayout.compactCenteredHeader).toBe(true);
     expect(normal.chatTopClearance).toBe(131+40);
     expect(normal.keyboardLayout.replyHeight).toBe(44);
     expect(sourceText).toContain('accessibilityLabel="Compact centered chat header"');
-    expect(sourceText).toContain('RoomPeerAvatar room={activeRoom} me={me} size={34}');
+    expect(sourceText).toContain('RoomPeerAvatar room={activeRoom} me={me} size={floatingHeader.avatarSize}');
     const largeNormal=geometry({bodyHeight:844,width:390,safeTop:47,bottom:312,fontScale:2.5});
     expect(largeNormal.compactChatChrome).toBe(true);
-    expect(largeNormal.keyboardLayout.compactCenteredHeader).toBe(false);
+    expect(largeNormal.keyboardLayout.compactCenteredHeader).toBe(true);
     expect(largeNormal.keyboardLayout.composerMaxHeight).toBe(75);
     expect(sourceText).toContain('inputMaxHeight={keyboardLayout.composerMaxHeight}');
-    const closed=geometry({bodyHeight:568,bottom:14,keyboardOpen:false,pinned:true,reply:true});
+    const closed=geometry({bodyHeight:844,width:390,safeTop:47,bottom:14,keyboardOpen:false,pinned:true,reply:true});
     expect(closed.compactChatChrome).toBe(false);
-    expect(closed.chatTopClearance).toBe(floatingChatHeaderClearance(320,20)+48);
+    expect(closed.actualHeaderClearance).toBe(normal.actualHeaderClearance);
+    expect(closed.chatTopClearance).toBe(normal.actualHeaderClearance+48);
   });
   it('pins, reply, accessibility font scale, and mention fallback share the budget',()=>{
     const large=geometry({bodyHeight:568,bottom:292,pinned:true,reply:true,fontScale:2.5});
@@ -144,11 +145,13 @@ describe('same-frame accessory native view renewal',()=>{
     pending[4]!(0,0,390,120);expect(top).toEqual(oldOwner);
     openRoomTokenRef.current=4;effect(4,'b');
     pending[6]!(0,0,390,0);expect(top).toEqual(oldOwner); // cap zero stays unknown for token 4
-    const without=geometry({bodyHeight:360,platform:'android',width:390,safeTop:47,bottom:12,pinned:true});
-    const renewed=geometry({bodyHeight:360,platform:'android',width:390,safeTop:47,bottom:12,pinned:true,topAccessories:37});
+    const without=geometry({bodyHeight:330,platform:'android',width:390,safeTop:47,bottom:12,pinned:true});
+    const renewed=geometry({bodyHeight:330,platform:'android',width:390,safeTop:47,bottom:12,pinned:true,topAccessories:37});
     expect(without.compactChatChrome).toBe(true);
     expect(without.keyboardLayout.compactCenteredHeader).toBe(true);
     expect(renewed.compactChatChrome).toBe(true);
-    expect(renewed.keyboardLayout.compactCenteredHeader).toBe(false);
+    expect(renewed.keyboardLayout.compactCenteredHeader).toBe(true);
+    expect(renewed.actualHeaderClearance).toBe(without.actualHeaderClearance);
+    expect(renewed.keyboardLayout.listBudget).toBe(without.keyboardLayout.listBudget-37);
   });
 });
