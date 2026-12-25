@@ -30,6 +30,24 @@ export function roomVideoSizeLabel(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Compact chat badge: original video size where available, without codec
+ * details or decimal precision. Omit unavailable size rather than saying 0 KB. */
+export function roomVideoChatSizeLabel(message: { originalBytes?: number; bytes: number }): string {
+  const valid = (value: number | undefined): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0;
+  const bytes = valid(message.originalBytes) ? message.originalBytes : message.bytes;
+  if (!valid(bytes)) return '';
+  if (bytes < 1024) return `${Math.max(1, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
+
+export function roomVideoChatBadgeLabel(message: { originalBytes?: number; bytes: number; durationMs: number }): string {
+  const duration = roomVideoDurationLabel(Number.isFinite(message.durationMs) ? message.durationMs : 0);
+  const size = roomVideoChatSizeLabel(message);
+  return size ? `${duration} · ${size}` : duration;
+}
+
 export function roomVideoDurationLabel(durationMs: number): string {
   const total = Math.max(0, Math.round((durationMs || 0) / 1000));
   const hours = Math.floor(total / 3600);

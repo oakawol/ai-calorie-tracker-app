@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   roomVideoExtension,
+  roomVideoChatBadgeLabel,
+  roomVideoChatSizeLabel,
   roomVideoFullLabel,
   roomVideoSaveProgress,
 } from '../shared/roomVideoSave';
@@ -23,6 +25,21 @@ describe('chat video save', () => {
       .toBe('1080p · 18.4 MB · 0:42');
     expect(roomVideoExtension('video/quicktime')).toBe('mov');
     expect(roomVideoSaveProgress(50, 100)).toEqual({ writtenBytes: 50, totalBytes: 100, fraction: 0.5 });
+  });
+
+  it('shows one top-right duration and whole original-size badge with no codec', () => {
+    const MB = 1024 * 1024;
+    expect(roomVideoChatBadgeLabel({ durationMs: 8000, originalBytes: 8.4 * MB, bytes: MB })).toBe('0:08 · 8 MB');
+    expect(roomVideoChatBadgeLabel({ durationMs: 8000, originalBytes: 0, bytes: 512 * 1024 })).toBe('0:08 · 512 KB');
+    expect(roomVideoChatBadgeLabel({ durationMs: 8000, originalBytes: NaN, bytes: 1.6 * MB })).toBe('0:08 · 2 MB');
+    expect(roomVideoChatBadgeLabel({ durationMs: 8000, originalBytes: -1, bytes: 0 })).toBe('0:08');
+    expect(roomVideoChatSizeLabel({ bytes: 300 })).toBe('300 B');
+    expect(roomVideoChatSizeLabel({ bytes: Infinity })).toBe('');
+    const bubble = roomChat.slice(roomChat.indexOf('function VideoBubble('), roomChat.indexOf('function SheetModal('));
+    expect(bubble).toContain('{roomVideoChatBadgeLabel(message)}');
+    expect(bubble).toContain("right: 8, top: 8");
+    expect(bubble).not.toContain('message.formatLabel');
+    expect(bubble).not.toContain('left: 8, bottom: 8');
   });
 
   it('puts orange Save video first for own and other ready videos', () => {

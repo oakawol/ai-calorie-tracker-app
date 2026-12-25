@@ -103,6 +103,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { compactLastSeenLabel, headerPresenceStatus, memberPresenceLabel, presenceMembersEqual } from '../../shared/presenceStatus';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { openingPositionAction } from '../../shared/chatOpeningPosition';
+import { roomVideoChatBadgeLabel, roomVideoChatSizeLabel } from '../../shared/roomVideoSave';
 import { albumGridLayout, albumIdentity, applyAlbumActualUpdates, chatDisplayItemKey, chatDisplayKeyForMessage, chatDistanceFromEnd, composerFollowEndOffset, createBoundedComposerFollower, CHAT_AT_BOTTOM_DISTANCE_PX, CHAT_TRULY_AT_END_DISTANCE_PX, chooseAlbumUploadTrack, firstViewableHeavyAnchor, formatFileSize, heavyBottomExitAnchor, heavyReanchorKey, heavyWindowSlice, isHdRoomImage, latchedHeavyChat, refreshAlbumCountsAfterRemoval, refreshAlbumCountsAfterRestore, mentionMemberMatchesQuery, mentionQueryForDraft, mentionSuggestionName, mentionSuggestionRank, foldMentionText, uniqueMentionNames, meteringToLevel, replaceMentionQueryAtCursor, buildChatDisplayOrder, sortChatViewableByDisplayOrder, filterDeletedChatSearchRows, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeEditedRoomMessage, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, ROOM_MEDIA_MAX_ITEMS, mixedMediaGroups, shouldFollowAppendedMessage, shouldSnapChatToEndOnLayoutChange, resortQueuedBubbles, sortQueuedEntries, type AlbumUploadTrack, type HeavyChatLatch, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import ChatGameCard from '../ChatGameCard';
@@ -2021,7 +2022,7 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
         <ActivityIndicator color={dm.accent} />
         <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Preparing video preview</Text>
-        <Text style={{ color: colors.muted, fontSize: 11 }}>{message.formatLabel || 'Video'} · Original preserved · Fast quality preview</Text>
+        <Text style={{ color: colors.muted, fontSize: 11 }}>{roomVideoChatSizeLabel(message) || 'Video'} · Original preserved · Fast quality preview</Text>
       </View>
     );
   }
@@ -2043,13 +2044,8 @@ function VideoBubble({ roomId, message, colors, onOpen, onLongPress }: { roomId:
           <Play size={24} color="#fff" />
         </View>
       </View>
-      {!!message.formatLabel && (
-        <View style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', includeFontPadding: true }}>{message.formatLabel}</Text>
-        </View>
-      )}
       <View style={{ position: 'absolute', right: 8, top: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{durationLabel(message.durationMs)}</Text>
+        <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomVideoChatBadgeLabel(message)}</Text>
       </View>
     </FeedbackPressable>
   );
