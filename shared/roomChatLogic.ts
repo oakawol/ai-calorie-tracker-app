@@ -1,3 +1,4 @@
+import { scrubRoomReplyQuotes, type RoomReplyQuote } from './roomReplyPrivacy';
 import { mediaBatchIdentity } from './mediaBatch';
 import type { AlbumMyReaction } from './chatReactions';
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
@@ -1083,7 +1084,7 @@ export function sortChatViewableByDisplayOrder<T>(
 // request was started must not display stale text or media.
 export function filterDeletedChatSearchRows<T extends {
   id: string; roomId: string; deleted?: boolean; editedAt?: number;
-  text?: string; senderName?: string; fileName?: string;
+  text?: string; senderName?: string; fileName?: string; replyTo?: RoomReplyQuote | null;
 }>(
   results: readonly T[],
   currentMessages: readonly T[],
@@ -1108,7 +1109,7 @@ export function filterDeletedChatSearchRows<T extends {
       rows.push(current);
     } else rows.push(message);
   }
-  return rows;
+  return scrubRoomReplyQuotes(rows, knownDeleted);
 }
 
 // The heavy window anchor may only be taken while the latched

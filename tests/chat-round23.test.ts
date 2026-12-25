@@ -108,10 +108,12 @@ describe('round 23 finding 1 heavy anchor shared key and cap', () => {
     expect(screen).toContain('atBottomRef.current = !heavyCappedRef.current');
   });
 
-  it('new below pill clears the anchor and the count', () => {
-    const pill = screen.slice(screen.indexOf('{showBelowPill && ('));
-    expect(pill).toContain('newBelowIdsRef.current.clear();');
-    expect(pill).toContain('setNewBelowCount(0);');
+  it('new below pill clears anchor but keeps count until viewed', () => {
+    const pill = screen.slice(screen.indexOf('{showBelowPill && ('),screen.indexOf('</FeedbackPressable>',screen.indexOf('{showBelowPill && (')));
+    expect(pill).not.toContain('newBelowIdsRef.current.clear();');
+    expect(pill).not.toContain('setNewBelowCount(0);');
+    expect(screen).not.toContain('if (atBottomRef.current) {\n            newBelowIdsRef.current.clear();');
+    expect(screen).toContain('if (viewedIdsRef.current.has(id)) newBelowIdsRef.current.delete(id);');
     expect(pill).toContain('setHeavyAnchorKey(null);');
     expect(pill).toContain('setHeavyDisplayLimit(25);');
   });
@@ -142,7 +144,7 @@ describe('round 23 finding 2 hidden cleanup photo bubble full evict', () => {
     expect(screen).toContain('const identity = event.identity');
     expect(screen).toContain('const identityById = new Map((event.identities ?? [])');
     expect(screen).toContain('handleDeletedMessage(event.roomId, event.messageId, identity);');
-    expect(screen).toContain('handleDeletedMessage(event.roomId, messageId, identity);');
+    expect(screen).toContain('handleDeletedMessage(event.roomId, messageId, identityById.get(messageId) ?? loadedById.get(messageId), false);');
   });
 });
 

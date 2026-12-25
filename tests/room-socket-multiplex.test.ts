@@ -553,3 +553,14 @@ it('profile write waiting on an old account does not use a replacement token', a
   expect(fetchMock.mock.calls[1]?.[1].headers.Authorization).toBe('Bearer new-token');
   expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body).displayName).toBe('new-name');
 });
+
+
+it('shared delete API rejects an invalid acknowledgement before any unsend clear', async () => {
+  const {deleteRoomMessage}=await loadRoomChat();
+  for(const body of [{},{message:{id:'other',deleted:true}},{message:{id:'m',deleted:false}}]){
+    fetchMock.mockResolvedValueOnce({ok:true,json:async()=>body});
+    await expect(deleteRoomMessage('r','m')).rejects.toThrow('will retry automatically');
+  }
+  fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({message:{id:'m',deleted:true}})});
+  expect(await deleteRoomMessage('r','m')).toEqual({id:'m',deleted:true});
+});

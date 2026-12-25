@@ -1,3 +1,4 @@
+import { requireDeletedRoomMessage } from '../../shared/roomCacheLogic';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import {
@@ -20,9 +21,15 @@ import { activeChatMediaCacheAccount } from './chatMediaCache';
 
 // A permanent failure stays saved on the record so automatic retry
 // stops across restarts too. A manual resume clears the mark.
-export type StoredVideoUploadRecord = VideoUploadRecord & { permanentFailure?: boolean };
+export type StoredVideoUploadRecord = VideoUploadRecord & { permanentFailure?: boolean; missingSource?: boolean };
 export function isPermanentVideoUploadFailure(record: VideoUploadRecord): boolean {
   return (record as StoredVideoUploadRecord).permanentFailure === true;
+}
+export function isMissingVideoUploadSource(record: VideoUploadRecord): boolean {
+  return (record as StoredVideoUploadRecord).missingSource === true;
+}
+class MissingVideoSourceError extends Error {
+  constructor() { super('The saved video file is missing. Cancel and select it again, or retry if restored.'); }
 }
 export { isPermanentVideoUploadStatus } from '../../shared/videoUpload';
 function errorStatus(error: unknown): number | undefined {
@@ -70,7 +77,7 @@ function storageKey(accountId: string): string {
 
 function emit(accountId: string): void {
   if (!isCurrentAccount(accountId)) return;
-  const records = [...(recordsByAccount.get(accountId) ?? [])];
+  const records = (recordsByAccount.get(accountId) ?? []).filter(record => record.state !== 'cancelled');
   listeners.forEach(listener => listener(records));
 }
 
@@ -104,10 +111,10 @@ export function subscribeVideoUploads(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export async function loadVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
+async function hydrateVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
   if (!recordsByAccount.has(accountId)) {
     const records = parseVideoUploadRecords(await AsyncStorage.getItem(storageKey(accountId)).catch(() => null))
-      .filter(record => record.accountId === accountId && record.state !== 'cancelled');
+      .filter(record => record.accountId === accountId);
     // A concurrent hydration or enqueue may already have installed newer state.
     if (!recordsByAccount.has(accountId)) recordsByAccount.set(accountId, records);
   }
@@ -116,12 +123,16 @@ export async function loadVideoUploads(accountId: string): Promise<VideoUploadRe
   return records;
 }
 
+export async function loadVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
+  return (await hydrateVideoUploads(accountId)).filter(record => record.state !== 'cancelled');
+}
+
 async function updateRecord(
   accountId: string,
   clientMessageId: string,
   patch: Partial<StoredVideoUploadRecord>,
 ): Promise<VideoUploadRecord | null> {
-  const records = recordsByAccount.get(accountId) ?? await loadVideoUploads(accountId);
+  const records = recordsByAccount.get(accountId) ?? await hydrateVideoUploads(accountId);
   const index = records.findIndex(record => record.clientMessageId === clientMessageId);
   if (index < 0) return null;
   const previous = records[index]!;
@@ -136,7 +147,7 @@ async function updateRecord(
 }
 
 async function removeRecord(accountId: string, clientMessageId: string): Promise<void> {
-  const records = recordsByAccount.get(accountId) ?? await loadVideoUploads(accountId);
+  const records = recordsByAccount.get(accountId) ?? await hydrateVideoUploads(accountId);
   recordsByAccount.set(accountId, records.filter(record => record.clientMessageId !== clientMessageId));
   await persist(accountId);
 }
@@ -145,7 +156,7 @@ async function removeRecord(accountId: string, clientMessageId: string): Promise
 // A cancel during session creation removes or cancels the record
 // while the captured copy still looks uploadable.
 async function currentRecord(accountId: string, clientMessageId: string): Promise<VideoUploadRecord | null> {
-  const records = recordsByAccount.get(accountId) ?? await loadVideoUploads(accountId);
+  const records = recordsByAccount.get(accountId) ?? await hydrateVideoUploads(accountId);
   return records.find(record => record.clientMessageId === clientMessageId) ?? null;
 }
 
@@ -253,32 +264,124 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
   };
 }
 
-// Best effort server session cleanup for an upload the user
-// cancelled while its session was still being created. The cancel
-// could not delete the session because no upload id existed yet.
+// Durable cancellation metadata is retained until a server status
+// proves no message landed, or an identified message is unsent.
+const cancelledReconciliationJobs = new Map<string, Promise<void>>();
+const cancelledRetryAttempts = new Map<string, number>();
+const cancelledRetryKey = (record: VideoUploadRecord) => JSON.stringify([record.accountId, record.clientMessageId]);
+
+async function rememberCancelledUpload(record: VideoUploadRecord, uploadId?: string, messageId?: string): Promise<VideoUploadRecord | null> {
+  if (clearedVideoAccounts.has(record.accountId)) return null;
+  await hydrateVideoUploads(record.accountId);
+  if (clearedVideoAccounts.has(record.accountId)) return null;
+  const records = recordsByAccount.get(record.accountId) ?? [];
+  const live = records.find(item => item.clientMessageId === record.clientMessageId);
+  const next: VideoUploadRecord = {
+    ...(live ?? record), state: 'cancelled', pausedByUser: true,
+    uploadId: uploadId ?? live?.uploadId ?? record.uploadId,
+    messageId: messageId ?? live?.messageId ?? record.messageId,
+    updatedAt: Date.now(),
+  };
+  recordsByAccount.set(record.accountId, [...records.filter(item => item.clientMessageId !== record.clientMessageId), next]);
+  await persist(record.accountId);
+  return next;
+}
+
+function scheduleCancelledReconciliation(record: VideoUploadRecord) {
+  const key = cancelledRetryKey(record);
+  const attempts = cancelledRetryAttempts.get(key) ?? 0;
+  if (attempts >= 3 || retryTimers.has(key) || !isCurrentAccount(record.accountId) || clearedVideoAccounts.has(record.accountId)) return;
+  cancelledRetryAttempts.set(key, attempts + 1);
+  const timer = setTimeout(() => {
+    retryTimers.delete(key);
+    if (isCurrentAccount(record.accountId)) void reconcileVideoUploads(record.accountId);
+  }, 30000);
+  (timer as unknown as { unref?: () => void }).unref?.();
+  retryTimers.set(key, timer);
+}
+
+async function removeCancelledRecord(record: VideoUploadRecord) {
+  const key = cancelledRetryKey(record);
+  const timer = retryTimers.get(key);
+  if (timer) clearTimeout(timer);
+  retryTimers.delete(key);
+  cancelledRetryAttempts.delete(key);
+  await removeRecord(record.accountId, record.clientMessageId);
+}
+
+function reconcileCancelledUpload(record: VideoUploadRecord): Promise<void> {
+  const key = cancelledRetryKey(record);
+  const existing = cancelledReconciliationJobs.get(key);
+  if (existing) return existing;
+  const job = (async () => {
+    if (!isCurrentAccount(record.accountId) || clearedVideoAccounts.has(record.accountId)) return;
+    const latest = await currentRecord(record.accountId, record.clientMessageId);
+    if (!latest || latest.state !== 'cancelled') return;
+    if (latest.messageId) {
+      if (await unsendLandedVideo(latest, latest.messageId)) await removeCancelledRecord(latest);
+      else scheduleCancelledReconciliation(latest);
+      return;
+    }
+    if (!latest.uploadId) {
+      // A create still in flight may return its upload id. It
+      // records that id before cancelling; never restart it.
+      if (!activeUploads.has(latest.clientMessageId)) await removeCancelledRecord(latest);
+      return;
+    }
+    const path = `/rooms/${latest.roomId}/video-uploads/${latest.uploadId}`;
+    // DELETE can report success even after the message landed;
+    // inspect the surviving session's message identity afterwards.
+    try { await api(latest.accountId, path, { method: 'DELETE' }); } catch { /* status below is authoritative */ }
+    try {
+      const status = await api(latest.accountId, path);
+      const message = status.message as { id?: unknown } | undefined;
+      const messageId = typeof message?.id === 'string' && message.id ? message.id
+        : typeof status.messageId === 'string' && status.messageId ? status.messageId : null;
+      if (messageId) {
+        const saved = await rememberCancelledUpload(latest, latest.uploadId, messageId);
+        if (saved && await unsendLandedVideo(saved, messageId)) await removeCancelledRecord(saved);
+        else if (saved) scheduleCancelledReconciliation(saved);
+        return;
+      }
+      if (status.state === 'cancelled' || status.state === 'expired') {
+        await removeCancelledRecord(latest);
+        return;
+      }
+    } catch (error) {
+      if (isExpiredVideoSession(error)) { await removeCancelledRecord(latest); return; }
+    }
+    scheduleCancelledReconciliation(latest);
+  })().finally(() => { if (cancelledReconciliationJobs.get(key) === job) cancelledReconciliationJobs.delete(key); });
+  cancelledReconciliationJobs.set(key, job);
+  return job;
+}
+
 async function deleteUploadSession(record: VideoUploadRecord, uploadId: string): Promise<void> {
-  if (!isCurrentAccount(record.accountId)) return;
-  await api(record.accountId, `/rooms/${record.roomId}/video-uploads/${uploadId}`, { method: 'DELETE' })
-    .catch(() => undefined);
+  const saved = await rememberCancelledUpload(record, uploadId);
+  if (saved) await reconcileCancelledUpload(saved);
 }
 
 // Unsend a video message that landed after the person cancelled.
 // The pending unsend persists first and clears only on a server
 // confirmed delete, exactly like a cancelled landed album, so an
 // offline cancel cannot leave the video behind.
-async function unsendLandedVideo(record: VideoUploadRecord, messageId: string): Promise<void> {
+async function unsendLandedVideo(record: VideoUploadRecord, messageId: string): Promise<boolean> {
   const item = { roomId: record.roomId, messageId };
   await recordPendingMessageUnsends(record.accountId, [item]);
-  if (!isCurrentAccount(record.accountId)) return;
+  if (!isCurrentAccount(record.accountId)) return false;
   try {
-    await api(record.accountId, `/rooms/${record.roomId}/messages/${messageId}`, { method: 'DELETE' });
+    const body = await api(record.accountId, `/rooms/${record.roomId}/messages/${messageId}`, { method: 'DELETE' });
+    requireDeletedRoomMessage(body.message, messageId);
     await clearPendingMessageUnsends(record.accountId, [item]);
+    return true;
   } catch (error) {
     // A permanent answer clears the record. Every other
     // failure stays persisted for the next flush.
     if (isPermanentPendingUnsendFailure(error)) {
       await clearPendingMessageUnsends(record.accountId, [item]);
+      return true;
     }
+    return false;
   }
 }
 
@@ -292,7 +395,11 @@ async function finishRecord(record: VideoUploadRecord, messageId?: string): Prom
   }
   const live = await currentRecord(record.accountId, record.clientMessageId);
   if (cancelledVideoClientIds.has(record.clientMessageId) || live?.state === 'cancelled') {
-    if (messageId) await unsendLandedVideo(record, messageId);
+    const saved = await rememberCancelledUpload(live ?? record, live?.uploadId ?? record.uploadId, messageId);
+    if (saved) {
+      if (await unsendLandedVideo(saved, messageId)) await removeCancelledRecord(saved);
+      else scheduleCancelledReconciliation(saved);
+    }
     await removeQueuedFile(live?.sourceUri ?? record.sourceUri);
     return false;
   }
@@ -412,11 +519,13 @@ async function failRecord(record: VideoUploadRecord, error: unknown): Promise<vo
   // failed with a retry timer behind it.
   const live = await currentRecord(record.accountId, record.clientMessageId);
   if (isCancelledRecord(live) || live!.pausedByUser) return;
-  const permanent = isPermanentVideoUploadStatus(errorStatus(error));
+  const missingSource = error instanceof MissingVideoSourceError;
+  const permanent = missingSource || isPermanentVideoUploadStatus(errorStatus(error));
   const next = await updateRecord(record.accountId, record.clientMessageId, {
     state: 'failed',
     attempts: record.attempts + 1,
     permanentFailure: permanent || undefined,
+    missingSource: missingSource || undefined,
     error: error instanceof Error ? error.message : 'Video upload will resume automatically.',
   });
   if (!next) return;
@@ -447,7 +556,17 @@ async function readVideoPart(record: VideoUploadRecord, partNumber: number): Pro
     // ArrayBuffer parts. That made every Android part fail
     // before any byte reached the server, leaving retry at 0%.
     // FileHandle reads only this part at its real offset.
-    const handle = new File(record.sourceUri).open();
+    const file = new File(record.sourceUri);
+    // Only a confirmed missing app-owned durable source is terminal.
+    // A generic native I/O error or a remote/temporary URI is retryable.
+    const missingOwnedSource = () => record.sourceUri.includes('/room-queue/') && file.exists === false;
+    if (missingOwnedSource()) throw new MissingVideoSourceError();
+    let handle: ReturnType<typeof file.open>;
+    try { handle = file.open(); }
+    catch (error) {
+      if (missingOwnedSource()) throw new MissingVideoSourceError();
+      throw error;
+    }
     try {
       handle.offset = start;
       const bytes = handle.readBytes(length);
@@ -638,7 +757,7 @@ async function resetExpiredVideoSession(record: VideoUploadRecord): Promise<Vide
   if (!live || live.state === 'done' || isCancelledRecord(live) || live.pausedByUser || live.uploadId !== record.uploadId) return null;
   return updateRecord(record.accountId, record.clientMessageId, {
     uploadId: undefined, receivedParts: [], bytesUploaded: 0, state: 'preparing',
-    permanentFailure: undefined, error: undefined,
+    permanentFailure: undefined, missingSource: undefined, error: undefined,
   });
 }
 
@@ -668,6 +787,8 @@ function startForegroundUpload(record: VideoUploadRecord): Promise<void> {
       if (activeUploads.get(record.clientMessageId) === job) {
         activeUploads.delete(record.clientMessageId);
       }
+      const live = cachedRecord(record.accountId, record.clientMessageId);
+      if (live?.state === 'cancelled' && !live.uploadId && !live.messageId) void reconcileCancelledUpload(live);
     });
   activeUploads.set(record.clientMessageId, job);
   return job;
@@ -772,6 +893,7 @@ export async function resumeVideoUpload(record: VideoUploadRecord): Promise<void
     state: 'preparing',
     pausedByUser: false,
     permanentFailure: undefined,
+    missingSource: undefined,
     error: undefined,
   });
   if (!next) return;
@@ -798,12 +920,10 @@ export async function cancelVideoUpload(record: VideoUploadRecord): Promise<void
   // flight, the foreground upload sees the cancelled record when it
   // returns and deletes that session itself.
   const live = await currentRecord(record.accountId, record.clientMessageId);
-  await updateRecord(record.accountId, record.clientMessageId, { state: 'cancelled', pausedByUser: true });
+  const saved = await rememberCancelledUpload(live ?? record);
   uploadControllers.get(record.clientMessageId)?.abort();
-  const uploadId = live?.uploadId ?? record.uploadId;
-  if (uploadId) await deleteUploadSession(record, uploadId);
   await removeQueuedFile(live?.sourceUri ?? record.sourceUri);
-  await removeRecord(record.accountId, record.clientMessageId);
+  if (saved) await reconcileCancelledUpload(saved);
 }
 
 export async function reconcileVideoUploads(accountId: string): Promise<void> {
@@ -814,10 +934,11 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
   }
   reconcilingAccount = accountId;
   reconciling = (async () => {
-    const records = await loadVideoUploads(accountId);
+    const records = await hydrateVideoUploads(accountId);
     for (const record of records) {
       if (!isCurrentAccount(accountId)) return;
-      if (record.state === 'done' || record.state === 'cancelled') continue;
+      if (record.state === 'cancelled') { await reconcileCancelledUpload(record); continue; }
+      if (record.state === 'done') continue;
       if (isPermanentVideoUploadFailure(record)) continue;
       if (record.pausedByUser) continue;
       if (activeUploads.has(record.clientMessageId)) continue;
@@ -863,9 +984,14 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
 export async function clearVideoUploadsForAccount(accountId: string): Promise<void> {
   if (!accountId) return;
   clearedVideoAccounts.add(accountId);
-  const records = await loadVideoUploads(accountId).catch(() => [] as VideoUploadRecord[]);
+  const records = await hydrateVideoUploads(accountId).catch(() => [] as VideoUploadRecord[]);
   for (const record of records) {
     cancelledVideoClientIds.add(record.clientMessageId);
+    const cancelKey = cancelledRetryKey(record);
+    const cancelRetry = retryTimers.get(cancelKey);
+    if (cancelRetry) clearTimeout(cancelRetry);
+    retryTimers.delete(cancelKey);
+    cancelledRetryAttempts.delete(cancelKey);
     const retry = retryTimers.get(record.clientMessageId);
     if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   }

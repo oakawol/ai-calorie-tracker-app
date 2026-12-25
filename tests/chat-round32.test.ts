@@ -94,8 +94,8 @@ describe('round 32 finding 1 partial history gap split cache safe', () => {
       hasMoreBefore: true, hasMoreAfter: false,
     })).toEqual([]);
     // Every merge path records gaps and the cache saves the tail.
-    expect(screen).toContain('const openGaps = recordHistoryGaps(room.id, cachedMessages, result.messages, {');
-    expect(screen).toContain('recordHistoryGaps(roomId, messagesRef.current, result.messages, {');
+    expect(screen).toContain('const openGaps = recordHistoryGaps(room.id, safeCachedMessages, incoming, {');
+    expect(screen).toContain('recordHistoryGaps(roomId, messagesRef.current, incoming, {');
     expect(screen).toContain('connectsAfterId: first.id,');
     expect(screen).toContain('const tail = contiguousTailAfterGaps(merged.messages, openGaps);');
     expect(screen).not.toContain('if (!tail.gapActive && gaps.length) historyGapsRef.current = null;');

@@ -1,0 +1,160 @@
+import { floatingChatHeaderClearance } from './floatingChatHeader';
+import { REPLY_CARD_HEIGHT } from './replyCard';
+
+export interface AvailableChatKeyboardLayoutInput {
+  platform: string;
+  /** Actual inner flex body's measured height. On Android, this is AFTER
+   * both adjustResize and any residual KeyboardAvoidingView padding. On
+   * iOS, the body remains full height and the composer owns the IME inset.
+   * Pass 0 before measurement; the helper then preserves normal chrome. */
+  bodyHeight: number;
+  keyboardOpen: boolean;
+  /** Current target bottom margin of the ordinary text composer. */
+  composerBottom: number;
+  width: number;
+  safeTop: number;
+  fontScale?: number;
+  measuredComposerHeight?: number;
+  pinned?: boolean;
+  searching?: boolean;
+  error?: boolean;
+  replying?: boolean;
+  mentionCount?: number;
+  /** Other flow siblings, including their margins; exclude reply/mentions. */
+  otherAccessoryHeight?: number;
+}
+
+export interface AvailableChatKeyboardLayout {
+  usableHeight: number;
+  compact: boolean;
+  headerClearance: number;
+  pinClearance: number;
+  searchClearance: number;
+  errorClearance: number;
+  replyHeight: number;
+  replyMarginBottom: number;
+  composerMaxHeight: number;
+  composerReserve: number;
+  bottomGap: number;
+  mentionMaxHeight: number;
+  /** Render the pin action in compact chrome/menu rather than a full strip. */
+  pinCollapsed: boolean;
+  /** A whole suggestion row does not fit: offer an overlay instead of an
+   * invisible or partial list. The mention query/draft remain unchanged. */
+  mentionOverlay: boolean;
+  listBudget: number;
+  /** Total upper-region height allowed after reserving the composer. */
+  upperBudget: number;
+  /** Fixed upper contents exceed their budget. Use the independently
+   * constrained upper flex wrapper so they cannot push down the composer. */
+  upperConstrained: boolean;
+  /** A complete composer cannot physically fit even without chat chrome. */
+  composerFits: boolean;
+}
+
+const finiteNonNegative = (value: number | undefined): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+const IME_GAP = 12;
+const DESIRED_LIST = 40;
+const MIN_LIST = 24;
+const MENTION_MAX = 248;
+const MENTION_MARGIN = 6;
+
+/**
+ * Fit optional chrome into the space above the current composer while
+ * preserving the normal premium layout. The list may legitimately have
+ * no room in an extreme keyboard viewport: keep the composer as a
+ * non-shrinking sibling of a bounded upper region, not inside overflowing
+ * chrome. This helper describes the budget; native layout still measures
+ * variable-height content.
+ */
+export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutInput): AvailableChatKeyboardLayout {
+  const body = finiteNonNegative(input.bodyHeight);
+  const measured = body > 0;
+  const safeTop = finiteNonNegative(input.safeTop);
+  const bottom = finiteNonNegative(input.composerBottom);
+  // Android's inner measured body excludes both native adjustResize and
+  // the KAV residual padding. Never subtract its keyboard height again.
+  // On iOS the ordinary composer's margin includes the IME plus 12pt.
+  const iosIme = input.keyboardOpen && input.platform === 'ios'
+    ? Math.max(0, bottom - IME_GAP) : 0;
+  const usableHeight = Math.max(0, body - iosIme);
+  const bottomGap = bottom - iosIme;
+  const scale = Math.max(1, finiteNonNegative(input.fontScale) || 1);
+  const normalMaxHeight = input.keyboardOpen ? 66 : 106;
+  // At large accessibility sizes, keep one scaled line plus existing
+  // 10pt top/bottom padding. The field can scroll the rest of a long draft.
+  const composerMaxHeight = Math.max(normalMaxHeight, Math.ceil(22 * scale + 20));
+  // Include the composer's 1pt enclosing border on top/bottom. Measure
+  // the actual row as well, rather than assuming every draft is one line.
+  const composerReserve = Math.max(composerMaxHeight + 2, finiteNonNegative(input.measuredComposerHeight));
+  const upperBudget = Math.max(0, usableHeight - composerReserve - bottomGap);
+  const normalHeader = floatingChatHeaderClearance(finiteNonNegative(input.width) || 390, safeTop);
+  const other = finiteNonNegative(input.otherAccessoryHeight);
+  const mentionCount = Math.floor(finiteNonNegative(input.mentionCount));
+  const suggestionRow = Math.max(48, Math.ceil(17 * scale + 18));
+  const mentionDesired = mentionCount ? Math.min(MENTION_MAX, suggestionRow * mentionCount) : 0;
+  const mentionBlock = mentionDesired ? mentionDesired + MENTION_MARGIN : 0;
+  const normalPin = input.pinned ? 48 : 0;
+  const normalSearch = input.searching ? 60 : 0;
+  const normalError = input.error ? 52 : 0;
+  const normalReply = input.replying ? REPLY_CARD_HEIGHT : 0;
+  const normalReplyMargin = input.replying ? 8 : 0;
+  const normalNeed = normalHeader + normalPin + normalSearch + normalError
+    + normalReply + normalReplyMargin + other + mentionBlock + DESIRED_LIST;
+  // On opening or while keyboard closed, preserve the existing layout.
+  // The measured child body is independent of descendants, so compacting
+  // chrome doesn't create a measurement feedback loop.
+  const compact = measured && input.keyboardOpen && normalNeed > upperBudget;
+  let headerClearance = normalHeader;
+  let pinClearance = normalPin;
+  let searchClearance = normalSearch;
+  let errorClearance = normalError;
+  let replyHeight = normalReply;
+  let replyMarginBottom = normalReplyMargin;
+  let pinCollapsed = false;
+  if (compact) {
+    // Single-row header: 44pt controls + 4pt top/bottom + 4pt clearance.
+    headerClearance = safeTop + 56;
+    pinClearance = input.pinned ? 40 : 0;
+    searchClearance = input.searching ? Math.max(48, Math.ceil(21 * scale + 12)) : 0;
+    errorClearance = input.error ? Math.max(36, Math.ceil(18 * scale + 12)) : 0;
+    // Compact preview displays one line, with the complete accessible
+    // sender/text summary. Let that line grow with accessibility scaling.
+    replyHeight = input.replying ? Math.max(44, Math.ceil(18 * scale + 12)) : 0;
+    replyMarginBottom = input.replying ? 4 : 0;
+    const leftWithPin = upperBudget - headerClearance - pinClearance
+      - searchClearance - errorClearance - replyHeight - replyMarginBottom - other;
+    const interactiveNeed = mentionCount && !input.searching
+      ? suggestionRow + MENTION_MARGIN : MIN_LIST;
+    if (pinClearance && leftWithPin < interactiveNeed) {
+      pinCollapsed = true;
+      pinClearance = 0;
+    }
+  }
+  const fixedUpper = headerClearance + pinClearance + searchClearance
+    + errorClearance + replyHeight + replyMarginBottom + other;
+  const availableForListAndMentions = Math.max(0, upperBudget - fixedUpper);
+  let mentionMaxHeight = MENTION_MAX;
+  let mentionOverlay = false;
+  let usedMentionBlock = mentionBlock;
+  if (compact && mentionCount) {
+    // The active input accessory takes priority over message-list height.
+    // Search uses the keyboard itself, not the chat composer; don't show
+    // stale composer mention results over the search field.
+    const candidate = input.searching ? 0
+      : Math.min(mentionDesired, Math.max(0, availableForListAndMentions - MENTION_MARGIN));
+    mentionOverlay = !input.searching && candidate < suggestionRow;
+    mentionMaxHeight = mentionOverlay ? 0 : candidate;
+    usedMentionBlock = mentionMaxHeight > 0 ? mentionMaxHeight + MENTION_MARGIN : 0;
+  }
+  return {
+    usableHeight, compact, headerClearance, pinClearance, searchClearance,
+    errorClearance, replyHeight, replyMarginBottom, composerMaxHeight,
+    composerReserve, bottomGap, mentionMaxHeight, pinCollapsed, mentionOverlay,
+    listBudget: Math.max(0, availableForListAndMentions - usedMentionBlock),
+    upperBudget,
+    upperConstrained: measured && fixedUpper > upperBudget,
+    composerFits: measured && usableHeight >= composerReserve + bottomGap,
+  };
+}

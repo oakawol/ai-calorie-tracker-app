@@ -13,6 +13,7 @@ import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import Share2 from 'lucide-react-native/icons/share-2';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import XCircle from 'lucide-react-native/icons/x-circle';
+import { chatClockLabel } from '../shared/dates';
 import { dmChatTheme } from '../shared/chatContrast';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { eligibleChatLinkUrl, firstChatLinkUrl } from '../shared/linkPreview';
@@ -219,7 +220,12 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   }, [visible]);
 
   useEffect(() => {
-    if (!pickerOpen || cachedEmojiPicker) return undefined;
+    if (!pickerOpen) return undefined;
+    if (cachedEmojiPicker) {
+      const picker = cachedEmojiPicker;
+      setEmojiPicker(() => picker);
+      return undefined;
+    }
     let alive = true;
     void import('./EmojiReactionPicker')
       .then(module => {
@@ -369,7 +375,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             {!own && <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
             <Text numberOfLines={5} maxFontSizeMultiplier={1.3} style={[styles.preview, { color: own ? dm.ownText : dm.otherText }]}>{previewLabel(message)}</Text>
             <Text maxFontSizeMultiplier={1.15} style={[styles.time, { color: own ? dm.ownMeta : dm.otherMeta }]}>
-              {new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+              {chatClockLabel(message.createdAt)}
             </Text>
           </View>}
 

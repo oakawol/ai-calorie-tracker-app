@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
 import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
+import { waitForRoomRecordingForeground } from '../shared/roomRecording';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import Check from 'lucide-react-native/icons/check';
@@ -16,7 +18,7 @@ import {
 } from '../shared/transcribeLive';
 import { meteringToLevel } from '../shared/roomChatLogic';
 import {
-  initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
+  loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   type CoachVoiceAudioMode,
 } from '../shared/coachVoice';
 import type { Food, MealType, ScannerEstimate } from '../shared/types';
@@ -126,7 +128,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const generationRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
   const nativeRef = useRef<NativeAudio | null>(null);
-  const expoAudioRef = useRef<ExpoAudio | null>(null);
+  const liveCaptureRef = useRef<LiveVoiceCapture | null>(null);
+  const liveCleanupRef = useRef<Promise<void>>(Promise.resolve());
+  const startRunRef = useRef<number | null>(null);
   const subscriptionsRef = useRef<Array<{ remove?: () => void }>>([]);
   const pcmChunksRef = useRef<Uint8Array[]>([]);
   const pcmBytesRef = useRef(0);
@@ -143,7 +147,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const pendingActionRef = useRef<'transcribe' | 'parse' | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
-  const audioModeSetRef = useRef(false);
   const recordedOperationRef = useRef<Promise<unknown>>(Promise.resolve());
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
@@ -163,15 +166,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const stopNative = useCallback(() => {
     for (const sub of subscriptionsRef.current) { try { sub.remove?.(); } catch { /* gone */ } }
     subscriptionsRef.current = [];
-    try { nativeRef.current?.toggleRecording(false); } catch { /* gone */ }
-    try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
-    try { nativeRef.current?.tearDown(); } catch { /* gone */ }
+    const capture = liveCaptureRef.current;
+    liveCaptureRef.current = null;
     nativeRef.current = null;
     readyRef.current = false;
-    if (audioModeSetRef.current) {
-      audioModeSetRef.current = false;
-      void expoAudioRef.current?.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-    }
+    // The generation owns its captured engine and mode until late
+    // initialization settles and teardown completes.
+    if (capture) liveCleanupRef.current = capture.close();
   }, []);
 
   const closeSocket = useCallback(() => {
@@ -203,6 +204,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   const reset = useCallback(() => {
     generationRef.current += 1;
+    startRunRef.current = null;
     if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
     rerecordTimerRef.current = null;
     if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
@@ -243,7 +245,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', value => {
-      if (value === 'background' && stage === 'listening') reset();
+      if (value === 'background' && (stage === 'listening' || startRunRef.current !== null || rerecordTimerRef.current !== null)) reset();
     });
     return () => sub.remove();
   }, [reset, stage]);
@@ -375,24 +377,45 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, [closeSocket]);
 
   const startLive = useCallback(async (generation: number) => {
+    const current = () => generation === generationRef.current && focusedRef.current && AppState.currentState !== 'background';
+    await liveCleanupRef.current.catch(() => undefined);
+    if (!current()) return true;
     const nativeLoad = loadNativeAudio();
     const expoLoad = loadExpoAudio();
     if (nativeLoad.status !== 'ready' || expoLoad.status !== 'ready') return false;
     const token = await oracleSessionToken();
-    if (!token || generation !== generationRef.current) return false;
+    if (!token || !current()) return false;
     const native = nativeLoad.audio;
     const expoAudio = expoLoad.audio;
-    nativeRef.current = native;
-    expoAudioRef.current = expoAudio;
-    const initialized = await initializeCoachVoiceAudio({
-      requestPermission: () => expoAudio.AudioModule.requestRecordingPermissionsAsync(),
-      setAudioMode: async mode => {
-        audioModeSetRef.current = true;
-        await expoAudio.setAudioModeAsync(mode);
+    const capture = beginLiveVoiceCapture({
+      stillCurrent: current,
+      requestPermission: async () => {
+        const permission = await expoAudio.AudioModule.requestRecordingPermissionsAsync();
+        if (!permission.granted) return permission;
+        if (await waitForRoomRecordingForeground(() => AppState.currentState === 'active', current)) return permission;
+        if (current()) throw new Error('Return to the app and retry voice recording.');
+        return { granted: false };
       },
+      setAudioMode: mode => expoAudio.setAudioModeAsync(mode),
       initialize: () => native.initialize(),
+      interrupt: () => { try { native.toggleRecording(false); } catch { /* gone */ } try { native.bargeIn(); } catch { /* gone */ } },
+      tearDown: () => native.tearDown(),
+      restorePlayback: () => expoAudio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
     });
-    if (generation !== generationRef.current) { stopNative(); return true; }
+    if (!capture) throw new Error('Another recording is active. Please try again.');
+    liveCaptureRef.current = capture;
+    nativeRef.current = native;
+    let initialized;
+    try { initialized = await capture.ready; }
+    catch (error) {
+      if (liveCaptureRef.current === capture) stopNative();
+      throw error;
+    }
+    if (!current() || initialized === 'cancelled') {
+      if (liveCaptureRef.current === capture) stopNative();
+      else void capture.close();
+      return true;
+    }
     if (initialized === 'permission-denied') {
       stopNative();
       throw new Error('Microphone access was declined. Type your meal below instead.');
@@ -507,9 +530,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, [clearTimer, closeSocket, finishLive, flushMic, markLiveUnavailable, pushLevel, stopNative, transcribeRecorded]);
 
   const startRecorded = useCallback(async (generation: number) => {
+    const current = () => generation === generationRef.current && focusedRef.current && AppState.currentState !== 'background';
+    await liveCleanupRef.current.catch(() => undefined);
+    if (!current()) return;
     const permission = await AudioModule.requestRecordingPermissionsAsync();
-    if (generation !== generationRef.current) return;
+    if (!current()) return;
     if (!permission.granted) throw new Error('Microphone access was declined. Type your meal below instead.');
+    if (!await waitForRoomRecordingForeground(() => AppState.currentState === 'active', current)) {
+      if (current()) throw new Error('Return to the app and retry voice recording.');
+      return;
+    }
     // Reset may run while Android prepares MediaRecorder. Serialize release
     // before the next start, and release even when record() was never called.
     const start = recordedOperationRef.current.catch(() => undefined).then(() =>
@@ -517,7 +547,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         ? startCoachDictation(recorder,
           () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
           () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
-          () => generation === generationRef.current)
+          () => current() && AppState.currentState === 'active')
         : false,
     );
     recordedOperationRef.current = start;
@@ -529,9 +559,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, [recorder]);
 
   const startListening = useCallback(async () => {
+    if (!focusedRef.current || AppState.currentState !== 'active' || startRunRef.current !== null) return;
     void hapticStrongSelection();
     const generation = generationRef.current + 1;
     generationRef.current = generation;
+    startRunRef.current = generation;
     clearAudio();
     finalRef.current = '';
     interimRef.current = '';
@@ -580,6 +612,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setPermissionBlocked(caught instanceof Error && caught.message.includes('Microphone access'));
       setError(caught instanceof Error ? caught.message : 'Voice logging could not start. Type your meal below.');
     } finally {
+      if (startRunRef.current === generation) startRunRef.current = null;
       if (generation === generationRef.current && (recordingStateRef.current as string) !== 'recording') setBusy(false);
     }
   }, [clearAudio, clearTimer, closeSocket, startLive, startRecorded, startTimer, stopNative]);
@@ -814,7 +847,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
           rerecordTimerRef.current = setTimeout(() => {
             rerecordTimerRef.current = null;
-            if (focusedRef.current) void startListening();
+            if (focusedRef.current && AppState.currentState === 'active') void startListening();
           }, 80);
         }} />
         <Button title="Use this  →" disabled={busy || !transcript.trim()} style={{ flex: 1.25 }} onPress={() => void parseTranscript()} />

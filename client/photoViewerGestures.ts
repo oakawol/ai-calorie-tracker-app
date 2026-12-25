@@ -175,6 +175,17 @@ export function createPhotoViewerGestures(bridge: () => PhotoGestureBridge) {
     if (!zoomed(bridge().transform().scale)) bridge().reset();
     record(0, 'cancels');
   };
+  // A different native viewport invalidates the old gesture's focal
+  // points and pan bounds. Keep the zoom, but re-clamp its translation.
+  const resize = (session: number) => {
+    if (!current(session)) return;
+    sequence = null;
+    const api = bridge();
+    api.begin();
+    const t = api.transform();
+    write(bounded(api.viewport(), t.scale, t.x, t.y));
+    record(0, 'cancels');
+  };
   const clear = () => { sequence = null; setDiagnostics(false); };
-  return { start, move, end, cancel, clear, setDiagnostics };
+  return { start, move, end, cancel, resize, clear, setDiagnostics };
 }

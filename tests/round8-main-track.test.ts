@@ -85,7 +85,7 @@ describe('round eight main track', () => {
     expect(store).toContain('healthStepsState.owner === (user?.id ?? null)');
     expect(store).toContain('healthStepsState.date === today');
     expect(store).toContain('healthSyncQueued.current = Boolean(healthSyncQueued.current || manual)');
-    expect(store).toContain('setCalendarDate(current => current === localDate() ? current : localDate())');
+    expect(store).toContain('setCalendarDate(current => current === calendar ? current : calendar)');
     expect(store).toContain('ageToSyncFromDob(dob.trim(), currentAge)');
     expect(store).toContain('isValidWeightKg(current.profile.startWeight) ? current.profile.startWeight');
   });

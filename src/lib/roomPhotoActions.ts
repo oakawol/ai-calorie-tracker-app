@@ -1,9 +1,10 @@
 import { Platform } from 'react-native';
 import { roomImageExtension } from '../../shared/roomImage';
 import { roomMediaCachedUriSync, roomOriginalSource, type RoomMessage } from './roomChat';
+import { withSystemPicker } from '../../shared/systemPicker';
 import { shareRoomImage } from './roomImageActions';
 
-export type RoomPhotoSaveResult = 'saved' | 'shared' | 'permission';
+export type RoomPhotoSaveResult = 'saved' | 'shared' | 'permission' | 'cancelled';
 
 export interface RoomPhotoSaveProgress {
   writtenBytes: number;
@@ -34,57 +35,73 @@ function progress(writtenBytes: number, totalBytes: number): RoomPhotoSaveProgre
   };
 }
 
+let photoSaveSequence = 0;
+
 export async function saveRoomPhotoWithProgress(
   roomId: string,
   message: RoomMessage,
   onProgress: (next: RoomPhotoSaveProgress) => void,
+  isCurrent: () => boolean = () => true,
 ): Promise<RoomPhotoSaveResult> {
+  if (!isCurrent()) return 'cancelled';
   const expectedBytes = message.originalBytes || message.bytes || 0;
   onProgress(progress(0, expectedBytes));
-
   const mediaLibrary = hasNativeModule(['ExpoMediaLibrary', 'ExpoMediaLibraryNext'])
     ? await import('expo-media-library').catch(() => null)
     : null;
+  if (!isCurrent()) return 'cancelled';
   const canSaveToGallery = Boolean(mediaLibrary?.requestPermissionsAsync && mediaLibrary.saveToLibraryAsync);
 
   if (canSaveToGallery && mediaLibrary) {
     let permission;
     try {
-      permission = await mediaLibrary.requestPermissionsAsync(true, ['photo']);
+      permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['photo']));
     } catch {
-      return 'permission';
+      return isCurrent() ? 'permission' : 'cancelled';
     }
+    if (!isCurrent()) return 'cancelled';
     if (!permission.granted) return 'permission';
   }
 
+  const fileSystem = await import('expo-file-system/legacy').catch(() => null);
+  if (!isCurrent()) return 'cancelled';
+  if (!fileSystem?.getInfoAsync) throw new Error('Photo could not be downloaded. Please try again.');
+  const complete = async (uri: string): Promise<number> => {
+    const info = await fileSystem.getInfoAsync(uri).catch(() => null);
+    const size = info?.exists && !info.isDirectory ? info.size || 0 : 0;
+    return size > 0 && (expectedBytes <= 0 || size === expectedBytes) ? size : 0;
+  };
+
   let fileUri = message.localUri || '';
-  if (!fileUri) {
+  let size = fileUri ? await complete(fileUri) : 0;
+  if (!isCurrent()) return 'cancelled';
+  if (!size) {
     const cachedUri = roomMediaCachedUriSync(roomId, message);
-    if (cachedUri) {
-      const fileSystem = await import('expo-file-system/legacy').catch(() => null);
-      const info = fileSystem?.getInfoAsync
-        ? await fileSystem.getInfoAsync(cachedUri).catch(() => null)
-        : null;
-      if (info?.exists && (expectedBytes <= 0 || info.size === expectedBytes)) fileUri = cachedUri;
-    }
+    size = cachedUri ? await complete(cachedUri) : 0;
+    if (!isCurrent()) return 'cancelled';
+    fileUri = size && cachedUri ? cachedUri : '';
   }
 
-  if (!fileUri) {
-    const fileSystem = await import('expo-file-system/legacy').catch(() => null);
-    if (!fileSystem?.cacheDirectory || !fileSystem.createDownloadResumable) {
-      throw new Error('Photo could not be downloaded. Please try again.');
-    }
-    const extension = roomImageExtension(message.originalMimeType || message.mimeType, message.fileName);
-    fileUri = `${fileSystem.cacheDirectory}room-photo-${message.id}.${extension}`;
-    const existing = await fileSystem.getInfoAsync(fileUri).catch(() => null);
-    if (!existing?.exists || expectedBytes <= 0 || existing.size !== expectedBytes) {
-      if (existing?.exists) await fileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
+  let temporaryUri = '';
+  let handedOff = false;
+  try {
+    if (!size) {
+      if (!fileSystem.cacheDirectory || !fileSystem.createDownloadResumable) {
+        throw new Error('Photo could not be downloaded. Please try again.');
+      }
+      const extension = roomImageExtension(message.originalMimeType || message.mimeType, message.fileName);
+      // Each save owns its own temporary file; stale/failing operations
+      // cannot delete or overwrite another save or the shared media cache.
+      temporaryUri = `${fileSystem.cacheDirectory}room-photo-save-${Date.now()}-${++photoSaveSequence}.${extension}`;
+      fileUri = temporaryUri;
       const source = await roomOriginalSource(roomId, message.id);
+      if (!isCurrent()) return 'cancelled';
       const download = fileSystem.createDownloadResumable(
         source.uri,
         fileUri,
         { headers: source.headers },
         data => {
+          if (!isCurrent()) return;
           onProgress(progress(
             data.totalBytesWritten,
             data.totalBytesExpectedToWrite > 0 ? data.totalBytesExpectedToWrite : expectedBytes,
@@ -92,26 +109,38 @@ export async function saveRoomPhotoWithProgress(
         },
       );
       const result = await download.downloadAsync();
+      if (!isCurrent()) return 'cancelled';
       if (!result || result.status < 200 || result.status >= 300) {
-        await fileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => undefined);
         throw new Error('Photo could not be downloaded. Check your internet connection and try again.');
       }
+      size = await complete(fileUri);
+      if (!isCurrent()) return 'cancelled';
+      if (!size) throw new Error('Photo download was incomplete. Please try again.');
     }
-  }
 
-  onProgress(progress(expectedBytes, expectedBytes));
+    if (!isCurrent()) return 'cancelled';
+    onProgress(progress(size, size));
 
-  if (!canSaveToGallery || !mediaLibrary) {
-    await shareRoomImage(fileUri, message.originalMimeType || message.mimeType || 'image/jpeg');
-    return 'shared';
-  }
+    if (!canSaveToGallery || !mediaLibrary) {
+      // The native chooser promise can settle before the receiving app
+      // finishes opening its content URI. Leave a handed-off cache file
+      // to OS eviction instead of deleting it under that app.
+      await shareRoomImage(fileUri, message.originalMimeType || message.mimeType || 'image/jpeg', isCurrent, () => { handedOff = true; });
+      return isCurrent() ? 'shared' : 'cancelled';
+    }
 
-  try {
-    await mediaLibrary.saveToLibraryAsync(fileUri);
-  } catch {
-    const current = await mediaLibrary.getPermissionsAsync(true, ['photo']).catch(() => null);
-    if (current && !current.granted) return 'permission';
-    throw new Error('Photo could not be saved to your gallery. Please try again.');
+    if (!isCurrent()) return 'cancelled';
+    try {
+      await mediaLibrary.saveToLibraryAsync(fileUri);
+    } catch {
+      if (!isCurrent()) return 'cancelled';
+      const current = await mediaLibrary.getPermissionsAsync(true, ['photo']).catch(() => null);
+      if (!isCurrent()) return 'cancelled';
+      if (current && !current.granted) return 'permission';
+      throw new Error('Photo could not be saved to your gallery. Please try again.');
+    }
+    return isCurrent() ? 'saved' : 'cancelled';
+  } finally {
+    if (temporaryUri && !handedOff) await fileSystem.deleteAsync(temporaryUri, { idempotent: true }).catch(() => undefined);
   }
-  return 'saved';
 }

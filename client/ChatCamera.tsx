@@ -5,6 +5,7 @@ import {
   Animated,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   PanResponder,
   Platform,
@@ -37,6 +38,7 @@ import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../shared/roomMediaFor
 import { roomImageMimeType } from '../shared/roomImage';
 import { withSystemPicker } from '../shared/systemPicker';
 import { createChatMediaSession } from './chatMediaSession';
+import { useMotionAppState } from './motionEnvironment';
 
 export type ChatCameraMediaMeta = {
   width?: number;
@@ -275,7 +277,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const insets = useSafeAreaInsets();
   void colors;
 
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [cameraPermission, requestCameraPermission, refreshCameraPermission] = useCameraPermissions();
+  const appState = useMotionAppState();
+  const cameraActive = appState === 'active' || appState === 'unknown';
+  const previousCameraActive = useRef(cameraActive);
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
 
   const cameraRef = useRef<CameraView | null>(null);
@@ -419,6 +424,29 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       if (session.isCurrent(token)) setMessage('The permission button got stuck. Please try again.');
     } finally { session.finish(token); }
   }, [requestCameraPermission, session]);
+
+  useEffect(() => {
+    const wasActive = previousCameraActive.current;
+    previousCameraActive.current = cameraActive;
+    // SDK permission hooks read once on mount. Returning from Settings
+    // must silently refresh, never prompt again or race a native picker.
+    if (!visible || wasActive || !cameraActive || !session.isOpen() || session.busy()) return;
+    const token = session.begin();
+    if (token === null) return;
+    void refreshCameraPermission().then(result => {
+      if (session.isCurrent(token) && result.granted) setMessage(null);
+    }).catch(() => undefined).finally(() => { session.finish(token); });
+  }, [cameraActive, refreshCameraPermission, session, visible]);
+
+  const openCameraSettings = useCallback(async () => {
+    if (!session.isOpen() || session.busy()) return;
+    const generation = session.generation();
+    try {
+      await Linking.openSettings();
+    } catch {
+      if (session.isOpen() && session.generation() === generation) setMessage('Settings could not open. Allow camera access in system settings.');
+    }
+  }, [session]);
 
   const pulseShutter = useCallback(() => {
     shutterFlash.setValue(0.82);
@@ -866,7 +894,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 <Text style={styles.permissionButtonText}>Allow permission</Text>
               </FeedbackPressable>
             ) : (
-              <Text style={styles.centerSub}>Turn on the camera in Settings, then come back.</Text>
+              <>
+                <Text style={styles.centerSub}>Turn on the camera in Settings, then come back.</Text>
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Settings"
+                  onPress={() => void openCameraSettings()}
+                  style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}>
+                  <Text style={styles.permissionButtonText}>Open Settings</Text>
+                </FeedbackPressable>
+              </>
             )}
             {message ? <Text style={styles.centerMessage}>{message}</Text> : null}
             <FeedbackPressable

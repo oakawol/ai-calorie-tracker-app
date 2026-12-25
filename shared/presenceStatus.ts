@@ -1,4 +1,4 @@
-import { chatClockLabel } from './dates';
+import { chatClockLabel, localCalendarDateForIntl } from './dates';
 
 export interface PresenceMember {
   userId: string;
@@ -36,8 +36,8 @@ export interface HeaderStatus {
 // Formatters are built once. toLocaleTimeString and toLocaleDateString
 // build a fresh Intl formatter on every call, and presence labels are
 // rebuilt on every chat header render.
-const LAST_SEEN_DAY = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
-const LAST_SEEN_DAY_YEAR = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const LAST_SEEN_DAY = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const LAST_SEEN_DAY_YEAR = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -58,7 +58,7 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   if (dayGap <= 0) return `Last seen today ${time}`;
   if (dayGap === 1) return `Last seen yesterday ${time}`;
   const sameYear = date.getFullYear() === today.getFullYear();
-  const day = (sameYear ? LAST_SEEN_DAY : LAST_SEEN_DAY_YEAR).format(date);
+  const day = (sameYear ? LAST_SEEN_DAY : LAST_SEEN_DAY_YEAR).format(localCalendarDateForIntl(date));
   return `Last seen ${day} ${time}`;
 }
 

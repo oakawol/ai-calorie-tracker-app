@@ -40,8 +40,8 @@ describe('room chat bottom: only visible overlays reserve extra space', () => {
 
   it('drives padding from the same room-scoped upload and jump-pill conditions used to render them', () => {
     expect(screen).toContain('const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;');
-    expect(screen).toContain('const showBelowPill = newBelowCount > 0 || hiddenBelowItems > 0;');
-    expect(screen).toContain('const showUnreadAbovePill = unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0;');
+    expect(screen).toContain('const showBelowPill = !showRoomSearch && (newBelowCount > 0 || hiddenBelowItems > 0);');
+    expect(screen).toContain('const showUnreadAbovePill = !showRoomSearch && unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0;');
     expect(screen).toContain('roomChatListBottomPadding(keyboardOpen, roomUploadBarVisible, showUnreadAbovePill || showBelowPill)');
     expect(screen).toContain('paddingBottom: chatListBottomPadding');
     expect(screen).toContain('{showUnreadAbovePill && !!unreadAnchor && (');

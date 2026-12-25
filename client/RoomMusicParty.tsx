@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { chatVoiceMode } from '../shared/voicePlaybackRate';
 import GuardedBlurView from './GuardedBlurView';
 import { glassTokens } from './ui';
 import Headphones from 'lucide-react-native/icons/headphones';
@@ -147,6 +148,8 @@ function RoomMusicPartyInner({
   const [dismissed, setDismissed] = useState(false);
   const bannerStateRef = useRef<MusicBannerState | null>(null);
   const lastSyncRef = useRef(0);
+  const syncIntentRef = useRef<{ fields: readonly unknown[]; generation: number }>({ fields: [], generation: 0 });
+  const syncCommandRef = useRef(0);
   const lastCorrectionRef = useRef(0);
   const reportedDurationRef = useRef('');
   const endedSentRef = useRef('');
@@ -172,7 +175,8 @@ function RoomMusicPartyInner({
       try { playerRef.current?.pause(); } catch { /* already released */ }
       if (configuredAudioModeRef.current) {
         configuredAudioModeRef.current = false;
-        void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
+        const epoch = chatVoiceMode.epoch();
+        void chatVoiceMode.configurePlayback(epoch, () => setAudioModeAsync({ shouldPlayInBackground: false })).catch(() => undefined);
       }
     };
   }, []);
@@ -242,6 +246,16 @@ function RoomMusicPartyInner({
   const player = useAudioPlayer(joined && currentSong?.streamUrl ? currentSong.streamUrl : null);
   playerRef.current = player;
   const playerStatus = useAudioPlayerStatus(player);
+  // Compare the authoritative transport intent, not native status ticks.
+  // A pause/seek/leave can produce a no-op drift decision while an older
+  // native seek is pending; it must still invalidate that pending play.
+  const syncFields = [roomId, me, joined, currentSong?.id, currentSong?.streamUrl,
+    music?.status, music?.positionMs, music?.updatedAt, player];
+  if (syncFields.some((value, index) => !Object.is(value, syncIntentRef.current.fields[index]))) {
+    syncIntentRef.current = { fields: syncFields, generation: syncIntentRef.current.generation + 1 };
+  }
+  const syncGeneration = syncIntentRef.current.generation;
+
 
   const clockOffsetMs = useMemo(
     () => (music ? musicClockOffsetMs(music.serverNow, Date.now()) : 0),
@@ -289,7 +303,11 @@ function RoomMusicPartyInner({
   useEffect(() => {
     if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') return;
     configuredAudioModeRef.current = true;
-    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
+    const epoch = chatVoiceMode.epoch();
+    void chatVoiceMode.configurePlayback(epoch, () => {
+      if (!mountedRef.current) return Promise.resolve();
+      return setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true });
+    }).catch(() => undefined);
   }, [currentSong?.streamUrl, joined, music?.status]);
 
   // Synchronize expo-audio player state with room clock & server state.
@@ -382,6 +400,7 @@ function RoomMusicPartyInner({
     }
 
     lastSyncRef.current = now;
+    const syncCommand = ++syncCommandRef.current;
     if (action.kind === 'seek') lastCorrectionRef.current = now;
 
     try {
@@ -391,7 +410,6 @@ function RoomMusicPartyInner({
         void Promise.resolve(player.seekTo(action.positionMs / 1000)).catch(() => undefined);
       } else if (action.kind === 'play') {
         const seekMs = action.positionMs;
-        const syncAt = lastSyncRef.current;
         void (async () => {
           // Seek by difference, not by target alone. A room
           // restarted near the start while this player sat
@@ -405,7 +423,9 @@ function RoomMusicPartyInner({
           }
           // A pause, song change or unmount during the seek must win
           // over this play. Never call play on a released player.
-          if (mountedRef.current && lastSyncRef.current === syncAt && activeSongKeyRef.current === songKey) {
+          if (mountedRef.current && syncCommandRef.current === syncCommand
+            && syncIntentRef.current.generation === syncGeneration && playerRef.current === player
+            && activeSongKeyRef.current === songKey) {
             try { player.play(); } catch { /* player loading */ }
           }
         })();
@@ -426,6 +446,7 @@ function RoomMusicPartyInner({
     playerStatus.isLoaded,
     playerStatus.playing,
     syncRetry,
+    syncGeneration,
   ]);
 
   // Report the loaded track length once it is known.

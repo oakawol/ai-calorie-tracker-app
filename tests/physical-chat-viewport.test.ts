@@ -31,14 +31,14 @@ describe('physical Android viewport regressions', () => {
     expect(room).toContain('if (followComposerViewport()) {');
     expect(room).toContain('Actual viewability, not a scheduled snap, determines read receipts.');
     expect(room).toContain('composerFollowRoomRef.current === roomId && activeRoomRef.current === roomId && !chatDraggingRef.current');
-    expect(room).toContain('onBlur={cancelComposerFollow}');
+    expect(room).toContain('onBlur={() => { if (composerRoomCurrent()) cancelComposerFollow(); }}');
     expect(room).toContain('chatDraggingRef.current = false;\n    setChatScrolling(false);');
     expect(room).toContain('resetChatViewport();\n    flushRoomMessageCache();');
     expect(room).toContain('activeRoomRef.current !== activeRoomId || openRoomTokenRef.current !== followToken');
     expect(room).toContain('cancelComposerFollow();\n          chatDraggingRef.current = true;');
     expect(room).toContain('const jumpToMessage = useCallback((messageId: string, opening = false) => {');
     expect(room).toContain('if (!opening) revealOpeningPosition(jumpToken);\n    cancelComposerFollow();')
-    expect(room).toContain('maxHeight: keyboardOpen ? 66 : 106');
+    expect(room).toContain('maxHeight: inputMaxHeight ?? (keyboardOpen ? 66 : 106)');
     expect(room).toContain('paddingBottom: chatListBottomPadding');
     const list = room.slice(room.indexOf('{!chatListReady ?'), room.indexOf('{(replyTo || editing) && (', room.indexOf('{!chatListReady ?')));
     expect(list.match(/bottom: roomUploadBarVisible \? 82 : 8/g)).toHaveLength(2);

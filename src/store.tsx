@@ -15,7 +15,7 @@ import { activateReminderAccount, rescheduleReminders } from './services/notific
 import { unregisterChatNotifications } from './services/chatNotifications';
 import { clearHealthSyncCaches, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthStepsWindow, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
-import { localDate, parseLocalDate } from '../shared/dates';
+import { deviceCalendarTimeZone, localDate, parseLocalDate } from '../shared/dates';
 import { currentHealthExportRecords } from '../shared/healthExport';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { base64ToBytes, hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds, stripJpegMetadataBase64 } from '../shared/mealPhoto';
@@ -49,7 +49,7 @@ export interface AddSavedFoodOptions {
 }
 export type { FoodLogPatch };
 interface NutritionContext extends AccountData {
-  ready: boolean; selectedDate: string; todayDate: string; dynamicExtraCalories: number; dynamicBaselineSteps: number; dynamicSteps: number | null; dynamicCaloriesEnabled: boolean; baseGoals: AccountData['goals']; goalsForDate(date: string): AccountData['goals']; setSelectedDate(date: string): void; user: AppUser | null;
+  ready: boolean; selectedDate: string; todayDate: string; calendarDate: string; calendarTimezoneOffset: number; calendarTimezoneId: string; dynamicExtraCalories: number; dynamicBaselineSteps: number; dynamicSteps: number | null; dynamicCaloriesEnabled: boolean; baseGoals: AccountData['goals']; goalsForDate(date: string): AccountData['goals']; setSelectedDate(date: string): void; user: AppUser | null;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   mealAddStatus: MealAddStatus | null; dismissMealAddStatus(): void;
   addFood(food: Food, meal: MealType, date?: string, options?: { waitForSave?: boolean }): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
@@ -94,7 +94,7 @@ export type NutritionData = Omit<AccountData, 'goals'> & Pick<NutritionContext,
   'goals' | 'baseGoals' | 'dynamicExtraCalories' | 'dynamicBaselineSteps' | 'dynamicSteps' |
   'dynamicCaloriesEnabled' | 'goalsForDate' | 'recentFoods' | 'frequentFoods' | 'streak'>;
 export type NutritionSession = Pick<NutritionContext,
-  'ready' | 'selectedDate' | 'todayDate' | 'user' | 'syncStatus' | 'error' | 'healthSyncMessage' | 'authKind'>;
+  'ready' | 'selectedDate' | 'todayDate' | 'calendarDate' | 'calendarTimezoneOffset' | 'calendarTimezoneId' | 'user' | 'syncStatus' | 'error' | 'healthSyncMessage' | 'authKind'>;
 export type NutritionMealStatus = Pick<NutritionContext, 'mealAddStatus'>;
 export type NutritionActions = Pick<NutritionContext,
   'setSelectedDate' | 'dismissError' | 'dismissMealAddStatus' | 'addFood' | 'deleteFood' |
@@ -316,6 +316,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
   const [healthStepsState, setHealthStepsState] = useState<{ owner: string | null; date: string; steps: number | null } | null>(null);
   const [calendarDate, setCalendarDate] = useState(localDate());
+  const [calendarTimezoneOffset, setCalendarTimezoneOffset] = useState(() => new Date().getTimezoneOffset());
+  const [calendarTimezoneId, setCalendarTimezoneId] = useState(deviceCalendarTimeZone);
   const healthSteps = healthStepsState && healthStepsState.owner === (user?.id ?? null) && healthStepsState.date === today
     ? healthStepsState.steps : null;
   const coachPending = useRef(false);
@@ -1100,8 +1102,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       else await loadGuestAccount();
     })();
     const rollDate = () => {
-      setCalendarDate(current => current === localDate() ? current : localDate());
-      const next = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
+      const now = new Date();
+      const calendar = localDate(now);
+      const offset = now.getTimezoneOffset();
+      const zone = deviceCalendarTimeZone();
+      setCalendarDate(current => current === calendar ? current : calendar);
+      setCalendarTimezoneOffset(current => current === offset ? current : offset);
+      setCalendarTimezoneId(current => current === zone ? current : zone);
+      const next = diaryDateFor(now, dataRef.current.appSettings.dayCutoffHour);
       if (next !== todayRef.current) {
         setSelectedDate(current => current === todayRef.current ? next : current);
         todayRef.current = next;
@@ -1492,7 +1500,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     (date: string) => date === today ? dynamic.goals : data.goals,
     [today, dynamic, data.goals],
   );
-  const rawValue: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate, ready, user, selectedDate, todayDate: today, authKind: authKindState,
+  const rawValue: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate, ready, user, selectedDate, todayDate: today, calendarDate, calendarTimezoneOffset, calendarTimezoneId, authKind: authKindState,
     async addSleep(log) {
       await mutate(current => {
         const sameDay = current.sleepLogs.filter(x => x.date === log.date);
@@ -2092,8 +2100,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     streak,
   }), [data, dynamic, healthSteps, dynamicCaloriesEnabled, goalsForDate, frequent, streak]);
   const sessionValue = useMemo<NutritionSession>(() => ({
-    ready, selectedDate, todayDate: today, user, syncStatus, error, healthSyncMessage, authKind: authKindState,
-  }), [ready, selectedDate, today, user, syncStatus, error, healthSyncMessage, authKindState]);
+    ready, selectedDate, todayDate: today, calendarDate, calendarTimezoneOffset, calendarTimezoneId, user, syncStatus, error, healthSyncMessage, authKind: authKindState,
+  }), [ready, selectedDate, today, calendarDate, calendarTimezoneOffset, calendarTimezoneId, user, syncStatus, error, healthSyncMessage, authKindState]);
   const mealStatusValue = useMemo<NutritionMealStatus>(() => ({ mealAddStatus }), [mealAddStatus]);
   const actionsRef = useRef<NutritionActions | null>(null);
   actionsRef.current = Object.fromEntries(

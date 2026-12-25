@@ -108,6 +108,23 @@ function newestStoredFile(accountId: string, kind: AvatarCacheKind, id: string):
   return newestAvatarCacheFile(indexedFiles(accountId), kind, id);
 }
 
+function storedVersion(file: File, kind: AvatarCacheKind, id: string): number {
+  return Number.parseInt(file.name.slice(avatarCacheIdentity(kind, id).length + 1).split('.')[0] || '', 10);
+}
+
+// Historical message references must not fetch/replace a newer profile
+// photo already available for this same identity.
+function currentStoredFile(accountId: string, kind: AvatarCacheKind, id: string, version: number): File | null {
+  const newest = newestStoredFile(accountId, kind, id);
+  return newest && storedVersion(newest, kind, id) >= version ? newest : null;
+}
+
+function forgetIdentity(accountId: string, kind: AvatarCacheKind, id: string): void {
+  const prefix = `${accountId}|${kind}|${id}|`;
+  for (const key of memory.keys()) if (key.startsWith(prefix)) memory.delete(key);
+  for (const key of fallbackMemory.keys()) if (key.startsWith(prefix)) fallbackMemory.delete(key);
+}
+
 // Synchronous first frame lookup. Returns the exact version when stored,
 // otherwise the newest older version so a changed icon never flashes blank.
 export function cachedAvatarUriSync(
@@ -125,7 +142,7 @@ export function cachedAvatarUriSync(
     setBounded(fallbackMemory, key, fallback);
     return fallback;
   }
-  const file = exactFile(accountId, kind, id, version) ?? newestStoredFile(accountId, kind, id);
+  const file = currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version) ?? newestStoredFile(accountId, kind, id);
   if (!file) {
     setBounded(fallbackMemory, key, null);
     return null;
@@ -146,14 +163,14 @@ export function hasExactCachedAvatar(
 ): boolean {
   if (!accountId || !id || !version) return false;
   if (memory.has(avatarCacheMemoryKey(accountId, kind, id, version))) return true;
-  return Boolean(exactFile(accountId, kind, id, version));
+  return Boolean(currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version));
 }
 
-function pruneOlderVersions(directory: Directory, kind: AvatarCacheKind, id: string, keepName: string): void {
+function pruneOlderVersions(directory: Directory, kind: AvatarCacheKind, id: string, keepName: string, version: number): void {
   try {
     const prefix = `${avatarCacheIdentity(kind, id)}-`;
     for (const item of directory.list()) {
-      if (item instanceof File && item.name.startsWith(prefix) && item.name !== keepName) {
+      if (item instanceof File && item.name.startsWith(prefix) && item.name !== keepName && storedVersion(item, kind, id) <= version) {
         try { item.delete(); } catch { /* a stale copy is harmless */ }
       }
     }
@@ -175,7 +192,7 @@ export async function loadCachedAvatarUri(
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
   if (remembered) { setBounded(memory, key, remembered); return remembered; }
-  const stored = exactFile(accountId, kind, id, version);
+  const stored = currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version);
   if (stored) {
     setBounded(memory, key, stored.uri);
     fallbackMemory.delete(key);
@@ -187,6 +204,9 @@ export async function loadCachedAvatarUri(
   const job = (async () => {
     const { bytes, mimeType } = await download();
     if ((accountGeneration.get(accountId) ?? 0) !== generation) throw new Error('Account changed.');
+    // A newer download may have completed while this older request waited.
+    const current = currentStoredFile(accountId, kind, id, version);
+    if (current) return current.uri;
     if (!bytes.length) throw new Error('This photo is not available.');
     const directory = accountDirectory(accountId);
     if (!directory) {
@@ -202,9 +222,9 @@ export async function loadCachedAvatarUri(
     if (file.exists) file.delete();
     file.create();
     file.write(bytes);
+    forgetIdentity(accountId, kind, id);
     setBounded(memory, key, file.uri);
-    fallbackMemory.delete(key);
-    pruneOlderVersions(directory, kind, id, fileName);
+    pruneOlderVersions(directory, kind, id, fileName, version);
     directoryIndex.delete(accountId);
     return file.uri;
   })();

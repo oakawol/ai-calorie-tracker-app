@@ -71,7 +71,7 @@ describe('round 28 finding 2 video cancel during session creation', () => {
     expect(start).not.toContain('?? { ...record, uploadId: session.uploadId');
     expect(start).toContain('await uploadVideoPart(');
     expect(videoQueue).toContain('const live = await currentRecord(record.accountId, record.clientMessageId);');
-    expect(videoQueue).toContain('const uploadId = live?.uploadId ?? record.uploadId;');
+    expect(videoQueue).toContain('uploadId: uploadId ?? live?.uploadId ?? record.uploadId,');
   });
 
   it('cancelled records do not fail, retry or complete', () => {
@@ -166,7 +166,7 @@ describe('round 28 finding 5 edit response merge', () => {
     expect(merged.reactions).toEqual(base.reactions);
     expect(merged.delivered).toBe(true);
     expect(merged.read).toBe(true);
-    expect(screen).toContain('mergeEditedRoomMessage(item, updated)');
+    expect(screen).toContain('mergeEditedRoomMessage(item, protectRoomReplyQuote(item, updated, searchDeletedIds(sentRoomId)))');
   });
 });
 
@@ -236,7 +236,7 @@ describe('round 28 finding 10 voice notes single active and double tap', () => {
     expect(screen.match(/const desired = !desiredPlayingRef\.current;/g)).toHaveLength(2);
     expect(screen).toContain('claimActiveVoiceNote(message.id, pauseForOtherVoiceNote);');
     expect(screen).toContain('claimActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);');
-    expect(screen).toContain('if (!desiredPlayingRef.current || messageIdRef.current !== message.id)');
+    expect(screen).toContain('if (!chatVoiceMode.canPlayback(epoch) || !desiredPlayingRef.current || messageIdRef.current !== message.id)');
     expect(screen).not.toContain('if (playing) { player.pause(); setPlaying(false); }');
   });
 });

@@ -160,13 +160,14 @@ describe('room voice recorder stays inside the chat', () => {
   it('retains a recorded preview while copying, protects captured reply and room, and clears only after a successful enqueue', () => {
     const preview = source.slice(source.indexOf('const sendVoicePreview ='), source.indexOf('const sendDocument = async'));
     expect(preview).toContain('busyRef.current || voiceStoppingRef.current');
-    expect(preview.indexOf('const queued = await enqueueMessage')).toBeLessThan(preview.indexOf('setVoicePreviewBoth(null)'));
-    expect(preview).toContain('voicePreviewRef.current !== preview');
-    expect(preview).toContain('voiceSessionRef.current !== session');
-    expect(preview).toContain('setReplyTo(current => current?.id === replyToId ? null : current)');
+    expect(preview).toContain('await commitVoiceDraft(preview, captured, replyToId)');
+    const commit = source.slice(source.indexOf('const commitVoiceDraft ='), source.indexOf('const enqueueAlbum ='));
+    expect(commit).toContain('voicePreviewRef.current === preview');
+    expect(commit).toContain('setReplyTo(current => current?.id === draft.entry.replyTo ? null : current)');
+    expect(commit).toContain("if (result === 'committed'");
+    expect(commit.indexOf('await commitRoomQueueEntries')).toBeLessThan(commit.lastIndexOf('finish()'));
     const stop = source.slice(source.indexOf('const stopRecordingToPreview ='), source.indexOf('const cancelRecording ='));
-    expect(stop.indexOf('setVoicePreviewBoth(preview)')).toBeLessThan(stop.indexOf('const queued = await enqueueMessage'));
-    expect(stop.indexOf('const queued = await enqueueMessage')).toBeLessThan(stop.indexOf('setVoicePreviewBoth(null)'));
+    expect(stop.indexOf('setVoicePreviewBoth(preview)')).toBeLessThan(stop.indexOf('await commitVoiceDraft'));
   });
 
   it('does not discard a newer gallery/document/camera draft or consume a busy camera session', () => {

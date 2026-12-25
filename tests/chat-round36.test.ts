@@ -220,7 +220,8 @@ describe('round 36 typing lane removal compensating scroll no layout change', ()
 
   it('lane animates real height without a competing pre-removal scroll', () => {
     const lane = screen.slice(screen.indexOf('function ChatPresenceLane'), screen.indexOf('function durationLabel'));
-    expect(lane).toContain('outputRange: [0, laneHeight]');
+    expect(lane).toContain('height: animatedHeight');
+    expect(lane).toContain('toValue: active ? laneHeight : 0');
     expect(lane).toContain('duration: reducedMotion ? 0 : 180');
     expect(lane).toContain('if (finished && !cancelled && !active) setShown(false);');
     expect(lane).not.toContain('onRemoving');

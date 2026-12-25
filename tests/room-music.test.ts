@@ -119,7 +119,8 @@ describe('room music recovery and Saavn payload sanitization', () => {
     expect(party).toContain('searchQueryRef.current.trim() !== q');
     // Unmount pauses the player and blocks play-after-seek on it.
     expect(party).toContain('playerRef.current?.pause()');
-    expect(party).toContain('mountedRef.current && lastSyncRef.current === syncAt');
+    expect(party).toContain('mountedRef.current && syncCommandRef.current === syncCommand');
+    expect(party).toContain('syncIntentRef.current.generation === syncGeneration && playerRef.current === player');
     // Throttled resume schedules a retry instead of waiting for a poll.
     expect(party).toContain('setSyncRetry');
   });

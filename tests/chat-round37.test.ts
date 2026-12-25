@@ -90,7 +90,7 @@ describe('round 37 game card per message busy', () => {
     expect(screen).toContain('gameBusyIds.has(item.message.id)');
     expect(screen).not.toContain('gameBusyId !== null');
     expect(screen).not.toContain('if (!message.game || gameBusyId');
-    expect(screen).toContain('if (!message.game || gameInFlightRef.current.has(message.id)) return;');
+    expect(screen).toContain('if (!message.game || message.deleted || gameInFlightRef.current.has(message.id)) return;');
     // Settling one game clears only its own busy mark.
     expect(screen).toContain('next.delete(message.id);');
   });

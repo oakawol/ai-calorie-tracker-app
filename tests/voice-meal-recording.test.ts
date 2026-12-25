@@ -20,7 +20,7 @@ describe('voice meal recording does not stop by itself', () => {
   });
 
   it('does not reset for the permission dialog inactive state', () => {
-    expect(card).toContain("value === 'background' && stage === 'listening'");
+    expect(card).toContain("value === 'background' && (stage === 'listening' || startRunRef.current !== null || rerecordTimerRef.current !== null)");
     expect(card).not.toContain("value !== 'active' && stage === 'listening'");
   });
 

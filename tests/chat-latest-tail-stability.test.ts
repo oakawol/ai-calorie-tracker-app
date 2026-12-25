@@ -65,6 +65,6 @@ describe('stable heavy chat latest window', () => {
     expect(screen).toContain('maintainVisibleContentPosition={composerFollowRoom === activeRoomId');
     expect(screen).toContain('setComposerFollowRoom(roomId);');
     expect(screen).toContain('setComposerFollowRoom(null);');
-    expect(screen).toContain('onBlur={cancelComposerFollow}');
+    expect(screen).toContain('onBlur={() => { if (composerRoomCurrent()) cancelComposerFollow(); }}');
   });
 });

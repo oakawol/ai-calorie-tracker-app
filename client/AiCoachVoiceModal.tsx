@@ -1,7 +1,7 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
+  AccessibilityInfo, Alert, Animated, AppState, Easing, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -23,7 +23,7 @@ import {
   appendCaption, appendCoachTranscriptEntry, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
   nextAssistantPlaybackWindow, normalizeCaptionSpacing,
   pcm16Level, shouldLocalBargeIn, subtractEchoReference,
-  initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
+  loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
 } from '../shared/coachVoice';
@@ -34,6 +34,8 @@ import { C } from './ui';
 import OrbitCoachBot from './OrbitCoachBot';
 import { FeedbackPressable } from './Motion';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
+import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
+import { waitForRoomRecordingForeground } from '../shared/roomRecording';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -58,8 +60,12 @@ export interface CoachVoiceResult {
   messages: ChatMessage[];
 }
 
+type VoicePhotoOwner = { accountId?: string; conversationId: string | null; opening: number };
+type PendingVoicePhoto = VoicePhotoOwner & { data: string; socketGeneration: number };
+
 interface Props {
   visible: boolean;
+  focused?: boolean;
   accountId?: string;
   context: string;
   conversationId: string | null;
@@ -108,7 +114,7 @@ function loadExpoAudio() {
 }
 
 
-export default function AiCoachVoiceModal({ visible, accountId, context, conversationId, onClose, onConversation, onUserTranscript, actionOverlay }: Props) {
+export default function AiCoachVoiceModal({ visible, focused = true, accountId, context, conversationId, onClose, onConversation, onUserTranscript, actionOverlay }: Props) {
   const insets = useSafeAreaInsets();
   const windowSize = useWindowDimensions();
   const botSize = Math.min(310, windowSize.width - 36, Math.max(220, windowSize.height * 0.38));
@@ -124,11 +130,19 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const [voiceName, setVoiceName] = useState<string>('Aoede');
   const [language, setLanguage] = useState<string>('auto');
   const [endingSoon, setEndingSoon] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<PendingVoicePhoto | null>(null);
+  const pendingPhotoRef = useRef<PendingVoicePhoto | null>(null);
+  const photoOpeningRef = useRef(0);
+  const photoPickerIntentRef = useRef<VoicePhotoOwner | null>(null);
+  const clearPendingPhoto = useCallback(() => {
+    pendingPhotoRef.current = null;
+    setPendingPhoto(null);
+  }, []);
+
   const socketRef = useRef<WebSocket | null>(null);
   const nativeRef = useRef<NativeAudio | null>(null);
-  const expoAudioRef = useRef<ExpoAudio | null>(null);
-  const audioModeSetRef = useRef(false);
-  const audioModeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const liveCaptureRef = useRef<LiveVoiceCapture | null>(null);
+  const liveCleanupRef = useRef<Promise<void>>(Promise.resolve());
   const startGenerationRef = useRef(0);
   const subscriptionsRef = useRef<Array<{ remove?: () => void }>>([]);
   const readyRef = useRef(false);
@@ -183,6 +197,12 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const lifecycleBusyRef = useRef(false);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const interruptedRef = useRef(false);
+  const canRunVoice = useCallback(() => visibleRef.current && focusedRef.current
+    && !interruptedRef.current && !manualCloseRef.current && AppState.currentState !== 'background', []);
+
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -221,11 +241,12 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
 
   useEffect(() => {
     if (visible) return;
+    clearPendingPhoto();
     setAskText('');
     setAskOpen(false);
     setPlusOpen(false);
     setSettingsOpen(false);
-  }, [visible]);
+  }, [visible, clearPendingPhoto]);
 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -305,16 +326,6 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     if (final) rememberTranscript('user', candidate);
   }, [rememberTranscript]);
 
-  // Audio mode changes are serialised so a reset queued by stop can never
-  // land after the next start has set recording mode under a live engine.
-  const queueAudioMode = useCallback((mode: Partial<CoachVoiceAudioMode>) => {
-    const audio = expoAudioRef.current;
-    if (!audio) return Promise.resolve();
-    const next = audioModeChainRef.current.then(() => audio.setAudioModeAsync(mode));
-    audioModeChainRef.current = next.catch(() => undefined);
-    return next;
-  }, []);
-
   const stopMicNow = useCallback(() => {
     mutedRef.current = true;
     micBufferRef.current = [];
@@ -334,18 +345,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     reconnectTimerRef.current = null;
     for (const sub of subscriptionsRef.current) { try { sub.remove?.(); } catch { /* gone */ } }
     subscriptionsRef.current = [];
-    try { nativeRef.current?.toggleRecording(false); } catch { /* gone */ }
-    try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
-    try { nativeRef.current?.tearDown(); } catch { /* gone */ }
+    const capture = liveCaptureRef.current;
+    liveCaptureRef.current = null;
     nativeRef.current = null;
     readyRef.current = false;
     micBufferRef.current = [];
     micBytesRef.current = 0;
-    if (audioModeSetRef.current) {
-      audioModeSetRef.current = false;
-      void queueAudioMode({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-    }
-  }, [queueAudioMode]);
+    if (capture) liveCleanupRef.current = capture.close();
+  }, []);
 
   const finishClose = useCallback(() => {
     if (closeFinishedRef.current) return;
@@ -378,10 +385,11 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   }, [onClose, stopNative]);
 
   const connect = useCallback(async (reconnecting = false) => {
+    if (!canRunVoice()) return;
     const generation = socketGenerationRef.current + 1;
     socketGenerationRef.current = generation;
     const token = await oracleSessionToken();
-    if (generation !== socketGenerationRef.current) return;
+    if (generation !== socketGenerationRef.current || !canRunVoice()) return;
     if (!token) {
       stopNative();
       setState('error');
@@ -389,7 +397,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       return;
     }
     const scheduleReconnect = () => {
-      if (manualCloseRef.current || fatalRef.current || !visibleRef.current) return false;
+      if (manualCloseRef.current || fatalRef.current || !canRunVoice()) return false;
       if (reconnectTimerRef.current) return true;
       if (reconnectsRef.current >= 10) return false;
       reconnectsRef.current += 1;
@@ -400,7 +408,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       const delay = Math.min(5000, 600 * 2 ** Math.min(3, reconnectsRef.current - 1));
       reconnectTimerRef.current = setTimeout(() => {
         reconnectTimerRef.current = null;
-        if (!manualCloseRef.current && !fatalRef.current && visibleRef.current) void connect(true);
+        if (!manualCloseRef.current && !fatalRef.current && canRunVoice()) void connect(true);
       }, delay);
       return true;
     };
@@ -642,7 +650,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       const wasReady = readyRef.current;
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
-      if (manualCloseRef.current || fatalRef.current || !visibleRef.current) return;
+      if (manualCloseRef.current || fatalRef.current || !canRunVoice()) return;
       if (scheduleReconnect()) return;
       stopNative();
       setState('error');
@@ -650,9 +658,10 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         ? 'Voice chat lost connection. Tap Retry to talk again.'
         : 'Voice chat could not connect. Check your internet and tap Retry.');
     };
-  }, [finishClose, onConversation, releasePendingUserCaption, rememberTranscript, stopNative]);
+  }, [canRunVoice, finishClose, onConversation, releasePendingUserCaption, rememberTranscript, stopNative]);
 
   const start = useCallback(async () => {
+    if (!canRunVoice()) return;
     const generation = startGenerationRef.current + 1;
     startGenerationRef.current = generation;
     manualCloseRef.current = false;
@@ -685,6 +694,9 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     setMuted(false);
     mutedRef.current = false;
     setState('connecting');
+    const current = () => generation === startGenerationRef.current && canRunVoice();
+    await liveCleanupRef.current.catch(() => undefined);
+    if (!current()) return;
     const nativeLoad = loadNativeAudio();
     if (nativeLoad.status !== 'ready') {
       setState('error');
@@ -699,19 +711,32 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     }
     const native = nativeLoad.audio;
     const expoAudio = expoAudioLoad.audio;
+    const capture = beginLiveVoiceCapture({
+      stillCurrent: current,
+      requestPermission: async () => {
+        const permission = await expoAudio.AudioModule.requestRecordingPermissionsAsync();
+        if (!permission.granted) return permission;
+        if (await waitForRoomRecordingForeground(() => AppState.currentState === 'active', current)) return permission;
+        if (current()) throw new Error('Return to the app and retry voice recording.');
+        return { granted: false };
+      },
+      setAudioMode: mode => expoAudio.setAudioModeAsync(mode),
+      initialize: () => native.initialize(),
+      interrupt: () => { try { native.toggleRecording(false); } catch { /* gone */ } try { native.bargeIn(); } catch { /* gone */ } },
+      tearDown: () => native.tearDown(),
+      restorePlayback: () => expoAudio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
+    });
+    if (!capture) {
+      if (current()) { setState('error'); setError('Another recording is active. Tap Retry to talk again.'); }
+      return;
+    }
     nativeRef.current = native;
-    expoAudioRef.current = expoAudio;
+    liveCaptureRef.current = capture;
     try {
-      const initialized = await initializeCoachVoiceAudio({
-        requestPermission: () => expoAudio.AudioModule.requestRecordingPermissionsAsync(),
-        setAudioMode: async mode => {
-          audioModeSetRef.current = true;
-          await queueAudioMode(mode);
-        },
-        initialize: () => native.initialize(),
-      });
-      if (generation !== startGenerationRef.current) {
-        stopNative();
+      const initialized = await capture.ready;
+      if (!current() || initialized === 'cancelled') {
+        if (liveCaptureRef.current === capture) stopNative();
+        else void capture.close();
         return;
       }
       if (initialized === 'permission-denied') {
@@ -823,13 +848,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       setState('error');
       setError(COACH_VOICE_START_FAILED_MESSAGE);
     }
-  }, [connect, flushMic, queueAudioMode, stopNative, volume]);
+  }, [canRunVoice, connect, flushMic, stopNative, volume]);
 
   // One startup at a time. Apply and Retry queue behind the startup
   // already running instead of racing its native initialize and
   // connect. A startup made stale by close or account switch is
   // waited out, then a fresh startup runs for the new opening.
   const runStart = useCallback((): Promise<void> => {
+    if (!canRunVoice()) return Promise.resolve();
     const existing = startRunRef.current;
     if (existing) {
       if (existing.generation === startGenerationRef.current) return existing.promise;
@@ -842,17 +868,28 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       if (startRunRef.current === entry) startRunRef.current = null;
     });
     return promise;
-  }, [start]);
+  }, [canRunVoice, start]);
 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
+    photoOpeningRef.current += 1;
+    photoPickerIntentRef.current = null;
+    clearPendingPhoto();
+    manualCloseRef.current = false;
+    interruptedRef.current = !focusedRef.current || AppState.currentState === 'background';
+    if (interruptedRef.current) {
+      setState('error');
+      setError('Voice chat was paused. Tap Retry to talk again.');
+    }
+    const openingGeneration = startGenerationRef.current;
     activeConversationRef.current = conversationId;
     resultRef.current = { accountId, conversationId, conversation: null, messages: [] };
     transcriptRef.current = [];
     void (async () => {
       try {
         const raw = await AsyncStorage.getItem(voiceSettingsKey(accountId));
+        if (cancelled || openingGeneration !== startGenerationRef.current || !canRunVoice()) return;
         const saved = raw ? JSON.parse(raw) as { voiceName?: string; language?: string } : null;
         if (saved?.voiceName && VOICES.some(item => item.value === saved.voiceName)) {
           setVoiceName(saved.voiceName);
@@ -865,11 +902,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       } catch { /* defaults stay */ }
       // Closing (or switching account) while settings load must not start
       // the microphone and socket after the modal has gone.
-      if (cancelled) return;
+      if (cancelled || openingGeneration !== startGenerationRef.current || !canRunVoice()) return;
       await runStart();
     })();
     return () => {
       cancelled = true;
+      photoOpeningRef.current += 1;
+      photoPickerIntentRef.current = null;
+      pendingPhotoRef.current = null;
       manualCloseRef.current = true;
       startGenerationRef.current += 1;
       socketGenerationRef.current += 1;
@@ -885,9 +925,38 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, accountId]);
 
+  const interruptVoice = useCallback(() => {
+    if (!visibleRef.current || interruptedRef.current) return;
+    if (manualCloseRef.current && closeTimerRef.current) { finishClose(); return; }
+    interruptedRef.current = true;
+    fatalRef.current = true;
+    startGenerationRef.current += 1;
+    socketGenerationRef.current += 1;
+    try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }
+    try { socketRef.current?.close(); } catch { /* gone */ }
+    socketRef.current = null;
+    stopNative();
+    // Keep the transcript and conversation result. Returning to the
+    // app must never silently restart the microphone or reconnect.
+    setState('error');
+    setError('Voice chat was paused. Tap Retry to talk again.');
+  }, [finishClose, stopNative]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', value => {
+      if (value === 'background') interruptVoice();
+    });
+    return () => sub.remove();
+  }, [interruptVoice]);
+  useEffect(() => {
+    if (visible && !focused) interruptVoice();
+  }, [focused, visible, interruptVoice]);
+
   const close = useCallback(() => {
     if (manualCloseRef.current && closeTimerRef.current) return;
     manualCloseRef.current = true;
+    photoPickerIntentRef.current = null;
+    clearPendingPhoto();
     stopMicNow();
     setAskText('');
     setAskOpen(false);
@@ -896,7 +965,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     void hapticStrongSelection();
     const sent = sendSocket({ type: 'end' });
     closeTimerRef.current = setTimeout(finishClose, sent ? 900 : 0);
-  }, [finishClose, sendSocket, stopMicNow]);
+  }, [clearPendingPhoto, finishClose, sendSocket, stopMicNow]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -940,20 +1009,79 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     setState('thinking');
   };
 
+  const isPhotoOpeningCurrent = (owner: VoicePhotoOwner) => visibleRef.current && !manualCloseRef.current
+    && accountRef.current === owner.accountId && photoOpeningRef.current === owner.opening
+    && activeConversationRef.current === owner.conversationId;
+
+  const sendPendingPhoto = () => {
+    const pending = pendingPhotoRef.current;
+    if (!pending) return;
+    if (!isPhotoOpeningCurrent(pending)) {
+      clearPendingPhoto();
+      if (visibleRef.current && !manualCloseRef.current && accountRef.current === pending.accountId
+        && photoOpeningRef.current === pending.opening) {
+        Alert.alert('Photo not sent', 'The voice conversation changed. Choose the photo again.');
+      }
+      return;
+    }
+    if (pending.conversationId === null && socketGenerationRef.current !== pending.socketGeneration) {
+      Alert.alert('Photo not sent', 'The original conversation was not confirmed. Discard this preview and choose the photo again.');
+      return;
+    }
+    if (!canRunVoice() || !readyRef.current) {
+      Alert.alert('Photo ready', 'Retry voice chat first, then send the photo.');
+      return;
+    }
+    // Explicit send is the only way to move a selected photo across
+    // a reconnect within this same modal opening and conversation.
+    if (sendSocket({ type: 'image', mimeType: 'image/jpeg', data: pending.data })) {
+      clearPendingPhoto();
+      setState('thinking');
+    } else {
+      Alert.alert('Photo could not be sent', 'The photo is still selected. Please try again.');
+    }
+  };
+
   const sendPhoto = async (fromCamera: boolean) => {
     setPlusOpen(false);
-    const accountAtStart = accountRef.current;
+    if (photoPickerIntentRef.current) return;
+    if (pendingPhotoRef.current) {
+      Alert.alert('Photo already selected', 'Send or discard the selected photo first.');
+      return;
+    }
+    if (!canRunVoice() || !readyRef.current) {
+      Alert.alert('Voice chat is not connected', 'Connect or Retry voice chat before choosing a photo.');
+      return;
+    }
+    const intent: VoicePhotoOwner = {
+      accountId: accountRef.current, conversationId: activeConversationRef.current, opening: photoOpeningRef.current,
+    };
+    photoPickerIntentRef.current = intent;
+    const startAtTap = startGenerationRef.current;
+    const socketAtTap = socketGenerationRef.current;
+    const connectionAtTap = socketRef.current;
+    const currentPicker = () => photoPickerIntentRef.current === intent && isPhotoOpeningCurrent(intent);
+    const sameSession = () => currentPicker() && canRunVoice() && readyRef.current
+      && startGenerationRef.current === startAtTap && socketGenerationRef.current === socketAtTap
+      && socketRef.current === connectionAtTap;
     try {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert('Photo permission needed', 'Allow camera or photo access to show food to your coach.');
-        return;
+      // Android's Photo Picker grants access to the chosen image;
+      // broad photo-library access is neither needed nor required.
+      if (fromCamera || Platform.OS !== 'android') {
+        const permission = fromCamera
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!sameSession()) return;
+        if (!permission.granted) {
+          Alert.alert('Photo permission needed', 'Allow camera or photo access to show food to your coach.');
+          return;
+        }
       }
+      if (!sameSession()) return;
       const picked = fromCamera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.65, exif: true })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.65, exif: true });
+      if (!currentPicker()) return;
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
       if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) {
@@ -961,14 +1089,26 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         return;
       }
       const data = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif);
-      if (!visibleRef.current || manualCloseRef.current || accountRef.current !== accountAtStart) return;
-      if (!readyRef.current || !sendSocket({ type: 'image', mimeType: 'image/jpeg', data })) {
-        Alert.alert('Photo could not be sent', 'Voice chat is not connected yet. Please try again in a moment.');
+      if (!currentPicker()) return;
+      if (!data || Math.ceil(data.length * 3 / 4) > 4 * 1024 * 1024) {
+        Alert.alert('Photo too large', 'Please choose a photo under 4 MB.');
         return;
       }
-      setState('thinking');
+      if (sameSession() && sendSocket({ type: 'image', mimeType: 'image/jpeg', data })) {
+        setState('thinking');
+        return;
+      }
+      // Android camera/gallery may background the app. Audio safety
+      // still stops its microphone and reconnect loop. Keep only this
+      // selected photo in the same opening/conversation as a draft;
+      // returning or Retry never sends it automatically.
+      const pending = { ...intent, data, socketGeneration: socketAtTap };
+      pendingPhotoRef.current = pending;
+      setPendingPhoto(pending);
     } catch {
-      Alert.alert('Photo could not be sent', 'Please try again.');
+      if (currentPicker()) Alert.alert('Photo could not be sent', 'Please try again.');
+    } finally {
+      if (photoPickerIntentRef.current === intent) photoPickerIntentRef.current = null;
     }
   };
 
@@ -986,13 +1126,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   };
 
   const retry = async () => {
-    if (lifecycleBusyRef.current) return;
+    if (lifecycleBusyRef.current || !visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
     lifecycleBusyRef.current = true;
     try {
       // Queue behind a startup still running instead of tearing its
       // native engine down mid initialize and starting a second one.
       await startRunRef.current?.promise.catch(() => undefined);
-      if (!visibleRef.current) return;
+      if (!visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
+      interruptedRef.current = false;
       startGenerationRef.current += 1;
       socketGenerationRef.current += 1;
       try { socketRef.current?.close(); } catch { /* gone */ }
@@ -1011,7 +1152,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     // Queue behind startup: applying mid initialize used to connect a
     // second socket that the finishing startup then overwrote.
     await startRunRef.current?.promise.catch(() => undefined);
-    if (!visibleRef.current || manualCloseRef.current || accountRef.current !== accountAtStart) return;
+    if (!canRunVoice() || manualCloseRef.current || accountRef.current !== accountAtStart) return;
     manualCloseRef.current = false;
     fatalRef.current = false;
     reconnectsRef.current = 0;
@@ -1068,7 +1209,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const endingNotice = endingSoon ? 'Voice chat will end soon' : '';
 
   return (
-    <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
+    <Modal visible={visible && focused} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
       <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF' }}
         behavior={chatKeyboardBehavior(Platform.OS)}
@@ -1152,6 +1293,26 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
             </View>
           )}
 
+          {pendingPhoto && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: surface, borderRadius: 18, padding: 10, marginBottom: 12 }}>
+              <Image accessibilityLabel="Selected photo preview" source={{ uri: `data:image/jpeg;base64,${pendingPhoto.data}` }}
+                style={{ width: 48, height: 48, borderRadius: 10 }} resizeMode="cover" />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: surfaceText, fontWeight: '800' }}>Photo selected</Text>
+                <Text style={{ color: mutedText, fontSize: 12 }} numberOfLines={2}>
+                  {readyRef.current && canRunVoice() ? 'Ready to send' : 'Retry voice chat, then send.'}
+                </Text>
+              </View>
+              <FeedbackPressable accessibilityLabel="Send selected photo" onPress={sendPendingPhoto}
+                style={{ backgroundColor: '#2563EB', borderRadius: 16, paddingVertical: 9, paddingHorizontal: 11 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Send</Text>
+              </FeedbackPressable>
+              <FeedbackPressable accessibilityLabel="Discard selected photo" onPress={clearPendingPhoto} hitSlop={8}>
+                <X size={22} color={mutedText} />
+              </FeedbackPressable>
+            </View>
+          )}
+
           {askOpen ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <View style={{ flex: 1, minHeight: 56, borderRadius: 999, backgroundColor: surface, paddingHorizontal: 18, justifyContent: 'center' }}>
@@ -1224,7 +1385,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           )}
         </View>
 
-        <Modal visible={plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
+        <Modal visible={visible && focused && plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
           <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setPlusOpen(false)}>
             <View style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 10 }}>
               {[
@@ -1247,7 +1408,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           </FeedbackPressable>
         </Modal>
 
-        <Modal visible={settingsOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+        <Modal visible={visible && focused && settingsOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
           <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
             <FeedbackPressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
               <Text style={{ color: surfaceText, fontSize: 20, fontWeight: '900' }}>Voice settings</Text>

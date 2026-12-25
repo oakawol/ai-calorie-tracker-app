@@ -76,12 +76,12 @@ describe('round 24 finding 2 secret grace Coach renew', () => {
   it('tab return into Coach never cancels the grace Coach started', () => {
     const focus = screen.slice(
       screen.indexOf('useFocusEffect(useCallback(() => {'),
-      screen.indexOf('setActiveChatRoom(activeRoomRef.current'),
+      screen.indexOf('setActiveChatRoom(showAiChatRef.current ? null : activeRoomRef.current'),
     );
-    expect(focus).toContain('if (secretListShowingRef.current || secretActiveRoomRef.current) clearSecretHideTimer();');
+    expect(focus).toContain('if (!showAiChatRef.current && (secretListShowingRef.current || secretActiveRoomRef.current)) clearSecretHideTimer();');
     expect(focus).not.toContain('secretRevealedRef.current || secretActiveRoomRef.current');
     // Coach open starts the grace and a running grace never renews.
-    expect(screen).toContain('scheduleSecretHide();\n    setAiInitialPrompt(prompt);');
+    expect(screen).toContain('scheduleSecretHide();\n    roomNavigationIntentRef.current += 1;');
     expect(screen).toContain('if (secretHideTimerRef.current) return;');
     // Back on the secret list itself still cancels.
     expect(screen).toContain('if (secretRevealedRef.current) clearSecretHideTimer();');

@@ -42,7 +42,7 @@ describe('round 27 finding 1 anchor trap hiddenBelow pill advance', () => {
 
   it('pill shows for hidden rows even with no new arrivals and tap advances', () => {
     expect(screen).toContain('const hiddenBelowItems = heavyWindow.hiddenBelow;');
-    expect(screen).toContain('const showBelowPill = newBelowCount > 0 || hiddenBelowItems > 0;');
+    expect(screen).toContain('const showBelowPill = !showRoomSearch && (newBelowCount > 0 || hiddenBelowItems > 0);');
     expect(screen).toContain('{showBelowPill && (');
     expect(screen).toContain('`↓ ${hiddenBelowItems} below`');
     const pill = screen.slice(screen.indexOf('{showBelowPill && ('));

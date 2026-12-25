@@ -438,7 +438,7 @@ export default function RoomProfile({
       if (!isCurrent()) return;
       const Sharing = await import('expo-sharing').catch(() => null);
       if (!isCurrent()) return;
-      const sharingAvailable = Sharing && await Sharing.isAvailableAsync();
+      const sharingAvailable = Sharing && typeof Sharing.shareAsync === 'function' && await Sharing.isAvailableAsync().catch(() => false);
       // Even the unsupported-native-sharing fallback may wait across a
       // logout or dismissal; neither branch can present an old document.
       if (!isCurrent()) return;
@@ -447,8 +447,10 @@ export default function RoomProfile({
           mimeType: message.originalMimeType || message.mimeType || 'application/octet-stream',
           dialogTitle: message.fileName || 'Document',
         });
-      } else {
+      } else if (Platform.OS === 'ios') {
         await Share.share({ url: uri, title: message.fileName || 'Document' });
+      } else {
+        onToast('File sharing is unavailable on this phone. Update the app and try again.');
       }
     } catch {
       if (isCurrent()) onToast('Document could not be opened.');

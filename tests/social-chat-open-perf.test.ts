@@ -40,7 +40,7 @@ describe('Social and chat open performance guards', () => {
     const deferred = openRoom.slice(0, openRoom.indexOf('Cached messages show instantly'));
     expect(deferred).toContain('runAfterInteractions(() => {');
     expect(deferred).toContain('roomMusicState(room.id)');
-    expect(deferred).toContain('primeRoomMediaCacheFromLibrary(room.id)');
+    expect(deferred).toContain('primeRoomMediaCacheFromLibrary(room.id, () =>');
     expect(deferred.indexOf('runAfterInteractions')).toBeLessThan(deferred.indexOf('roomMusicState(room.id)'));
     // Message media priming is deferred too.
     expect(roomChat).toContain('primeRoomMediaCache(activeRoomId, messages.slice(-8))');
@@ -48,7 +48,7 @@ describe('Social and chat open performance guards', () => {
 
   it('defers Social focus work and cache warming behind the first frame', () => {
     expect(roomChat).toContain('const cancelDeferredFocus = roomsRef.current.length');
-    expect(roomChat).toContain('cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close()');
+    expect(roomChat).toContain('cancelDeferredFocus(); if (isCapturedAccountCurrent(captured)) stopTypingRef.current(); flushRoomMessageCache(); scheduleSecretHide(); socket.close()');
     const refresh = roomChat.slice(roomChat.indexOf('const refreshRooms = useCallback'));
     const prefetch = refresh.slice(0, refresh.indexOf('const openRoom = useCallback'));
     expect(prefetch.indexOf('runAfterInteractions')).toBeLessThan(prefetch.indexOf('warmRooms.forEach'));
@@ -81,14 +81,14 @@ describe('Android chat header and pinned bar guards', () => {
     expect(roomChat).toContain('maxFontSizeMultiplier={1.15}');
     // Name and presence both flex inside the pill instead of overflowing it.
     expect(roomChat).toContain("flex: 1, minWidth: 0, height: floatingHeader.pillHeight");
-    const header = roomChat.slice(roomChat.indexOf('accessibilityLabel="Open chat profile"'));
+    const header = roomChat.slice(roomChat.indexOf('accessibilityLabel="Open chat profile"', roomChat.indexOf('height: floatingHeader.pillHeight')));
     expect(header.slice(0, 3200)).toContain("flexShrink: 1, minWidth: 0, textAlign: 'center', color: floatingGlass.text");
     expect(header.slice(0, 3200)).toContain("flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind");
   });
 
   it('reserves full pinned bar clearance above the first bubble', () => {
     expect(roomChat).toContain('const PINNED_BAR_CLEARANCE = 48;');
-    expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);');
+    expect(roomChat).toContain('const normalChatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);');
     expect(roomChat).toContain('paddingTop: 8, paddingBottom: chatListBottomPadding');
     expect(roomChat).toContain('viewOffset: 8');
     expect(roomChat).not.toContain('(pinnedIds.length ? 52 : 0)');

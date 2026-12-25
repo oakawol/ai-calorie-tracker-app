@@ -25,7 +25,7 @@ describe('header presence actions', () => {
     expect(roomChat).toContain("'Close search'");
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
     expect(roomChat).toContain('accessibilityLabel="View profile photo" disabled={!headerPeer} onPress={viewHeaderPeer}');
-    expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(1);
+    expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(2); // mutually exclusive compact and premium headers
     expect(roomChat).toContain('accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}');
     expect(roomChat).toContain('<Search size={21}');
   });

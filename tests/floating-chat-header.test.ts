@@ -68,7 +68,7 @@ describe('floating chat header', () => {
 
   it('keeps messages below visible chrome and clears the unread divider', () => {
     expect(roomChat).toContain("roomHeader: { position: 'absolute'");
-    expect(roomChat).toContain('const chatTopClearance = floatingHeaderClearance');
+    expect(roomChat).toContain('const normalChatTopClearance = floatingHeaderClearance');
     expect(roomChat).toContain('paddingTop: 8, paddingBottom: chatListBottomPadding');
     expect(roomChat).toContain('viewOffset: 8');
     expect(roomChat).toContain('marginTop: chatTopClearance');
@@ -78,7 +78,8 @@ describe('floating chat header', () => {
   it('keeps right actions accessible during typing or recording presence', () => {
     expect(roomChat).not.toContain('hideHeaderPresenceActions');
     expect(roomChat).toContain('width: floatingHeader.actionSize, height: floatingHeader.actionSize');
-    expect(roomChat).toContain("status.kind === 'typing' ? '#4ADE80'");
+    expect(roomChat).not.toContain("status.kind === 'typing' ? '#4ADE80'");
+    expect(roomChat).toContain("status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted");
     expect(floatingChatHeaderLayout(420).statusFontSize).toBe(13.5);
     expect(floatingChatHeaderLayout(390).statusFontSize).toBe(13);
     expect(floatingChatHeaderLayout(360).statusFontSize).toBe(12.5);

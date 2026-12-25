@@ -28,12 +28,16 @@ import {
 import { hapticGoalCelebration, hapticStrongSelection } from '../src/utils/haptics';
 import { reminderPlan } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
+import { canPresentAppOverlay, useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 const APP_LAUNCHED_AT = Date.now();
 
 export default function ReminderPrompt() {
   const n = useNutritionPick(['appSettings', 'profile', 'ready', 'updateAppSettings', 'user']);
   const pathname = usePathname();
+  const canPresent = useAppOverlayPresentation(pathname);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const tablet = width >= 768;
@@ -58,7 +62,7 @@ export default function ReminderPrompt() {
   }, [accountId]);
 
   useEffect(() => {
-    if (!n.ready || !n.profile.onboardingCompleted || checkedFor.current === checkKey || checkingFor.current === checkKey) return;
+    if (!n.ready || !n.profile.onboardingCompleted || !canPresent || checkedFor.current === checkKey || checkingFor.current === checkKey) return;
     checkingFor.current = checkKey;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,8 +107,13 @@ export default function ReminderPrompt() {
           : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
         const safeRoute = ['/', '/log', '/chat', '/progress', '/profile'].includes(pathname);
         if (!safeRoute) return;
+        if (!canPresentAppOverlay(pathnameRef.current)) return;
         timer = setTimeout(() => {
           if (cancelled) return;
+          if (!canPresentAppOverlay(pathnameRef.current) || !['/', '/log', '/chat', '/progress', '/profile'].includes(pathnameRef.current)) {
+            if (checkingFor.current === checkKey) checkingFor.current = '';
+            return;
+          }
           markChecked();
           setVisible(true);
         }, delay);
@@ -124,14 +133,15 @@ export default function ReminderPrompt() {
       if (timer) clearTimeout(timer);
       if (checkingFor.current === checkKey) checkingFor.current = '';
     };
-  }, [accountId, checkKey, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname]);
+  }, [accountId, checkKey, canPresent, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !canPresent) return;
     let swing: Animated.CompositeAnimation | null = null;
     let cancelled = false;
     scale.setValue(0.86);
-    Animated.spring(scale, { toValue: 1, damping: 9, stiffness: 180, mass: 0.8, useNativeDriver: true }).start();
+    const entrance = Animated.spring(scale, { toValue: 1, damping: 9, stiffness: 180, mass: 0.8, useNativeDriver: true });
+    entrance.start();
     void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
       if (cancelled || reduced) return;
       swing = Animated.loop(Animated.sequence([
@@ -142,10 +152,13 @@ export default function ReminderPrompt() {
       ]), { iterations: 4 });
       swing.start();
     }).catch(() => undefined);
-    return () => { cancelled = true; swing?.stop(); };
-  }, [bellSwing, scale, visible]);
+    return () => { cancelled = true; entrance.stop(); swing?.stop(); };
+  }, [bellSwing, canPresent, scale, visible]);
 
-  if (!visible) return null;
+  // A notification can navigate into a chat while the prompt is on
+  // screen. Suspend presentation without recording an answer; the
+  // same prompt resumes on the next eligible nonimmersive route.
+  if (!visible || !canPresent) return null;
 
   const close = async () => {
     if (busy) return;

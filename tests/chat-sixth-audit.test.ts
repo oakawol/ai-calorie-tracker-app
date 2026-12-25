@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
-import { chatDistanceFromEnd, shouldSnapChatToEndOnLayoutChange, CHAT_TRULY_AT_END_DISTANCE_PX } from '../shared/roomChatLogic';
+import { chatDistanceFromEnd, shouldSnapChatToEndOnLayoutChange, CHAT_TRULY_AT_END_DISTANCE_PX, createBoundedComposerFollower, composerFollowEndOffset } from '../shared/roomChatLogic';
 import { compareMessageOrder, mergeMissingMessages, reconcileRoomHistoryRows } from '../shared/roomCacheLogic';
 
 const screen = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
@@ -24,7 +24,7 @@ function jsxCallback(name: string, scope: Record<string, unknown>) {
 function storedCallback(name: string, scope: Record<string, unknown>) {
   let node: ts.Expression | undefined;
   function visit(n: ts.Node) {
-    if (ts.isVariableDeclaration(n) && n.name.getText(ast) === name && n.initializer && ts.isCallExpression(n.initializer)) node = n.initializer.arguments[0];
+    if (ts.isVariableDeclaration(n) && n.name.getText(ast) === name && n.initializer) node = ts.isCallExpression(n.initializer) ? n.initializer.arguments[0] : n.initializer;
     ts.forEachChild(n, visit);
   }
   visit(ast);
@@ -78,7 +78,7 @@ describe('sixth-agent native callback guards', () => {
   it('prevents overlapping pin writes and avoids prefetching the active room', () => {
     const pin = screen.split('onPin={() => {')[1]!;
     expect(pin.indexOf('pinPendingRef.current > 0')).toBeLessThan(pin.indexOf('pinPendingRef.current += 1'));
-    expect(screen).toContain('if (activeRoomRef.current === room.id) return;\n          void roomMessages');
+    expect(screen).toContain('if (activeRoomRef.current === room.id) return;\n          const writeFence = captureRoomCacheWriteFence');
   });
 });
 
@@ -109,12 +109,57 @@ describe('next audit active-window safety', () => {
       chatDraggingRef:{current:false},scrollToIndexRetryRef:{current:0},listRef:{current:{scrollToOffset,scrollToIndex}},
       requestAnimationFrame:(fn:()=>void)=>frames.push(fn),requestOpeningPosition:vi.fn(),
       activeRoomRef:{current:'r'},activeRoom:{id:'r'},manualJumpRequestRef:{current:10},
+      screenFocusedRef:{current:true},AppState:{currentState:'active'},manualJumpTargetRef:{current:{token:1,request:10,messageId:'m5'}},
+      displayItemsRef:{current:Array.from({length:10},(_,i)=>({kind:'message',message:{id:'m'+i}}))},
     };
     jsxCallback('onScrollToIndexFailed',scope)({index:5,averageItemLength:50});
     expect(scrollToOffset).toHaveBeenCalledTimes(1);
     scope.manualJumpRequestRef.current++;
     frames[0]!();
     expect(scrollToIndex).not.toHaveBeenCalled();
+  });
+  it('re-resolves the intended message after prepending and regrouping rows', () => {
+    const scrollToIndex=vi.fn(), scrollToOffset=vi.fn(), frames: (()=>void)[]=[];
+    const row=(id:string)=>({kind:'message',message:{id}});
+    const displayItemsRef:{current:unknown[]}={current:Array.from({length:10},(_,i)=>row('m'+i))};
+    const scope={
+      openRoomTokenRef:{current:1},renderedOpeningToken:1,revealedOpeningRef:{current:1},
+      chatDraggingRef:{current:false},scrollToIndexRetryRef:{current:0},listRef:{current:{scrollToOffset,scrollToIndex}},
+      requestAnimationFrame:(fn:()=>void)=>frames.push(fn),requestOpeningPosition:vi.fn(),
+      activeRoomRef:{current:'r'},activeRoom:{id:'r'},manualJumpRequestRef:{current:10},
+      screenFocusedRef:{current:true},AppState:{currentState:'active'},manualJumpTargetRef:{current:{token:1,request:10,messageId:'m5'}},displayItemsRef,
+    };
+    const failed=jsxCallback('onScrollToIndexFailed',scope);
+    failed({index:5,averageItemLength:50});
+    displayItemsRef.current=[...Array.from({length:10},(_,i)=>row('old'+i)),...displayItemsRef.current];
+    frames.shift()!();
+    expect(scrollToIndex).toHaveBeenLastCalledWith(expect.objectContaining({index:15}));
+    failed({index:5,averageItemLength:50});
+    expect(scrollToOffset).toHaveBeenLastCalledWith({offset:750,animated:false});
+    displayItemsRef.current=[row('old'),{kind:'album',messages:[{id:'m4'},{id:'m5'}]}];
+    frames.shift()!();
+    expect(scrollToIndex).toHaveBeenLastCalledWith(expect.objectContaining({index:1}));
+    scope.scrollToIndexRetryRef.current=0;
+    failed({index:1,averageItemLength:50});
+    displayItemsRef.current=[row('other')];
+    frames.shift()!();
+    expect(scrollToIndex).toHaveBeenCalledTimes(2);
+  });
+  it('drops manual retry frames when Social blurs or app backgrounds', () => {
+    for (const hidden of ['blur','background']) {
+      const frames:(()=>void)[]=[],scrollToIndex=vi.fn(),scrollToOffset=vi.fn();
+      const scope={openRoomTokenRef:{current:1},renderedOpeningToken:1,revealedOpeningRef:{current:1},
+        chatDraggingRef:{current:false},scrollToIndexRetryRef:{current:0},listRef:{current:{scrollToOffset,scrollToIndex}},
+        requestAnimationFrame:(fn:()=>void)=>frames.push(fn),requestOpeningPosition:vi.fn(),
+        activeRoomRef:{current:'r'},activeRoom:{id:'r'},manualJumpRequestRef:{current:1},
+        screenFocusedRef:{current:true},AppState:{currentState:'active'},
+        manualJumpTargetRef:{current:{token:1,request:1,messageId:'m'}},displayItemsRef:{current:[{kind:'message',message:{id:'m'}}]}};
+      const failed=jsxCallback('onScrollToIndexFailed',scope);
+      failed({index:0,averageItemLength:50});
+      if(hidden==='blur') scope.screenFocusedRef.current=false;else scope.AppState.currentState='background';
+      frames[0]!();failed({index:0,averageItemLength:50});
+      expect(scrollToIndex).not.toHaveBeenCalled();expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    }
   });
   it('stale around response cannot revive a search-only hidden message', () => {
     const head={id:'head',roomId:'r',createdAt:2,userId:'u'}, old={id:'old',roomId:'r',createdAt:1,userId:'u'};
@@ -133,7 +178,7 @@ describe('next audit active-window safety', () => {
     expect(render).toContain('onPress={() => jumpToMessage(message.id)}');
     expect(screen).toContain('focusAlive && isCapturedAccountCurrent(captured) && reconnectSequence === reconnectRequest');
     expect(screen).toContain('activeRoomRef.current === roomId && openRoomTokenRef.current === token;');
-    expect(screen).toContain('if (!currentReconnect()) return;');
+    expect(screen).toContain('if (!currentReconnect() || (openingPage && pageRequest < openingPage.applied)) return;');
     expect(screen).toContain('focusAlive = false; cancelReconnectRefresh?.();');
   });
 });
@@ -147,7 +192,7 @@ describe('round three historical and presence geometry', () => {
     const foreign={...old,id:'foreign',roomId:'other'};
     const unrelated={...edited,id:'unrelated'};
     expect(reconcileRoomHistoryRows([old,hidden,foreign],'r',new Set(['hidden']),new Map([['old',edited],['unrelated',unrelated]]))).toEqual([edited]);
-    const older=screen.slice(screen.indexOf('accessibilityLabel="Load older messages"'));
+    const older=screen.slice(screen.indexOf('accessibilityLabel={historyGapCursor ? "Load missing messages"'));
     expect(older).toContain('openRoomTokenRef.current !== token');
     expect(older).toContain('const incoming = safeHistoryPage(roomId, result.messages);');
     expect(older).toContain('mergeMissingMessages(current, incoming, atFetchStart)');
@@ -166,14 +211,16 @@ describe('round three historical and presence geometry', () => {
     const code=ts.transpileModule('const effect = '+callback!.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
     const completed: ((data:{finished:boolean})=>void)[]=[];
     const stop=vi.fn(), setShown=vi.fn(), timing=vi.fn((_progress:unknown, _config:unknown)=>({start:(fn:typeof completed[number])=>completed.push(fn),stop}));
-    const run=(active:boolean,shown:boolean,holdRemoval:boolean,reducedMotion:boolean)=>new Function('active','shown','holdRemoval','reducedMotion','progress','Animated','Easing','setShown',code+';return effect();')(active,shown,holdRemoval,reducedMotion,{}, {timing},{out:()=>null,cubic:null},setShown);
+    const target={current:44},settled={current:null};
+    const animatedHeight={};
+    const run=(active:boolean,shown:boolean,holdRemoval:boolean,reducedMotion:boolean,laneHeight=44)=>new Function('active','shown','holdRemoval','reducedMotion','animatedHeight','laneHeight','lastLaneTargetRef','settledLaneHeightRef','Animated','Easing','setShown','expansionFollowRef','pendingExpansionSettleRef',code+';return effect();')(active,shown,holdRemoval,reducedMotion,animatedHeight,laneHeight,target,settled,{timing},{out:()=>null,cubic:null},setShown,{current:undefined},{current:undefined});
     expect(run(false,true,true,false)).toBeUndefined();
     expect(timing).not.toHaveBeenCalled();
     const cleanup=run(false,true,false,false);
     expect(timing.mock.calls[0]?.[1]).toMatchObject({toValue:0,duration:180});
     cleanup();
     const reverse=run(true,true,false,false);
-    expect(timing.mock.calls[1]?.[1]).toMatchObject({toValue:1,duration:180});
+    expect(timing.mock.calls[1]?.[1]).toMatchObject({toValue:44,duration:180});
     completed[0]!({finished:true});
     expect(setShown).not.toHaveBeenCalledWith(false);
     reverse();
@@ -182,6 +229,23 @@ describe('round three historical and presence geometry', () => {
     completed[2]!({finished:true});
     expect(setShown).toHaveBeenCalledWith(false);
     stopAgain();
+    // Keyboard resize targets 40/44 typing and 66/76 recording.
+    // A direct height animation retains the current height
+    // instead of remapping progress to a new size in the same tick.
+    for (const [typingHeight, recordingHeight] of [[40,66],[44,76]]) {
+      target.current=typingHeight!;
+      const expand=run(true,true,false,false,recordingHeight);
+      expect(timing.mock.calls.at(-1)?.[0]).toBe(animatedHeight);
+      expect(timing.mock.calls.at(-1)?.[1]).toMatchObject({toValue:recordingHeight,duration:180});
+      expand();
+      const calls=timing.mock.calls.length;
+      expect(run(true,true,true,false,typingHeight)).toBeUndefined();
+      expect(timing.mock.calls.length).toBe(calls);
+      const collapse=run(true,true,false,true,typingHeight);
+      expect(timing.mock.calls.at(-1)?.[1]).toMatchObject({toValue:typingHeight,duration:0});
+      collapse();
+    }
+    expect(screen).toContain('height: animatedHeight');
     expect(screen).not.toContain('handlePresenceLaneRemoving');
     expect(screen).not.toContain('const activeTyperCount =');
   });
@@ -190,10 +254,167 @@ describe('round three historical and presence geometry', () => {
     const follow=vi.fn(), content={current:1076};
     jsxCallback('onContentSizeChange',{
       openRoomTokenRef:{current:1},renderedOpeningToken:1,revealedOpeningRef:{current:1},
+      showRoomSearch:false,showRoomSearchRef:{current:false},searchViewportRef:{current:null},
       listContentHeightRef:content,listLayoutHeightRef:{current:400},listOffsetYRef:{current:676},
       chatDistanceFromEnd,scrollChatToEndIfNeeded:follow,requestOpeningPosition:vi.fn(),
     })(0,1060);
     expect(content.current).toBe(1060);
     expect(follow).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('round four guarded footer and page reconciliation', () => {
+  it('exhausted Android text glide budget still follows completed typing expansion once', () => {
+    const follower=createBoundedComposerFollower();
+    follower.arm(true);
+    expect(follower.takeScroll(1058,400,610,true,false)?.animated).toBe(true);
+    expect(follower.hasBudget()).toBe(false);
+    const content={current:1058}, offset={current:658}, intent={current:5}, glide={current:false};
+    const pending={current:null as (()=>void)|null};
+    const follow=vi.fn(()=>{const move=follower.takeScroll(content.current,400,offset.current,true,false); if(move) offset.current=move.offset;});
+    const scope={Platform:{OS:'android'},activeRoomRef:{current:'r'},composerFollowRoomRef:{current:'r'},openRoomTokenRef:{current:1},revealedOpeningRef:{current:1},
+      manualJumpRequestRef:intent,chatDraggingRef:{current:false},chatCoveredRef:{current:false},heavyCappedRef:{current:false},showRoomSearchRef:{current:false},AppState:{currentState:'active'},
+      trulyAtEndRef:{current:true},atBottomRef:{current:true},androidProgrammaticFollowRef:glide,pendingPresenceFollowRef:pending,
+      listContentHeightRef:content,listLayoutHeightRef:{current:400},listOffsetYRef:offset,
+      chatDistanceFromEnd,CHAT_TRULY_AT_END_DISTANCE_PX,androidComposerFollower:follower,followComposerViewport:follow};
+    const capture=storedCallback('capturePresenceExpansionFollow',scope);
+    const finish=capture() as ()=>void;
+    content.current+=76;
+    finish();
+    expect(offset.current).toBe(734);
+    expect(follow).toHaveBeenCalledTimes(1);
+    finish(); // no extra movement when already at actual end
+    expect(follow).toHaveBeenCalledTimes(1);
+    const stale=capture() as ()=>void;
+    intent.current++; content.current+=76;
+    stale();
+    expect(follow).toHaveBeenCalledTimes(1);
+    const deferred=capture() as ()=>void;
+    glide.current=true;
+    deferred();
+    expect(pending.current).not.toBeNull();
+    expect(follow).toHaveBeenCalledTimes(1);
+    glide.current=false;
+    pending.current?.();
+    expect(offset.current).toBe(810);
+    expect(follow).toHaveBeenCalledTimes(2);
+  });
+
+  it('stale delete rejection cannot unlock or suppress delete in a new account', async () => {
+    let account={accountId:'a',generation:1};
+    let rejectA!:(error:Error)=>void, resolveB!:()=>void;
+    const setError=vi.fn(), pending=new Set<string>();
+    const guarded=storedCallback('runDeleteGuarded',{
+      captureAccount:()=>account,isCapturedAccountCurrent:(value:typeof account)=>value===account,deletePendingRef:{current:pending},setError,
+    });
+    guarded('same',()=>new Promise((_resolve,reject)=>{rejectA=reject;}));
+    account={accountId:'b',generation:2};
+    const workB=vi.fn(()=>new Promise<void>(resolve=>{resolveB=resolve;}));
+    guarded('same',workB);
+    expect(workB).toHaveBeenCalledTimes(1);
+    rejectA(new Error('old error'));
+    await Promise.resolve(); await Promise.resolve();
+    expect(setError).not.toHaveBeenCalled();
+    guarded('same',workB);
+    expect(workB).toHaveBeenCalledTimes(1);
+    resolveB();
+    await Promise.resolve();
+  });
+
+  it('fresh open/reconnect and derived jump anchor use same safe history input', () => {
+    const open=screen.slice(screen.indexOf('const openRoom = useCallback'),screen.indexOf('// Layout effect so old account'));
+    expect(open).toContain('const incoming = safeHistoryPage(room.id, result.messages)');
+    expect(open).toContain('const safeCachedMessages = safeHistoryPage(room.id, cachedMessages)');
+    expect(open).toContain('mergeCachedWithFresh(safeCachedMessages, incoming');
+    expect(open).toContain('const liveIds = incoming.filter');
+    const reconnect=screen.slice(screen.indexOf('const currentReconnect ='),screen.indexOf('socketRef.current = socket;',screen.indexOf('const currentReconnect =')));
+    expect(reconnect).toContain('const incoming = safeHistoryPage(roomId, result.messages)');
+    expect(reconnect).toContain('mergeFetchedMessages(current, incoming');
+    expect(screen).toContain('const newlyLoaded = safeHistoryPage(roomId, result.messages).filter');
+    expect(screen).toContain('const incoming = safeHistoryPage(done.roomId, result.messages);');
+    expect(screen).toContain('activeRoomRef.current !== done.roomId || openRoomTokenRef.current !== token');
+  });
+
+  it('one initial list failure after ready retries once, while successful initial and stale focus do not', async () => {
+    const code=screen.slice(screen.indexOf('    const recoverInitialList ='),screen.indexOf('    const syncCurrentProfile ='));
+    const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+    for (const [failed,seq,expected] of [[false,1,1],[true,1,2],[true,2,1]] as const) {
+      const refresh=vi.fn(async()=>[]);
+      if (failed) refresh.mockRejectedValueOnce(new Error('offline'));
+      const setError=vi.fn();
+      const run=new Function('refreshRooms','setError','setLoading','seq','let initialRecoveryRequested=false, initialReadySequence=1, reconnectSequence=seq, initialListError=null, initialListSucceeded=false, initialListSettled=false, hasBeenLive=true, successfulReconnectSequence=0; const focusCurrent=()=>true;'+js+';return loadRooms();');
+      await run(refresh,setError,vi.fn(),seq); await Promise.resolve(); await Promise.resolve();
+      expect(refresh).toHaveBeenCalledTimes(expected);
+    }
+  });
+});
+
+
+describe('round five confirmed regressions', () => {
+  it('pin snapshot cannot overwrite later socket/local pin truth, across room change or pending mutation', () => {
+    let account={accountId:'a',generation:1};
+    const revision={current:0}, token={current:1}, pending={current:0}, active={current:'r'};
+    const setPinnedIds=vi.fn();
+    const capture=storedCallback('capturePinPage',{openRoomTokenRef:token,pinSnapshotRevisionRef:revision,pinPendingRef:pending,captureAccount:()=>account});
+    const apply=storedCallback('applyPinPage',{isCapturedAccountCurrent:(old:typeof account)=>old===account,activeRoomRef:active,openRoomTokenRef:token,pinSnapshotRevisionRef:revision,pinPendingRef:pending,setPinnedIds});
+    const before=capture('r');
+    revision.current++;
+    apply(before,[]);
+    expect(setPinnedIds).not.toHaveBeenCalled();
+    const current=capture('r');
+    apply(current,['remote']);
+    expect(setPinnedIds).toHaveBeenLastCalledWith(['remote']);
+    pending.current=1;
+    const staleDuringPin=capture('r');
+    pending.current=0;
+    apply(staleDuringPin,[]);
+    expect(setPinnedIds).toHaveBeenCalledTimes(1);
+    token.current++; account={accountId:'b',generation:2};
+    apply(current,[]);
+    expect(setPinnedIds).toHaveBeenCalledTimes(1);
+    expect(screen).toContain('deferredPinsRef.current = { roomId: event.roomId, token: openRoomTokenRef.current, ids: event.pinnedMessageIds };');
+  });
+
+  it('nonfocused footer follows real end on both platforms without yanking near-end readers', () => {
+    for (const OS of ['android','ios']) {
+      const content={current:1008}, offset={current:608}, intent={current:1}, truly={current:true};
+      const scrollToOffset=vi.fn(({offset:y}:{offset:number})=>{offset.current=y;});
+      const follow=vi.fn();
+      const capture=storedCallback('capturePresenceExpansionFollow',{
+        Platform:{OS},activeRoomRef:{current:'r'},composerFollowRoomRef:{current:null},openRoomTokenRef:{current:1},revealedOpeningRef:{current:1},
+        manualJumpRequestRef:intent,chatDraggingRef:{current:false},chatCoveredRef:{current:false},heavyCappedRef:{current:false},showRoomSearchRef:{current:false},
+        AppState:{currentState:'active'},trulyAtEndRef:truly,atBottomRef:{current:true},androidProgrammaticFollowRef:{current:false},
+        listContentHeightRef:content,listLayoutHeightRef:{current:400},listOffsetYRef:offset,chatDistanceFromEnd,composerFollowEndOffset,CHAT_TRULY_AT_END_DISTANCE_PX,
+        listRef:{current:{scrollToOffset}},requestAnimationFrame:(fn:()=>void)=>fn(),followComposerViewport:follow,
+      });
+      const finish=capture() as ()=>void;
+      content.current+=76; offset.current+=8; truly.current=false;
+      finish();
+      expect(offset.current).toBe(684);
+      finish();
+      expect(scrollToOffset).toHaveBeenCalledTimes(1);
+      expect(follow).not.toHaveBeenCalled();
+      expect(capture()).toBeUndefined(); // near-end alone isn't follow intent
+      truly.current=true;
+      const stale=capture() as ()=>void;
+      intent.current++; content.current+=76;
+      stale();
+      expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('newer successful reconnect prevents old initial error and blur stops typing before socket close', async () => {
+    const code=screen.slice(screen.indexOf('    const recoverInitialList ='),screen.indexOf('    const syncCurrentProfile ='));
+    const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+    const setError=vi.fn();
+    const refresh=vi.fn(async()=>{throw new Error('old initial failure');});
+    const run=new Function('refreshRooms','setError','setLoading','let initialRecoveryRequested=false, initialReadySequence=1, reconnectSequence=3, initialListError=null, initialListSucceeded=false, initialListSettled=false, hasBeenLive=true, successfulReconnectSequence=3; const focusCurrent=()=>true;'+js+';return loadRooms();');
+    await run(refresh,setError,vi.fn());
+    expect(setError).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen).toContain("if (initialListError) setError(current => current === initialListError ? '' : current);");
+    expect(screen).toContain('if (isCapturedAccountCurrent(captured)) stopTypingRef.current(); flushRoomMessageCache(); scheduleSecretHide(); socket.close();');
+    expect(screen).toContain("if (state === 'background') { stopTypingRef.current(); flushRoomMessageCache(); }");
   });
 });

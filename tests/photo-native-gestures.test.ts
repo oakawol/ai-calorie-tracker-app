@@ -7,9 +7,10 @@ type Touch = ReturnType<typeof pt>;
 function fixture() {
   let transform: PhotoTransform = { scale: 1, x: 0, y: 0 };
   let session: number | null = 1;
+  let viewport={width:400,height:800};
   let taps = 0;
   const bridge: PhotoGestureBridge = {
-    session: () => session, viewport: () => ({ width: 400, height: 800 }),
+    session: () => session, viewport: () => viewport,
     transform: () => transform, begin: vi.fn(),
     write: vi.fn(next => { transform = next; }), reset: vi.fn(() => { transform = { scale: 1, x: 0, y: 0 }; }),
     tap: vi.fn(() => { if (++taps === 2) transform = { scale: 2.5, x: 0, y: 0 }; }),
@@ -17,7 +18,7 @@ function fixture() {
   };
   const controller = createPhotoViewerGestures(() => bridge);
   const event = (touches: Touch[], changedTouches = touches) => ({ nativeEvent: { touches, changedTouches } });
-  return { bridge, controller, get: () => transform, session: (n: number | null) => { session = n; },
+  return { bridge, controller, resize:(width:number,height:number)=>{viewport={width,height};controller.resize(1);}, get: () => transform, session: (n: number | null) => { session = n; },
     start: (...touches: Touch[]) => controller.start(1,event(touches)),
     move: (...touches: Touch[]) => controller.move(1,event(touches)),
     end: (remaining: Touch[], ...changed: Touch[]) => controller.end(1,event(remaining,changed)),
@@ -80,6 +81,16 @@ describe('responder-owned fullscreen photo touch surface', () => {
     f.controller.start(2,f.event([pt(3,200)]));
     f.controller.end(2,f.event([], [pt(3,200)]));
     expect(f.bridge.tap).toHaveBeenCalledTimes(1);
+  });
+  it('clamps pan on a smaller rotated viewport and drops the interrupted gesture',()=>{
+    const f=fixture();f.bridge.write({scale:4,x:0,y:1200});
+    f.start(pt(1,200));f.resize(800,400);
+    expect(f.get()).toEqual({scale:4,x:0,y:600});
+    f.move(pt(1,200,0));f.end([],pt(1,200,0));
+    expect(f.get()).toEqual({scale:4,x:0,y:600});expect(f.bridge.tap).not.toHaveBeenCalled();
+    f.start(pt(2,200));f.move(pt(2,200,300));f.end([],pt(2,200,300));
+    expect(f.get()).toEqual({scale:4,x:0,y:500});
+    f.session(2);f.resize(400,800);expect(f.get()).toEqual({scale:4,x:0,y:500});
   });
   it('diagnostics are opt-in, throttled with trailing snapshot, and reset on clear', () => {
     vi.useFakeTimers(); vi.setSystemTime(1000);

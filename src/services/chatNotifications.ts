@@ -846,15 +846,34 @@ export async function sendTestStepNotification(): Promise<void> {
   });
 }
 
-export async function addNotificationTapListener(onTap: (url: string, roomId?: string) => void): Promise<() => void> {
+// The native last response may survive a listener remount. Remember
+// handled or superseded startup responses for this process only, not
+// later real live taps. Never clear native state unconditionally: a
+// newer tap could arrive between lookup and clear.
+const consumedStartupNotificationResponses = new Set<string>();
+function rememberNotificationResponse(set: Set<string>, id: string): void {
+  if (!id) return;
+  set.delete(id);
+  set.add(id);
+  if (set.size > 256) set.delete(set.values().next().value!);
+}
+
+export async function addNotificationTapListener(
+  onTap: (url: string, roomId?: string) => void,
+  options?: { isCurrent?: () => boolean; shouldReplayInitial?: () => boolean },
+): Promise<() => void> {
   if (Platform.OS === 'web') return () => undefined;
   try {
     const module = await notifications();
+    if (options?.isCurrent?.() === false) return () => undefined;
+    let disposed = false;
+    let sawLiveTap = false;
     const seen = new Set<string>();
-    const handle = (response: { notification: { request: { identifier: string; content: { data?: Record<string, unknown> } } } }) => {
+    const handle = (response: { notification: { request: { identifier: string; content: { data?: Record<string, unknown> } } } }, replay = false): boolean => {
+      if (disposed || options?.isCurrent?.() === false) return false;
       const identifier = response.notification.request.identifier;
-      if (seen.has(identifier)) return;
-      seen.add(identifier);
+      if (seen.has(identifier) || (replay && consumedStartupNotificationResponses.has(identifier))) return false;
+      rememberNotificationResponse(seen, identifier);
       const data = response.notification.request.content.data;
       // Secret alerts say only Check your steps. Their tap opens
       // Home only, never Social and never the secret room, and
@@ -862,9 +881,10 @@ export async function addNotificationTapListener(onTap: (url: string, roomId?: s
       // flag, the FCM string 'true', and older data that still
       // carries a chat url or a room id.
       if (isSecretNotificationData(data)) {
+        rememberNotificationResponse(consumedStartupNotificationResponses, identifier);
         setPendingChatRoom(null);
         onTap(notificationTapUrl(data) ?? '/');
-        return;
+        return true;
       }
       const roomId = notificationTapRoomId(data);
       const url = notificationTapUrl(data);
@@ -873,12 +893,35 @@ export async function addNotificationTapListener(onTap: (url: string, roomId?: s
       // was signed in, before the bridge could stamp the account
       // the tap belongs to. The bridge stamps first, then the
       // listener opens it.
-      if (url) onTap(url, roomId);
+      if (url) {
+        rememberNotificationResponse(consumedStartupNotificationResponses, identifier);
+        onTap(url, roomId);
+      }
+      return Boolean(url);
     };
-    const initial = await module.getLastNotificationResponseAsync().catch(() => null);
-    if (initial) handle(initial as never);
-    const subscription = module.addNotificationResponseReceivedListener(response => handle(response as never));
-    return () => subscription.remove();
+    // The native last-response lookup can be slow. Subscribe before
+    // doing it, so a new tap is not lost while the old response loads.
+    // A valid live tap supersedes the startup replay; duplicate
+    // identifiers are still handled exactly once.
+    const subscription = module.addNotificationResponseReceivedListener(response => {
+      if (handle(response as never)) sawLiveTap = true;
+    });
+    // Return the subscription cleanup immediately, independently of
+    // the native lookup. Its eventual response must not navigate an
+    // unmounted listener or a bridge with a newer navigation intent.
+    void Promise.resolve().then(() => module.getLastNotificationResponseAsync()).then(initial => {
+      if (!initial || disposed || options?.isCurrent?.() === false) return;
+      if (sawLiveTap || options?.shouldReplayInitial?.() === false) {
+        rememberNotificationResponse(consumedStartupNotificationResponses, initial.notification.request.identifier);
+        return;
+      }
+      handle(initial as never, true);
+    }).catch(() => undefined);
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      subscription.remove();
+    };
   } catch {
     return () => undefined;
   }

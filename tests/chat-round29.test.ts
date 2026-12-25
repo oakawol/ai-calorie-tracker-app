@@ -169,7 +169,7 @@ describe('round 29 finding 4 cancel video during complete', () => {
       videoQueue.indexOf('async function completeOnServer'),
     );
     expect(finish).toContain('cancelledVideoClientIds.has(record.clientMessageId)');
-    expect(finish).toContain('await unsendLandedVideo(record, messageId);');
+    expect(finish).toContain('await unsendLandedVideo(saved, messageId)) await removeCancelledRecord(saved);');
     expect(finish).toContain('return false;');
     const unsend = videoQueue.slice(
       videoQueue.indexOf('async function unsendLandedVideo'),

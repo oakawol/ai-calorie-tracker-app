@@ -1,3 +1,4 @@
+import { scrubRoomReplyQuotes, type RoomReplyQuote } from './roomReplyPrivacy';
 // Pure helpers for instant DM loading.
 // Cached rooms and messages open first. Fresh server data merges behind.
 
@@ -22,6 +23,7 @@ export interface CacheMessageLike {
   createdAt: number;
   seq?: number;
   clientMessageId?: string;
+  replyTo?: RoomReplyQuote | null;
   queued?: boolean;
   queueSeq?: number;
   localUri?: string;
@@ -516,6 +518,15 @@ export function fresherMessage<T extends CacheMessageLike>(local: T, fetched: T)
 // A historical page may contain messages not loaded when a socket
 // edit/hide arrived. Only reconcile IDs actually returned by the
 // page: never append an unrelated edit from the opening fence.
+// A successful HTTP status alone is not proof a delete landed.
+// Keep pending unsends until the server acknowledges this exact id.
+export function requireDeletedRoomMessage(value: unknown, messageId: string): void {
+  const message = value as { id?: unknown; deleted?: unknown } | null | undefined;
+  if (message?.id !== messageId || message.deleted !== true) {
+    throw new Error('Invalid delete response; will retry automatically.');
+  }
+}
+
 export function reconcileRoomHistoryRows<T extends CacheMessageLike>(
   incoming: readonly T[],
   roomId: string,
@@ -528,7 +539,7 @@ export function reconcileRoomHistoryRows<T extends CacheMessageLike>(
     const edited = edits?.get(message.id);
     rows.push(edited?.roomId === roomId ? fresherMessage(edited, message) : message);
   }
-  return rows;
+  return scrubRoomReplyQuotes(rows, removedIds);
 }
 
 // Merge a fetched page into the list currently on screen. The
@@ -883,5 +894,5 @@ export function filterTombstonedMessages<T extends CacheMessageLike>(
 ): T[] {
   if (!tombstones.length) return [...messages];
   const gone = new Set(tombstones);
-  return messages.filter(message => !gone.has(message.id));
+  return scrubRoomReplyQuotes(messages.filter(message => !gone.has(message.id)), gone);
 }

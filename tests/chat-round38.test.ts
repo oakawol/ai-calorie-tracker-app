@@ -194,7 +194,8 @@ describe('round 38 typing lane removal while finger down', () => {
     expect(lane).toContain('holdRemoval?: boolean;');
     expect(lane).toContain('if (!active && (!shown || holdRemoval)) return;');
     expect(lane).toContain('return () => { cancelled = true; animation.stop(); };');
-    expect(lane).toContain('outputRange: [0, laneHeight]');
+    expect(lane).toContain('height: animatedHeight');
+    expect(lane).toContain('toValue: active ? laneHeight : 0');
     expect(screen).toContain('holdRemoval={chatScrolling}');
     expect(screen).not.toContain('handlePresenceLaneRemoving');
   });

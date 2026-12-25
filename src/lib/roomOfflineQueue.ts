@@ -358,10 +358,19 @@ interface PendingQueueSave {
   scheduled: boolean;
 }
 const pendingQueueSaves = new Map<string, PendingQueueSave>();
+const activeQueueSaves = new Set<string>();
 // Retain a failed write/read batch in memory, scoped to its account.
 // The next save or load retries merging with the real stored rows.
 const failedQueueSaves = new Map<string, PendingQueueSave>();
 const queueClearGenerations = new Map<string, number>();
+
+// A strict commit normally already merged all prior snapshots. Keep
+// the ordinary snapshot save if another save is pending/in flight or a
+// read-back acknowledgment left an older failed batch to retry.
+export function hasUnsettledRoomQueueSave(userId: string): boolean {
+  const key = queueKey(userId);
+  return pendingQueueSaves.has(key) || activeQueueSaves.has(key) || failedQueueSaves.has(key);
+}
 
 function mergePendingQueue(stored: readonly QueuedRoomEntry[], batch: PendingQueueSave) {
   return mergeQueuedSnapshots(stored, [...batch.entries.values()])
@@ -394,31 +403,96 @@ export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promi
     void enqueueQueueOperation(async () => {
       // Take the batch first: saves arriving while this merge
       // runs form the next batch on the chain behind it.
+      activeQueueSaves.add(key);
       if (pendingQueueSaves.get(key) === batch) pendingQueueSaves.delete(key);
-      if ((queueClearGenerations.get(key) ?? 0) === generation) {
-        const failed = failedQueueSaves.get(key);
-        if (failed) {
-          const combined = mergePendingQueue(mergePendingQueue([], failed), batch);
-          batch.entries = new Map(combined.map(entry => [entry.clientId, entry]));
-          for (const id of failed.removals) batch.removals.add(id);
-        }
-        try {
-          const stored = await readQueueForMutation(key);
-          if ((queueClearGenerations.get(key) ?? 0) === generation) {
-            const merged = mergePendingQueue(stored, batch);
-            await AsyncStorage.setItem(key, JSON.stringify(merged));
-            failedQueueSaves.delete(key);
+      try {
+        if ((queueClearGenerations.get(key) ?? 0) === generation) {
+          const failed = failedQueueSaves.get(key);
+          if (failed) {
+            const combined = mergePendingQueue(mergePendingQueue([], failed), batch);
+            batch.entries = new Map(combined.map(entry => [entry.clientId, entry]));
+            for (const id of failed.removals) batch.removals.add(id);
           }
-        } catch {
-          if ((queueClearGenerations.get(key) ?? 0) === generation) {
-            failedQueueSaves.set(key, { ...batch, waiters: [], scheduled: false });
+          try {
+            const stored = await readQueueForMutation(key);
+            if ((queueClearGenerations.get(key) ?? 0) === generation) {
+              const merged = mergePendingQueue(stored, batch);
+              await AsyncStorage.setItem(key, JSON.stringify(merged));
+              failedQueueSaves.delete(key);
+            }
+          } catch {
+            if ((queueClearGenerations.get(key) ?? 0) === generation) {
+              failedQueueSaves.set(key, { ...batch, waiters: [], scheduled: false });
+            }
           }
         }
+      } finally {
+        activeQueueSaves.delete(key);
+        batch.waiters.forEach(resolve => resolve());
       }
-      batch.waiters.forEach(resolve => resolve());
     });
   }
   return done;
+}
+
+// Media enqueue needs a stronger guarantee than the ordinary optimistic
+// snapshot save. Do not publish a new row or release its source file
+// until its metadata is durable. Unsuccessful strict entries never enter
+// failedQueueSaves: an automatic retry must not silently send a draft
+// the caller still regards as unsent.
+export type RoomQueueCommitResult = 'committed' | 'failed' | 'uncertain' | 'invalidated';
+
+export function commitRoomQueueEntries(
+  userId: string,
+  entries: readonly QueuedRoomEntry[],
+  isCurrent: () => boolean = () => true,
+): Promise<RoomQueueCommitResult> {
+  const key = queueKey(userId);
+  const generation = queueClearGenerations.get(key) ?? 0;
+  const valid = () => (queueClearGenerations.get(key) ?? 0) === generation
+    && !entries.some(entry => isQueueEntryTerminal(entry));
+  const current = () => isCurrent() && valid();
+  // The caller owns these stable client ids and file URIs until the
+  // outcome is resolved. Repeating an uncertain commit with the same
+  // ids is safe; generating replacement ids could send a duplicate.
+  const sameEntry = (row: QueuedRoomEntry, entry: QueuedRoomEntry) =>
+    row.clientId === entry.clientId && row.roomId === entry.roomId
+    && row.kind === entry.kind && row.fileUri === entry.fileUri
+    && row.lensOverlayUri === entry.lensOverlayUri;
+  return enqueueQueueOperation(async () => {
+    if (!entries.length || !current()) return 'invalidated';
+    let stored: QueuedRoomEntry[];
+    try { stored = await readQueueForMutation(key); }
+    catch { return current() ? 'uncertain' : 'invalidated'; }
+    if (!current()) return 'invalidated';
+    const failed = failedQueueSaves.get(key);
+    const base = failed ? mergePendingQueue(stored, failed) : stored;
+    const merged = mergeQueuedSnapshots(base, entries);
+    if (!entries.every(entry => merged.some(row => sameEntry(row, entry)))) return 'invalidated';
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(merged));
+    } catch {
+      // Native storage may commit before reporting a bridge error.
+      // A readable matching row is confirmation, an empty result is
+      // failure, and an unreadable/partial result is uncertain.
+      if (!valid()) return 'invalidated';
+      try {
+        const readBack = await readQueueForMutation(key);
+        if (!valid()) return 'invalidated';
+        const count = entries.filter(entry => readBack.some(row => sameEntry(row, entry))).length;
+        if (count === entries.length) return 'committed';
+        return count === 0 ? 'failed' : 'uncertain';
+      } catch {
+        return valid() ? 'uncertain' : 'invalidated';
+      }
+    }
+    if (failedQueueSaves.get(key) === failed) failedQueueSaves.delete(key);
+    // An account clear or cancellation requested during the write
+    // is already queued behind this operation and takes precedence.
+    // A mere account/room switch after a successful write is NOT
+    // failure: the old owner's durable row still owns the copied file.
+    return valid() ? 'committed' : 'invalidated';
+  });
 }
 
 // Explicit serialized removal for a landed, cancelled or
@@ -588,6 +662,49 @@ export function clearPendingMessageUnsends(
   return mutatePendingUnsends(userId, items, true);
 }
 
+// A strict media draft can own a raw recording and a durable file
+// before its queue metadata commits. It intentionally is not part of
+// failedQueueSaves. Explicit account deletion must still find it,
+// without deleting another account's pending draft on a normal switch.
+type StrictDraftCleanup = { cleanup: () => void | Promise<void> };
+const strictDraftCleanups = new Map<string, Map<string, StrictDraftCleanup>>();
+
+export function registerStrictRoomQueueDraftCleanup(
+  userId: string,
+  clientId: string,
+  cleanup: () => void | Promise<void>,
+): () => void {
+  if (!userId || !clientId) return () => undefined;
+  let ownerDrafts = strictDraftCleanups.get(userId);
+  if (!ownerDrafts) {
+    ownerDrafts = new Map();
+    strictDraftCleanups.set(userId, ownerDrafts);
+  }
+  const registration = { cleanup };
+  ownerDrafts.set(clientId, registration);
+  return () => {
+    const current = strictDraftCleanups.get(userId);
+    if (current?.get(clientId) !== registration) return;
+    current.delete(clientId);
+    if (current.size === 0) strictDraftCleanups.delete(userId);
+  };
+}
+
+function clearStrictRoomQueueDrafts(userId: string): Promise<void> {
+  const ownerDrafts = strictDraftCleanups.get(userId);
+  if (!ownerDrafts) return Promise.resolve();
+  // Detach before calling user code, and stamp *all* ids before
+  // any callback or await. A delayed copy/commit sees cancellation
+  // even if another draft's cleanup throws or is slow.
+  strictDraftCleanups.delete(userId);
+  for (const clientId of ownerDrafts.keys()) markQueueClientCancelled(clientId);
+  const jobs = [...ownerDrafts.values()].map(({ cleanup }) => {
+    try { return Promise.resolve(cleanup()).catch(() => undefined); }
+    catch { return Promise.resolve(); }
+  });
+  return Promise.all(jobs).then(() => undefined);
+}
+
 /**
  * Account deletion clear for queued messages and pending unsends.
  * Queued secret messages live here with their media files and
@@ -600,6 +717,7 @@ export function clearRoomQueueForAccount(userId: string): Promise<void> {
   if (!userId) return Promise.resolve();
   const key = queueKey(userId);
   queueClearGenerations.set(key, (queueClearGenerations.get(key) ?? 0) + 1);
+  const strictCleanup = clearStrictRoomQueueDrafts(userId);
   pendingUnsendChanges.delete(pendingUnsendKey(userId));
   const failed = failedQueueSaves.get(key);
   if (failed) {
@@ -624,10 +742,13 @@ export function clearRoomQueueForAccount(userId: string): Promise<void> {
       clearQueueEntryRetry(entry.clientId);
     }
     await AsyncStorage.multiRemove([key, pendingUnsendKey(userId)]).catch(() => undefined);
-    await Promise.all(entries.flatMap(entry => [
-      removeQueuedFile(entry.fileUri),
-      removeQueuedFile(entry.lensOverlayUri),
-    ]));
+    await Promise.all([
+      strictCleanup,
+      ...entries.flatMap(entry => [
+        removeQueuedFile(entry.fileUri),
+        removeQueuedFile(entry.lensOverlayUri),
+      ]),
+    ]);
   });
 }
 

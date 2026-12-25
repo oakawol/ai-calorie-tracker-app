@@ -5,13 +5,6 @@ import { HEALTH_EXPORT_MAP_CAP, pruneHealthExportMap, trimHealthExportMap } from
 import { parseScannerNumber } from '../shared/ingredientEstimate';
 import { validateEstimate } from '../src/services/aiMealScanner';
 import { searchIndianFoods } from '../src/utils/foodSearch';
-import {
-  oracleChatConversations,
-  oracleCreateChatConversation,
-  oracleCreateCoachMemory,
-  oracleDeleteCoachMemory,
-  oracleListCoachMemories,
-} from '../src/lib/oracleAuth';
 import type { FoodHistoryEntry, IndianFood } from '../shared/types';
 
 vi.mock('expo-secure-store', () => ({
@@ -202,13 +195,30 @@ const conversation = (id: string) => ({
 });
 
 describe('round eighteen coach list cache', () => {
-  beforeEach(() => {
+  let oracleChatConversations: typeof import('../src/lib/oracleAuth').oracleChatConversations;
+  let oracleCreateChatConversation: typeof import('../src/lib/oracleAuth').oracleCreateChatConversation;
+  let oracleCreateCoachMemory: typeof import('../src/lib/oracleAuth').oracleCreateCoachMemory;
+  let oracleDeleteCoachMemory: typeof import('../src/lib/oracleAuth').oracleDeleteCoachMemory;
+  let oracleListCoachMemories: typeof import('../src/lib/oracleAuth').oracleListCoachMemories;
+
+  beforeEach(async () => {
     responses = [];
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
+    // Each case starts with a cold module-local TTL cache, regardless
+    // of test order. All requests remain isolated to the mocked fetch.
+    vi.resetModules();
+    ({
+      oracleChatConversations,
+      oracleCreateChatConversation,
+      oracleCreateCoachMemory,
+      oracleDeleteCoachMemory,
+      oracleListCoachMemories,
+    } = await import('../src/lib/oracleAuth'));
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('conversations dedupe in flight, cache for sixty seconds, then force', async () => {

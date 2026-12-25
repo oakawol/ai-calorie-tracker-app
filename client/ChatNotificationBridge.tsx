@@ -9,13 +9,22 @@ import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache'
 import { setBackgroundStepsAccount, syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyGameMove, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
-import { getSocialUnreadRevision, isSocialUnreadHydrated, setSocialUnread, subscribeSocialUnread } from '../shared/socialUnread';
+import { getSocialUnreadRevision, setSocialUnread, subscribeSocialUnreadBadgeSnapshot } from '../shared/socialUnread';
 import { secretUnreadCount, socialUnreadTotal } from '../shared/secretChat';
 import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync';
+import { createUnreadBadgeWriter } from '../shared/unreadBadgeWriter';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 import { roomDisplayTitle } from '../shared/chatProfile';
 import { createActivationTracker, createActivationFlight } from '../shared/resumeWork';
+
+// One writer even across bridge remounts; an issued native call cannot be
+// cancelled, so a new bridge waits for it before writing its latest total.
+const unreadBadgeWriter = createUnreadBadgeWriter(async (total, isCurrent) => {
+  const module = await import('expo-notifications');
+  if (!isCurrent()) return undefined;
+  return module.setBadgeCountAsync(total);
+});
 
 // Inactive is a banner or a call screen over the app. The person is
 // still here. Only background means they left.
@@ -85,6 +94,9 @@ export default function ChatNotificationBridge() {
 
   useEffect(() => {
     let cancelled = false;
+    // Initial URL lookup can complete after a newer live notification
+    // tap or Linking event. Only the latest valid navigation wins.
+    let navigationIntent = 0;
     let remove: () => void = () => undefined;
     // Stamp the pending room with the signed in account before any
     // listener can open it. The tap handler sets nothing itself.
@@ -98,9 +110,11 @@ export default function ChatNotificationBridge() {
       else setPendingChatRoom(null);
     };
     void addNotificationTapListener((url, roomId) => {
+        if (cancelled) return;
+        navigationIntent += 1;
         if (roomId) stampPendingRoom(roomId);
         router.navigate(url as never);
-      })
+      }, { isCurrent: () => !cancelled, shouldReplayInitial: () => !cancelled && navigationIntent === 0 })
       .then(fn => {
         // Unmounted while the listener was loading: remove it now
         // instead of leaking a tap handler past cleanup.
@@ -109,18 +123,24 @@ export default function ChatNotificationBridge() {
       })
       .catch(() => undefined);
     const handleDeepLink = (url: string | null) => {
+      if (cancelled) return;
       // Secret ntfy taps use the root link and open Home only.
       if (url && /^(?:oakawol|reshape):\/\/?\/?(?:[?#].*)?$/i.test(url)) {
+        navigationIntent += 1;
         setPendingChatRoom(null);
         router.navigate('/' as never);
         return;
       }
       const parsed = parseChatDeepLink(url);
       if (!parsed) return;
+      navigationIntent += 1;
       if (parsed.roomId) stampPendingRoom(parsed.roomId);
       router.navigate('/chat' as never);
     };
-    void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
+    const initialIntent = navigationIntent;
+    void Linking.getInitialURL().then(url => {
+      if (!cancelled && navigationIntent === initialIntent) handleDeepLink(url);
+    }).catch(() => undefined);
     const linkSubscription = Linking.addEventListener('url', event => handleDeepLink(event.url));
     return () => {
       cancelled = true;
@@ -129,24 +149,18 @@ export default function ChatNotificationBridge() {
     };
   }, []);
 
-  // The OS app badge follows the displayed Social unread total on
-  // every change, secret count included once, so the badge and the
-  // tab never mismatch. One small native call per total change.
+  // Reconcile native badge writes independently of navigation renders.
+  // A failed same-total write can retry on a later authoritative snapshot
+  // or actual foreground transition without a retry timer.
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
-    let alive = true;
-    let lastSent = -1;
-    const unsubscribe = subscribeSocialUnread(total => {
-      // Before the first real total lands the value is a starting
-      // zero, not a read state. Writing it would clear the OS badge
-      // on every cold start before the unread poll returns.
-      if (!alive || !isSocialUnreadHydrated() || total === lastSent) return;
-      lastSent = total;
-      void import('expo-notifications')
-        .then(module => module.setBadgeCountAsync(total))
-        .catch(() => undefined);
+    const writer = unreadBadgeWriter.attach();
+    const unsubscribe = subscribeSocialUnreadBadgeSnapshot(writer.submit);
+    const activation = createActivationTracker(AppState.currentState);
+    const sub = AppState.addEventListener('change', state => {
+      if (activation.observe(state)) writer.retry();
     });
-    return () => { alive = false; unsubscribe(); };
+    return () => { unsubscribe(); sub.remove(); writer.dispose(); };
   }, []);
 
   useEffect(() => {

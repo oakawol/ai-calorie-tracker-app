@@ -32,6 +32,8 @@ interface LegacyFileSystem {
   deleteAsync?: (uri: string, options?: { idempotent?: boolean }) => Promise<void>;
 }
 
+let roomDownloadSequence = 0;
+
 export async function downloadRoomFile(
   url: string,
   headers: Record<string, string>,
@@ -40,15 +42,25 @@ export async function downloadRoomFile(
 ): Promise<RoomFileDownload> {
   const legacy = await import('expo-file-system/legacy').catch(() => null) as LegacyFileSystem | null;
   if (legacy?.cacheDirectory && legacy.createDownloadResumable) {
-    const fileUri = `${legacy.cacheDirectory}room-download-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const fileUri = `${legacy.cacheDirectory}room-download-${Date.now()}-${++roomDownloadSequence}-${Math.random().toString(36).slice(2)}`;
     const task = legacy.createDownloadResumable(url, fileUri, { headers });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let downloadJob: Promise<LegacyDownloadResult | undefined | null> | null = null;
+    let settled = false;
+    const deleteTemporary = async () => {
+      try { await legacy.deleteAsync?.(fileUri, { idempotent: true }); }
+      catch { /* best effort cleanup of this attempt's private file */ }
+    };
     try {
+      downloadJob = task.downloadAsync();
+      void downloadJob.then(() => { settled = true; }, () => { settled = true; });
       const result = await Promise.race([
-        task.downloadAsync(),
+        downloadJob,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            void task.cancelAsync().catch(() => undefined);
+            // Native cancellation can reject, throw, or finish late.
+            // None of these may delay the user-facing deadline.
+            try { void task.cancelAsync().catch(() => undefined); } catch { /* native task may already be gone */ }
             reject(new Error(unavailableMessage));
           }, timeoutMs);
         }),
@@ -73,7 +85,13 @@ export async function downloadRoomFile(
         mimeType: contentType ? contentType.split(';')[0] || null : null,
       };
     } catch (error) {
-      await legacy.deleteAsync?.(fileUri, { idempotent: true }).catch(() => undefined);
+      // Delete the current partial file now, then only if abandoned
+      // native work is still outstanding, delete again after its actual
+      // settlement. A failed/late cancel can create the file after the
+      // first cleanup. The unique URI ensures neither cleanup can touch
+      // a concurrent retry's successful download.
+      void deleteTemporary();
+      if (downloadJob && !settled) void downloadJob.then(deleteTemporary, deleteTemporary);
       throw error;
     } finally {
       if (timer) clearTimeout(timer);

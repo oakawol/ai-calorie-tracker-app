@@ -50,7 +50,7 @@ describe('chat search Lottie icon', () => {
     expect(roomChat).toContain('void hapticStrongSelection()');
     expect(roomChat).toContain('placeholder="Search in chat"');
     expect(roomChat).toContain("'0 of 0'");
-    expect(roomChat).toContain('top: floatingHeaderClearance - 4');
+    expect(roomChat).toContain('top: actualHeaderClearance - 4');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
   });
 

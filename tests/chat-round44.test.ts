@@ -41,8 +41,8 @@ describe('round44 full image reply command', () => {
     expect(toggleAt).toBeGreaterThanOrEqual(0);
     expect(toggleAt).toBeLessThan(enqueueAt);
     const toggleBranch = reply.slice(toggleAt, enqueueAt);
-    expect(toggleBranch).toContain("setFullImageReply('');");
-    expect(toggleBranch).toContain('setFullImageReplySent(false);');
+    expect(toggleBranch).toContain("clearSubmittedDraft(false);");
+    expect(reply).toContain("fullImageReplyRevisionRef.current === revision");
     expect(toggleBranch).toContain('return;');
     expect(reply).not.toContain('closeFullImage');
     expect(reply).not.toContain('setFullImage(null)');

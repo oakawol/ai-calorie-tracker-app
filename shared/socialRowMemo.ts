@@ -19,6 +19,7 @@ export interface SocialRowMemoProps {
   busy: boolean;
   notificationBusy: boolean;
   renderRowRef: unknown;
+  calendarKey?: string;
 }
 
 export function socialRowPropsEqual(
@@ -34,5 +35,6 @@ export function socialRowPropsEqual(
     && prev.dm === next.dm
     && prev.busy === next.busy
     && prev.notificationBusy === next.notificationBusy
-    && prev.renderRowRef === next.renderRowRef;
+    && prev.renderRowRef === next.renderRowRef
+    && prev.calendarKey === next.calendarKey;
 }

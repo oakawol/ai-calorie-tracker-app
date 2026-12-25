@@ -11,11 +11,13 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
 import { FeedbackPressable } from './Motion';
+import { useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 export default function UpdatePill() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const pathname = usePathname();
+  const canPresent = useAppOverlayPresentation(pathname);
   const { isDark } = useAppTheme();
   const onboarding = pathname === '/onboarding';
   const supported = getAppUpdateInfo().supported;
@@ -51,14 +53,14 @@ export default function UpdatePill() {
   }, [state]);
 
   useEffect(() => {
-    if (!supported || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
+    if (!supported || !canPresent || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
     const timer = setInterval(() => setDots(value => (value % 3) + 1), 420);
     return () => clearInterval(timer);
-  }, [dismissedKey, state, supported, updateKey]);
+  }, [canPresent, dismissedKey, state, supported, updateKey]);
 
   // Background checks run every 2 minutes. Showing Checking each time
   // flashes the pill over the header for no reason.
-  if (!supported || state === 'idle' || state === 'checking' || dismissedKey === `${updateKey}:${state}`) return null;
+  if (!supported || !canPresent || state === 'idle' || state === 'checking' || dismissedKey === `${updateKey}:${state}`) return null;
 
   const percent = downloadPercent(downloadProgress);
   const failure = state === 'ready' && applyFailure?.key === updateKey ? applyFailure.message : null;

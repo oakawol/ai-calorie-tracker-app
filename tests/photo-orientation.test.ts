@@ -91,7 +91,8 @@ describe('photo orientation', () => {
     expect(roomImageNeedsSafePreview('image/jpeg')).toBe(false);
     const actions = read('src/lib/roomPhotoActions.ts');
     expect(actions).toContain('roomOriginalSource(roomId, message.id)');
-    expect(actions).toContain('info.size === expectedBytes');
+    expect(actions).toContain('size === expectedBytes');
+    expect(actions).toContain('size = await complete(fileUri);');
   });
 
   it('covers food profile AI wallpaper album and chat camera paths', () => {

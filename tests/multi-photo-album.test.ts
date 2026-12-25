@@ -29,7 +29,7 @@ describe('multi photo album', () => {
     expect(roomChat).toContain('allowsMultipleSelection: true');
     expect(roomChat).toContain('selectionLimit: limit');
     expect(roomChat).toContain('orderedSelection: true');
-    expect(roomChat).toContain('Send {albumDraft.photos.length} photos');
+    expect(roomChat).toContain('Send ${albumDraft.photos.length} photos');
     expect(roomChat).toContain('Add more');
     expect(roomChat).toContain('Retry failed');
     expect(roomChat).toContain('Cancel album upload');

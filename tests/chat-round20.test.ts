@@ -115,7 +115,7 @@ describe('round 20 finding 2 pending room account guard', () => {
       notifications.indexOf('export async function addNotificationTapListener'),
     );
     expect(handler).not.toContain('if (roomId) setPendingChatRoom(roomId);');
-    expect(handler).toContain('if (url) onTap(url, roomId);');
+    expect(handler).toContain('onTap(url, roomId);');
     expect(bridge).toContain('if (ownerRef.current) setPendingChatRoom(roomId, ownerRef.current);');
     expect(bridge).toContain('else if (!readyRef.current) setPendingChatRoom(roomId);');
     expect(bridge).toContain('else setPendingChatRoom(null);');

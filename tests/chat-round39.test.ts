@@ -39,9 +39,9 @@ const serverMusic = readFileSync('server/calorie-api/room-music.mjs', 'utf8');
 describe('round 39 secret grace open room becomes secret', () => {
   it('local and socket secret changes clear the grace timer', () => {
     expect(screen).toContain(
-      'if (activeRoomId && activeRoom?.secret) clearSecretHideTimer();',
+      'if (showAiChat || !screenFocused) scheduleSecretHide();',
     );
-    expect(screen).toContain('}, [activeRoomId, activeRoom?.secret, clearSecretHideTimer]);');
+    expect(screen).toContain('}, [activeRoomId, activeRoom?.secret, showAiChat, screenFocused, clearSecretHideTimer, scheduleSecretHide]);');
     expect(screen).toContain("event.type === 'room_secret'");
     expect(screen).toContain('runChatToggleCommand(sentRoomId, sentDraft, captured)');
   });
@@ -295,10 +295,10 @@ describe('round 39 room message cache flush', () => {
       screen.indexOf('scrollToIndexRetryRef.current = 0;', screen.indexOf('const openRoom = useCallback')),
     );
     expect(open).toContain('flushRoomMessageCache();');
-    expect(screen).toContain("if (state === 'background') flushRoomMessageCache();");
-    expect(screen).toContain('cancelDeferredFocus(); flushRoomMessageCache();');
+    expect(screen).toContain("if (state === 'background') { stopTypingRef.current(); flushRoomMessageCache(); }");
+    expect(screen).toContain('cancelDeferredFocus(); if (isCapturedAccountCurrent(captured)) stopTypingRef.current(); flushRoomMessageCache();');
     expect(screen).toContain('pendingRoomMessageCacheRef.current = {');
-    expect(screen).toContain('cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, 600);');
+    expect(screen).toContain('cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, Math.min(600, Math.max(0, firstAt + 3000 - Date.now())));');
     expect(screen).toContain('useEffect(() => () => flushRoomMessageCache(), [flushRoomMessageCache]);');
   });
 });

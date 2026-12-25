@@ -26,6 +26,7 @@ import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus
 import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
 import { secretUnreadCount, socialUnreadTotal } from '../../shared/secretChat';
+import { requireDeletedRoomMessage } from '../../shared/roomCacheLogic';
 import type { AlbumActualUpdate } from '../../shared/roomChatLogic';
 import type { AlbumMyReaction } from '../../shared/chatReactions';
 import {
@@ -531,17 +532,19 @@ export async function leaveRoom(roomId: string): Promise<void> {
 
 let lastRoomProfileKey = '';
 let roomProfileInFlight: { key: string; job: Promise<void> } | null = null;
-export async function updateRoomProfile(displayName: string, avatarId?: string): Promise<void> {
+export async function updateRoomProfile(displayName: string, avatarId?: string, isCurrent: () => boolean = () => true): Promise<void> {
+  if (!isCurrent()) return;
   const { token, key: account } = await accountKey();
+  if (!isCurrent()) return;
   const key = `${account}:${JSON.stringify([displayName, avatarId ?? null])}`;
   if (key === lastRoomProfileKey && !roomProfileInFlight) return;
   while (roomProfileInFlight) {
     if (roomProfileInFlight.key === key) return roomProfileInFlight.job;
     await roomProfileInFlight.job.catch(() => undefined);
     // Never re-resolve queued old profile values under a new account.
-    if (await oracleSessionToken().catch(() => null) !== token) return;
+    if (await oracleSessionToken().catch(() => null) !== token || !isCurrent()) return;
   }
-  if (key === lastRoomProfileKey) return;
+  if (key === lastRoomProfileKey || !isCurrent()) return;
   const job = call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) }, 0, token)
     .then(() => { lastRoomProfileKey = key; });
   roomProfileInFlight = { key, job };
@@ -930,6 +933,23 @@ async function writeRoomFileAtomic(
   return file.uri;
 }
 
+// Native download completion (or HTTP 200) does not establish a
+// complete payload. Validate the temporary file/bytes before replacing
+// the destination, including cleanup of a stale invalidated download.
+function validateRoomDownloadedPayload(
+  FileClass: typeof import('expo-file-system').File,
+  bytes: Uint8Array | string,
+  expected: number,
+  stillValid: boolean,
+): void {
+  const size = typeof bytes === 'string' ? (new FileClass(bytes).size ?? 0) : bytes.byteLength;
+  if (stillValid && size > 0 && (!(expected > 0) || size === expected)) return;
+  if (typeof bytes === 'string') {
+    try { new FileClass(bytes).delete(); } catch { /* temp cleanup only */ }
+  }
+  throw new Error(stillValid ? 'This download was incomplete. Please try again.' : 'This message was deleted.');
+}
+
 export async function downloadRoomOriginal(roomId: string, message: RoomMessage): Promise<string> {
   if (message.deleted) throw new Error('This message was deleted.');
   const accountId = activeChatMediaCacheAccount();
@@ -949,10 +969,7 @@ async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage, ac
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const downloaded = await roomMediaDownload(roomId, message.id, 'original');
     const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
-    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
-      if (downloaded.fileUri) { try { new fs.File(downloaded.fileUri).delete(); } catch { /* temp cleanup only */ } }
-      throw new Error('This message was deleted.');
-    }
+    validateRoomDownloadedPayload(fs.File, bytes, expected, downloadStillValid(roomId, message.id, accountId, stamp));
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
       deleteEntry(new fs.File(uri));
@@ -976,8 +993,8 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
     const expected = message.originalBytes || message.bytes;
     if (!file.exists || (expected > 0 && file.size !== expected)) {
       const downloaded = await roomMediaDownload(roomId, message.id, 'original');
-    const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
-      if (!downloadStillValid(roomId, message.id, accountId, stamp)) throw new Error('This message was deleted.');
+      const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
+      validateRoomDownloadedPayload(fs.File, bytes, expected, downloadStillValid(roomId, message.id, accountId, stamp));
       const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
       if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
         deleteEntry(new fs.File(uri));
@@ -1139,6 +1156,7 @@ export async function editRoomMessage(roomId: string, messageId: string, text: s
 
 export async function deleteRoomMessage(roomId: string, messageId: string, knownToken?: string): Promise<RoomMessage> {
   const body = await call(`/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' }, 0, knownToken);
+  requireDeletedRoomMessage(body.message, messageId);
   return body.message as RoomMessage;
 }
 
@@ -2122,30 +2140,33 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
 
 // Library pages find recent media even when many newer text messages fill
 // the first chat page. This waits so opening a heavy chat stays light.
-const libraryPrimeKeys = new Set<string>();
-export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<void> {
+const libraryPrimeJobs = new Map<string, () => boolean>();
+export async function primeRoomMediaCacheFromLibrary(roomId: string, stillCurrent: () => boolean = () => true): Promise<void> {
   const accountId = activeChatMediaCacheAccount();
-  if (!accountId) return;
+  if (!accountId || !stillCurrent()) return;
   const primeKey = `${accountId}:${roomId}`;
-  if (libraryPrimeKeys.has(primeKey)) return;
-  libraryPrimeKeys.add(primeKey);
+  if (libraryPrimeJobs.get(primeKey)?.()) return;
+  const current = () => libraryPrimeJobs.get(primeKey) === current
+    && activeChatMediaCacheAccount() === accountId && stillCurrent();
+  libraryPrimeJobs.set(primeKey, current);
   try {
-  await new Promise(resolve => setTimeout(resolve, 8000));
-  if (activeChatMediaCacheAccount() !== accountId) return;
-  const found: RoomMessage[] = [];
-  let cursor: string | null = null;
-  for (let page = 0; page < 8; page += 1) {
-    if (activeChatMediaCacheAccount() !== accountId) return;
-    const result = await roomLibrary(roomId, 'media', cursor);
-    found.push(...result.items);
-    const photos = found.filter(message => message.kind === 'image' && !message.deleted).length;
-    const videos = found.filter(message => message.kind === 'video' && !message.deleted && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed').length;
-    if ((photos >= 10 && videos >= 10) || !result.hasMore || !result.nextCursor) break;
-    cursor = result.nextCursor;
-  }
-  if (activeChatMediaCacheAccount() === accountId) primeRoomMediaCache(roomId, found);
+    await new Promise(resolve => setTimeout(resolve, 8000));
+    if (!current()) return;
+    const found: RoomMessage[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 8; page += 1) {
+      if (!current()) return;
+      const result = await roomLibrary(roomId, 'media', cursor);
+      if (!current()) return;
+      found.push(...result.items);
+      const photos = found.filter(message => message.kind === 'image' && !message.deleted).length;
+      const videos = found.filter(message => message.kind === 'video' && !message.deleted && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed').length;
+      if ((photos >= 10 && videos >= 10) || !result.hasMore || !result.nextCursor) break;
+      cursor = result.nextCursor;
+    }
+    if (current()) primeRoomMediaCache(roomId, found);
   } finally {
-    libraryPrimeKeys.delete(primeKey);
+    if (libraryPrimeJobs.get(primeKey) === current) libraryPrimeJobs.delete(primeKey);
   }
 }
 
@@ -2164,9 +2185,9 @@ export async function roomImageBase64(roomId: string, messageId: string, message
   return bytesToBase64(bytes);
 }
 
-async function roomPhotoBytes(path: string, errorText: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+async function roomPhotoBytes(path: string, errorText: string, isCurrent: () => boolean = () => true): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in again.');
+  if (!token || !isCurrent()) throw new Error('Sign in again.');
   // Deadline through the body read: a hung wallpaper or icon
   // fetch used to leave the room background loading forever.
   const { bytes, contentType } = await fetchBytesWithTimeout(
@@ -2179,13 +2200,14 @@ async function roomPhotoBytes(path: string, errorText: string): Promise<{ bytes:
   return { bytes, mimeType };
 }
 
-async function roomPhotoDataUri(path: string, errorText: string): Promise<string> {
-  const { bytes, mimeType } = await roomPhotoBytes(path, errorText);
+async function roomPhotoDataUri(path: string, errorText: string, isCurrent?: () => boolean): Promise<string> {
+  const { bytes, mimeType } = await roomPhotoBytes(path, errorText, isCurrent);
+  if (isCurrent && !isCurrent()) throw new Error('Sign in again.');
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
-export async function roomWallpaperDataUri(roomId: string): Promise<string> {
-  return roomPhotoDataUri(`/rooms/${roomId}/wallpaper/media`, 'Background photo not found.');
+export async function roomWallpaperDataUri(roomId: string, isCurrent?: () => boolean): Promise<string> {
+  return roomPhotoDataUri(`/rooms/${roomId}/wallpaper/media`, 'Background photo not found.', isCurrent);
 }
 
 export async function roomIconDataUri(roomId: string): Promise<string> {
@@ -2212,10 +2234,7 @@ async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage, accoun
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const downloaded = await roomMediaDownload(roomId, message.id, 'preview');
     const bytes = downloaded.fileUri ?? downloaded.bytes ?? new Uint8Array();
-    if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
-      if (downloaded.fileUri) { try { new fs.File(downloaded.fileUri).delete(); } catch { /* temp cleanup only */ } }
-      throw new Error('This message was deleted.');
-    }
+    validateRoomDownloadedPayload(fs.File, bytes, expected, downloadStillValid(roomId, message.id, accountId, stamp));
     const uri = await writeRoomFileAtomic(fs.File, dir, finalName, bytes);
     if (!downloadStillValid(roomId, message.id, accountId, stamp)) {
       deleteEntry(new fs.File(uri));

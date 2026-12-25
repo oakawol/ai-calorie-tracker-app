@@ -84,7 +84,7 @@ describe('coach viewport following', () => {
 
   it('keeps keyboard and compact-width controls bounded without changing send or voice features', () => {
     const screen = readFileSync('client/screens/AiChatScreen.tsx', 'utf8');
-    expect(screen).toContain('maxHeight: keyboardOpen ? 74 : CHAT_INPUT_STYLE.maxHeight');
+    expect(screen).toContain('maxHeight: inputMaxHeight || (keyboardOpen ? 74 : CHAT_INPUT_STYLE.maxHeight)');
     expect(screen).toContain('const toolWidth = tinyChat ? 34 : 40');
     expect(screen).toContain("duration: reducedMotion || Platform.OS === 'android' ? 0");
     expect(screen).toContain('coachGestureRef.current = true;\n          cancelCoachScroll()');

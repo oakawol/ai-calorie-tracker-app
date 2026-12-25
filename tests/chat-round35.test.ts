@@ -152,7 +152,7 @@ describe('round 35 slow prefetch merge cache not overwrite', () => {
     expect(loaded?.messages.map(item => item.id)).toEqual(['m1', 'm2', 'm3']);
     expect(loaded?.hasMore).toBe(true);
     expect(loaded?.pinnedMessageIds).toEqual(['m3']);
-    expect(screen).toContain('{ prefetchStartedAt: now }');
+    expect(screen).toContain('{ prefetchStartedAt: now, writeFence, verifiedMembership: true }');
   });
 });
 

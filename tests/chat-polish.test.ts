@@ -53,7 +53,7 @@ describe('Instagram DM chat polish', () => {
   });
 
   it('uses plus and mic composer order', () => {
-    const plus = roomChat.indexOf("accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'}");
+    const plus = roomChat.indexOf("accessibilityLabel={keyboardDismissOnly ? keyboardDismissLabel ?? 'Hide keyboard to show chat controls' : attachOpen ? 'Close attachments' : 'Add to chat'}");
     const input = roomChat.indexOf('placeholder="Message"');
     const mic = roomChat.indexOf('accessibilityLabel="Record voice note"');
     expect(plus).toBeGreaterThan(-1);

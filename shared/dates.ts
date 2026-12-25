@@ -4,6 +4,13 @@ export function localDate(date: Date = new Date()): string {
   const day = date.getDate();
   return `${date.getFullYear()}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`;
 }
+/** A fresh formatter is needed here: cached Intl instances retain the
+ * previous timezone. Call only on the existing calendar rollover/activation.
+ * Some native runtimes do not expose a canonical IANA name. */
+export function deviceCalendarTimeZone(): string {
+  try { return new Intl.DateTimeFormat().resolvedOptions().timeZone || ''; }
+  catch { return ''; }
+}
 export function parseLocalDate(value: string): Date {
   if (value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) {
     throw new RangeError('Expected a date in YYYY-MM-DD format.');
@@ -88,19 +95,30 @@ export function calendarDayNumber(value: string): number {
   const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
   return era * 146097 + dayOfEra - 719468;
 }
+// Intl captures the device timezone when a formatter is constructed.
+// Format calendar-only labels using the date's local fields encoded as
+// UTC, so a later timezone change cannot move an already chosen day.
+export function localCalendarDateForIntl(date: Date): Date {
+  const result = new Date(0);
+  result.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  result.setUTCHours(12, 0, 0, 0);
+  return result;
+}
 const FORMAT_DATE_DEFAULT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+const FORMAT_DATE_DEFAULT_UTC: Intl.DateTimeFormatOptions = { ...FORMAT_DATE_DEFAULT, timeZone: 'UTC' };
 let formatDateFormatter: Intl.DateTimeFormat | null | undefined;
 export function formatDate(value: string, options: Intl.DateTimeFormatOptions = FORMAT_DATE_DEFAULT): string {
   const date = parseLocalDate(value);
   if (options !== FORMAT_DATE_DEFAULT) return date.toLocaleDateString('en-US', options);
   if (formatDateFormatter === undefined) {
     try {
-      formatDateFormatter = new Intl.DateTimeFormat('en-US', FORMAT_DATE_DEFAULT);
+      formatDateFormatter = new Intl.DateTimeFormat('en-US', FORMAT_DATE_DEFAULT_UTC);
     } catch {
       formatDateFormatter = null;
     }
   }
-  return formatDateFormatter ? formatDateFormatter.format(date) : date.toLocaleDateString('en-US', options);
+  const calendar = localCalendarDateForIntl(date);
+  return formatDateFormatter ? formatDateFormatter.format(calendar) : calendar.toLocaleDateString('en-US', FORMAT_DATE_DEFAULT_UTC);
 }
 export function weekDates(endDate: string = localDate()): string[] {
   const shifted = calendarDayNumber(endDate) - 6 + 719468;
@@ -141,9 +159,9 @@ const shortDayLabels = new Array<string | undefined>(372);
 
 type LabelFormatKind = 'day' | 'weekday' | 'shortDay' | 'clock';
 const LABEL_FORMAT_OPTIONS: Record<LabelFormatKind, Intl.DateTimeFormatOptions> = {
-  day: { day: 'numeric', month: 'short', year: 'numeric' },
-  weekday: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
-  shortDay: { day: 'numeric', month: 'short' },
+  day: { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' },
+  weekday: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' },
+  shortDay: { day: 'numeric', month: 'short', timeZone: 'UTC' },
   clock: { hour: 'numeric', minute: '2-digit' },
 };
 const labelFormatters = new Map<LabelFormatKind, Intl.DateTimeFormat | null>();
@@ -158,10 +176,11 @@ function formatLabel(kind: LabelFormatKind, date: Date): string {
     }
     labelFormatters.set(kind, formatter);
   }
-  if (formatter) return formatter.format(date);
+  const calendar = kind === 'clock' ? date : localCalendarDateForIntl(date);
+  if (formatter) return formatter.format(calendar);
   return kind === 'clock'
     ? date.toLocaleTimeString([], LABEL_FORMAT_OPTIONS[kind])
-    : date.toLocaleDateString([], LABEL_FORMAT_OPTIONS[kind]);
+    : calendar.toLocaleDateString([], LABEL_FORMAT_OPTIONS[kind]);
 }
 
 function clockLabel(date: Date): string {
@@ -194,6 +213,28 @@ let lastDayStyle: ChatDayLabelStyle = 'plain';
 let lastDayTodayInt = Number.NaN;
 let lastDayLabel = '';
 
+function absoluteDayLabel(date: Date, dateInt: number, style: ChatDayLabelStyle): string {
+  const key = dateInt * 2 + (style === 'weekday' ? 1 : 0);
+  const cached = dayLabelCache.get(key);
+  if (cached !== undefined) return cached;
+  const label = formatLabel(style === 'weekday' ? 'weekday' : 'day', date);
+  dayLabelCache.set(key, label);
+  while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
+    const oldest = dayLabelCache.keys().next().value;
+    if (oldest === undefined) break;
+    dayLabelCache.delete(oldest);
+  }
+  return label;
+}
+
+/** Full local calendar label (never Today/Yesterday), for a multi-day group. */
+export function chatCalendarDateLabel(at: number, style: ChatDayLabelStyle = 'plain'): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const dateInt = date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+  return absoluteDayLabel(date, dateInt, style);
+}
+
 export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
   if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   const date = new Date(at);
@@ -208,21 +249,7 @@ export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now
   let label: string;
   if (dateInt === todayInt) label = 'Today';
   else if (dateInt === cachedYesterdayInt) label = 'Yesterday';
-  else {
-    const key = dateInt * 2 + (style === 'weekday' ? 1 : 0);
-    const cached = dayLabelCache.get(key);
-    if (cached !== undefined) {
-      label = cached;
-    } else {
-      label = formatLabel(style === 'weekday' ? 'weekday' : 'day', date);
-      dayLabelCache.set(key, label);
-      while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
-        const oldest = dayLabelCache.keys().next().value;
-        if (oldest === undefined) break;
-        dayLabelCache.delete(oldest);
-      }
-    }
-  }
+  else label = absoluteDayLabel(date, dateInt, style);
   lastDayInt = dateInt;
   lastDayStyle = style;
   lastDayTodayInt = todayInt;

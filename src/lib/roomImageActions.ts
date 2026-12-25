@@ -18,17 +18,19 @@ function hasNativeModule(names: string | string[]): boolean {
   }
 }
 
-export type SaveRoomImageResult = 'saved' | 'shared';
+export type SaveRoomImageResult = 'saved' | 'shared' | 'cancelled';
 
-export async function saveRoomImageToGallery(fileUri: string, mimeType: string): Promise<SaveRoomImageResult> {
+export async function saveRoomImageToGallery(fileUri: string, mimeType: string, isCurrent: () => boolean = () => true): Promise<SaveRoomImageResult> {
+  if (!isCurrent()) return 'cancelled';
   if (!hasNativeModule(['ExpoMediaLibrary', 'ExpoMediaLibraryNext'])) {
-    await shareRoomImage(fileUri, mimeType);
-    return 'shared';
+    await shareRoomImage(fileUri, mimeType, isCurrent);
+    return isCurrent() ? 'shared' : 'cancelled';
   }
   const mediaLibrary = await import('expo-media-library').catch(() => null);
+  if (!isCurrent()) return 'cancelled';
   if (!mediaLibrary?.saveToLibraryAsync) {
-    await shareRoomImage(fileUri, mimeType);
-    return 'shared';
+    await shareRoomImage(fileUri, mimeType, isCurrent);
+    return isCurrent() ? 'shared' : 'cancelled';
   }
   let granted = false;
   try {
@@ -37,6 +39,7 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
   } catch {
     granted = false;
   }
+  if (!isCurrent()) return 'cancelled';
   try {
     await mediaLibrary.saveToLibraryAsync(fileUri);
     return 'saved';
@@ -48,11 +51,16 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
   }
 }
 
-export async function shareRoomImage(fileUri: string, mimeType: string): Promise<void> {
+export async function shareRoomImage(fileUri: string, mimeType: string, isCurrent: () => boolean = () => true, onHandoff?: () => void): Promise<void> {
+  if (!isCurrent()) return;
   if (!fileUri) throw new Error('Photo file is not ready yet. Please try again.');
   if (hasNativeModule('ExpoSharing')) {
     const sharing = await import('expo-sharing').catch(() => null);
-    if (sharing?.shareAsync && await sharing.isAvailableAsync().catch(() => false)) {
+    if (!isCurrent()) return;
+    const available = sharing?.shareAsync && await sharing.isAvailableAsync().catch(() => false);
+    if (!isCurrent()) return;
+    if (sharing?.shareAsync && available) {
+      onHandoff?.();
       await sharing.shareAsync(fileUri, { mimeType, dialogTitle: 'Share photo' });
       return;
     }
@@ -60,7 +68,9 @@ export async function shareRoomImage(fileUri: string, mimeType: string): Promise
       throw new Error('Sharing is not available on this phone right now. Please try again.');
     }
   }
+  if (!isCurrent()) return;
   if (Platform.OS === 'ios') {
+    onHandoff?.();
     await Share.share({ url: fileUri });
     return;
   }
@@ -72,10 +82,11 @@ export async function shareRoomImage(fileUri: string, mimeType: string): Promise
     : 'You need the latest app update to share this photo as a file.');
 }
 
-export async function copyRoomImage(base64: string): Promise<boolean> {
+export async function copyRoomImage(base64: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isCurrent()) return false;
   if (!hasNativeModule('ExpoClipboard')) return false;
   const clipboard = await import('expo-clipboard').catch(() => null);
-  if (!clipboard?.setImageAsync) return false;
+  if (!isCurrent() || !clipboard?.setImageAsync) return false;
   await clipboard.setImageAsync(base64);
   return true;
 }

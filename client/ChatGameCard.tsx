@@ -55,14 +55,11 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
   // tap) keeps the typed value if the move fails and must be retried.
   const guessCount = game.board.guesses?.length ?? 0;
   useEffect(() => { setGuess(''); }, [game.round, guessCount, me]);
-  // Local pending lock. Optimistic tic-tac-toe / connect-four moves do
-  // not set the parent busy flag, so Leave and Rematch stayed tappable
-  // while the move was still in flight and the tap was silently dropped
-  // by the parent in-flight guard. Lock this card until the server state
-  // arrives (version change), a non-optimistic busy cycle completes, an
-  // optimistic rollback restores the exact game object we sent from, or
-  // a safety timeout passes (the parent may have ignored the action
-  // because another game was busy, so no state change will ever come).
+  // Local pending lock covers the immediate tap before the parent busy
+  // render. The parent owns the full HTTP lifetime even for optimistic
+  // moves, so a newer socket version cannot unlock a second action early.
+  // Local state clears on version change, busy completion, rollback or
+  // the existing safety timeout; the parent lock is independent.
   const [pending, setPending] = useState(false);
   const pendingRef = useRef<{ version: number; game: ChatGameState; sawDifferent: boolean; sawBusy: boolean } | null>(null);
   useEffect(() => {

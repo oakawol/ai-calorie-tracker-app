@@ -218,6 +218,65 @@ export function resetActiveVoiceNote(): void {
   activeVoiceNote = null;
 }
 
+// Native recording and playback share an audio session on iOS. Block
+// new playback from the instant capture claims it, invalidate pending
+// playback fetches, and wait for any already-issued mode change before
+// enabling recording. No stale playback can later disable recording.
+export function createChatVoiceModeCoordinator(pausePlayback: () => void) {
+  let generation = 0;
+  let capture: symbol | null = null;
+  let playbackMode: Promise<unknown> = Promise.resolve();
+  const canPlayback = (epoch: number) => capture === null && generation === epoch;
+  return {
+    epoch: () => generation,
+    canPlayback,
+    async configurePlayback(epoch: number, configure: () => Promise<unknown>): Promise<boolean> {
+      if (!canPlayback(epoch)) return false;
+      const previous = playbackMode;
+      const next = previous.catch(() => undefined).then(async () => {
+        if (!canPlayback(epoch)) return false;
+        try { await configure(); } catch { /* playback may still be available */ }
+        return canPlayback(epoch);
+      });
+      playbackMode = next;
+      return next;
+    },
+    beginCapture() {
+      if (capture !== null) return null;
+      const token = Symbol('chat-recording');
+      capture = token;
+      generation += 1;
+      pausePlayback();
+      return { token, ready: playbackMode.catch(() => undefined) };
+    },
+    endCapture(token: symbol) {
+      if (capture === token) capture = null;
+    },
+  };
+}
+
+export const chatVoiceMode = createChatVoiceModeCoordinator(() => {
+  const previous = activeVoiceNote;
+  activeVoiceNote = null;
+  try { previous?.pause(); } catch { /* native player already gone */ }
+});
+
+// Native interruption can pause an already playing note without a
+// button tap. Keep the optimistic play intent while initial loading or
+// buffering, but clear it on a confirmed pause after actual playback.
+export function reconcileVoicePlaybackIntent(
+  desired: boolean,
+  established: boolean,
+  status: { playing?: boolean; isBuffering?: boolean; isLoaded?: boolean },
+): { desired: boolean; established: boolean; playing?: boolean } {
+  if (!desired) return { desired: false, established: false, playing: false };
+  if (status.playing === true) return { desired, established: true, playing: true };
+  if (status.playing === false && established && status.isBuffering === false && status.isLoaded !== false) {
+    return { desired: false, established: false, playing: false };
+  }
+  return { desired, established };
+}
+
 export function voicePlaybackProgress(currentTime: unknown, duration: unknown, fallbackDurationMs: unknown): number {
   const position = typeof currentTime === 'number' && Number.isFinite(currentTime) ? currentTime : 0;
   const total = typeof duration === 'number' && Number.isFinite(duration) && duration > 0

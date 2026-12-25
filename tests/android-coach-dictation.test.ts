@@ -26,8 +26,7 @@ describe('Android coach dictation recorder lifecycle', () => {
     const f = fixture();
     let current = true;
     const start = startCoachDictation(f.recorder, f.enable, f.restore, () => current);
-    await Promise.resolve();
-    expect(f.recorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(f.recorder.prepareToRecordAsync).toHaveBeenCalledTimes(1));
     current = false;
     f.release();
     expect(await start).toBe(false);
@@ -37,6 +36,7 @@ describe('Android coach dictation recorder lifecycle', () => {
     current = true;
     expect(await startCoachDictation(f.recorder, f.enable, f.restore, () => current)).toBe(true);
     expect(f.recorder.recordForDuration).toHaveBeenCalledWith(180);
+    await stopCoachDictation(f.recorder, f.restore);
   });
 
   it('stops a recorder paused by Android backgrounding before restoring audio mode', async () => {

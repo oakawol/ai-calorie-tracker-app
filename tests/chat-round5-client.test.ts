@@ -225,7 +225,7 @@ describe('OS badge sync', () => {
   });
 
   it('bridge writes the OS badge from the social total', () => {
-    expect(bridge).toContain('subscribeSocialUnread(total => {');
+    expect(bridge).toContain('subscribeSocialUnreadBadgeSnapshot(writer.submit)');
     expect(bridge).toContain('module.setBadgeCountAsync(total)');
     expect(bridge).not.toContain('clearChatBadge');
   });

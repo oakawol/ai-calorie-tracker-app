@@ -15,6 +15,7 @@ describe('round 47 fixes', () => {
 
   it('invalid streamed download temp file is removed', () => {
     const roomChat = read('src/lib/roomChat.ts');
-    expect(roomChat).toContain('new fs.File(downloaded.fileUri).delete()');
+    expect(roomChat).toContain('validateRoomDownloadedPayload(fs.File, bytes, expected, downloadStillValid(');
+    expect(roomChat).toContain('new FileClass(bytes).delete()');
   });
 });

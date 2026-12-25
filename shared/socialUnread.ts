@@ -21,6 +21,12 @@ let revision = 0;
 let hydrated = false;
 const listeners = new Set<(value: number) => void>();
 const secretListeners = new Set<(value: number) => void>();
+// Native badge reconciliation needs same-total authoritative refreshes and
+// resets. Keep them separate so the ordinary navigation UI does not rerender.
+const badgeListeners = new Set<(value: number | null) => void>();
+function notifyBadgeSnapshot(): void {
+  badgeListeners.forEach(listener => listener(hydrated ? displayedTotal() : null));
+}
 
 function displayedTotal(): number {
   return normalTotal + secretCount;
@@ -77,6 +83,7 @@ export function resetSocialUnread(): void {
   secretCount = 0;
   notifySecretCount(previousSecret);
   notifyDisplayed(previousDisplayed);
+  notifyBadgeSnapshot();
 }
 
 // Writes the normal total and, when given, the secret count. An
@@ -101,6 +108,7 @@ export function setSocialUnread(value: number, expectedRevision?: number, nextSe
   // First hydration notifies even at the same total, so the OS badge
   // writer learns the zero (or count) is real now.
   notifyDisplayed(previousDisplayed, !wasHydrated);
+  notifyBadgeSnapshot();
   return true;
 }
 
@@ -118,6 +126,7 @@ export function setSecretUnreadCount(value: number, expectedRevision?: number): 
   revision += 1;
   notifySecretCount(previousSecret);
   notifyDisplayed(previousDisplayed);
+  notifyBadgeSnapshot();
   return true;
 }
 
@@ -131,4 +140,10 @@ export function subscribeSecretUnreadCount(listener: (value: number) => void) {
   secretListeners.add(listener);
   listener(secretCount);
   return () => { secretListeners.delete(listener); };
+}
+
+export function subscribeSocialUnreadBadgeSnapshot(listener: (value: number | null) => void) {
+  badgeListeners.add(listener);
+  listener(hydrated ? displayedTotal() : null);
+  return () => { badgeListeners.delete(listener); };
 }

@@ -16,6 +16,7 @@ import BellOff from 'lucide-react-native/icons/bell-off';
 import Camera from 'lucide-react-native/icons/camera';
 import Globe from 'lucide-react-native/icons/globe';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Check from 'lucide-react-native/icons/check';
 import CheckCheck from 'lucide-react-native/icons/check-check';
@@ -62,6 +63,7 @@ import { cachedPhotoBubbleUri, clearPhotoBubbleCache, evictPhotoBubble, evictPho
 import { socialRowPropsEqual } from '../../shared/socialRowMemo';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior, roomChatListBottomPadding } from '../../shared/chatKeyboard';
+import { availableChatKeyboardLayout } from '../../shared/chatKeyboardLayout';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
@@ -70,7 +72,7 @@ import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAll
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
-import { applyVoicePlaybackRate, claimActiveVoiceNote, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
+import { applyVoicePlaybackRate, chatVoiceMode, claimActiveVoiceNote, reconcileVoicePlaybackIntent, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
@@ -107,7 +109,7 @@ import ChatGameCard from '../ChatGameCard';
 import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES, isChatGameInviteExpired, optimisticChatGameAction, shouldApplyGameHttpUpdate, shouldRollbackGameAction } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
-import { chatClockLabel, chatDayLabel, chatTimeLabel, localDate, sameChatTimestampMinute } from '../../shared/dates';
+import { chatCalendarDateLabel, chatClockLabel, chatDayLabel, chatTimeLabel, localDate, sameChatTimestampMinute } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { resolveFiberGoalG, resolveWaterGoalMl, stepsKcal, sumMacros } from '../../shared/nutrition';
 import { waterIsFloor } from '../../shared/water';
@@ -120,12 +122,13 @@ import { silentChatCommand } from '../../shared/silentChat';
 import { chatToggleBlockedByQueue, chatToggleCommand } from '../../shared/chatCommands';
 import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
-import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
+import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
-import { clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
+import { captureRoomCacheWriteFence, type RoomCacheWriteFence, clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
+import { protectRoomReplyQuote, restoreRoomReplyQuotes, scrubRoomReplyQuote, scrubRoomReplyQuotes } from '../../shared/roomReplyPrivacy';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
@@ -215,20 +218,21 @@ const RoomListSearch = React.memo(function RoomListSearch({ value, onChange, res
   </View>;
 });
 
-const RoomMessageSearch = React.memo(function RoomMessageSearch({ value, onChange, onClose, resetKey, countLabel, positionStyle, backgroundColor, borderColor, textColor, mutedColor }: {
+const RoomMessageSearch = React.memo(function RoomMessageSearch({ value, onChange, onClose, resetKey, countLabel, positionStyle, backgroundColor, borderColor, textColor, mutedColor, height = 48 }: {
   value: string;
   onChange: (next: string) => void;
   onClose: () => void;
   resetKey: string;
   countLabel: string;
   positionStyle: { top: number; left: number; right: number };
+  height?: number;
   backgroundColor: string;
   borderColor: string;
   textColor: string;
   mutedColor: string;
 }) {
   const { text, change } = useDebouncedSearchText(value, onChange, resetKey);
-  return <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', ...positionStyle, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor, borderColor }]}>
+  return <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', ...positionStyle, height, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor, borderColor }]}>
     <Search size={17} color={mutedColor} />
     <TextInput accessibilityLabel="Search messages in chat" autoFocus value={text} onChangeText={change}
       placeholder="Search in chat" placeholderTextColor={mutedColor}
@@ -310,6 +314,23 @@ function withReceiptState(current: RoomMessage[], merged: RoomMessage[]): RoomMe
   });
   return changed ? next : merged;
 }
+// A local page is not an authoritative server snapshot. Keep socket
+// arrivals that landed while storage was slow, and prefer the newer
+// live row on ties; server confirmations replace matching queued rows.
+function mergeOpeningRoomCache(cached: RoomMessage[], current: RoomMessage[], queued: RoomMessage[], roomId: string): RoomMessage[] {
+  const live = current.filter(item => item.roomId === roomId && !item.queued);
+  const merged = mergeMissingMessages(cached, live);
+  const identities = new Set(merged.map(clientMessageIdentity).filter(Boolean));
+  const ids = new Set(merged.map(item => item.id));
+  const pending = [...current.filter(item => item.roomId === roomId && item.queued), ...queued].filter(item => {
+    const identity = clientMessageIdentity(item);
+    if (ids.has(item.id) || (identity && identities.has(identity))) return false;
+    ids.add(item.id);
+    if (identity) identities.add(identity);
+    return true;
+  });
+  return resortQueuedBubbles(withReceiptState(current, [...merged, ...pending].sort(compareMessageOrder)));
+}
 function previewText(message: RoomMessage | null, me: string, memberCount = 2, members: ChatRoom['members'] = []): string {
   if (!message) return 'Room created. Send the first message.';
   const who = message.userId === me ? 'You: ' : memberCount > 2 ? `${message.senderName}: ` : '';
@@ -367,8 +388,10 @@ function useSocialAnimationActive(): boolean {
 
 function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; size?: number }) {
   const active = useSocialAnimationActive();
+  const reducedMotion = useReducedMotion();
   const pulse = useStableAnimatedValue(0);
   useEffect(() => {
+    if (reducedMotion) { pulse.setValue(0.5); return undefined; }
     if (!active) return undefined;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 1, duration: 650, useNativeDriver: true }),
@@ -376,7 +399,7 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
     ]));
     loop.start();
     return () => loop.stop();
-  }, [active, pulse]);
+  }, [active, pulse, reducedMotion]);
   return (
     <Animated.View
       accessibilityLabel="Recording audio"
@@ -506,6 +529,7 @@ const MemoSocialRow = React.memo(function MemoSocialRow({ room, index, actionsOp
   dm: object;
   busy: boolean;
   notificationBusy: boolean;
+  calendarKey: string;
   renderRowRef: React.MutableRefObject<SocialRowRender>;
 }) {
   void typers; void recorders; void me; void colors; void dm; void actionsOpen; void busy; void notificationBusy;
@@ -582,8 +606,9 @@ function RecordingBubble({ recorders, members, colors }: { recorders: VoiceRecor
     </View>
   );
 }
-function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: ReturnType<typeof useAppTheme>['colors'] }) {
+function TypingBubble({ typers }: { typers: TyperPresence[] }) {
   const active = useSocialAnimationActive();
+  const reducedMotion = useReducedMotion();
   const dm = dmChatTheme(useColorScheme());
   const [shown, setShown] = useState<TyperPresence[]>(typers);
   const anim = useStableAnimatedValue(typers.length ? 1 : 0);
@@ -592,6 +617,12 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
   useEffect(() => {
     const wasEmpty = previousTyperCount.current === 0;
     previousTyperCount.current = typers.length;
+    if (reducedMotion) {
+      anim.stopAnimation();
+      anim.setValue(typers.length ? 1 : 0);
+      setShown(current => typersVisibleEqual(current, typers) ? current : typers);
+      return;
+    }
     if (typers.length) {
       setShown(current => (typersVisibleEqual(current, typers) ? current : typers));
       if (wasEmpty) Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: true }).start();
@@ -600,8 +631,9 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
         if (finished) setShown([]);
       });
     }
-  }, [anim, typers]);
+  }, [anim, typers, reducedMotion]);
   useEffect(() => {
+    if (reducedMotion) { dots.forEach(dot => dot.setValue(0.5)); return undefined; }
     if (!shown.length || !active) return undefined;
     const loops = dots.map((dot, index) => Animated.loop(Animated.sequence([
       Animated.delay(index * 140),
@@ -611,102 +643,130 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
     ])));
     loops.forEach(loop => loop.start());
     return () => loops.forEach(loop => loop.stop());
-  }, [active, dots, shown.length]);
+  }, [active, dots, shown.length, reducedMotion]);
   if (!shown.length) return null;
-  const first = shown[0]!;
   return (
     <Animated.View
       accessibilityLabel={typingLabel(shown)}
       style={{
         alignSelf: 'flex-start',
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 8,
-        maxWidth: '100%',
-        minWidth: 0,
+        marginLeft: 6,
+        width: 68,
+        height: 32,
+        borderRadius: 17,
+        backgroundColor: dm.other,
+        justifyContent: 'center',
+        alignItems: 'center',
         opacity: anim,
-        transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+        transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }],
       }}
     >
-      <View style={{ width: 32, height: 32, borderRadius: 16, overflow: 'hidden', backgroundColor: dm.surfaceStrong, borderWidth: 0, borderColor: dm.line, alignItems: 'center', justifyContent: 'center' }}>
-        <ProfileAvatar name={first.displayName} userId={first.userId} avatarRef={first.avatarId} size={30} />
+      <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
+        style={{ position: 'absolute', left: -5, bottom: -1, width: 10, height: 12, transform: [{ scaleX: -1 }] }}>
+        <Svg width={10} height={12} viewBox="0 0 12 14">
+          <Path d={CHAT_BUBBLE_TAIL_PATH} fill={dm.other} />
+        </Svg>
       </View>
-      <View style={{ flexShrink: 1, minWidth: 0, backgroundColor: dm.other, borderColor: dm.line, borderWidth: 0, borderRadius: 22, borderBottomLeftRadius: 8, paddingHorizontal: 13, paddingVertical: 9, maxWidth: 320 }}>
-        <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, fontWeight: '800', marginBottom: 3 }}>
-          {shown.length === 1 ? first.displayName : typingLabel(shown).replace(' typing…', '')}
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 5, height: 12, alignItems: 'center' }}>
-          {dots.map((dot, index) => (
-            <Animated.View key={index} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dm.muted, opacity: dot.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }), transform: [{ translateY: dot.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }] }} />
-          ))}
-        </View>
+      <View accessible={false} style={{ flexDirection: 'row', gap: 5, height: 10, alignItems: 'center' }}>
+        {dots.map((dot, index) => (
+          <Animated.View key={index} style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: dm.muted, opacity: dot.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }), transform: [{ translateY: dot.interpolate({ inputRange: [0, 1], outputRange: [1, -2] }) }] }} />
+        ))}
       </View>
     </Animated.View>
   );
 }
 
-function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, reducedMotion }: {
+function ChatPresenceLane({ recorders, typers, members, colors, holdRemoval, reducedMotion, captureExpansionFollow }: {
   recorders: VoiceRecorderPresence[];
   typers: TyperPresence[];
   members: ChatRoom['members'];
   colors: ReturnType<typeof useAppTheme>['colors'];
   holdRemoval?: boolean;
   reducedMotion?: boolean;
+  captureExpansionFollow?: () => (() => void) | undefined;
 }) {
   const { height } = useWindowDimensions();
   const compact = height < 520;
   const active = recorders.length > 0 || typers.length > 0;
   const [shown, setShown] = useState(active);
-  const [measuredHeight, setMeasuredHeight] = useState(0);
-  const progress = useStableAnimatedValue(active ? 1 : 0);
   const lastPresence = useRef({ recorders, typers });
   if (active) lastPresence.current = { recorders, typers };
-  const laneHeight = Math.max(compact ? 66 : 76, measuredHeight);
-  // One layout animation drives the footer geometry. No manual
-  // pre-scroll or deferred extra follow competes with native clamp.
-  // Keep the last bubble during the short collapse, clipped to its
-  // shrinking real height; a new typist reverses that animation.
+  const shownRecorders = active ? recorders : lastPresence.current.recorders;
+  const shownTypers = active ? typers : lastPresence.current.typers;
+  const recording = shownRecorders.length > 0;
+  const minHeight = recording ? (compact ? 60 : 68) : (compact ? 34 : 36);
+  const marginTop = compact ? 6 : 8;
+  const [measuredHeight, setMeasuredHeight] = useState<{ recording: boolean; height: number } | null>(null);
+  const laneHeight = Math.max(minHeight + marginTop, measuredHeight?.recording === recording ? measuredHeight.height : 0);
+  const animatedHeight = useStableAnimatedValue(active ? laneHeight : 0);
+  const lastLaneTargetRef = useRef(active ? laneHeight : 0);
+  const settledLaneHeightRef = useRef<number | null>(null);
+  const expansionFollowRef = useRef(captureExpansionFollow);
+  const pendingExpansionSettleRef = useRef<(() => void) | undefined>(undefined);
+  expansionFollowRef.current = captureExpansionFollow;
+  // One real layout height owns show/hide and typing↔recording
+  // transitions. Changing the target does not resize the live
+  // footer until its animation advances. No manual pre-scroll.
   useEffect(() => {
+    if (!active) pendingExpansionSettleRef.current = undefined;
     if (!active && (!shown || holdRemoval)) return;
+    // If recording hands off to the smaller typing lane during a
+    // drag, keep the current reserved height until the drag ends.
+    if (holdRemoval && laneHeight < lastLaneTargetRef.current) return;
     if (active) setShown(true);
+    const target = active ? laneHeight : 0;
+    lastLaneTargetRef.current = target;
+    if (settledLaneHeightRef.current === target) return;
+    // An interrupted real transition is not settled even when the
+    // same target resumes after a drag or accessibility change.
+    settledLaneHeightRef.current = null;
     let cancelled = false;
-    const animation = Animated.timing(progress, {
-      toValue: active ? 1 : 0,
+    // A typing→recording target change may interrupt its own expansion
+    // before the throttled native scroll echo. Retain the original
+    // scoped true-end intent until an active animation settles.
+    if (active && !pendingExpansionSettleRef.current) pendingExpansionSettleRef.current = expansionFollowRef.current?.();
+    const animation = Animated.timing(animatedHeight, {
+      toValue: active ? laneHeight : 0,
       duration: reducedMotion ? 0 : 180,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     });
     animation.start(({ finished }) => {
+      if (finished && !cancelled) settledLaneHeightRef.current = target;
       if (finished && !cancelled && !active) setShown(false);
+      if (finished && !cancelled && active) {
+        const settleExpansion = pendingExpansionSettleRef.current;
+        pendingExpansionSettleRef.current = undefined;
+        settleExpansion?.();
+      }
     });
     return () => { cancelled = true; animation.stop(); };
-  }, [active, holdRemoval, progress, reducedMotion, shown]);
+  }, [active, holdRemoval, animatedHeight, laneHeight, reducedMotion, shown]);
   if (!shown && !active) return null;
-  const shownRecorders = active ? recorders : lastPresence.current.recorders;
-  const shownTypers = active ? typers : lastPresence.current.typers;
   return (
     <Animated.View pointerEvents="none" style={{
       overflow: 'hidden',
-      height: progress.interpolate({ inputRange: [0, 1], outputRange: [0, laneHeight] }),
-      opacity: progress,
+      height: animatedHeight,
+      opacity: animatedHeight.interpolate({ inputRange: [0, 36], outputRange: [0, 1], extrapolate: 'clamp' }),
     }}>
       <View
         onLayout={event => {
-          const next = event.nativeEvent.layout.height + (compact ? 6 : 8);
-          setMeasuredHeight(current => Math.abs(current - next) > 1 ? next : current);
+          const next = event.nativeEvent.layout.height + marginTop;
+          setMeasuredHeight(current => current?.recording === recording && Math.abs(current.height - next) <= 1
+            ? current : { recording, height: next });
         }}
         style={{
-          minHeight: compact ? 60 : 68,
+          minHeight,
           justifyContent: 'flex-end',
-          marginTop: compact ? 6 : 8,
-          paddingTop: compact ? 4 : 6,
-          paddingBottom: compact ? 2 : 4,
+          marginTop,
+          paddingTop: recording ? (compact ? 4 : 6) : (compact ? 0 : 2),
+          paddingBottom: recording ? (compact ? 2 : 4) : 2,
         }}
       >
-        {shownRecorders.length ? (
+        {recording ? (
           <RecordingBubble recorders={shownRecorders} members={members} colors={colors} />
         ) : (
-          <TypingBubble typers={shownTypers} colors={colors} />
+          <TypingBubble typers={shownTypers} />
         )}
       </View>
     </Animated.View>
@@ -864,6 +924,8 @@ function RoomPeerAvatar({ room, me, size }: { room: ChatRoom; me: string; size: 
   return <ProfileAvatar name={peer ? memberDisplayName(peer) : room.name} userId={peer?.userId} avatarRef={peer?.avatarId} size={size} />;
 }
 
+type VoicePlayerStatus = { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean; isBuffering?: boolean; isLoaded?: boolean };
+
 type VoicePlayerHandle = {
   play: () => void;
   pause: () => void;
@@ -874,20 +936,27 @@ type VoicePlayerHandle = {
   duration?: number;
   currentTime?: number;
   seekTo?: (seconds: number) => Promise<void>;
-  addListener?: (event: string, cb: (status: { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean }) => void) => { remove: () => void };
+  addListener?: (event: string, cb: (status: VoicePlayerStatus) => void) => { remove: () => void };
 };
 
-async function createVoicePlayer(uri: string, onStatus: (status: { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean }) => void): Promise<{ player: VoicePlayerHandle; sub: { remove: () => void } | null }> {
+async function createVoicePlayer(uri: string, epoch: number, onStatus: (status: VoicePlayerStatus) => void, isCurrent: () => boolean = () => true): Promise<{ player: VoicePlayerHandle; sub: { remove: () => void } | null }> {
+  if (!isCurrent()) throw new Error('unmounted');
   const audio = await import('expo-audio').catch(() => null);
+  if (!isCurrent()) throw new Error('unmounted');
   if (!audio || typeof audio.createAudioPlayer !== 'function') throw new Error('unavailable');
-  try { await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { /* keep going */ }
+  if (!await chatVoiceMode.configurePlayback(epoch, async () => {
+    // The queued native mode change may execute after a different
+    // screen has replaced this player request.
+    if (isCurrent()) await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+  }) || !chatVoiceMode.canPlayback(epoch)) throw new Error('recording');
+  if (!isCurrent()) throw new Error('unmounted');
   const player = audio.createAudioPlayer({ uri }, { updateInterval: 100 }) as unknown as VoicePlayerHandle;
   let sub: { remove: () => void } | null = null;
   try { sub = player.addListener?.('playbackStatusUpdate', onStatus) ?? null; } catch { sub = null; }
   return { player, sub };
 }
 
-function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessage }: { roomId: string; message: RoomMessage; own: boolean; colors: ReturnType<typeof useAppTheme>['colors']; localPhotoUri?: string | null; isLiveMessage?: (messageId: string) => boolean }) {
+function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessage, isPlaybackCurrent }: { roomId: string; message: RoomMessage; own: boolean; colors: ReturnType<typeof useAppTheme>['colors']; localPhotoUri?: string | null; isLiveMessage?: (messageId: string) => boolean; isPlaybackCurrent?: () => boolean }) {
   const dm = dmChatTheme(useColorScheme());
   const { width: windowWidth } = useWindowDimensions();
   const [playing, setPlaying] = useState(false);
@@ -904,6 +973,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   // state lags behind player creation, so a double tap used to read
   // the same stale false twice and both taps played.
   const desiredPlayingRef = useRef(false);
+  const establishedPlaybackRef = useRef(false);
   const claimedVoiceIdRef = useRef<string | null>(null);
   const bars = useMemo(() => {
     if (message.waveform?.length) return normalizeWaveform(message.waveform, 24);
@@ -916,6 +986,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
 
   const pauseForOtherVoiceNote = useCallback(() => {
     desiredPlayingRef.current = false;
+    establishedPlaybackRef.current = false;
     claimedVoiceIdRef.current = null;
     try { playerRef.current?.pause(); } catch { void 0; }
     setPlaying(false);
@@ -923,6 +994,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
 
   const cleanup = useCallback(() => {
     desiredPlayingRef.current = false;
+    establishedPlaybackRef.current = false;
     if (claimedVoiceIdRef.current) {
       releaseActiveVoiceNote(claimedVoiceIdRef.current, pauseForOtherVoiceNote);
       claimedVoiceIdRef.current = null;
@@ -965,15 +1037,18 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
     return () => { alive = false; };
   }, [message.id]);
 
-  const ensurePlayer = async (): Promise<VoicePlayerHandle> => {
+  const ensurePlayer = async (epoch: number): Promise<VoicePlayerHandle> => {
+    if (!chatVoiceMode.canPlayback(epoch)) throw new Error('recording');
     if (playerRef.current) return playerRef.current;
     if (creatingRef.current) return creatingRef.current;
     const targetId = message.id;
+    const current = () => mountedRef.current && messageIdRef.current === targetId
+      && (!isLiveMessage || isLiveMessage(targetId)) && (!isPlaybackCurrent || isPlaybackCurrent());
     creatingRef.current = (async () => {
       if (message.mediaStatus === 'processing') throw new Error('preparing');
       const uri = message.localUri || await roomVoiceFileUri(roomId, message);
       if (!uri) throw new Error('queued');
-      const created = await createVoicePlayer(uri, status => {
+      const created = await createVoicePlayer(uri, epoch, status => {
         setProgress(voicePlaybackProgress(status.currentTime, status.duration, message.durationMs));
         if (status.didJustFinish) { setProgress(0); cleanup(); return; }
         if (status.playing && !desiredPlayingRef.current) {
@@ -981,14 +1056,21 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
           setPlaying(false);
           return;
         }
-        if (typeof status.playing === 'boolean') setPlaying(status.playing);
+        const intent = reconcileVoicePlaybackIntent(desiredPlayingRef.current, establishedPlaybackRef.current, status);
+        desiredPlayingRef.current = intent.desired;
+        establishedPlaybackRef.current = intent.established;
+        if (!intent.desired && claimedVoiceIdRef.current) {
+          releaseActiveVoiceNote(claimedVoiceIdRef.current, pauseForOtherVoiceNote);
+          claimedVoiceIdRef.current = null;
+        }
+        if (typeof intent.playing === 'boolean') setPlaying(intent.playing);
         if (status.playing && (status.duration ?? 0) > 0 && typeof status.playbackRate === 'number' && status.playbackRate > 0
           && Math.abs(status.playbackRate - speedRef.current) > 0.01 && rateFixesRef.current < 3) {
           rateFixesRef.current += 1;
           applyVoicePlaybackRate(playerRef.current, speedRef.current);
         }
-      });
-      if (!mountedRef.current || messageIdRef.current !== targetId) {
+      }, current);
+      if (!current() || !chatVoiceMode.canPlayback(epoch)) {
         try { created.sub?.remove(); } catch { void 0; }
         try { created.player.pause(); } catch { void 0; }
         try { created.player.remove?.(); } catch { void 0; }
@@ -1004,9 +1086,12 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   };
 
   const toggle = async () => {
+    const epoch = chatVoiceMode.epoch();
+    if (!chatVoiceMode.canPlayback(epoch)) return;
     if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) { cleanup(); return; }
     const desired = !desiredPlayingRef.current;
     desiredPlayingRef.current = desired;
+    establishedPlaybackRef.current = false;
     setPlaying(desired);
     if (!desired) {
       // Pause now if a player exists. If creation is still in
@@ -1024,8 +1109,8 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
     claimActiveVoiceNote(message.id, pauseForOtherVoiceNote);
     try {
       setError('');
-      const player = await ensurePlayer();
-      if (!desiredPlayingRef.current || messageIdRef.current !== message.id) {
+      const player = await ensurePlayer(epoch);
+      if (!chatVoiceMode.canPlayback(epoch) || !desiredPlayingRef.current || messageIdRef.current !== message.id) {
         try { player.pause(); } catch { void 0; }
         setPlaying(false);
         return;
@@ -1050,34 +1135,47 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   };
 
   const saveOriginal = async () => {
-    if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) return;
+    const owner = activeChatMediaCacheAccount();
+    const current = () => mountedRef.current && messageIdRef.current === message.id && !message.deleted
+      && owner === activeChatMediaCacheAccount() && (!isLiveMessage || isLiveMessage(message.id));
+    const discardIfGone = () => {
+      if (owner === activeChatMediaCacheAccount() && isLiveMessage && !isLiveMessage(message.id)) {
+        void removeRoomDownloadsForMessage(roomId, message.id, owner);
+      }
+    };
+    if (!current()) return;
     try {
       setError('');
       const uri = message.localUri || await downloadRoomOriginal(roomId, message);
-      if (isLiveMessage && !isLiveMessage(message.id)) {
-        void removeRoomDownloadsForMessage(roomId, message.id);
-        return;
-      }
+      if (!current()) { discardIfGone(); return; }
       const sharing = await import('expo-sharing').catch(() => null);
-      if (sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false)) {
+      const available = sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false);
+      if (!current()) { discardIfGone(); return; }
+      if (available && sharing) {
         await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Save original audio' });
+      } else if (Platform.OS === 'ios') {
+        await Share.share({ url: uri, title: message.fileName || 'Original audio' });
       } else {
-        await Share.share({ url: uri, title: message.fileName || 'Original audio', message: message.fileName || 'Original audio' });
+        // Android's React Native Share API sends text, not a file URI.
+        setError('File sharing is unavailable on this phone. Update the app and try again.');
       }
     } catch {
-      setError('Could not save the original audio. Tap download to try again.');
+      if (current()) setError('Could not save the original audio. Tap download to try again.');
     }
   };
 
   const seek = (fraction: number) => {
+    const epoch = chatVoiceMode.epoch();
+    if (!chatVoiceMode.canPlayback(epoch)) return;
     setProgress(fraction);
     void (async () => {
       try {
-        const player = await ensurePlayer();
+        const player = await ensurePlayer(epoch);
+        if (!chatVoiceMode.canPlayback(epoch)) return;
         const durationSec = player.duration && player.duration > 0 ? player.duration : message.durationMs / 1000;
         await player.seekTo?.(fraction * durationSec);
       } catch {
-        setError('Could not seek in the voice note 🐣');
+        if (chatVoiceMode.canPlayback(epoch)) setError('Could not seek in the voice note 🐣');
       }
     })();
   };
@@ -1125,7 +1223,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   );
 }
 
-function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, busy }: {
+function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, busy, isPlaybackCurrent }: {
   uri: string;
   durationMs: number;
   waveform: number[];
@@ -1133,6 +1231,7 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
   onDelete: () => void;
   onSend: () => void;
   busy: boolean;
+  isPlaybackCurrent?: () => boolean;
 }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -1143,15 +1242,18 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
   // Same desired tap state as voice bubbles: a double tap during
   // player creation must end paused, and only one note plays.
   const desiredPlayingRef = useRef(false);
+  const establishedPlaybackRef = useRef(false);
   const creatingRef = useRef<Promise<VoicePlayerHandle> | null>(null);
   const voiceNoteId = `preview:${uri}`;
   const pauseForOtherVoiceNote = useCallback(() => {
     desiredPlayingRef.current = false;
+    establishedPlaybackRef.current = false;
     try { playerRef.current?.pause(); } catch { /* ignore */ }
     setPlaying(false);
   }, []);
   const cleanup = useCallback(() => {
     desiredPlayingRef.current = false;
+    establishedPlaybackRef.current = false;
     releaseActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
     try { subRef.current?.remove(); } catch { /* ignore */ }
     subRef.current = null;
@@ -1168,20 +1270,28 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
       cleanup();
     };
   }, [cleanup]);
-  const ensurePlayer = async (): Promise<VoicePlayerHandle> => {
+  const ensurePlayer = async (epoch: number): Promise<VoicePlayerHandle> => {
+    if (!chatVoiceMode.canPlayback(epoch)) throw new Error('recording');
     if (playerRef.current) return playerRef.current;
     if (creatingRef.current) return creatingRef.current;
+    const current = () => mountedRef.current && (!isPlaybackCurrent || isPlaybackCurrent());
     creatingRef.current = (async () => {
-      const created = await createVoicePlayer(uri, status => {
+      const created = await createVoicePlayer(uri, epoch, status => {
         if (status.duration && status.duration > 0) setProgress(Math.min(1, (status.currentTime ?? 0) / status.duration));
         if (status.didJustFinish) { setProgress(0); cleanup(); }
         else if (status.playing && !desiredPlayingRef.current) {
           try { playerRef.current?.pause(); } catch { /* ignore */ }
           setPlaying(false);
         }
-        else if (typeof status.playing === 'boolean') setPlaying(status.playing);
-      });
-      if (!mountedRef.current) {
+        else {
+          const intent = reconcileVoicePlaybackIntent(desiredPlayingRef.current, establishedPlaybackRef.current, status);
+          desiredPlayingRef.current = intent.desired;
+          establishedPlaybackRef.current = intent.established;
+          if (!intent.desired) releaseActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
+          if (typeof intent.playing === 'boolean') setPlaying(intent.playing);
+        }
+      }, current);
+      if (!current() || !chatVoiceMode.canPlayback(epoch)) {
         try { created.sub?.remove(); } catch { /* ignore */ }
         try { created.player.pause(); } catch { /* ignore */ }
         try { created.player.remove?.(); } catch { /* ignore */ }
@@ -1200,8 +1310,11 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
         <FeedbackPressable
           accessibilityLabel={playing ? 'Pause voice preview' : 'Play voice preview'}
           onPress={() => void (async () => {
+            const epoch = chatVoiceMode.epoch();
+            if (!chatVoiceMode.canPlayback(epoch)) return;
             const desired = !desiredPlayingRef.current;
             desiredPlayingRef.current = desired;
+            establishedPlaybackRef.current = false;
             setPlaying(desired);
             if (!desired) {
               try { playerRef.current?.pause(); } catch { /* ignore */ }
@@ -1210,8 +1323,8 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
             }
             claimActiveVoiceNote(voiceNoteId, pauseForOtherVoiceNote);
             try {
-              const player = await ensurePlayer();
-              if (!desiredPlayingRef.current) {
+              const player = await ensurePlayer(epoch);
+              if (!chatVoiceMode.canPlayback(epoch) || !desiredPlayingRef.current) {
                 try { player.pause(); } catch { /* ignore */ }
                 setPlaying(false);
                 return;
@@ -1231,9 +1344,11 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
             playing={playing}
             own
             onSeek={fraction => {
+              const epoch = chatVoiceMode.epoch();
+              if (!chatVoiceMode.canPlayback(epoch)) return;
               setProgress(fraction);
-              void ensurePlayer()
-                .then(player => player.seekTo?.(fraction * ((player.duration && player.duration > 0) ? player.duration : durationMs / 1000)))
+              void ensurePlayer(epoch)
+                .then(player => chatVoiceMode.canPlayback(epoch) ? player.seekTo?.(fraction * ((player.duration && player.duration > 0) ? player.duration : durationMs / 1000)) : undefined)
                 .catch(() => undefined);
             }}
           />
@@ -1267,35 +1382,50 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
   const [previewBusy, setPreviewBusy] = useState(false);
   const downloadBusyRef = useRef(false);
   const previewBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const messageIdRef = useRef(message.id);
+  messageIdRef.current = message.id;
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const ext = (message.formatLabel || message.fileName?.split('.').pop() || 'file').toUpperCase().slice(0, 10);
   useEffect(() => {
     if (message.deleted) setPreviewOpen(false);
   }, [message.deleted]);
   const download = async () => {
     if (downloadBusyRef.current) return;
-    if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) { setPreviewOpen(false); return; }
+    const owner = activeChatMediaCacheAccount();
+    const current = () => mountedRef.current && messageIdRef.current === message.id && !message.deleted
+      && owner === activeChatMediaCacheAccount() && (!isLiveMessage || isLiveMessage(message.id));
+    const discardIfGone = () => {
+      if (owner === activeChatMediaCacheAccount() && isLiveMessage && !isLiveMessage(message.id)) {
+        void removeRoomDownloadsForMessage(roomId, message.id, owner);
+      }
+    };
+    if (!current()) return;
     if (message.queued) { setError('This will send when you are back online.'); return; }
     downloadBusyRef.current = true;
     setState('busy');
     setError('');
     try {
       const uri = await downloadRoomDocument(roomId, message);
-      if (isLiveMessage && !isLiveMessage(message.id)) {
-        void removeRoomDownloadsForMessage(roomId, message.id);
+      if (!current()) { discardIfGone(); return; }
+      const sharing = await import('expo-sharing').catch(() => null);
+      const available = sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false);
+      if (!current()) { discardIfGone(); return; }
+      if (available && sharing) {
+        await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Document' });
+      } else if (Platform.OS === 'ios') {
+        await Share.share({ url: uri, title: message.fileName || 'Document' });
+      } else {
         setState('idle');
-        setPreviewOpen(false);
+        setError('File sharing is unavailable on this phone. Update the app and try again.');
         return;
       }
-      setState('saved');
-      const sharing = await import('expo-sharing').catch(() => null);
-      if (sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false)) {
-        await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Document' });
-      } else {
-        await Share.share({ url: uri, title: message.fileName || 'Document', message: message.fileName || 'Document' });
-      }
+      if (current()) setState('saved');
     } catch {
-      setState('idle');
-      setError('Could not download the document. Tap download to try again.');
+      if (current()) {
+        setState('idle');
+        setError('Could not download the document. Tap download to try again.');
+      }
     } finally {
       downloadBusyRef.current = false;
     }
@@ -1994,11 +2124,12 @@ function CloseSheetButton({ onPress, colors }: { onPress: () => void; colors: Re
   );
 }
 
-function ReplyComposerCard({ roomId, message, editing, onCancel }: {
+function ReplyComposerCard({ roomId, message, editing, onCancel, compactHeight }: {
   roomId: string;
   message: RoomMessage;
   editing: boolean;
   onCancel: () => void;
+  compactHeight?: number;
 }) {
   const scheme = useColorScheme();
   const dm = dmChatTheme(scheme);
@@ -2015,6 +2146,20 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
     load(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => { if (alive) setThumb(null); });
     return () => { alive = false; };
   }, [message.id, message.kind, message.localUri, roomId, summary.showThumbnail]);
+  if (compactHeight !== undefined) return (
+    <ReplyPreviewBar style={{ ...styles.replyCard, height: compactHeight, marginBottom: 4, paddingVertical: 4,
+      backgroundColor: dm.surfaceStrong, borderColor: dark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)' }}>
+      <View style={[styles.replyAccentBar, { backgroundColor: dm.muted }]} />
+      <Text accessibilityLabel={`${summary.label}: ${summary.sender}: ${summary.text}`} numberOfLines={1}
+        style={{ flex: 1, minWidth: 0, color: dm.text, fontSize: 13.5, lineHeight: 18, fontWeight: '600' }}>
+        {summary.label}: {summary.sender} · {summary.text}
+      </Text>
+      <FeedbackPressable accessibilityLabel="Cancel reply or edit" onPress={onCancel} hitSlop={6}
+        style={[styles.replyClose, { backgroundColor: dark ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.07)' }]}>
+        <X size={15} color={dm.text} strokeWidth={2.6} />
+      </FeedbackPressable>
+    </ReplyPreviewBar>
+  );
   const voiceBars = message.kind === 'voice'
     ? normalizeWaveform(message.waveform?.length ? message.waveform : [0.3, 0.6, 0.9, 0.5, 0.75, 1, 0.55, 0.8, 0.4, 0.65, 0.3], 11)
     : [];
@@ -2174,6 +2319,9 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   blurTint: 'dark' | 'light';
   safeMode?: boolean;
   keyboardOpen: boolean;
+  inputMaxHeight?: number;
+  keyboardDismissOnly?: boolean;
+  keyboardDismissLabel?: string;
   onFocus: () => void;
   onBlur: () => void;
   onChangeText: (value: string) => void;
@@ -2184,7 +2332,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   onAttachmentAnchorLayout: (height: number) => void;
 }>(function RoomComposer({
   initialValue, busy, attachOpen, composerBottom, dm, floatingGlass, blurTint, safeMode = false,
-  keyboardOpen, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach, onAttachmentAnchorLayout,
+  keyboardOpen, inputMaxHeight, keyboardDismissOnly = false, keyboardDismissLabel, onFocus, onBlur, onChangeText, onSelectionChange, onSend, onRecord, onAttach, onAttachmentAnchorLayout,
 }, ref) {
   const [text, setText] = useState(initialValue);
   const inputRef = useRef<TextInput | null>(null);
@@ -2203,12 +2351,14 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <Animated.View onLayout={event => onAttachmentAnchorLayout(event.nativeEvent.layout.height)} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12, marginBottom: composerBottom }}>
-      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: floatingGlass.circle, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+    <Animated.View onLayout={event => onAttachmentAnchorLayout(event.nativeEvent.layout.height)} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12, marginBottom: composerBottom, ...(inputMaxHeight !== undefined ? { flexShrink: 0 } : {}) }}>
+      <FeedbackPressable accessibilityLabel={keyboardDismissOnly ? keyboardDismissLabel ?? 'Hide keyboard to show chat controls' : attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: !keyboardDismissOnly && attachOpen }} onPress={keyboardDismissOnly ? Keyboard.dismiss : onAttach} style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: floatingGlass.circle, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         {!safeMode && !keyboardOpen && <GuardedBlurView intensity={36} tint={blurTint} fallbackColor={floatingGlass.circle} />}
-        <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
-          <Plus size={24} color={floatingGlass.text} strokeWidth={2.4} />
-        </Animated.View>
+        {keyboardDismissOnly ? <ChevronDown size={24} color={floatingGlass.text} strokeWidth={2.4} /> : (
+          <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
+            <Plus size={24} color={floatingGlass.text} strokeWidth={2.4} />
+          </Animated.View>
+        )}
       </FeedbackPressable>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer }}>
       {!safeMode && !keyboardOpen && <GuardedBlurView intensity={36} tint={blurTint} fallbackColor={floatingGlass.composer} />}
@@ -2221,7 +2371,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={floatingGlass.muted}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 44, maxHeight: keyboardOpen ? 66 : 106, paddingTop: 10, paddingBottom: 10, paddingLeft: 14, paddingRight: 4 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: floatingGlass.text, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 44, maxHeight: inputMaxHeight ?? (keyboardOpen ? 66 : 106), paddingTop: 10, paddingBottom: 10, paddingLeft: 14, paddingRight: 4 }}
         onFocus={onFocus}
         onBlur={onBlur}
         onChangeText={value => {
@@ -2444,7 +2594,7 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
           : record.state === 'processing'
             ? 'Preparing video'
             : record.state === 'failed'
-              ? isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will retry while the app is open'
+              ? isMissingVideoUploadSource(record) ? 'Video source missing' : isPermanentVideoUploadFailure(record) ? 'Video upload stopped' : 'Video upload will retry while the app is open'
               : record.state === 'preparing' ? 'Waiting to upload' : 'Uploading video';
         return (
           <View key={record.clientMessageId} style={{ ...styles.replyBar, overflow: 'hidden', backgroundColor: glass.pill, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' }}>
@@ -2455,7 +2605,7 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
                 <View style={{ height: 4, borderRadius: 2, backgroundColor: accent, width: `${Math.round(fraction * 100)}%` }} />
               </View>
               <Text style={{ color: glass.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
-                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Retry or cancel it.' : record.pausedByUser ? 'Resume when you’re ready.' : record.state === 'preparing' ? 'Your video is queued safely.' : 'Keep the app open while this video uploads.'}
+                {record.state === 'processing' ? 'Best quality final video is being prepared.' : isMissingVideoUploadSource(record) ? 'Cancel and select the video again, or retry if the source is restored.' : isPermanentVideoUploadFailure(record) ? 'This video could not be sent. Retry or cancel it.' : record.pausedByUser ? 'Resume when you’re ready.' : record.state === 'preparing' ? 'Your video is queued safely.' : 'Keep the app open while this video uploads.'}
               </Text>
             </View>
             {record.state !== 'processing' && (
@@ -2482,8 +2632,28 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
   </>;
 }
 
+// A menu completion owns the exact panel session it started from.
+function useRoomListPanel() {
+  const [id, setIdState] = useState<string | null>(null);
+  const currentRef = useRef<{ id: string | null; revision: number }>({ id: null, revision: 0 });
+  const setId = useCallback((next: string | null | ((current: string | null) => string | null)) => {
+    const value = typeof next === 'function' ? next(currentRef.current.id) : next;
+    if (value === currentRef.current.id) return;
+    currentRef.current = { id: value, revision: currentRef.current.revision + 1 };
+    setIdState(value);
+  }, []);
+  const closeFor = useCallback((roomId: string) => {
+    const captured = currentRef.current;
+    return () => {
+      if (captured.id === roomId && currentRef.current === captured) setId(null);
+    };
+  }, [setId]);
+  return [id, setId, closeFor] as const;
+}
+
 export default function RoomChatScreen() {
-  const n = useNutritionPick(['authKind', 'profile', 'user']);
+  const n = useNutritionPick(['authKind', 'profile', 'user', 'calendarDate', 'calendarTimezoneOffset', 'calendarTimezoneId']);
+  const chatCalendarKey = `${n.calendarDate}:${n.calendarTimezoneOffset}:${n.calendarTimezoneId}`;
   const colorScheme = useColorScheme();
   const dm = useMemo(() => dmChatTheme(colorScheme), [colorScheme]);
   const { colors: appColors } = useAppTheme();
@@ -2561,6 +2731,7 @@ export default function RoomChatScreen() {
   const draftRef = useRef('');
   const draftsByRoomRef = useRef(new Map<string, string>());
   const composerRef = useRef<RoomComposerHandle | null>(null);
+  const replyFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const mentionQueryRef = useRef<string | null>(null);
   const draftCursorRef = useRef<number | null>(null);
@@ -2611,6 +2782,8 @@ export default function RoomChatScreen() {
   const [typersByRoom, setTypersByRoom] = useState<TypersByRoom>({});
   const [voiceRecorders, setVoiceRecorders] = useState<VoiceRecordersByRoom>({});
   const [replyTo, setReplyTo] = useState<RoomMessage | null>(null);
+  const replyTargetRef = useRef(replyTo);
+  replyTargetRef.current = replyTo;
   const [editing, setEditing] = useState<RoomMessage | null>(null);
   const [actionFor, setActionFor] = useState<RoomMessage | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -2644,11 +2817,21 @@ export default function RoomChatScreen() {
     animation.start(({ finished }) => { if (finished && current) setAttachMounted(false); });
     return () => { current = false; animation.stop(); };
   }, [showAttach, attachAnim, reducedMotion]);
-  const [showCreate, setShowCreate] = useState(false);
-  const [notificationRoomId, setNotificationRoomId] = useState<string | null>(null);
+  const [showCreate, setShowCreateState] = useState(false);
+  const createSheetRef = useRef({ visible: false, revision: 0 });
+  const setShowCreate = useCallback((visible: boolean) => {
+    createSheetRef.current = { visible, revision: createSheetRef.current.revision + 1 };
+    setShowCreateState(visible);
+  }, []);
+  const [notificationRoomId, setNotificationRoomId, closeNotificationRoom] = useRoomListPanel();
   const [notificationBusy, setNotificationBusy] = useState(false);
   const notificationBusyRef = useRef(false);
-  const [showJoin, setShowJoin] = useState(false);
+  const [showJoin, setShowJoinState] = useState(false);
+  const joinSheetRef = useRef({ visible: false, revision: 0 });
+  const setShowJoin = useCallback((visible: boolean) => {
+    joinSheetRef.current = { visible, revision: joinSheetRef.current.revision + 1 };
+    setShowJoinState(visible);
+  }, []);
   const [showMembers, setShowMembers] = useState(false);
   const [pfpView, setPfpView] = useState<{ name: string; userId?: string; avatarRef?: string } | null>(null);
   const [chatFontSize, setChatFontSize] = useState(16);
@@ -2656,6 +2839,7 @@ export default function RoomChatScreen() {
   const [showCamera, setShowCamera] = useState(false);
   const [cameraSession, setCameraSession] = useState(0);
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  const wallpaperPhotoJobsRef = useRef(new Map<string, Promise<string>>());
   const [wallpaperPhoto, setWallpaperPhoto] = useState<{ roomId: string; updatedAt: number; uri: string } | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [showRoomSearch, setShowRoomSearch] = useState(false);
@@ -2683,6 +2867,7 @@ export default function RoomChatScreen() {
   useEffect(() => subscribeSecretUnreadCount(setCoachUnreadCount), []);
   const showAiChatRef = useRef(showAiChat);
   showAiChatRef.current = showAiChat;
+  const roomNavigationIntentRef = useRef(0);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const [roomFilter, setRoomFilter] = useState<'all' | 'unread' | 'groups'>('all');
   // Secret reveal is memory only. It is never stored, and every exit
@@ -2771,15 +2956,20 @@ export default function RoomChatScreen() {
       expireSecretGrace();
     }, SECRET_REVEAL_GRACE_MS);
   }, [expireSecretGrace]);
-  const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
+  const [expandedRoomActionsId, setExpandedRoomActionsId, closeExpandedRoomActions] = useRoomListPanel();
   const openAiCoach = useCallback((prompt?: string) => {
     // Leaving the secret list into AI Coach starts the ten minute
     // grace. Opening Coach during a running grace never renews it.
     // Coming back to the secret list inside the grace cancels it.
     scheduleSecretHide();
+    roomNavigationIntentRef.current += 1;
+    showAiChatRef.current = true;
+    setNotificationRoomId(null);
+    setExpandedRoomActionsId(null);
     setAiInitialPrompt(prompt);
+    setLeavingChat(false);
     setShowAiChat(true);
-  }, [scheduleSecretHide]);
+  }, [scheduleSecretHide, setNotificationRoomId, setExpandedRoomActionsId]);
   const routeParams = useLocalSearchParams<{ coach?: string }>();
   useEffect(() => {
     if (routeParams.coach === '1') openAiCoach();
@@ -2790,14 +2980,30 @@ export default function RoomChatScreen() {
   const roomListScroll = useScrollEdgeHaptics();
   const messageScroll = useScrollEdgeHaptics();
   const [aiPreview, setAiPreview] = useState<{ text: string; time: number } | null>(null);
-  const [newRoomName, setNewRoomName] = useState('');
-  const [joinCode, setJoinCode] = useState('');
+  const [newRoomName, setNewRoomNameState] = useState('');
+  const [joinCode, setJoinCodeState] = useState('');
+  const setNewRoomName = useCallback((value: string) => {
+    createSheetRef.current.revision += 1;
+    setNewRoomNameState(value);
+  }, []);
+  const setJoinCode = useCallback((value: string) => {
+    joinSheetRef.current.revision += 1;
+    setJoinCodeState(value);
+  }, []);
   const [joinError, setJoinError] = useState('');
   const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const albumDraftSequenceRef = useRef(0);
-  const [albumDraft, setAlbumDraft] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
+  const [albumDraft, setAlbumDraftState] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
+  // Keep the latest sheet identity synchronous across native callbacks
+  // and asynchronous command/upload completion, even before a render.
+  const albumDraftRef = useRef<typeof albumDraft>(null);
+  const setAlbumDraft = useCallback((next: typeof albumDraft | ((current: typeof albumDraft) => typeof albumDraft)) => {
+    const value = typeof next === 'function' ? next(albumDraftRef.current) : next;
+    albumDraftRef.current = value;
+    setAlbumDraftState(value);
+  }, []);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<AlbumUploadTrack | null>(null);
   const fullImageRequestRef = useRef(0);
   const renderedFullImageRequest = fullImageRequestRef.current;
@@ -2810,6 +3016,7 @@ export default function RoomChatScreen() {
   const fullImageTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const manualJumpRequestRef = useRef(0);
+  const manualJumpTargetRef = useRef<{ token: number; request: number; messageId: string } | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
@@ -2820,10 +3027,18 @@ export default function RoomChatScreen() {
   const [fullImageSaveState, setFullImageSaveState] = useState<FullImageSaveState>('idle');
   const [fullImageSaveProgress, setFullImageSaveProgress] = useState<RoomPhotoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
   const [fullImageSaveError, setFullImageSaveError] = useState('');
-  const [fullImageReply, setFullImageReply] = useState('');
+  const [fullImageReply, setFullImageReplyState] = useState('');
+  const fullImageReplyRef = useRef('');
+  const fullImageReplyRevisionRef = useRef(0);
+  const fullImageReplySendRef = useRef<{ request: number; roomId: string; messageId: string } | null>(null);
+  const setFullImageReply = useCallback((value: string) => {
+    fullImageReplyRef.current = value;
+    fullImageReplyRevisionRef.current += 1;
+    setFullImageReplyState(value);
+  }, []);
   const [fullImageReplySending, setFullImageReplySending] = useState(false);
   const [fullImageReplySent, setFullImageReplySent] = useState(false);
-  const fullImageSaveMessageRef = useRef('');
+  const fullImageSaveMessageRef = useRef<{ pending: boolean } | null>(null);
   const fullImageScale = useStableAnimatedValue(1);
   const fullImageTranslateX = useStableAnimatedValue(0);
   const fullImageTranslateY = useStableAnimatedValue(0);
@@ -2864,7 +3079,14 @@ export default function RoomChatScreen() {
   const landedAlbumRef = useRef(new Map<string, { roomId: string; ids: Set<string> }>());
   const seenSocketMessageRef = useRef(new Set<string>());
   const handledDeletedRef = useRef(new Set<string>());
-  const albumSendingRef = useRef(false);
+  const albumSendingRef = useRef(new Set<number>());
+  const [, setAlbumSendRevision] = useState(0);
+  const markAlbumSending = (id: number, sending: boolean) => {
+    if (sending) albumSendingRef.current.add(id);
+    else albumSendingRef.current.delete(id);
+    setAlbumSendRevision(current => current + 1);
+  };
+  const albumDraftSending = !!albumDraft && albumSendingRef.current.has(albumDraft.id);
   // Cancelled and parked queue state lives in the shared
   // roomOfflineQueue registry, so the headless bridge flush
   // rechecks the same stamps this screen sets.
@@ -2878,9 +3100,14 @@ export default function RoomChatScreen() {
   const reactionChainRef = useRef(new Map<string, Promise<unknown>>());
   const pinSeqRef = useRef(0);
   const pinPendingRef = useRef(0);
+  // Socket freshness is separate from local action sequence: the
+  // server emits our own pin event before the HTTP response.
+  const pinSnapshotRevisionRef = useRef(0);
+  const deferredPinsRef = useRef<{ roomId: string; token: number; ids: string[] } | null>(null);
   const deletePendingRef = useRef<Set<string>>(new Set());
   const activeRoomRef = useRef<string | null>(null);
   const openRoomTokenRef = useRef(0);
+  const openingPageRef = useRef<{ token: number; request: number; applied: number; error: string } | null>(null);
   // Scope search deletion fences to this opening/account. A later
   // server page for the same opening cannot revive a removed result.
   const searchDeletedRef = useRef<{ roomId: string; token: number; ids: Set<string> } | null>(null);
@@ -2919,6 +3146,31 @@ export default function RoomChatScreen() {
     captured.accountId === generationAccountRef.current
     && captured.generation === accountGenerationRef.current
   ), []);
+  const capturePinPage = useCallback((roomId: string) => ({
+    roomId, token: openRoomTokenRef.current, revision: pinSnapshotRevisionRef.current,
+    pending: pinPendingRef.current > 0, account: captureAccount(),
+  }), [captureAccount]);
+  const applyPinPage = useCallback((stamp: ReturnType<typeof capturePinPage>, ids: string[]) => {
+    if (isCapturedAccountCurrent(stamp.account) && activeRoomRef.current === stamp.roomId
+      && openRoomTokenRef.current === stamp.token && pinSnapshotRevisionRef.current === stamp.revision
+      && !stamp.pending && pinPendingRef.current === 0) setPinnedIds(ids);
+  }, [isCapturedAccountCurrent]);
+  const settlePinOperation = useCallback((captured: CapturedAccount) => {
+    if (!isCapturedAccountCurrent(captured)) return;
+    pinPendingRef.current = Math.max(0, pinPendingRef.current - 1);
+    if (pinPendingRef.current > 0) return;
+    const deferred = deferredPinsRef.current;
+    deferredPinsRef.current = null;
+    if (!deferred || activeRoomRef.current !== deferred.roomId || openRoomTokenRef.current !== deferred.token) return;
+    // A newer socket event may be our own or a peer's. Show the
+    // latest known server state and reconcile once, fenced against
+    // any subsequent event or operation.
+    setPinnedIds(deferred.ids);
+    const stamp = capturePinPage(deferred.roomId);
+    void roomMessages(deferred.roomId, undefined, undefined, 1)
+      .then(result => applyPinPage(stamp, result.pinnedMessageIds ?? []))
+      .catch(() => undefined);
+  }, [capturePinPage, applyPinPage, isCapturedAccountCurrent]);
   const profileHandoffRef = useRef<(() => void) | null>(null);
   const finishProfileHandoff = useCallback(() => {
     const action = profileHandoffRef.current;
@@ -2944,7 +3196,7 @@ export default function RoomChatScreen() {
   fullImageRef.current = fullImage;
   const fullVideoRef = useRef<{ message: RoomMessage; autoSave: boolean } | null>(null);
   fullVideoRef.current = fullVideo;
-  const cameraContextRef = useRef<(CapturedAccount & { roomId: string; replyToId?: string; sourceDraft: string }) | null>(null);
+  const cameraContextRef = useRef<(CapturedAccount & { roomId: string; token: number; replyToId?: string; sourceDraft: string }) | null>(null);
   const musicExpandFetchRef = useRef('');
   // Deleted media closes its viewer and player at once and drops
   // every reply or action target pointing at it.
@@ -2952,6 +3204,7 @@ export default function RoomChatScreen() {
     roomId: string,
     messageId: string,
     identity?: { id: string; userId?: string; clientMessageId?: string },
+    persistTombstone = true,
   ) => {
     void removeRoomDownloadsForMessage(roomId, messageId);
     // Saved media, thumbnail fallback and photo bubble entries
@@ -2963,7 +3216,7 @@ export default function RoomChatScreen() {
     // Tombstone the id in the room cache, so an old cached
     // list or a stale save can never bring it back on the
     // next instant open.
-    if (generationAccountRef.current) {
+    if (persistTombstone && generationAccountRef.current) {
       void recordRoomTombstones(generationAccountRef.current, roomId, [messageId]);
     }
     if (activeRoomRef.current === roomId) {
@@ -2972,8 +3225,12 @@ export default function RoomChatScreen() {
         searchDeletedRef.current = { roomId, token, ids: new Set() };
       }
       searchDeletedRef.current.ids.add(messageId);
-      setSearchResults(current => current?.roomId === roomId && current.messages.some(item => item.id === messageId)
-        ? { ...current, messages: current.messages.filter(item => item.id !== messageId) } : current);
+      const gone = new Set([messageId]);
+      if (persistTombstone) {
+        setMessages(current => scrubRoomReplyQuotes(current, gone));
+        setSearchResults(current => current?.roomId === roomId
+          ? { ...current, messages: scrubRoomReplyQuotes(current.messages.filter(item => item.id !== messageId), gone) } : current);
+      }
     }
     setReplyTo(current => current?.id === messageId ? null : current);
     setEditing(current => current?.id === messageId ? null : current);
@@ -2983,7 +3240,7 @@ export default function RoomChatScreen() {
     const viewer = fullImageRef.current;
     if (viewer?.message.id === messageId) {
       fullImageRequestRef.current += 1;
-      fullImageSaveMessageRef.current = '';
+      fullImageSaveMessageRef.current = null;
       setFullImage(null);
       setFullImageReply('');
       setFullImageReplySent(false);
@@ -2995,7 +3252,7 @@ export default function RoomChatScreen() {
         ? { ...current, album: current.album?.filter(item => item.id !== messageId) }
         : current);
     }
-  }, []);
+  }, [setFullImageReply]);
   const roomsRef = useRef<ChatRoom[]>([]);
   // A system picker is part of sending media, not closing the
   // app, so the background handler below leaves secret chat
@@ -3010,8 +3267,10 @@ export default function RoomChatScreen() {
   const prefetchAtRef = useRef(0);
   const cacheSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRoomMessageCacheRef = useRef<{
+    firstAt: number;
     captured: CapturedAccount;
     roomId: string;
+    writeFence: RoomCacheWriteFence;
     messages: RoomMessage[];
     hasMore: boolean;
     pinnedIds: string[];
@@ -3041,6 +3300,7 @@ export default function RoomChatScreen() {
       tail.messages,
       tail.gapActive ? true : pending.hasMore,
       pending.pinnedIds,
+      { writeFence: pending.writeFence },
     );
   }, [isCapturedAccountCurrent]);
   const cancelRoomMessageCache = useCallback((roomId: string) => {
@@ -3083,6 +3343,7 @@ export default function RoomChatScreen() {
   const listLayoutHeightRef = useRef(0);
   const listContentHeightRef = useRef(0);
   const listOffsetYRef = useRef(0);
+  const searchViewportRef = useRef<{ roomId: string; token: number; intent: number; offset: number; atEnd: boolean; limit: number; restoring: boolean } | null>(null);
   const atBottomRef = useRef(true);
   // The truly end is tighter than the near bottom band.
   // Follow scrolls use this so reading a little above the
@@ -3092,6 +3353,7 @@ export default function RoomChatScreen() {
   // or jumping to history always cancels that intent.
   const composerFollowRoomRef = useRef<string | null>(null);
   const composerFollowFrameRef = useRef<number | null>(null);
+  const pendingPresenceFollowRef = useRef<(() => void) | null>(null);
   const [androidComposerFollower] = useState(createBoundedComposerFollower);
   const androidProgrammaticFollowRef = useRef(false);
   const [composerFollowRoom, setComposerFollowRoom] = useState<string | null>(null);
@@ -3102,6 +3364,7 @@ export default function RoomChatScreen() {
   }, [androidComposerFollower]);
   const cancelComposerFollow = useCallback(() => {
     composerFollowRoomRef.current = null;
+    pendingPresenceFollowRef.current = null;
     androidComposerFollower.cancel();
     androidProgrammaticFollowRef.current = false;
     setComposerFollowRoom(null);
@@ -3209,9 +3472,13 @@ export default function RoomChatScreen() {
   const messagesRef = useRef<RoomMessage[]>([]);
   const latestLiveMessage = useCallback((messageId: string): RoomMessage | null => {
     const latest = messagesRef.current.find(message => message.id === messageId);
-    return latest && !latest.deleted ? latest : null;
+    return latest && !latest.deleted && latest.roomId === activeRoomRef.current ? latest : null;
   }, []);
-  const isLiveMessage = useCallback((messageId: string): boolean => latestLiveMessage(messageId) !== null, [latestLiveMessage]);
+  const liveOpeningToken = openRoomTokenRef.current;
+  const liveAccountGeneration = accountGenerationRef.current;
+  const isLiveMessage = useCallback((messageId: string): boolean =>
+    openRoomTokenRef.current === liveOpeningToken && accountGenerationRef.current === liveAccountGeneration
+    && latestLiveMessage(messageId) !== null, [latestLiveMessage, liveOpeningToken, liveAccountGeneration]);
   const prevFollowMessagesRef = useRef<{ roomId: string | null; messages: RoomMessage[] }>({ roomId: null, messages: [] });
   const displayItemsRef = useRef<ChatDisplayItem[]>([]);
   const latestHeavyHeadRef = useRef<{ roomId: string | null; token: number; key: string | null } | null>(null);
@@ -3230,6 +3497,7 @@ export default function RoomChatScreen() {
   const localRoomExistenceRef = useRef(new Map<string, { seq: number; present: boolean; at: number }>());
   const [libraryRevision, setLibraryRevision] = useState(0);
   const refreshRoomsSeqRef = useRef(0);
+  const freshRoomListGenerationRef = useRef(-1);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordingNativeErrorRef = useRef<(() => void) | null>(null);
   const recorder = useAudioRecorder(ROOM_VOICE_RECORDING_OPTIONS, status => {
@@ -3238,7 +3506,10 @@ export default function RoomChatScreen() {
   const [recording, setRecording] = useState(false);
   const [recordPaused, setRecordPausedState] = useState(false);
   const recordDataRef = useRef<{ durationMs: number; summary: VoiceWaveformSummary }>({ durationMs: 0, summary: createVoiceWaveformSummary() });
-  const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
+  type VoicePreviewDraft = { uri: string; durationMs: number; waveform: number[]; roomId: string };
+  type PendingVoiceDraft = { preview: VoicePreviewDraft; entry: QueuedRoomEntry; copied: boolean; state: 'copying' | 'committing' | 'uncertain' | 'failed'; deleted?: boolean; unregister?: () => void };
+  const pendingVoiceDraftRef = useRef(new Map<string, PendingVoiceDraft>());
+  const [voicePreview, setVoicePreview] = useState<VoicePreviewDraft | null>(null);
   // Voice session tracking so a room switch cancels recording and
   // preview instead of carrying them into the next room. The session
   // number also drops start and stop work that finishes after a switch.
@@ -3248,10 +3519,11 @@ export default function RoomChatScreen() {
   // in flight. Cancel and pause taps land in that window because
   // the recording bar stays up until the stop settles.
   const voiceStoppingRef = useRef(false);
-  const voicePreviewRef = useRef<{ uri: string; durationMs: number; waveform: number[]; roomId: string } | null>(null);
+  const voicePreviewRef = useRef<VoicePreviewDraft | null>(null);
   const voiceSessionRef = useRef(0);
   const voiceStartingRef = useRef<number | null>(null);
   const voiceCleanupRef = useRef<Promise<void>>(Promise.resolve());
+  const voiceCaptureLeaseRef = useRef<symbol | null>(null);
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
   const setRecordingBoth = useCallback((value: boolean) => {
@@ -3262,7 +3534,7 @@ export default function RoomChatScreen() {
     recordPausedRef.current = value;
     setRecordPausedState(value);
   }, []);
-  const setVoicePreviewBoth = useCallback((value: { uri: string; durationMs: number; waveform: number[]; roomId: string } | null) => {
+  const setVoicePreviewBoth = useCallback((value: VoicePreviewDraft | null) => {
     voicePreviewRef.current = value;
     setVoicePreview(value);
   }, []);
@@ -3274,12 +3546,21 @@ export default function RoomChatScreen() {
       } catch { /* voice file cleanup is optional */ }
     }).catch(() => undefined)
   ), []);
-  const restoreVoicePlayback = useCallback(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }), []);
+  const restoreVoicePlayback = useCallback(async () => {
+    const lease = voiceCaptureLeaseRef.current;
+    try { await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); }
+    finally {
+      if (lease) chatVoiceMode.endCapture(lease);
+      if (voiceCaptureLeaseRef.current === lease) voiceCaptureLeaseRef.current = null;
+    }
+  }, []);
   const cancelVoiceSession = useCallback((updateUi = true) => {
     recordingNativeErrorRef.current = null;
     voiceSessionRef.current += 1;
     const preview = voicePreviewRef.current;
-    if (preview) deleteVoiceFile(preview.uri);
+    // A failed/uncertain durable commit still owns its source. Keep
+    // that draft scoped to its original account/chat while switching.
+    if (preview && ![...pendingVoiceDraftRef.current.values()].some(item => item.preview === preview)) deleteVoiceFile(preview.uri);
     if (recordingRef.current && !voiceStoppingRef.current) {
       // Own the old stop until it releases the audio session and deletes
       // its cache file. A mic tap in the next room must wait for it.
@@ -3340,7 +3621,10 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (!accountId) { videoUploadsRef.current = []; return; }
     const refreshedDoneIds = new Set<string>();
+    const effectAccount = captureAccount();
+    let alive = true;
     const unsubscribe = subscribeVideoUploads(records => {
+      if (!alive || !isCapturedAccountCurrent(effectAccount)) return;
       const mine = records.filter(record => record.accountId === accountId);
       videoUploadsRef.current = mine;
       for (const id of refreshedDoneIds) {
@@ -3349,25 +3633,32 @@ export default function RoomChatScreen() {
       const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current && !refreshedDoneIds.has(record.clientMessageId));
       if (done) {
         refreshedDoneIds.add(done.clientMessageId);
-        const captured = captureAccount();
+        const token = openRoomTokenRef.current;
         const atFetchStart = messagesRef.current;
         void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
-          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== done.roomId) return;
-          recordHistoryGaps(done.roomId, messagesRef.current, result.messages, {
+          if (!alive || !isCapturedAccountCurrent(effectAccount) || activeRoomRef.current !== done.roomId || openRoomTokenRef.current !== token) return;
+          const incoming = safeHistoryPage(done.roomId, result.messages);
+          recordHistoryGaps(done.roomId, messagesRef.current, incoming, {
             hasMoreBefore: result.hasMore, hasMoreAfter: false,
           });
-          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
+          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, incoming, atFetchStart, { freshComplete: !result.hasMore })));
         }).catch(() => undefined);
       }
     });
-    let alive = true;
-    void loadVideoUploads(accountId).then(records => { if (alive) videoUploadsRef.current = records; });
+    void loadVideoUploads(accountId).then(records => { if (alive && isCapturedAccountCurrent(effectAccount)) videoUploadsRef.current = records; });
     void reconcileVideoUploads(accountId);
     return () => { alive = false; unsubscribe(); };
-  }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps]);
+  }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps, safeHistoryPage]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  const [chatBodySize, setChatBodySize] = useState({ width: 0, height: 0 });
+  type OpeningMeasurement = { token: number; height: number };
+  const [accessoryTopMeasure, setAccessoryTopMeasure] = useState<OpeningMeasurement | null>(null);
+  const [accessoryBottomMeasure, setAccessoryBottomMeasure] = useState<OpeningMeasurement | null>(null);
+  const accessoryTopRef = useRef<View | null>(null);
+  const accessoryBottomRef = useRef<View | null>(null);
+  const [composerMeasure, setComposerMeasure] = useState<OpeningMeasurement | null>(null);
   const fullImageViewportRef = useRef<{ width: number; height: number } | null>(null);
   const fullImageWindowRef = useRef({ width: windowWidth, height: windowHeight });
   fullImageWindowRef.current = { width: windowWidth, height: windowHeight };
@@ -3425,6 +3716,8 @@ export default function RoomChatScreen() {
   };
   showRoomSearchRef.current = showRoomSearch;
   const screenFocused = useIsFocused();
+  const screenFocusedRef = useRef(screenFocused);
+  screenFocusedRef.current = screenFocused;
   useLayoutEffect(() => {
     if (!screenFocused && (recordingRef.current || voiceStartingRef.current !== null) && !voicePreviewRef.current) cancelVoiceSession();
   }, [cancelVoiceSession, screenFocused]);
@@ -3432,6 +3725,34 @@ export default function RoomChatScreen() {
   // now floats over the chat, so pause viewability/read tracking while
   // it covers messages without moving the message list.
   const renderedOpeningToken = openRoomTokenRef.current;
+  // A reused native View with an identical frame does not necessarily
+  // emit onLayout on a new chat opening. Renew its intrinsic accessory
+  // measurement once after commit, without remounting its stateful
+  // music/upload children. Real onLayout always wins over this fallback.
+  useLayoutEffect(() => {
+    if (!activeRoomId || !screenFocused || showAiChat) return;
+    const token = renderedOpeningToken;
+    const roomId = activeRoomId;
+    const captured = captureAccount();
+    let alive = true;
+    const renew = (ref: { current: View | null }, setter: (update: (current: OpeningMeasurement | null) => OpeningMeasurement | null) => void) => {
+      const node = ref.current;
+      if (!node) return;
+      try {
+        node.measure((_x, _y, _width, height) => {
+          if (!alive || ref.current !== node || openRoomTokenRef.current !== token || activeRoomRef.current !== roomId
+            || !screenFocusedRef.current || !isCapturedAccountCurrent(captured) || !Number.isFinite(height) || height <= 0) return;
+          // A clipped-zero measure is left unknown; the
+          // 1pt probe can report natural height when there is room.
+          // Do not replace any actual onLayout measurement for this token.
+          setter(current => current?.token === token ? current : { token, height });
+        });
+      } catch { /* the view can disappear during a navigation commit */ }
+    };
+    renew(accessoryTopRef, setAccessoryTopMeasure);
+    renew(accessoryBottomRef, setAccessoryBottomMeasure);
+    return () => { alive = false; };
+  }, [activeRoomId, screenFocused, showAiChat, renderedOpeningToken, captureAccount, isCapturedAccountCurrent]);
   const openingHidden = !!activeRoomId && revealedOpeningToken !== renderedOpeningToken;
   const chatCovered = openingHidden || !screenFocused || showAiChat || showRoomSearch || showAttach
     || !!actionFor || !!reactionFor || !!fullImage || !!fullVideo
@@ -3440,6 +3761,52 @@ export default function RoomChatScreen() {
     || musicExpanded
     || !!voicePreview;
   chatCoveredRef.current = chatCovered;
+  // Search is a different data set, not the bottom of real history.
+  // Preserve the pre-search viewport and restore it only on a plain
+  // close (an explicit jump owns its own positioning).
+  useLayoutEffect(() => {
+    if (showRoomSearch && activeRoomId) {
+      if (!searchViewportRef.current || searchViewportRef.current.token !== renderedOpeningToken || searchViewportRef.current.restoring) {
+        searchViewportRef.current = { roomId: activeRoomId, token: renderedOpeningToken, intent: manualJumpRequestRef.current,
+          offset: listOffsetYRef.current, atEnd: trulyAtEndRef.current, limit: heavyDisplayLimit, restoring: false };
+        // Never merge a new viewport with one source's old pre-search
+        // coverage. Keep lastViewableRef as the last genuine history view.
+        viewableBySourceRef.current = null;
+      }
+      return;
+    }
+    const snapshot = searchViewportRef.current;
+    if (!snapshot) return;
+    if (snapshot.roomId !== activeRoomId || snapshot.token !== renderedOpeningToken || snapshot.intent !== manualJumpRequestRef.current) {
+      searchViewportRef.current = null;
+      return;
+    }
+    snapshot.restoring = true;
+    setHeavyDisplayLimit(snapshot.limit);
+    let secondFrame: number | null = null;
+    const frame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        if (searchViewportRef.current !== snapshot) return;
+        if (showRoomSearchRef.current || activeRoomRef.current !== snapshot.roomId
+          || openRoomTokenRef.current !== snapshot.token || manualJumpRequestRef.current !== snapshot.intent) {
+          searchViewportRef.current = null;
+          return;
+        }
+        const end = Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current);
+        const offset = snapshot.atEnd ? end : Math.min(snapshot.offset, end);
+        listOffsetYRef.current = offset;
+        listRef.current?.scrollToOffset({ offset, animated: false });
+        searchViewportRef.current = null;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
+      if (searchViewportRef.current === snapshot && snapshot.restoring) searchViewportRef.current = null;
+    };
+  // The display limit is captured at search entry, not on every search result.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRoomSearch, activeRoomId, renderedOpeningToken]);
   useEffect(() => {
     if (!screenFocused || !activeRoomId || recording || voicePreview) setShowAttach(false);
   }, [screenFocused, activeRoomId, recording, voicePreview]);
@@ -3495,12 +3862,19 @@ export default function RoomChatScreen() {
   const chatDraggingRef = useRef(false);
   const resetChatViewport = useCallback(() => {
     cancelComposerFollow();
+    if (replyFocusTimerRef.current) clearTimeout(replyFocusTimerRef.current);
+    replyFocusTimerRef.current = null;
+    cameraContextRef.current = null;
+    setShowCamera(false);
+    searchViewportRef.current = null;
     if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
     chatScrollResumeRef.current = null;
     chatDraggingRef.current = false;
     setChatScrolling(false);
   }, [cancelComposerFollow]);
   useEffect(() => () => {
+    if (replyFocusTimerRef.current) clearTimeout(replyFocusTimerRef.current);
+    replyFocusTimerRef.current = null;
     if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
   }, []);
   useEffect(() => {
@@ -3548,15 +3922,25 @@ export default function RoomChatScreen() {
   secretListShowingRef.current = secretRevealed && !activeRoomId && !showAiChat;
   secretSurfaceRef.current = secretActiveRoomRef.current
     || (secretRevealed && !activeRoomId);
-  useLayoutEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId || showAiChat); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
+  useLayoutEffect(() => {
+    activeRoomRef.current = activeRoomId;
+    // The focus lifecycle owns global tab chrome and notification
+    // presence. A hidden mounted screen may receive late room data.
+    if (!screenFocused) return;
+    setActiveChatRoom(showAiChat ? null : activeRoomId, !showAiChat && secretActiveRoomRef.current);
+    setChatImmersive(!!activeRoomId || showAiChat);
+    setChatFullBleed(!!activeRoomId || showAiChat);
+  }, [activeRoomId, activeRoom?.secret, showAiChat, screenFocused]);
   // The open room can become secret in place through the
   // secret command or a socket update from another device.
   // That return to a secret surface cancels a grace timer
   // started earlier or expiry would close the room while it
   // is being read.
   useEffect(() => {
-    if (activeRoomId && activeRoom?.secret) clearSecretHideTimer();
-  }, [activeRoomId, activeRoom?.secret, clearSecretHideTimer]);
+    if (!activeRoomId || !activeRoom?.secret) return;
+    if (showAiChat || !screenFocused) scheduleSecretHide();
+    else clearSecretHideTimer();
+  }, [activeRoomId, activeRoom?.secret, showAiChat, screenFocused, clearSecretHideTimer, scheduleSecretHide]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
   // Back is instant with no reverse animation. The back button, swipe back
   // and Android back all land on the Social list right away. Leaving
@@ -3564,6 +3948,7 @@ export default function RoomChatScreen() {
   // secret list and starts the ten minute grace. Backgrounding is
   // the path that hides at once.
   const leaveChat = useCallback(() => {
+    roomNavigationIntentRef.current += 1;
     flushRoomMessageCache();
     flushPendingRead();
     resetSwipeScrollLock();
@@ -3595,6 +3980,7 @@ export default function RoomChatScreen() {
     setShowMembers(false);
     setPfpView(null);
     discardWallpaperDraft();
+    cameraContextRef.current = null;
     setShowCamera(false);
     setShowAttach(false);
     setShowEmoji(false);
@@ -3605,7 +3991,7 @@ export default function RoomChatScreen() {
     setToastText('');
     setToastAction(null);
     fullImageRequestRef.current += 1;
-    fullImageSaveMessageRef.current = '';
+    fullImageSaveMessageRef.current = null;
     setFullImageReplySending(false);
     setFullImageSaveState('idle');
     setFullImage(null);
@@ -3642,9 +4028,13 @@ export default function RoomChatScreen() {
     activeRoomRef.current = null;
     secretActiveRoomRef.current = false;
     setActiveRoomId(null);
-    setActiveChatRoom(null);
-    setChatImmersive(false);
-    setChatFullBleed(showAiChatRef.current);
+    // Expiry still clears the hidden room, but only the focused
+    // Social surface owns global navigation chrome and presence.
+    if (screenFocusedRef.current) {
+      setActiveChatRoom(null);
+      setChatImmersive(showAiChatRef.current);
+      setChatFullBleed(showAiChatRef.current);
+    }
     setLeavingChat(false);
     setNewBelowCount(0);
     newBelowIdsRef.current = new Set();
@@ -3664,11 +4054,21 @@ export default function RoomChatScreen() {
         else setShowAttach(false);
         return true;
       }
+      if (Platform.OS === 'android' && !showAiChat && showRoomSearch) {
+        setRoomSearch('');
+        setShowRoomSearch(false);
+        return true;
+      }
+      if (Platform.OS === 'android' && !showAiChat && showEmoji) {
+        setShowEmoji(false);
+        setStickerMode(false);
+        return true;
+      }
       leaveChat();
       return true;
     });
     return () => subscription.remove();
-  }, [activeRoomId, showAiChat, leaveChat, showAttach, attachPanel]));
+  }, [activeRoomId, showAiChat, leaveChat, showAttach, attachPanel, showRoomSearch, showEmoji]));
 
   useEffect(() => {
     const captured = captureAccount();
@@ -3724,13 +4124,25 @@ export default function RoomChatScreen() {
       const updatedAt = activeRoom.wallpaper.updatedAt ?? 0;
       setWallpaperPhoto(current => (current?.roomId === roomId && current.updatedAt === updatedAt ? current : null));
       const cancel = runAfterInteractions(() => {
-        roomWallpaperDataUri(roomId).then(uri => { if (alive && isCapturedAccountCurrent(captured) && uri) setWallpaperPhoto({ roomId, updatedAt, uri }); }).catch(() => { if (alive && isCapturedAccountCurrent(captured)) setWallpaperPhoto(null); });
+        const ownerCurrent = () => isCapturedAccountCurrent(captured);
+        if (!alive || !ownerCurrent()) return;
+        const key = JSON.stringify([captured.accountId, captured.generation, roomId, updatedAt]);
+        const jobs = wallpaperPhotoJobsRef.current;
+        let job = jobs.get(key);
+        if (!job) {
+          const pending = roomWallpaperDataUri(roomId, ownerCurrent).finally(() => {
+            if (jobs.get(key) === pending) jobs.delete(key);
+          });
+          jobs.set(key, pending);
+          job = pending;
+        }
+        job.then(uri => { if (alive && ownerCurrent() && uri) setWallpaperPhoto({ roomId, updatedAt, uri }); }).catch(() => { if (alive && ownerCurrent()) setWallpaperPhoto(null); });
       });
       return () => { alive = false; cancel(); };
     }
     setWallpaperPhoto(null);
     return () => { alive = false; };
-  }, [activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt, captureAccount, isCapturedAccountCurrent, showSharedWallpaper]);
+  }, [accountId, activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt, captureAccount, isCapturedAccountCurrent, showSharedWallpaper]);
 
   const queuedToMessage = useCallback((entry: QueuedRoomEntry): RoomMessage => {
     const replyTarget = entry.replyTo
@@ -3957,7 +4369,13 @@ export default function RoomChatScreen() {
     // Null tells a caller that this list never became current.
     if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured) || (stillCurrent && !stillCurrent())) return null;
     if (captured.accountId && result.me && result.me !== captured.accountId) return null;
+    freshRoomListGenerationRef.current = captured.generation;
     applyRooms(result.rooms, result.me, { unread: 'server', unreadSeqAtStart, fieldSeqAtStart, captured });
+    // Even an authoritative empty list must displace a stale local
+    // cache. The generic identical-list fast path may skip its save.
+    if (captured.accountId && !result.rooms.length && !roomsRef.current.length) {
+      void saveCachedRooms(captured.accountId, [], result.me, { immediate: true });
+    }
     result.rooms
       .filter(room => room.lastMessage && room.lastMessage.userId !== result.me)
       .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt, room.lastMessage!.seq));
@@ -3972,6 +4390,7 @@ export default function RoomChatScreen() {
         warmRooms.forEach(room => {
           // The active chat already loads/refreshes its own first page.
           if (activeRoomRef.current === room.id) return;
+          const writeFence = captureRoomCacheWriteFence(captured.accountId, room.id);
           void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
             .then(page => {
               if (isCapturedAccountCurrent(captured) && (!stillCurrent || stillCurrent())) {
@@ -3979,7 +4398,7 @@ export default function RoomChatScreen() {
                 // this refresh began instead of overwriting it.
                 return saveCachedRoomMessages(
                   captured.accountId, room.id, page.messages, page.hasMore, page.pinnedMessageIds,
-                  { prefetchStartedAt: now },
+                  { prefetchStartedAt: now, writeFence, verifiedMembership: true },
                 );
               }
               return undefined;
@@ -4005,30 +4424,31 @@ export default function RoomChatScreen() {
 
   const openRoom = useCallback(async (room: ChatRoom) => {
     const captured = captureAccount();
+    roomNavigationIntentRef.current += 1;
+    showAiChatRef.current = false;
+    setShowAiChat(false);
+    setNotificationRoomId(null);
+    setExpandedRoomActionsId(null);
+    setAiInitialPrompt(undefined);
+    setLeavingChat(false);
     flushRoomMessageCache();
     // Send the previous room's pending read mark now, before its
     // timer or in-memory mark is replaced by the new room.
     flushPendingRead();
     resetSwipeScrollLock();
     scrollToIndexRetryRef.current = 0;
-    if (typingRoomRef.current !== room.id && typingTimer.current) {
-      clearTimeout(typingTimer.current);
-      typingTimer.current = null;
-    }
-    if (typingActiveRef.current && typingRoomRef.current && typingRoomRef.current !== room.id) {
-      socketRef.current?.sendTyping(typingRoomRef.current, false);
-    }
-    if (typingRoomRef.current !== room.id) {
-      typingActiveRef.current = false;
-      typingRoomRef.current = null;
-      lastTypingSentAtRef.current = 0;
-    }
+    // Each new opening token invalidates the previous composer timer,
+    // including a same-chat reopen. Clear presence before replacing it
+    // so a stale timer cannot leave ghost typing active.
+    stopTypingRef.current();
     if (activeRoomRef.current) draftsByRoomRef.current.set(activeRoomRef.current, draftRef.current);
     // A voice recording or preview belongs to the previous room.
     // Switching rooms cancels it instead of sending it to the new
     // room or showing the recording presence there.
     if (activeRoomRef.current !== room.id) cancelVoiceSession();
     const token = ++openRoomTokenRef.current;
+    const openingPage = { token, request: 0, applied: 0, error: '' };
+    openingPageRef.current = openingPage;
     resetChatViewport();
     // Room switch clears the old room rows at once. Keeping them
     // painted the previous room under the new header, and the
@@ -4058,6 +4478,15 @@ export default function RoomChatScreen() {
       scheduleSecretHide();
     }
     setDraft(draftsByRoomRef.current.get(room.id) ?? '');
+    const pendingVoice = pendingVoiceDraftRef.current.get(JSON.stringify([captured.accountId, room.id]));
+    if (pendingVoice) {
+      if (isQueueEntryTerminal(pendingVoice.entry) && !isQueueEntryDropped(pendingVoice.entry) && !isQueueEntryCancelled(pendingVoice.entry)) {
+        pendingVoiceDraftRef.current.delete(JSON.stringify([captured.accountId, room.id]));
+        pendingVoice.unregister?.();
+        void deleteVoiceFile(pendingVoice.preview.uri);
+        if (voicePreviewRef.current === pendingVoice.preview) setVoicePreviewBoth(null);
+      } else setVoicePreviewBoth(pendingVoice.preview);
+    }
     setHeavyDisplayLimit(25);
     setHeavyAnchorKey(null);
     setReplyTo(null);
@@ -4076,7 +4505,7 @@ export default function RoomChatScreen() {
     // them open let a reply or save target the new room with the old
     // room photo, and a notification tap could switch rooms under them.
     fullImageRequestRef.current += 1;
-    fullImageSaveMessageRef.current = '';
+    fullImageSaveMessageRef.current = null;
     setFullImageReplySending(false);
     setFullImageSaveState('idle');
     setFullImage(null);
@@ -4115,6 +4544,7 @@ export default function RoomChatScreen() {
     noAnchorUnreadRoomRef.current = null;
     setUnreadDividerVisible(false);
     const pinSeqAtOpen = pinSeqRef.current;
+    const pinPageAtOpen = capturePinPage(room.id);
     const openingAnchor = room.unread > 0
       ? deriveUnreadAnchor([], meRef.current, room.lastReadAt ?? 0, { firstUnreadId: room.firstUnreadId, firstUnreadAt: room.firstUnreadAt, firstUnreadSeq: room.firstUnreadSeq, count: room.unread, lastReadSeq: room.lastReadSeq })
       : null;
@@ -4130,8 +4560,10 @@ export default function RoomChatScreen() {
       // and first message frame. The token drops them on a room switch.
       runAfterInteractions(() => {
         if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
-        roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { musicRef.current = null; setMusic(null); } });
-        void primeRoomMediaCacheFromLibrary(room.id).catch(() => undefined);
+        roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) applyMusic(next); }).catch(() => undefined);
+        void primeRoomMediaCacheFromLibrary(room.id, () => openRoomTokenRef.current === token
+          && isCapturedAccountCurrent(captured) && activeRoomRef.current === room.id
+          && screenFocusedRef.current && AppState.currentState === 'active').catch(() => undefined);
       });
     }
     // Cached messages show instantly. Fresh messages refresh behind.
@@ -4141,27 +4573,24 @@ export default function RoomChatScreen() {
     let cachedMessages: RoomMessage[] = [];
     const cached = captured.accountId ? await loadCachedRoomMessages(captured.accountId, room.id).catch(() => null) : null;
     if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
-    if (cached?.messages.length) {
-      cachedMessages = cached.messages;
-      const cachedClientIds = new Set(
-        cached.messages.map(old => clientMessageIdentity(old)).filter(Boolean),
-      );
-      setMessages(resortQueuedBubbles([...cached.messages, ...queuedHere().filter(item => {
-        const identity = clientMessageIdentity(item);
-        return !identity || !cachedClientIds.has(identity);
-      })].sort(compareMessageOrder)));
+    // A reconnect can finish while AsyncStorage is still loading.
+    // Its authoritative page already owns the list and metadata.
+    if (openingPage.applied > 0) { setLoading(false); setUpdating(false); return; }
+    if (cached) cachedMessages = safeHistoryPage(room.id, cached.messages);
+    if (cached && cachedMessages.length) {
+      setMessages(current => mergeOpeningRoomCache(cachedMessages, current, queuedHere(), room.id));
       if (anchorRef.current?.roomId === room.id) {
-        anchorRef.current = { ...recomputeUnreadUnloaded(anchorRef.current, cached.messages, meRef.current), roomId: room.id };
+        anchorRef.current = { ...recomputeUnreadUnloaded(anchorRef.current, cachedMessages, meRef.current), roomId: room.id };
         setUnreadAnchor(anchorRef.current);
       } else if (room.unread > 0) {
         // Old room summaries may lack firstUnreadId. A complete local
         // unread range can still position immediately; otherwise wait
         // for the fresh summary or the bounded offline fallback.
-        const candidate = deriveUnreadAnchor(cached.messages, meRef.current, room.lastReadAt ?? 0, {
+        const candidate = deriveUnreadAnchor(cachedMessages, meRef.current, room.lastReadAt ?? 0, {
           count: room.unread, lastReadSeq: room.lastReadSeq,
         });
         if (candidate) {
-          const localAnchor = recomputeUnreadUnloaded(candidate, cached.messages, meRef.current);
+          const localAnchor = recomputeUnreadUnloaded(candidate, cachedMessages, meRef.current);
           if (!localAnchor.unloadedCount) {
             anchorRef.current = { ...localAnchor, roomId: room.id };
             setUnreadAnchor(anchorRef.current);
@@ -4170,24 +4599,30 @@ export default function RoomChatScreen() {
         }
       }
       setHasMore(cached.hasMore);
-      setPinnedIds(cached.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
+      applyPinPage(pinPageAtOpen, cached.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
       setLoading(false);
       setUpdating(true);
     } else {
-      setMessages(resortQueuedBubbles(queuedHere()));
+      setMessages(current => mergeOpeningRoomCache([], current, queuedHere(), room.id));
       setLoading(true);
       setUpdating(false);
     }
-    const atFetchStart = [...cachedMessages, ...queuedHere()];
+    const atFetchStart = mergeOpeningRoomCache(cachedMessages, messagesRef.current, queuedHere(), room.id);
+    const request = ++openingPage.request;
+    const writeFence = captureRoomCacheWriteFence(captured.accountId, room.id);
     try {
       const result = await roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE);
-      if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured)) return;
-      const merged = mergeCachedWithFresh(cachedMessages, result.messages, queuedHere(), { freshComplete: !result.hasMore });
+      if (openRoomTokenRef.current !== token || !isCapturedAccountCurrent(captured) || request < openingPage.applied) return;
+      openingPage.applied = request;
+      const incoming = safeHistoryPage(room.id, result.messages);
+      // An edit/hide during this fetch must also fence cached rows.
+      const safeCachedMessages = safeHistoryPage(room.id, cachedMessages);
+      const merged = mergeCachedWithFresh(safeCachedMessages, incoming, queuedHere(), { freshComplete: !result.hasMore });
       // A fresh page disjoint from the cached segment splits
       // the list. Record the gap so neither this direct save
       // nor the debounced save caches the split list as if it
       // were contiguous history.
-      const openGaps = recordHistoryGaps(room.id, cachedMessages, result.messages, {
+      const openGaps = recordHistoryGaps(room.id, safeCachedMessages, incoming, {
         hasMoreBefore: result.hasMore, hasMoreAfter: false,
       });
       // Fresh rows validate the cache. A live row the server
@@ -4195,7 +4630,7 @@ export default function RoomChatScreen() {
       // the cache can hold it again. Deleted placeholders keep
       // their tombstone and stay out of the instant cache.
       if (captured.accountId) {
-        const liveIds = result.messages.filter(item => !item.deleted).map(item => item.id);
+        const liveIds = incoming.filter(item => !item.deleted).map(item => item.id);
         if (liveIds.length) void clearRoomTombstones(captured.accountId, room.id, liveIds);
       }
       setFreshIds(new Set(cachedMessages.length ? merged.freshIds : []));
@@ -4207,7 +4642,7 @@ export default function RoomChatScreen() {
         return withReceiptState(current, withFreshness);
       });
       setHasMore(result.hasMore);
-      if (pinSeqRef.current === pinSeqAtOpen) setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
+      if (pinSeqRef.current === pinSeqAtOpen) applyPinPage(pinPageAtOpen, result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
       if (captured.accountId && isCapturedAccountCurrent(captured)) {
         const tail = contiguousTailAfterGaps(merged.messages, openGaps);
         if (!tail.gapActive
@@ -4216,6 +4651,7 @@ export default function RoomChatScreen() {
             captured.accountId, room.id, tail.messages,
             tail.gapActive ? true : result.hasMore,
             result.pinnedMessageIds ?? [],
+            { writeFence, verifiedMembership: true },
           );
         }
       }
@@ -4235,6 +4671,9 @@ export default function RoomChatScreen() {
       setUnreadRemaining(anchorRef.current
         ? countNotViewed(freshUnreadIds, viewedIdsRef.current) + (anchorRef.current.unloadedCount ?? 0)
         : 0);
+      // A fresh-page summary can arrive after cached content was
+      // revealed and socket arrivals were tracked. Preserve those IDs.
+      setNewBelowCount(newBelowIdsRef.current.size);
       if (freshAnchor) {
         // A late server summary cannot override the measured position of
         // a chat already revealed to the user.
@@ -4242,19 +4681,19 @@ export default function RoomChatScreen() {
           atBottomRef.current = true;
           trulyAtEndRef.current = false;
         }
-        setNewBelowCount(0);
         setUnreadHighlight(new Set(freshUnreadIds));
         setTimeout(() => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) setUnreadHighlight(new Set()); }, 3200);
-      } else {
-        setNewBelowCount(0);
       }
     } catch (e) {
       // Offline with cache keeps the chat readable. No error wall.
-      if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured) && !cachedMessages.length) setError(e instanceof Error ? e.message : 'Could not open the chat.');
+      if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured) && !cachedMessages.length && openingPage.applied === 0) {
+        openingPage.error = e instanceof Error ? e.message : 'Could not open the chat.';
+        setError(openingPage.error);
+      }
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork, safeHistoryPage, capturePinPage, applyPinPage, deleteVoiceFile, setVoicePreviewBoth, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -4298,6 +4737,9 @@ export default function RoomChatScreen() {
       reactionSeqRef.current.clear();
       reactionChainRef.current.clear();
       pinSeqRef.current += 1;
+      pinSnapshotRevisionRef.current += 1;
+      pinPendingRef.current = 0;
+      deferredPinsRef.current = null;
       gameInFlightRef.current.clear();
       setGameBusyIds(new Set());
       draftsByRoomRef.current.clear();
@@ -4389,19 +4831,21 @@ export default function RoomChatScreen() {
       setFullImageReply('');
       setFullImageReplySending(false);
       setFullImageReplySent(false);
-      fullImageSaveMessageRef.current = '';
+      fullImageSaveMessageRef.current = null;
       setFullImageSaveState('idle');
       setFullImageSaveError('');
     }
     accountRef.current = accountId;
-  }, [accountId, cancelVoiceSession, discardWallpaperDraft, hideSecretReveal, setDraft, setNewBelowCount, resetChatViewport]);
+  }, [accountId, cancelVoiceSession, discardWallpaperDraft, hideSecretReveal, setDraft, setNewBelowCount, resetChatViewport, setFullImageReply, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId, setJoinCode, setNewRoomName, setShowCreate, setShowJoin]);
 
   useEffect(() => {
     if (!signedIn) return undefined;
+    const captured = captureAccount();
+    const current = () => isCapturedAccountCurrent(captured);
     return runAfterInteractions(() => {
-      void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+      if (current()) void updateRoomProfile(n.profile.displayName, ownAvatarRef, current).catch(() => undefined);
     });
-  }, [n.profile.displayName, ownAvatarRef, signedIn]);
+  }, [n.profile.displayName, ownAvatarRef, signedIn, accountId, captureAccount, isCapturedAccountCurrent]);
 
   // Pure unread check for one loaded message. An edit uses it
   // to move the mention badge; a delete or hide uses the
@@ -4430,9 +4874,10 @@ export default function RoomChatScreen() {
   const removedUnreadInfo = useCallback((roomId: string, candidate: RoomMessage | null | undefined) => {
     const { wasUnread, mentioned } = messageUnreadInfo(roomId, candidate);
     const anchor = anchorRef.current?.roomId === roomId ? anchorRef.current : null;
-    if (wasUnread && candidate && activeRoomRef.current === roomId) {
-      newBelowIdsRef.current.delete(candidate.id);
+    if (candidate && activeRoomRef.current === roomId && newBelowIdsRef.current.delete(candidate.id)) {
       setNewBelowCount(newBelowIdsRef.current.size);
+    }
+    if (wasUnread && candidate && activeRoomRef.current === roomId) {
       setUnreadRemaining(count => Math.max(0, count - 1));
       if (anchor && anchor.count > 0) {
         anchorRef.current = { ...anchor, count: anchor.count - 1 };
@@ -4444,7 +4889,9 @@ export default function RoomChatScreen() {
 
   const pendingRefreshKeyRef = useRef('');
   const tryOpenPendingRoom = useCallback(() => {
-    if (!signedIn) return;
+    // Native navigation stamps the entry just before focusing Social.
+    // Defer hidden-screen opens to the actual focus lifecycle.
+    if (!signedIn || !screenFocusedRef.current) return;
     // Expiry lives in the store peek. A stale tap never opens late.
     const entry = peekPendingChatRoomEntry();
     if (!entry) return;
@@ -4456,7 +4903,7 @@ export default function RoomChatScreen() {
       return;
     }
     const pending = entry.roomId;
-    if (activeRoomRef.current === pending) { consumePendingChatRoom(); return; }
+    if (activeRoomRef.current === pending && !showAiChatRef.current) { consumePendingChatRoom(); return; }
     const room = roomsRef.current.find(item => item.id === pending);
     if (room?.secret) {
       // Secret rooms open only from the triple tap reveal in Social.
@@ -4474,6 +4921,8 @@ export default function RoomChatScreen() {
     if (pendingRefreshKeyRef.current === refreshKey) return;
     pendingRefreshKeyRef.current = refreshKey;
     const seqBefore = refreshRoomsSeqRef.current;
+    const navigationAtStart = roomNavigationIntentRef.current;
+    const openingAtStart = openRoomTokenRef.current;
     void refreshRooms().then(freshRooms => {
       if (pendingRefreshKeyRef.current === refreshKey) pendingRefreshKeyRef.current = '';
       // Recheck the exact entry and the account now signed in. An
@@ -4486,6 +4935,11 @@ export default function RoomChatScreen() {
         if (currentEntry.accountId) consumePendingChatRoom();
         return;
       }
+      if (roomNavigationIntentRef.current !== navigationAtStart || openRoomTokenRef.current !== openingAtStart) {
+        consumePendingChatRoom();
+        return;
+      }
+      if (!screenFocusedRef.current) return;
       if (!freshRooms) {
         // A refresh overtaken by a newer one never became
         // current. Retry through the same guard. A list for
@@ -4508,7 +4962,7 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     tryOpenPendingRoom();
-  }, [tryOpenPendingRoom, rooms]);
+  }, [tryOpenPendingRoom, rooms, screenFocused]);
 
   // A tap while Social is already focused opens at once. Setting
   // the pending room notifies this listener synchronously, with no
@@ -4524,7 +4978,7 @@ export default function RoomChatScreen() {
       // Only background hides and resets, closing an open secret
       // chat to the normal list. Inactive is a banner, call screen
       // or app switcher peek over the app and never hides.
-      if (state === 'background') flushRoomMessageCache();
+      if (state === 'background') { stopTypingRef.current(); flushRoomMessageCache(); }
       if (state === 'background' && !isSystemPickerActive()) hideSecretReveal();
       // Normal rooms stay open, but a foreground-only microphone
       // must not silently pause and resume after backgrounding.
@@ -4548,6 +5002,12 @@ export default function RoomChatScreen() {
     let initialListSettled = false;
     let initialListSucceeded = false;
     let hasBeenLive = false;
+    let initialReadySequence = 0;
+    let initialListError: string | null = null;
+    let initialRecoveryRequested = false;
+    let reconnectSequence = 0;
+    let successfulReconnectSequence = 0;
+    let cancelReconnectRefresh: (() => void) | undefined;
     // Back on the secret list or in the open secret chat inside
     // the grace: the leave is undone, so the timer stops. Back on
     // the normal list keeps the original expiry running. AI
@@ -4555,15 +5015,15 @@ export default function RoomChatScreen() {
     // so a tab return into Coach must not cancel the grace the
     // Coach open started: only the secret list itself showing,
     // or an open secret room, cancels it.
-    if (secretListShowingRef.current || secretActiveRoomRef.current) clearSecretHideTimer();
-    setActiveChatRoom(activeRoomRef.current, secretActiveRoomRef.current);
+    if (!showAiChatRef.current && (secretListShowingRef.current || secretActiveRoomRef.current)) clearSecretHideTimer();
+    setActiveChatRoom(showAiChatRef.current ? null : activeRoomRef.current, !showAiChatRef.current && secretActiveRoomRef.current);
     setChatImmersive(!!activeRoomRef.current || showAiChatRef.current);
     setChatFullBleed(!!activeRoomRef.current || showAiChatRef.current);
     tryOpenPendingRoom();
-    if (accountRef.current && !roomsRef.current.length) {
+    if (accountRef.current && !roomsRef.current.length && freshRoomListGenerationRef.current !== captured.generation) {
       setLoading(true);
       void loadCachedRooms(captured.accountId).then(cached => {
-        if (!focusCurrent()) return;
+        if (!focusCurrent() || freshRoomListGenerationRef.current === captured.generation) return;
         if (cached?.me && cached.me !== captured.accountId) return;
         if (cached?.rooms.length && !roomsRef.current.length) {
           applyRooms(cached.rooms, cached.me, { captured, fieldRevision: 'none' });
@@ -4574,17 +5034,38 @@ export default function RoomChatScreen() {
     // Tab switch paints the cached Social list first. Profile sync,
     // notification registration and the rooms refresh run behind it.
     // A cold start with no rooms still loads right away.
+    const recoverInitialList = () => {
+      if (initialRecoveryRequested || !focusCurrent() || !initialReadySequence || reconnectSequence !== initialReadySequence) return;
+      initialRecoveryRequested = true;
+      const guard = () => focusCurrent() && reconnectSequence === initialReadySequence;
+      void refreshRooms(guard).then(result => {
+        if (result !== null && guard() && initialListError) {
+          setError(current => current === initialListError ? '' : current);
+        }
+      }).catch(() => undefined);
+    };
     const loadRooms = () => {
       if (!focusCurrent()) return Promise.resolve();
       return refreshRooms(focusCurrent)
         .then(result => { initialListSucceeded = result !== null; })
-        .catch(e => { if (focusCurrent()) setError(e instanceof Error ? e.message : 'Could not load chats.'); })
-        .finally(() => { initialListSettled = true; if (focusCurrent()) setLoading(false); });
+        .catch(e => {
+          if (focusCurrent() && successfulReconnectSequence === 0) {
+            initialListError = e instanceof Error ? e.message : 'Could not load chats.';
+            setError(initialListError);
+          }
+        })
+        .finally(() => {
+          initialListSettled = true;
+          if (focusCurrent()) {
+            setLoading(false);
+            if (!initialListSucceeded && hasBeenLive) recoverInitialList();
+          }
+        });
     };
     const syncCurrentProfile = () => {
       if (!focusCurrent()) return;
       const { name, avatar } = currentRoomProfileRef.current;
-      void updateRoomProfile(name, avatar).catch(() => undefined);
+      void updateRoomProfile(name, avatar, focusCurrent).catch(() => undefined);
     };
     const cancelDeferredFocus = roomsRef.current.length
       ? runAfterInteractions(() => {
@@ -4599,10 +5080,14 @@ export default function RoomChatScreen() {
           void loadRooms();
           return () => undefined;
         })();
-    let reconnectSequence = 0;
-    let cancelReconnectRefresh: (() => void) | undefined;
     const socket = connectRoomSocket(event => {
       if (!focusAlive || !isCapturedAccountCurrent(captured)) return;
+      if (event.type === 'message' || event.type === 'message_update') {
+        const removed = searchDeletedIds(event.roomId);
+        if (!event.message.deleted && removed?.has(event.message.id)) return;
+        const clean = scrubRoomReplyQuote(event.message, removed);
+        if (clean !== event.message) event = { ...event, message: clean };
+      }
       if (event.type === 'message') {
         if (activeRoomRef.current === event.roomId && ['document', 'image', 'video', 'text'].includes(event.message.kind)) setLibraryRevision(value => value + 1);
         const seenKey = `${event.roomId}:${event.message.id}`;
@@ -4883,12 +5368,13 @@ export default function RoomChatScreen() {
               ).filter(item => item.id !== event.messageId);
             }
             if (!event.message) return current;
-            return refreshAlbumCountsAfterRestore(
+            return restoreRoomReplyQuotes(refreshAlbumCountsAfterRestore(
               insertMessageInOrder(current, event.message),
               event.message,
-            );
+            ), event.message);
           });
           if (event.hidden) {
+            pinSnapshotRevisionRef.current += 1;
             setPinnedIds(current => (current.includes(event.messageId)
               ? current.filter(id => id !== event.messageId)
               : current));
@@ -4912,19 +5398,22 @@ export default function RoomChatScreen() {
         if (activeRoomRef.current === event.roomId) setLibraryRevision(value => value + 1);
         const gone = new Set(event.messageIds);
         const identityById = new Map((event.identities ?? []).map(item => [item.id, item]));
+        const loadedById = new Map(activeRoomRef.current === event.roomId ? messagesRef.current.map(item => [item.id, item]) : []);
+        // A server retention batch performs one durable privacy fence,
+        // not hundreds of serialized storage read/write jobs.
+        if (captured.accountId) void recordRoomTombstones(captured.accountId, event.roomId, event.messageIds);
         for (const messageId of event.messageIds) {
-          const loaded = messagesRef.current.find(item => item.id === messageId);
-          const identity = identityById.get(messageId) ?? loaded;
-          if (identity) removeCachedRoomMediaByIdentity(event.roomId, identity);
-          else removeCachedRoomMediaById(event.roomId, messageId);
-          handleDeletedMessage(event.roomId, messageId, identity);
+          handleDeletedMessage(event.roomId, messageId, identityById.get(messageId) ?? loadedById.get(messageId), false);
         }
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => refreshAlbumCountsAfterRemoval(
+          setMessages(current => scrubRoomReplyQuotes(refreshAlbumCountsAfterRemoval(
             current,
             gone,
             event.albums ?? [],
-          ).filter(item => !gone.has(item.id)));
+          ).filter(item => !gone.has(item.id)), gone));
+          setSearchResults(current => current?.roomId === event.roomId
+            ? { ...current, messages: scrubRoomReplyQuotes(current.messages.filter(item => !gone.has(item.id)), gone) } : current);
+          pinSnapshotRevisionRef.current += 1;
           setPinnedIds(current => (current.some(id => gone.has(id))
             ? current.filter(id => !gone.has(id))
             : current));
@@ -4988,7 +5477,9 @@ export default function RoomChatScreen() {
         }
         for (const id of ownReadCursorIds(messagesRef.current, meRef.current, event.at, event.seq)) {
           viewedIdsRef.current.add(id);
+          newBelowIdsRef.current.delete(id);
         }
+        setNewBelowCount(newBelowIdsRef.current.size);
         const anchor = anchorRef.current?.roomId === event.roomId ? anchorRef.current : null;
         if (anchor) {
           const ids = unreadMessageIds(messagesRef.current, meRef.current, anchor);
@@ -5029,13 +5520,28 @@ export default function RoomChatScreen() {
         if (!roomsRef.current.some(room => room.id === event.roomId)) refreshForUnknownRoom();
         else applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'secret', event.secret));
       }
-      if (event.type === 'wallpaper') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
+      if (event.type === 'wallpaper') {
+        const existing = roomsRef.current.find(room => room.id === event.roomId)?.wallpaper?.updatedAt;
+        const incoming = event.wallpaper?.updatedAt;
+        // A queued older socket event cannot rewind a confirmed newer
+        // wallpaper. Unversioned/legacy events still use the normal path.
+        if (!(typeof existing === 'number' && Number.isFinite(existing)
+          && typeof incoming === 'number' && Number.isFinite(incoming)
+          && existing > incoming)) {
+          applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
+        }
+      }
       if (event.type === 'room_icon') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'icon', event.icon));
       if (event.type === 'pins') {
         applyRooms(roomsRef.current.map(room => (room.id === event.roomId
           ? { ...room, pinnedMessageIds: event.pinnedMessageIds }
           : room)));
-        if (activeRoomRef.current === event.roomId && pinPendingRef.current === 0) {
+        if (activeRoomRef.current === event.roomId) {
+          pinSnapshotRevisionRef.current += 1;
+          if (pinPendingRef.current > 0) {
+            deferredPinsRef.current = { roomId: event.roomId, token: openRoomTokenRef.current, ids: event.pinnedMessageIds };
+            return;
+          }
           setPinnedIds(current => (current.length === event.pinnedMessageIds.length
             && current.every((id, index) => id === event.pinnedMessageIds[index])
             ? current
@@ -5059,10 +5565,19 @@ export default function RoomChatScreen() {
       // A late-ready replay on initial focus does not need a
       // second list request if the scheduled focus refresh is
       // pending or already succeeded. A real reconnect still does.
-      const refreshOnLive = hasBeenLive || (initialListSettled && !initialListSucceeded);
+      const refreshOnLive = hasBeenLive;
+      if (!hasBeenLive) initialReadySequence = reconnectRequest;
       hasBeenLive = true;
+      if (!refreshOnLive && initialListSettled && !initialListSucceeded) recoverInitialList();
       if (refreshOnLive) cancelReconnectRefresh = runAfterInteractions(() => {
-        if (focusCurrent() && reconnectSequence === reconnectRequest) void refreshRooms(() => focusCurrent() && reconnectSequence === reconnectRequest).catch(() => undefined);
+        if (focusCurrent() && reconnectSequence === reconnectRequest) {
+          const guard = () => focusCurrent() && reconnectSequence === reconnectRequest;
+          void refreshRooms(guard).then(result => {
+            if (result === null || !guard()) return;
+            successfulReconnectSequence = reconnectRequest;
+            if (initialListError) setError(current => current === initialListError ? '' : current);
+          }).catch(() => undefined);
+        }
       });
       const roomId = activeRoomRef.current;
       if (roomId) {
@@ -5073,15 +5588,29 @@ export default function RoomChatScreen() {
           if (currentReconnect()) applyMusic(next);
         }).catch(() => undefined);
         const atFetchStart = messagesRef.current;
+        const pinPage = capturePinPage(roomId);
+        const openingPage = openingPageRef.current?.token === token ? openingPageRef.current : null;
+        const pageRequest = openingPage ? ++openingPage.request : 0;
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
-          if (!currentReconnect()) return;
-          recordHistoryGaps(roomId, messagesRef.current, result.messages, {
+          if (!currentReconnect() || (openingPage && pageRequest < openingPage.applied)) return;
+          if (openingPage) {
+            openingPage.applied = pageRequest;
+            if (openingPage.error) {
+              const error = openingPage.error;
+              openingPage.error = '';
+              setError(current => current === error ? '' : current);
+            }
+          }
+          setLoading(false);
+          setUpdating(false);
+          const incoming = safeHistoryPage(roomId, result.messages);
+          recordHistoryGaps(roomId, messagesRef.current, incoming, {
             hasMoreBefore: result.hasMore, hasMoreAfter: false,
           });
-          const merged = mergeFetchedMessages(messagesRef.current, result.messages, atFetchStart, { freshComplete: !result.hasMore });
-          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, result.messages, atFetchStart, { freshComplete: !result.hasMore })));
+          const merged = mergeFetchedMessages(messagesRef.current, incoming, atFetchStart, { freshComplete: !result.hasMore });
+          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, incoming, atFetchStart, { freshComplete: !result.hasMore })));
           setHasMore(result.hasMore);
-          if (pinPendingRef.current === 0) setPinnedIds(result.pinnedMessageIds ?? []);
+          applyPinPage(pinPage, result.pinnedMessageIds ?? []);
           if (typeof result.lastReadAt === 'number') {
             lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, result.lastReadAt);
           }
@@ -5117,7 +5646,7 @@ export default function RoomChatScreen() {
     // Leaving Social for another tab starts the same ten minute
     // grace, open secret chat included. Expiry closes that room
     // behind the tab and hides. Returning inside the grace cancels.
-    return () => { focusAlive = false; cancelReconnectRefresh?.(); cancelDeferredFocus(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { focusAlive = false; cancelReconnectRefresh?.(); cancelDeferredFocus(); if (isCapturedAccountCurrent(captured)) stopTypingRef.current(); flushRoomMessageCache(); scheduleSecretHide(); socket.close(); socketRef.current = null; resetChatViewport(); setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -5164,19 +5693,25 @@ export default function RoomChatScreen() {
       }
       return;
     }
+    const previous = pendingRoomMessageCacheRef.current;
+    const captured = captureAccount();
+    const firstAt = previous?.roomId === activeRoomId && previous.captured.accountId === captured.accountId
+      && previous.captured.generation === captured.generation ? previous.firstAt : Date.now();
     if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current);
     pendingRoomMessageCacheRef.current = {
-      captured: captureAccount(),
+      firstAt,
+      captured,
       roomId: activeRoomId,
-      messages,
+      writeFence: captureRoomCacheWriteFence(captured.accountId, activeRoomId),
+      messages: safeHistoryPage(activeRoomId, messages),
       hasMore,
-      pinnedIds,
+      pinnedIds: pinnedIds.filter(id => !searchDeletedIds(activeRoomId)?.has(id)),
       gaps: historyGapsRef.current?.roomId === activeRoomId
         ? historyGapsRef.current.gaps
         : [],
     };
-    cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, 600);
-  }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, flushRoomMessageCache]);
+    cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, Math.min(600, Math.max(0, firstAt + 3000 - Date.now())));
+  }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, flushRoomMessageCache, safeHistoryPage, searchDeletedIds]);
 
   useEffect(() => {
     if (!activeRoomId || !messages.length) return;
@@ -5290,6 +5825,53 @@ export default function RoomChatScreen() {
     }
     return true;
   }, [androidComposerFollower, reducedMotion]);
+
+  // The short-text Android glide spends its entire follow budget.
+  // If typing expands afterwards, rearm exactly once when the
+  // footer has reached its real height. This is tied to the
+  // original follow intent rather than a free-running timer.
+  const capturePresenceExpansionFollow = useCallback(() => {
+    const roomId = activeRoomRef.current;
+    const token = openRoomTokenRef.current;
+    const intent = manualJumpRequestRef.current;
+    const composerRoom = composerFollowRoomRef.current;
+    const focused = composerRoom === roomId;
+    const current = () => !!roomId && activeRoomRef.current === roomId
+      && composerFollowRoomRef.current === composerRoom
+      && openRoomTokenRef.current === token && revealedOpeningRef.current === token
+      && manualJumpRequestRef.current === intent && !chatDraggingRef.current
+      && !chatCoveredRef.current && !heavyCappedRef.current && !showRoomSearchRef.current
+      && AppState.currentState === 'active';
+    // When the composer is not following, only the true end opts
+    // into a final correction, never a reader in the near-end band.
+    if (!current() || (focused
+      ? Platform.OS !== 'android' || (!trulyAtEndRef.current && !atBottomRef.current)
+      : !trulyAtEndRef.current)) return undefined;
+    let settled = false;
+    const settle = () => {
+      if (!current() || settled) return;
+      if (focused && androidProgrammaticFollowRef.current) {
+        pendingPresenceFollowRef.current = settle;
+        return;
+      }
+      settled = true;
+      if (focused) {
+        if (chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current) < CHAT_TRULY_AT_END_DISTANCE_PX) return;
+        androidComposerFollower.arm();
+        followComposerViewport();
+      } else {
+        // Footer layout and the throttled scroll echo can settle
+        // in separate frames. One measured correction after the
+        // expansion lands keeps the true end without a stale timer.
+        requestAnimationFrame(() => {
+          if (!current()) return;
+          const offset = composerFollowEndOffset(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current);
+          if (offset !== null) listRef.current?.scrollToOffset({ offset, animated: false });
+        });
+      }
+    };
+    return settle;
+  }, [androidComposerFollower, followComposerViewport]);
 
   const scrollChatToEndIfNeeded = useCallback((animated: boolean, distanceBefore: number) => {
     if (followComposerViewport()) {
@@ -5426,12 +6008,10 @@ export default function RoomChatScreen() {
     if (trulyAtEndRef.current || composerFollowRoomRef.current === activeRoomId || last?.userId === meRef.current) {
       if (last?.userId === meRef.current && heavyCappedRef.current) {
         // My own send past a capped anchored window is not
-        // rendered yet. Clear the anchor and new below count
-        // so the scroll lands on it.
+        // rendered yet. Clear the anchor so the scroll lands on it;
+        // keep unseen IDs until viewability confirms them.
         setHeavyAnchorKey(null);
         setHeavyDisplayLimit(25);
-        newBelowIdsRef.current.clear();
-        setNewBelowCount(0);
         atBottomRef.current = true;
         trulyAtEndRef.current = false;
         setChatAtBottom(true);
@@ -5551,7 +6131,7 @@ export default function RoomChatScreen() {
     source = 'item',
   ) => {
     const roomId = activeRoomRef.current;
-    if (!roomId) return;
+    if (!roomId || showRoomSearchRef.current || searchViewportRef.current?.restoring) return;
     const token = openRoomTokenRef.current;
     if (viewableBySourceRef.current?.roomId !== roomId || viewableBySourceRef.current.token !== token) {
       viewableBySourceRef.current = { roomId, token, bySource: new Map() };
@@ -5716,8 +6296,10 @@ export default function RoomChatScreen() {
       );
       setError(e instanceof Error ? e.message : 'Notifications could not be changed.');
     } finally {
-      notificationBusyRef.current = false;
-      if (isCapturedAccountCurrent(captured)) setNotificationBusy(false);
+      if (isCapturedAccountCurrent(captured)) {
+        notificationBusyRef.current = false;
+        setNotificationBusy(false);
+      }
     }
   }
 
@@ -5739,7 +6321,7 @@ export default function RoomChatScreen() {
         { captured, confirmRoomFields: { roomId: room.id, fields: ['pinned'] } },
       );
       onDone?.();
-      await refreshRooms();
+      void refreshRooms().catch(() => undefined);
     } catch (e) {
       if (isCapturedAccountCurrent(captured)) {
         applyRooms(
@@ -5754,7 +6336,7 @@ export default function RoomChatScreen() {
     }
   });
 
-  const persistQueue = useCallback((entries: QueuedRoomEntry[]) => {
+  const persistQueue = useCallback((entries: QueuedRoomEntry[], options?: { alreadyCommitted?: true }) => {
     // Queue order is send order, album photos as one block.
     // Every snapshot sorts here so no flusher or reload can
     // interleave a later message into an album. The save
@@ -5768,6 +6350,11 @@ export default function RoomChatScreen() {
     // Saving before the saved queue loads would erase entries from
     // the last session. The load merge saves the full queue once.
     if (queueLoadedOwnerRef.current !== owner) return;
+    // Strict voice enqueue has already durably merged its new entry.
+    // All other live changes use this ordinary serialized save path.
+    // Do not write the same full queue again unless another ordinary
+    // snapshot is pending, in flight, or failed and needs a retry.
+    if (options?.alreadyCommitted && !hasUnsettledRoomQueueSave(owner)) return;
     void saveRoomQueue(owner, sorted);
   }, [n.user?.id]);
 
@@ -6074,11 +6661,14 @@ export default function RoomChatScreen() {
               return resortQueuedBubbles(current
                 .filter(item => item.clientMessageId !== entry.clientId || item.userId !== message.userId || !item.queued)
                 .map(item => item.id === message.id
-                  ? { ...mergeRoomMessageReceiptState(item, confirmed), queueSeq: confirmed.queueSeq }
+                  ? item.deleted ? item : { ...mergeRoomMessageReceiptState(item, protectRoomReplyQuote(item, confirmed, searchDeletedIds(entry.roomId))), queueSeq: confirmed.queueSeq }
                   : item));
             }
             const next = [...current];
-            next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], confirmed);
+            // The server may have already deleted this confirmed
+            // message (or its quoted target) while the send resolved.
+            if (searchDeletedIds(entry.roomId)?.has(message.id)) return current.filter((_item, index) => index !== localIndex);
+            next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], protectRoomReplyQuote(next[localIndex], confirmed, searchDeletedIds(entry.roomId)));
             return resortQueuedBubbles(next);
           });
         } catch (e) {
@@ -6142,7 +6732,7 @@ export default function RoomChatScreen() {
       flushAgainRef.current = null;
       if (again && queueRef.current.length) void flushQueueRef.current(again.retryAlbumId ?? undefined);
     }
-  }, [persistQueue, refreshRooms, captureAccount, isCapturedAccountCurrent, reportUploadProgress, startUploadProgress, clearUploadProgress, unsendMessagesPersisted, retryPendingUnsends]);
+  }, [persistQueue, refreshRooms, captureAccount, isCapturedAccountCurrent, reportUploadProgress, startUploadProgress, clearUploadProgress, unsendMessagesPersisted, retryPendingUnsends, searchDeletedIds]);
   flushQueueRef.current = flushQueue;
 
   const enqueueMessage = useCallback(async (entry: QueuedRoomEntry, captured: CapturedAccount = captureAccount(), onQueued?: () => void) => {
@@ -6198,6 +6788,98 @@ export default function RoomChatScreen() {
     }
   }, [flushQueue, persistQueue, queuedToMessage, captureAccount, isCapturedAccountCurrent]);
 
+
+  const commitVoiceDraft = async (preview: VoicePreviewDraft, captured: CapturedAccount, replyToId?: string) => {
+    if (!captured.accountId || !isCapturedAccountCurrent(captured)) return false;
+    const key = JSON.stringify([captured.accountId, preview.roomId]);
+    let pending = pendingVoiceDraftRef.current.get(key);
+    if (pending && (pending.preview !== preview || pending.state === 'copying' || pending.state === 'committing')) return false;
+    const reservation = reserveQueueOrder(preview.roomId);
+    if (!pending) {
+      const ext = preview.uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
+      const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
+        : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
+      pending = { preview, copied: false, state: 'failed', entry: {
+        clientId: newClientMessageId(), roomId: preview.roomId, kind: 'voice', text: '',
+        replyTo: replyToId, mimeType, fileUri: preview.uri, fileName: `voice.${ext || 'm4a'}`,
+        durationMs: preview.durationMs, waveform: preview.waveform, createdAt: Date.now(),
+        attempts: 0, queueSeq: reservation.seq,
+      } };
+      pendingVoiceDraftRef.current.set(key, pending);
+      const registered = pending;
+      registered.unregister = registerStrictRoomQueueDraftCleanup(captured.accountId, registered.entry.clientId, async () => {
+        registered.deleted = true;
+        if (pendingVoiceDraftRef.current.get(key) === registered) pendingVoiceDraftRef.current.delete(key);
+        if (generationAccountRef.current === captured.accountId && voicePreviewRef.current === preview) setVoicePreviewBoth(null);
+        await deleteVoiceFile(preview.uri);
+        if (registered.copied) {
+          if (isQueueEntryClaimed(registered.entry.clientId)) deferQueueFileCleanup(registered.entry);
+          else await removeQueuedFile(registered.entry.fileUri);
+        }
+      });
+    }
+    const draft = pending;
+    const finish = () => {
+      if (pendingVoiceDraftRef.current.get(key) === draft) pendingVoiceDraftRef.current.delete(key);
+      draft.unregister?.();
+      void deleteVoiceFile(preview.uri);
+      if (isCapturedAccountCurrent(captured) && voicePreviewRef.current === preview) {
+        setVoicePreviewBoth(null);
+        setReplyTo(current => current?.id === draft.entry.replyTo ? null : current);
+      }
+    };
+    try {
+      if (isQueueEntryTerminal(draft.entry)) {
+        if (!isQueueEntryCancelled(draft.entry) && !isQueueEntryDropped(draft.entry)) { finish(); return true; }
+        throw new Error('This voice note was cancelled or could not send. Delete the preview to record another.');
+      }
+      if (isQueueEntryClaimed(draft.entry.clientId)) throw new Error('This voice note is already being checked or sent.');
+      if (!draft.copied) {
+        draft.state = 'copying';
+        draft.entry = { ...draft.entry, fileUri: await persistQueuedFile(preview.uri, draft.entry.clientId, draft.entry.fileName) };
+        draft.copied = true;
+      }
+      if (draft.deleted) {
+        // Explicit account deletion may have run while the native
+        // copy was outstanding and not yet known to the cleanup.
+        if (draft.copied) void removeQueuedFile(draft.entry.fileUri);
+        return false;
+      }
+      if (!isCapturedAccountCurrent(captured) || pendingVoiceDraftRef.current.get(key) !== draft) {
+        draft.state = 'failed';
+        return false;
+      }
+      draft.state = 'committing';
+      const result = await commitRoomQueueEntries(captured.accountId, [draft.entry], () =>
+        isCapturedAccountCurrent(captured) && pendingVoiceDraftRef.current.get(key) === draft);
+      if (draft.deleted) return false;
+      if (result === 'committed' || (isQueueEntryTerminal(draft.entry) && !isQueueEntryCancelled(draft.entry) && !isQueueEntryDropped(draft.entry))) {
+        // A committed old-owner row still owns its durable copy even
+        // when the user changed rooms/accounts during storage IO.
+        if (isCapturedAccountCurrent(captured) && queueOwnerRef.current === captured.accountId && !isQueueEntryTerminal(draft.entry)) {
+          persistQueue([...queueRef.current.filter(item => item.clientId !== draft.entry.clientId), draft.entry], { alreadyCommitted: true });
+          if (activeRoomRef.current === preview.roomId) {
+            setMessages(current => current.some(item => item.clientMessageId === draft.entry.clientId
+              && (item.queued || item.userId === meRef.current)) ? current : resortQueuedBubbles([...current, queuedToMessage(draft.entry)]));
+          }
+        }
+        finish();
+        return true;
+      }
+      draft.state = result === 'uncertain' ? 'uncertain' : 'failed';
+      if (!isCapturedAccountCurrent(captured)) return false;
+      throw new Error(result === 'uncertain'
+        ? 'Voice note saving is not confirmed. Tap send again to check or retry.'
+        : 'Voice note could not be saved for sending. Free storage and retry.');
+    } catch (error) {
+      if (draft.deleted) return false;
+      if (draft.state === 'copying' || draft.state === 'committing') draft.state = 'failed';
+      throw error;
+    } finally {
+      reservation.release();
+      if (isCapturedAccountCurrent(captured)) void flushQueue();
+    }
+  };
 
   const enqueueAlbum = useCallback(async (entries: QueuedRoomEntry[], captured: CapturedAccount = captureAccount()) => {
     // One reservation for the whole album block, whatever its
@@ -6422,8 +7104,13 @@ export default function RoomChatScreen() {
     return true;
   };
 
+  const renderedAccountGeneration = accountGenerationRef.current;
+  const composerRoomCurrent = () => !!activeRoom && activeRoomRef.current === activeRoom.id
+    && openRoomTokenRef.current === renderedOpeningToken && generationAccountRef.current === accountId
+    && accountGenerationRef.current === renderedAccountGeneration && screenFocusedRef.current;
+
   const sendText = () => act(async () => {
-    if (!activeRoom || !draftRef.current.trim()) return;
+    if (!activeRoom || !composerRoomCurrent() || !draftRef.current.trim()) return;
     const captured = captureAccount();
     const sentDraft = draftRef.current;
     const sentRoomId = activeRoom.id;
@@ -6457,7 +7144,7 @@ export default function RoomChatScreen() {
         // Merge, never blind replace: a delete, reaction or receipt
         // that landed while the edit was in flight stays.
         setMessages(current => current.map(item => item.id === updated.id
-          ? mergeEditedRoomMessage(item, updated)
+          ? mergeEditedRoomMessage(item, protectRoomReplyQuote(item, updated, searchDeletedIds(sentRoomId)))
           : item));
       }
       setEditing(current => current?.id === sentEditingId ? null : current);
@@ -6493,29 +7180,29 @@ export default function RoomChatScreen() {
   });
 
   const reopenChatGame = async (message: RoomMessage) => {
-    if (!message.game || gameInFlightRef.current.has(message.id)) return;
+    if (!message.game || message.deleted || gameInFlightRef.current.has(message.id)) return;
+    const captured = captureAccount();
     gameInFlightRef.current.add(message.id);
     try {
       await startChatGame(message.game.gameType);
     } finally {
-      gameInFlightRef.current.delete(message.id);
+      if (isCapturedAccountCurrent(captured)) gameInFlightRef.current.delete(message.id);
     }
   };
 
   const handleGameAction = useCallback(async (message: RoomMessage, action: ChatGameAction) => {
-    if (!message.game || gameInFlightRef.current.has(message.id)) return;
+    if (!message.game || message.deleted || gameInFlightRef.current.has(message.id)) return;
     const captured = captureAccount();
     const roomId = message.roomId;
     const expectedVersion = message.game.version;
     const optimistic = optimisticChatGameAction(message.game, me, action);
     gameInFlightRef.current.add(message.id);
+    setGameBusyIds(current => new Set(current).add(message.id));
     if (optimistic) {
       setMessages(current => current.map(item => item.id === message.id
-        && item.game?.version === expectedVersion
+        && !item.deleted && item.game?.version === expectedVersion
         ? { ...item, game: optimistic }
         : item));
-    } else {
-      setGameBusyIds(current => new Set(current).add(message.id));
     }
     setError('');
     try {
@@ -6524,16 +7211,17 @@ export default function RoomChatScreen() {
       // Version guard: a socket update with a newer version that
       // landed during this request wins over the HTTP snapshot.
       setMessages(current => current.map(item => item.id === updated.id
+        && !item.deleted && !!item.game && !!updated.game && !updated.deleted
         && shouldApplyGameHttpUpdate(item.game?.version, updated.game?.version)
-        ? mergeRoomMessageReceiptState(item, updated)
+        ? mergeRoomMessageReceiptState(updated, { ...item, game: updated.game })
         : item));
     } catch (e) {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
       const fresh = (e as Error & { gameMessage?: RoomMessage }).gameMessage;
       setMessages(current => current.map(item => {
-        if (item.id !== message.id) return item;
-        if (fresh && shouldApplyGameHttpUpdate(item.game?.version, fresh.game?.version)) {
-          return mergeRoomMessageReceiptState(item, fresh);
+        if (item.id !== message.id || item.deleted || !item.game) return item;
+        if (fresh?.game && !fresh.deleted && shouldApplyGameHttpUpdate(item.game?.version, fresh.game?.version)) {
+          return mergeRoomMessageReceiptState(fresh, { ...item, game: fresh.game });
         }
         if (fresh) return item;
         // Roll back only while the exact optimistic game is still
@@ -6544,8 +7232,8 @@ export default function RoomChatScreen() {
       }));
       setError(e instanceof Error ? e.message : 'That move did not work. Please try again.');
     } finally {
-      gameInFlightRef.current.delete(message.id);
-      if (!optimistic && isCapturedAccountCurrent(captured)) {
+      if (isCapturedAccountCurrent(captured)) gameInFlightRef.current.delete(message.id);
+      if (isCapturedAccountCurrent(captured)) {
         setGameBusyIds(current => {
           if (!current.has(message.id)) return current;
           const next = new Set(current);
@@ -6782,7 +7470,7 @@ export default function RoomChatScreen() {
   };
 
   const addMoreAlbumPhotos = async () => {
-    if (!albumDraft || activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken) return;
+    if (!albumDraft || albumDraftRef.current?.id !== albumDraft.id || albumSendingRef.current.has(albumDraft.id) || activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken) return;
     const captured = { accountId: albumDraft.accountId, generation: albumDraft.generation };
     await act(async () => {
       const remaining = ROOM_ALBUM_MAX_PHOTOS - albumDraft.photos.length;
@@ -6793,7 +7481,7 @@ export default function RoomChatScreen() {
       const assets = await pickGalleryAssets(remaining, ['images']);
       if (!assets.length) return;
       const additions = await withAlbumDisplayUris(assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri)));
-      if (!isCapturedAccountCurrent(captured)) return;
+      if (!isCapturedAccountCurrent(captured) || albumDraftRef.current?.id !== albumDraft.id || albumSendingRef.current.has(albumDraft.id)) return;
       const draftRoomSecret = roomsRef.current.find(room => room.id === albumDraft.roomId)?.secret === true;
       if (!secretPickerStillOpen(albumDraft.roomId, draftRoomSecret)) return;
       if (activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken) return;
@@ -6805,33 +7493,37 @@ export default function RoomChatScreen() {
   const sendAlbumDraft = async () => {
     // A double tap before the sheet closes created two albums with
     // different ids, so server dedupe could not catch the duplicate.
-    if (!albumDraft || activeRoomRef.current !== albumDraft.roomId || openRoomTokenRef.current !== albumDraft.roomToken || albumDraft.photos.length < 2 || albumSendingRef.current) return;
-    const captured = { accountId: albumDraft.accountId, generation: albumDraft.generation };
-    if (!isCapturedAccountCurrent(captured)) { setAlbumDraft(null); return; }
-    const roomId = albumDraft.roomId;
-    const replyToId = albumDraft.replyToId;
-    albumSendingRef.current = true;
+    const draft = albumDraftRef.current;
+    if (!draft || albumDraft?.id !== draft.id || activeRoomRef.current !== draft.roomId || openRoomTokenRef.current !== draft.roomToken || draft.photos.length < 2 || albumSendingRef.current.has(draft.id) || busyRef.current) return;
+    const captured = { accountId: draft.accountId, generation: draft.generation };
+    const draftCurrent = () => albumDraftRef.current?.id === draft.id
+      && albumDraftRef.current.generation === draft.generation && albumDraftRef.current.roomToken === draft.roomToken;
+    const openingCurrent = () => isCapturedAccountCurrent(captured)
+      && activeRoomRef.current === draft.roomId && openRoomTokenRef.current === draft.roomToken;
+    if (!isCapturedAccountCurrent(captured)) return;
+    const roomId = draft.roomId;
+    const replyToId = draft.replyToId;
+    markAlbumSending(draft.id, true);
     // A command caption runs first and sends no caption.
     // Failure keeps the album sheet open for a retry.
-    let mediaCaption = albumDraft.caption.trim();
+    let mediaCaption = draft.caption.trim();
     try {
       if (await runChatToggleCommand(roomId, mediaCaption, captured)) mediaCaption = '';
     } catch (error) {
-      albumSendingRef.current = false;
-      if (isCapturedAccountCurrent(captured)) {
+      markAlbumSending(draft.id, false);
+      if (openingCurrent() && draftCurrent()) {
         setError(error instanceof Error ? error.message : 'That command could not run. Please try again.');
       }
       return;
     }
     if (!isCapturedAccountCurrent(captured)) {
-      albumSendingRef.current = false;
-      setAlbumDraft(null);
+      markAlbumSending(draft.id, false);
       return;
     }
     const albumId = `album-${newClientMessageId()}`;
-    const total = albumDraft.photos.length;
+    const total = draft.photos.length;
     const baseAt = Date.now();
-    const entries: QueuedRoomEntry[] = albumDraft.photos.map((photo, index) => ({
+    const entries: QueuedRoomEntry[] = draft.photos.map((photo, index) => ({
       clientId: newClientMessageId(),
       roomId,
       kind: 'image',
@@ -6850,11 +7542,13 @@ export default function RoomChatScreen() {
       createdAt: baseAt + index,
       attempts: 0,
     }));
-    const draft = albumDraft;
-    setAlbumDraft(null);
-    if (activeRoomRef.current === roomId && draftRef.current === draft.sourceDraft) setDraft('');
-    if (activeRoomRef.current === roomId) setReplyTo(current => current?.id === replyToId ? null : current);
-    void hapticButtonPress();
+    const clearedForSend = openingCurrent() && draftCurrent();
+    if (clearedForSend) {
+      setAlbumDraft(null);
+      if (draftRef.current === draft.sourceDraft) setDraft('');
+      setReplyTo(current => current?.id === replyToId ? null : current);
+      void hapticButtonPress();
+    }
     try {
       // The upload bar derives its tracked album from the
       // queue, earliest first, so this album never steals the
@@ -6865,7 +7559,7 @@ export default function RoomChatScreen() {
       // copies. Restore the draft so the album can retry, and
       // clear any bar or failed state naming this album id.
       if (isCapturedAccountCurrent(captured)) {
-        if (activeRoomRef.current === draft.roomId && openRoomTokenRef.current === draft.roomToken) setAlbumDraft(current => current ?? draft);
+        if (openingCurrent() && clearedForSend && albumDraftSequenceRef.current === draft.id) setAlbumDraft(current => current ?? draft);
         setActiveAlbumUpload(current => current?.albumId === albumId ? null : current);
         setUploadFailedAlbumIds(current => {
           if (!current.has(albumId)) return current;
@@ -6873,10 +7567,10 @@ export default function RoomChatScreen() {
           next.delete(albumId);
           return next;
         });
-        setError(error instanceof Error ? error.message : 'Album could not be saved for sending. Please try again.');
+        if (openingCurrent() && draftCurrent()) setError(error instanceof Error ? error.message : 'Album could not be saved for sending. Please try again.');
       }
     } finally {
-      albumSendingRef.current = false;
+      markAlbumSending(draft.id, false);
     }
   };
 
@@ -6976,36 +7670,72 @@ export default function RoomChatScreen() {
   // Album reactions aggregate on the bubble, so removing my reaction
   // must target the photo that actually holds it. Adding a reaction
   // targets the canonical lowest index message.
+  const discardPendingVoiceDraft = (owner: string, roomId: string, expectedPreview?: VoicePreviewDraft) => {
+    const key = JSON.stringify([owner, roomId]);
+    const pending = pendingVoiceDraftRef.current.get(key);
+    if (!pending || (expectedPreview && pending.preview !== expectedPreview)) return false;
+    pending.deleted = true;
+    pendingVoiceDraftRef.current.delete(key);
+    pending.unregister?.();
+    if (!isQueueEntryTerminal(pending.entry)) {
+      void removeRoomQueueEntries(owner, [pending.entry.clientId], 'cancelled').then(() => {
+        if (isQueueEntryClaimed(pending.entry.clientId)) deferQueueFileCleanup(pending.entry);
+        else if (pending.copied) void removeQueuedFile(pending.entry.fileUri);
+      });
+      if (queueOwnerRef.current === owner && generationAccountRef.current === owner) {
+        persistQueue(queueRef.current.filter(item => item.clientId !== pending.entry.clientId));
+      }
+    } else if (pending.copied && !isQueueEntryClaimed(pending.entry.clientId)) void removeQueuedFile(pending.entry.fileUri);
+    if (generationAccountRef.current === owner && voicePreviewRef.current === pending.preview) setVoicePreviewBoth(null);
+    void deleteVoiceFile(pending.preview.uri);
+    return true;
+  };
+
   const leaveRoomAndClean = async (roomId: string) => {
     const captured = captureAccount();
+    const owner = captured.accountId;
+    const held = queueOwnerRef.current === owner ? queueRef.current.filter(entry => entry.roomId === roomId) : [];
     await leaveRoom(roomId);
-    cancelRoomMessageCache(roomId);
-    if (isCapturedAccountCurrent(captured)) applyRooms(roomsRef.current.filter(room => room.id !== roomId), undefined, { captured });
-    void removeRoomDownloadsForRoom(roomId, captured.accountId);
-    // Queued sends and video uploads for a room the user left must
-    // not keep trying or land later. In flight work gets the same
-    // cancel stamps the album cancel path uses.
-    const removed = queueRef.current.filter(entry => entry.roomId === roomId);
+    const current = () => isCapturedAccountCurrent(captured);
+    // Finish only the authorized old-owner queue cleanup after a
+    // switch. Never read or mutate the newly signed-in queue.
+    const removed = current() && queueOwnerRef.current === owner ? queueRef.current.filter(entry => entry.roomId === roomId) : held;
     removed.forEach(entry => {
       markQueueClientCancelled(entry.clientId);
       if (entry.albumId) markQueueAlbumCancelled(entry.albumId);
       clearQueueEntryRetry(entry.clientId);
       removeQueuedEntryFiles(entry);
     });
-    if (removed.length && isCapturedAccountCurrent(captured)) persistQueue(queueRef.current.filter(entry => entry.roomId !== roomId));
-    const account = captured.accountId;
-    const stored = account ? await loadVideoUploads(account).catch(() => [] as VideoUploadRecord[]) : [];
-    const records = [...videoUploadsRef.current.filter(record => record.accountId === account), ...stored]
+    if (owner && removed.length) void removeRoomQueueEntries(owner, removed.map(entry => entry.clientId), 'cancelled');
+    if (owner) discardPendingVoiceDraft(owner, roomId);
+    if (!current()) {
+      if (owner) await removeCachedRoom(owner, roomId);
+      return false;
+    }
+    cancelRoomMessageCache(roomId);
+    applyRooms(roomsRef.current.filter(room => room.id !== roomId), undefined, { captured });
+    void removeRoomDownloadsForRoom(roomId, captured.accountId);
+    if (removed.length && queueOwnerRef.current === owner) persistQueue(queueRef.current.filter(entry => entry.roomId !== roomId));
+    const stored = owner ? await loadVideoUploads(owner).catch(() => [] as VideoUploadRecord[]) : [];
+    if (!current()) {
+      if (owner) await removeCachedRoom(owner, roomId);
+      return false;
+    }
+    const records = [...videoUploadsRef.current.filter(record => record.accountId === owner), ...stored]
       .filter((record, index, all) => record.roomId === roomId && record.state !== 'done'
         && all.findIndex(item => item.clientMessageId === record.clientMessageId) === index);
     await Promise.all(records.map(record => cancelVideoUpload(record).catch(() => undefined)));
-    clearChatMediaRoomCache(roomId, captured.accountId);
-    // Photo bubble sizes, shown uris and thumbnail fallback
-    // entries for the left room go too. Other rooms stay warm.
-    evictPhotoBubbleRoom(roomId);
-    evictRoomThumbCache(roomId);
-    if (captured.accountId) await removeCachedRoom(captured.accountId, roomId);
-    if (isCapturedAccountCurrent(captured)) await refreshRooms();
+    if (current()) {
+      // The room cache also invokes process-local media clear hooks,
+      // so even with an explicit owner it must not run on a new account.
+      clearChatMediaRoomCache(roomId, captured.accountId);
+      evictPhotoBubbleRoom(roomId);
+      evictRoomThumbCache(roomId);
+    }
+    if (owner) await removeCachedRoom(owner, roomId);
+    if (!current()) return false;
+    void refreshRooms().catch(() => undefined);
+    return true;
   };
 
   const resolveReactionAction = (target: RoomMessage, emoji: string, burst: boolean) => (
@@ -7082,26 +7812,28 @@ export default function RoomChatScreen() {
     void reactionJob
       .then(updated => {
         if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
+        // This response acknowledges only my reaction. Other fields (including
+        // peer reactions, edits and album metadata) may have changed by socket
+        // while the HTTP response was in flight.
+        if (!updated || updated.id !== targetId || updated.roomId !== roomId || updated.deleted) return;
         setMessages(current => {
-          if (current.some(item => item.id === updated.id)) {
-            const replaced = current.map(item => item.id === updated.id
-              ? mergeRoomMessageReceiptState(item, updated)
-              : item);
-            // Sync my reaction state across loaded siblings so
-            // no stale copy survives for the next toggle.
-            return albumId && 'albumMyReaction' in updated
-              ? applyAlbumActualUpdates(replaced, [updated])
-              : replaced;
-          }
-          // Canonical head is not loaded. Keep the chip on the
-          // display photo and refresh album actual state,
-          // including my reaction state on every sibling.
-          return applyAlbumActualUpdates(
-            current.map(item => item.id === displayTargetId
-              ? { ...item, reactions: updated.reactions }
-              : item),
-            [updated],
-          );
+          if (current.some(item => item.id === updated.id && item.deleted) || searchDeletedIds(roomId)?.has(updated.id)) return current;
+          const canonicalLoaded = current.some(item => item.id === updated.id);
+          const reactionRowId = canonicalLoaded ? updated.id : displayTargetId;
+          return current.map(item => {
+            if (item.deleted || item.roomId !== roomId) return item;
+            const sibling = Boolean(albumId && sameAlbum(item, target));
+            if (item.id !== reactionRowId && !sibling) return item;
+            if (albumId && !sibling) return item;
+            const mineAcknowledged = item.id === reactionRowId
+              ? updated.reactions.filter(reaction => reaction.userId === me)
+              : [];
+            const reactions = [...item.reactions.filter(reaction => reaction.userId !== me), ...mineAcknowledged];
+            return sibling && 'albumMyReaction' in updated
+              && (!updated.albumMyReaction || updated.albumMyReaction.userId === me)
+              ? { ...item, reactions, albumMyReaction: updated.albumMyReaction }
+              : { ...item, reactions };
+          });
         });
       })
       .catch(e => {
@@ -7144,13 +7876,15 @@ export default function RoomChatScreen() {
   // Delete, undo and unsend must never be dropped because another
   // action holds the busy flag. Each message runs once at a time.
   const runDeleteGuarded = (key: string, fn: () => Promise<void>) => {
-    if (deletePendingRef.current.has(key)) return;
-    deletePendingRef.current.add(key);
+    const captured = captureAccount();
+    const scopedKey = JSON.stringify([captured.accountId, captured.generation, key]);
+    if (deletePendingRef.current.has(scopedKey)) return;
+    deletePendingRef.current.add(scopedKey);
     void (async () => {
       try { await fn(); } catch (e) {
-        setError(e instanceof Error ? e.message : 'Something went wrong.');
+        if (isCapturedAccountCurrent(captured)) setError(e instanceof Error ? e.message : 'Something went wrong.');
       } finally {
-        deletePendingRef.current.delete(key);
+        deletePendingRef.current.delete(scopedKey);
       }
     })();
   };
@@ -7162,6 +7896,7 @@ export default function RoomChatScreen() {
     if (!roomId || !screenFocused || recordingRef.current || voicePreviewRef.current
       || voiceStartingRef.current !== null || voiceStoppingRef.current) return;
     voiceStartingRef.current = session;
+    let lease: ReturnType<typeof chatVoiceMode.beginCapture> = null;
     const stillCurrent = () => isCapturedAccountCurrent(captured) && voiceSessionRef.current === session && activeRoomRef.current === roomId;
     try {
       // Remove stale iOS keyboard inset before the system prompt.
@@ -7173,6 +7908,11 @@ export default function RoomChatScreen() {
       setShowAttach(false);
       setShowEmoji(false);
       await voiceCleanupRef.current;
+      if (!stillCurrent()) return;
+      lease = chatVoiceMode.beginCapture();
+      if (!lease) throw new Error('Another recording is active.');
+      voiceCaptureLeaseRef.current = lease.token;
+      await lease.ready;
       if (!stillCurrent()) return;
       // A secret group must not disappear while system permission UI is in front.
       const permission = await withSystemPicker(() => AudioModule.requestRecordingPermissionsAsync()).catch(error => {
@@ -7223,6 +7963,10 @@ export default function RoomChatScreen() {
       setRecordPaused(false);
       setRecordingBoth(true);
     } finally {
+      if (lease && !recordingRef.current) {
+        chatVoiceMode.endCapture(lease.token);
+        if (voiceCaptureLeaseRef.current === lease.token) voiceCaptureLeaseRef.current = null;
+      }
       voiceStartingRef.current = null;
     }
   });
@@ -7280,22 +8024,7 @@ export default function RoomChatScreen() {
       // exists. A failed direct send leaves the preview ready to retry.
       const preview = { uri, durationMs, waveform, roomId };
       setVoicePreviewBoth(preview);
-      if (sendAfter) {
-        const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
-        const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
-          : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
-        const queued = await enqueueMessage({
-          clientId: newClientMessageId(), roomId, kind: 'voice',
-          text: '', replyTo: replyToId, mimeType, fileUri: uri,
-          fileName: `voice.${ext || 'm4a'}`, durationMs,
-          waveform, createdAt: Date.now(), attempts: 0,
-        }, captured);
-        if (!queued || !isCapturedAccountCurrent(captured) || voiceSessionRef.current !== session
-          || activeRoomRef.current !== roomId || voicePreviewRef.current !== preview) return;
-        setVoicePreviewBoth(null);
-        deleteVoiceFile(uri);
-        setReplyTo(current => current?.id === replyToId ? null : current);
-      }
+      if (sendAfter) await commitVoiceDraft(preview, captured, replyToId);
     } finally {
       voiceStoppingRef.current = false;
     }
@@ -7333,34 +8062,22 @@ export default function RoomChatScreen() {
 
   const deleteVoicePreview = () => {
     if (busyRef.current || voiceStoppingRef.current) return;
-    const uri = voicePreviewRef.current?.uri;
+    const preview = voicePreviewRef.current;
+    if (!preview) return;
+    const owner = generationAccountRef.current;
+    const pending = pendingVoiceDraftRef.current.get(JSON.stringify([owner, preview.roomId]));
+    if (pending?.preview === preview && (pending.state === 'committing' || pending.state === 'copying')) return;
+    if (discardPendingVoiceDraft(owner, preview.roomId, preview)) return;
     setVoicePreviewBoth(null);
-    if (uri) deleteVoiceFile(uri);
+    void deleteVoiceFile(preview.uri);
   };
 
   const sendVoicePreview = () => {
     const preview = voicePreviewRef.current;
-    // The preview only sends to the room it was recorded in.
     if (!preview || busyRef.current || voiceStoppingRef.current || activeRoomRef.current !== preview.roomId) return;
-    const replyToId = replyTo?.id;
     const captured = captureAccount();
-    const session = voiceSessionRef.current;
-    void act(async () => {
-      const ext = preview.uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
-      const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
-        : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/m4a';
-      const queued = await enqueueMessage({
-        clientId: newClientMessageId(), roomId: preview.roomId, kind: 'voice',
-        text: '', replyTo: replyToId, mimeType, fileUri: preview.uri,
-        fileName: `voice.${ext || 'm4a'}`, durationMs: preview.durationMs,
-        waveform: preview.waveform, createdAt: Date.now(), attempts: 0,
-      }, captured);
-      if (!queued || !isCapturedAccountCurrent(captured) || voiceSessionRef.current !== session
-        || activeRoomRef.current !== preview.roomId || voicePreviewRef.current !== preview) return;
-      setVoicePreviewBoth(null);
-      deleteVoiceFile(preview.uri);
-      setReplyTo(current => current?.id === replyToId ? null : current);
-    });
+    const replyToId = replyTo?.id;
+    void act(async () => { await commitVoiceDraft(preview, captured, replyToId); });
   };
 
   const sendDocument = async () => {
@@ -7555,8 +8272,10 @@ export default function RoomChatScreen() {
   const jumpToMessage = useCallback((messageId: string, opening = false) => {
     const jumpToken = openRoomTokenRef.current;
     const jumpRequest = opening ? null : ++manualJumpRequestRef.current;
+    if (jumpRequest !== null) manualJumpTargetRef.current = null;
+    if (!opening && searchViewportRef.current?.restoring) searchViewportRef.current = null;
     const jumpCurrent = () => openRoomTokenRef.current === jumpToken
-      && (opening || (manualJumpRequestRef.current === jumpRequest && !chatDraggingRef.current));
+      && (opening || (manualJumpRequestRef.current === jumpRequest && !chatDraggingRef.current && screenFocusedRef.current && AppState.currentState === 'active'));
     if (!opening) revealOpeningPosition(jumpToken);
     cancelComposerFollow();
     scrollToIndexRetryRef.current = 0;
@@ -7621,6 +8340,7 @@ export default function RoomChatScreen() {
             : item.kind === 'album' || item.kind === 'stack' ? item.messages.some(entry => entry.id === messageId)
             : false);
           if (visibleIndex < 0) return;
+          if (jumpRequest !== null) manualJumpTargetRef.current = { token: jumpToken, request: jumpRequest, messageId };
           try { listRef.current?.scrollToIndex({ index: visibleIndex, animated: true, viewPosition: 0.35 }); } catch { /* list not ready */ }
         }, 80);
       });
@@ -7630,7 +8350,7 @@ export default function RoomChatScreen() {
       }, 2400);
       return true;
     };
-    if (roomSearch) { setRoomSearch(''); setShowRoomSearch(false); }
+    if (!opening && (showRoomSearchRef.current || roomSearch)) { setRoomSearch(''); setShowRoomSearch(false); }
     const targetIndex = messages.findIndex(item => item.id === messageId);
     if (targetIndex >= 0) {
       setHeavyAnchorKey(null);
@@ -7641,15 +8361,16 @@ export default function RoomChatScreen() {
     if (!roomId) return;
     const captured = captureAccount();
     const atFetchStart = messagesRef.current;
+    const pinPage = capturePinPage(roomId);
     void roomMessagesAround(roomId, messageId).then(result => {
       if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || !jumpCurrent() || (opening && revealedOpeningRef.current === jumpToken)) return;
       const knownIds = new Set(messagesRef.current.map(item => item.id));
-      const newlyLoaded = result.messages.filter(item => !knownIds.has(item.id));
+      const newlyLoaded = safeHistoryPage(roomId, result.messages).filter(item => !knownIds.has(item.id));
       if (anchorRef.current?.roomId === roomId && newlyLoaded.length) {
         anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, newlyLoaded, meRef.current), roomId };
         setUnreadAnchor(anchorRef.current);
       }
-      if (pinPendingRef.current === 0 && result.pinnedMessageIds) setPinnedIds(result.pinnedMessageIds);
+      if (result.pinnedMessageIds) applyPinPage(pinPage, result.pinnedMessageIds);
       const merged = applyAroundMessages(roomId, result, atFetchStart);
       const mergedIndex = merged.findIndex(item => item.id === messageId && !item.deleted);
       if (mergedIndex < 0 && !opening) { setError('That message is no longer available.'); return; }
@@ -7659,7 +8380,7 @@ export default function RoomChatScreen() {
       }
       if (!opening) setTimeout(() => { if (jumpCurrent()) scrollTo(merged); }, 120);
     }).catch(() => { if (!opening && jumpCurrent()) setError('That message has not loaded yet.'); });
-  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages, cancelComposerFollow, revealOpeningPosition]);
+  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages, cancelComposerFollow, revealOpeningPosition, safeHistoryPage, capturePinPage, applyPinPage]);
 
   jumpToMessageRef.current = jumpToMessage;
 
@@ -7668,7 +8389,8 @@ export default function RoomChatScreen() {
     const context = cameraContextRef.current;
     cameraContextRef.current = null;
     setShowCamera(false);
-    if (!context || !isCapturedAccountCurrent(context)) return null;
+    if (!context || !isCapturedAccountCurrent(context) || context.roomId !== activeRoomRef.current
+      || context.token !== openRoomTokenRef.current || !screenFocusedRef.current) return null;
     return context;
   };
 
@@ -7789,7 +8511,7 @@ export default function RoomChatScreen() {
   };
 
   const resetFullImageSave = (message?: RoomMessage) => {
-    fullImageSaveMessageRef.current = '';
+    fullImageSaveMessageRef.current = null;
     setFullImageSaveState('idle');
     setFullImageSaveError('');
     setFullImageSaveProgress({
@@ -8137,25 +8859,31 @@ export default function RoomChatScreen() {
   };
 
   const sendFullImageReply = () => {
-    const text = fullImageReply.trim();
-    if (!activeRoom || !fullImage || !text || fullImageReplySending || fullImage.message.deleted || fullImage.message.queued) return;
+    const text = fullImageReplyRef.current.trim();
+    if (!activeRoom || !fullImage || !text || !composerRoomCurrent() || fullImage.message.deleted || fullImage.message.queued) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const messageId = fullImage.message.id;
-    const request = fullImageRequestRef.current;
+    const request = renderedFullImageRequest;
     const currentViewer = () => isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId
       && fullImageRequestRef.current === request && fullImageRef.current?.message.id === messageId;
     if (!currentViewer() || !latestLiveMessage(messageId)) return;
+    const held = fullImageReplySendRef.current;
+    if (held?.request === request && held.roomId === roomId && held.messageId === messageId) return;
+    const lock = { request, roomId, messageId };
+    fullImageReplySendRef.current = lock;
+    const revision = fullImageReplyRevisionRef.current;
+    const clearSubmittedDraft = (sent: boolean) => {
+      if (currentViewer() && fullImageReplyRevisionRef.current === revision) {
+        setFullImageReply('');
+        setFullImageReplySent(sent);
+      }
+    };
     setFullImageReplySending(true);
     setFullImageReplySent(false);
     void (async () => {
-      // A command runs first like camera text.
-      // It clears the reply and sends nothing.
-      // The viewer stays open either way.
       if (await runChatToggleCommand(roomId, text, captured)) {
-        if (!currentViewer()) return;
-        setFullImageReply('');
-        setFullImageReplySent(false);
+        clearSubmittedDraft(false);
         return;
       }
       if (!currentViewer()) return;
@@ -8166,26 +8894,51 @@ export default function RoomChatScreen() {
       if (!currentViewer()) return;
       if (!queued) throw new Error('Reply could not be queued. Please try again.');
       if (!latestLiveMessage(messageId)) return;
-      setFullImageReply('');
-      setFullImageReplySent(true);
+      clearSubmittedDraft(true);
       void hapticStrongSelection();
     })().catch(error => {
-      if (currentViewer()) {
-        setError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
-      }
-    }).finally(() => { if (currentViewer()) setFullImageReplySending(false); });
+      if (currentViewer()) setError(error instanceof Error ? error.message : 'Reply could not be sent. Please try again.');
+    }).finally(() => {
+      if (fullImageReplySendRef.current !== lock) return;
+      fullImageReplySendRef.current = null;
+      if (currentViewer()) setFullImageReplySending(false);
+    });
+  };
+
+  const pasteRoomSheet = async (kind: 'create' | 'join') => {
+    const sheet = kind === 'create' ? createSheetRef : joinSheetRef;
+    if (!sheet.current.visible || busyRef.current || !screenFocusedRef.current || activeRoomRef.current) return;
+    const captured = captureAccount();
+    const navigation = roomNavigationIntentRef.current;
+    const revision = ++sheet.current.revision;
+    const text = await pasteClipboardText();
+    if (!sheet.current.visible || sheet.current.revision !== revision || busyRef.current
+        || !screenFocusedRef.current || activeRoomRef.current || navigation !== roomNavigationIntentRef.current
+        || !isCapturedAccountCurrent(captured)) return;
+    if (kind === 'create') {
+      if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); }
+      else showToast('Clipboard is empty 🐣');
+    } else {
+      const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 12);
+      if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); }
+      else setJoinError('Clipboard is empty. Copy the code and paste it here.');
+    }
   };
 
   const saveFullImage = () => {
-    if (!activeRoom || !fullImage || fullImageSaveState === 'saving') return;
+    if (!activeRoom || !fullImage || fullImageSaveState === 'saving' || fullImageSaveMessageRef.current?.pending) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
     const message = latestLiveMessage(fullImage.message.id);
     if (!message || activeRoomRef.current !== roomId || fullImageRef.current?.message.id !== message.id) return;
-    const token = `${message.id}:${Date.now()}`;
+    // A decoder retry changes fullImageRequestRef without changing the
+    // displayed photo. The save owns its separate operation identity.
+    const token = { pending: true };
     fullImageSaveMessageRef.current = token;
-    const currentViewer = () => fullImageSaveMessageRef.current === token && isCapturedAccountCurrent(captured)
-      && activeRoomRef.current === roomId && fullImageRef.current?.message.id === message.id;
+    const ownsSave = () => fullImageSaveMessageRef.current === token && isCapturedAccountCurrent(captured)
+      && activeRoomRef.current === roomId && fullImageRef.current?.message.id === message.id
+      && !!latestLiveMessage(message.id);
+    const currentViewer = () => ownsSave() && screenFocusedRef.current;
     void hapticStrongSelection();
     setFullImageControls(true);
     setFullImageSaveState('saving');
@@ -8201,8 +8954,10 @@ export default function RoomChatScreen() {
         const percentChanged = Math.round(current.fraction * 100) !== Math.round(next.fraction * 100);
         return percentChanged || next.fraction >= 1 ? next : current;
       });
-    }).then(result => {
-      if (!currentViewer()) return;
+    }, currentViewer).then(result => {
+      token.pending = false;
+      if (!ownsSave()) return;
+      if (!screenFocusedRef.current) { setFullImageSaveState('idle'); return; }
       if (result === 'saved') {
         const totalBytes = message.originalBytes || message.bytes || 0;
         setFullImageSaveProgress({ writtenBytes: totalBytes, totalBytes, fraction: 1 });
@@ -8213,12 +8968,14 @@ export default function RoomChatScreen() {
         }, 2600);
       } else if (result === 'permission') {
         setFullImageSaveState('permission');
-      } else {
+      } else if (result === 'shared') {
         setFullImageSaveState('idle');
         showToast('You need the latest app update to save. Save it from the share sheet.');
-      }
+      } else setFullImageSaveState('idle');
     }).catch(error => {
-      if (!currentViewer()) return;
+      token.pending = false;
+      if (!ownsSave()) return;
+      if (!screenFocusedRef.current) { setFullImageSaveState('idle'); return; }
       setFullImageSaveError(error instanceof Error ? error.message : 'Photo could not be saved. Please try again.');
       setFullImageSaveState('error');
     });
@@ -8264,44 +9021,55 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
-    const message = input.queued ? input : latestLiveMessage(input.id);
+    const token = openRoomTokenRef.current;
+    if (activeRoomRef.current !== roomId || !screenFocusedRef.current || showAiChatRef.current || AppState.currentState === 'background') return;
+    const message = latestLiveMessage(input.id);
     if (!message || message.deleted) { handleDeletedMessage(roomId, input.id, input); return; }
     setActionFor(null);
+    const openingCurrent = () => isCapturedAccountCurrent(captured)
+      && activeRoomRef.current === roomId && openRoomTokenRef.current === token && screenFocusedRef.current
+      && !showAiChatRef.current && AppState.currentState !== 'background';
+    const stillLive = () => openingCurrent() && latestLiveMessage(message.id) !== null;
     void act(async () => {
-      const stillLive = () => isCapturedAccountCurrent(captured) && (message.queued || latestLiveMessage(message.id) !== null);
-      const info = message.queued && message.localUri
-        ? await roomImageLocalInfo(message.localUri, message)
-        : await roomImageFileInfo(roomId, message);
-      if (!stillLive()) { void removeRoomDownloadsForMessage(roomId, message.id); return; }
-      const mimeType = resolveRoomImageMimeType({
-        mimeType: message.originalMimeType || message.mimeType,
-        fileName: message.fileName,
-        uri: message.localUri,
-      }) || info.mimeType || 'image/jpeg';
-      if (action === 'copy') {
-        const base64 = message.queued && message.localUri
-          ? await roomImageLocalBase64(info.uri)
-          : await roomImageBase64(roomId, message.id, message);
-        if (!stillLive()) return;
-        const copied = await copyRoomImage(base64).catch(() => false);
-        if (!copied) {
-          await shareRoomImage(info.uri, mimeType);
-          showToast('You need the latest app update to copy. The share sheet is open 🐣');
+      if (!stillLive()) return;
+      try {
+        const info = message.queued && message.localUri
+          ? await roomImageLocalInfo(message.localUri, message)
+          : await roomImageFileInfo(roomId, message);
+        if (!stillLive()) { if (openingCurrent()) void removeRoomDownloadsForMessage(roomId, message.id); return; }
+        const mimeType = resolveRoomImageMimeType({
+          mimeType: message.originalMimeType || message.mimeType,
+          fileName: message.fileName,
+          uri: message.localUri,
+        }) || info.mimeType || 'image/jpeg';
+        if (action === 'copy') {
+          const base64 = message.queued && message.localUri
+            ? await roomImageLocalBase64(info.uri)
+            : await roomImageBase64(roomId, message.id, message);
+          if (!stillLive()) return;
+          const copied = await copyRoomImage(base64, stillLive).catch(() => false);
+          if (!stillLive()) return;
+          if (!copied) {
+            await shareRoomImage(info.uri, mimeType, stillLive);
+            if (!stillLive()) return;
+            showToast('You need the latest app update to copy. The share sheet is open 🐣');
+            return;
+          }
+          showToast('Photo copied 🐣');
           return;
         }
-        showToast('Photo copied 🐣');
-        return;
-      }
-      const fileUri = message.localUri || await downloadRoomOriginal(roomId, message);
-      if (!stillLive()) { void removeRoomDownloadsForMessage(roomId, message.id); return; }
-      if (action === 'share') {
-        await shareRoomImage(fileUri, mimeType);
-        return;
-      }
-      const result = await saveRoomImageToGallery(fileUri, mimeType);
-      showToast(result === 'saved'
-        ? 'Saved original'
-        : 'You need the latest app update to save. Save it from the share sheet.');
+        const fileUri = message.localUri || await downloadRoomOriginal(roomId, message);
+        if (!stillLive()) { if (openingCurrent()) void removeRoomDownloadsForMessage(roomId, message.id); return; }
+        if (action === 'share') {
+          await shareRoomImage(fileUri, mimeType, stillLive);
+          return;
+        }
+        const result = await saveRoomImageToGallery(fileUri, mimeType, stillLive);
+        if (!stillLive() || result === 'cancelled') return;
+        showToast(result === 'saved'
+          ? 'Saved original'
+          : 'You need the latest app update to save. Save it from the share sheet.');
+      } catch (error) { if (stillLive()) throw error; }
     });
   };
 
@@ -8380,6 +9148,9 @@ export default function RoomChatScreen() {
   const openFullVideoRef = useRef(openFullVideo);
   openFullVideoRef.current = openFullVideo;
   const displayItems = useMemo(() => {
+    // Real local calendar/offset changes invalidate separators even when
+    // diary cutoff keeps nutrition's todayDate unchanged.
+    void chatCalendarKey;
     const items: ChatDisplayItem[] = [];
     const albumItems = new Map<string, Extract<ChatDisplayItem, { kind: 'album' }>>();
     let dividerPlaced = false;
@@ -8458,7 +9229,7 @@ export default function RoomChatScreen() {
         lastOfRun: !nextMessage || !sameMinuteChatRun(message, nextMessage),
       } as ChatDisplayItem;
     });
-  }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
+  }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me, chatCalendarKey]);
   const roomLargeAlbum = Boolean(activeRoom?.largeAlbum);
   const roomImageCount = activeRoom?.imageCount ?? 0;
   const heavyChat = useMemo(() => {
@@ -8640,6 +9411,9 @@ export default function RoomChatScreen() {
   if (item.kind === 'stack') {
     const group = item.messages;
     const latest = group[group.length - 1] as RoomMessage;
+    const first = group[0] as RoomMessage;
+    const spansDays = localDate(new Date(first.createdAt)) !== localDate(new Date(latest.createdAt));
+    const dateRange = spansDays ? `${chatCalendarDateLabel(first.createdAt)} – ${chatCalendarDateLabel(latest.createdAt)}` : null;
     const day = item.day;
     const showDay = item.showDay;
     const expanded = expandedStacks.has(item.key);
@@ -8654,16 +9428,16 @@ export default function RoomChatScreen() {
             <Text style={[styles.dayLabel, { color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.muted }, wallpaperContrast && styles.wallpaperLabelShadow]}>{day}</Text>
           </View>
         )}
-        <FeedbackPressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
+        <FeedbackPressable accessibilityLabel={dateRange ? `System updates, ${dateRange}` : 'System updates'} onPress={() => setExpandedStacks(current => {
           const next = new Set(current);
           if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
           return next;
         })} style={[styles.systemChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderWidth: 2, borderColor: group.some(entry => entry.id === highlightId) ? dm.accent : dm.line }]}>
-          <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
+          <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}{dateRange ? ` · ${dateRange}` : ''}</Text>
         </FeedbackPressable>
         {expanded && group.map(entry => (
           <View key={entry.id} style={[styles.systemChip, { backgroundColor: wallpaperContrast ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line, marginVertical: 3 }]}>
-            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {chatClockLabel(entry.createdAt)}</Text>
+            <Text style={{ color: wallpaperContrast ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {spansDays ? `${chatCalendarDateLabel(entry.createdAt)} · ` : ''}{chatClockLabel(entry.createdAt)}</Text>
           </View>
         ))}
       </View>
@@ -8833,7 +9607,7 @@ export default function RoomChatScreen() {
               {!!message.text && <View style={{ marginTop: 6, maxWidth: 236, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: premium?.background ?? (own ? dm.own : dm.other), borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} theme={activeTheme} /></View>}
             </View>
           ) : message.kind === 'voice' ? (
-            <VoiceBubble roomId={room.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} isLiveMessage={isLiveMessage} />
+            <VoiceBubble roomId={room.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} isLiveMessage={isLiveMessage} isPlaybackCurrent={() => screenFocusedRef.current && !showAiChatRef.current} />
           ) : message.kind === 'steps' && message.steps ? (
             <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} maxWidthRatio={hasReply ? 0.74 : 0.82} />
           ) : message.kind === 'game' && message.game ? (
@@ -8893,7 +9667,7 @@ export default function RoomChatScreen() {
   }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
-  const chatRowContextKey = [activeRoomId ?? '', roomSearch.trim() ? 'search' : 'chat', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
+  const chatRowContextKey = [chatCalendarKey, activeRoomId ?? '', roomSearch.trim() ? 'search' : 'chat', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => (
       <MemoChatRow
@@ -8942,10 +9716,11 @@ export default function RoomChatScreen() {
         dm={dm}
         busy={expandedRoomActionsId === room.id && busy}
         notificationBusy={expandedRoomActionsId === room.id && notificationBusy}
+        calendarKey={chatCalendarKey}
         renderRowRef={socialRowRenderRef}
       />
     ),
-    [busy, colors, dm, expandedRoomActionsId, me, notificationBusy, typersByRoom, voiceRecorders],
+    [busy, colors, dm, expandedRoomActionsId, me, notificationBusy, typersByRoom, voiceRecorders, chatCalendarKey],
   );
 
   if (!signedIn) {
@@ -9109,7 +9884,7 @@ export default function RoomChatScreen() {
                         accessibilityLabel={room.pinned ? 'Unpin chat' : 'Pin chat'}
                         accessibilityState={{ disabled: busy, busy }}
                         disabled={busy}
-                        onPress={() => void toggleRoomPin(room, () => setExpandedRoomActionsId(null))}
+                        onPress={() => void toggleRoomPin(room, closeExpandedRoomActions(room.id))}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder, opacity: busy ? 0.45 : 1 }}
                       >
                         <Pin size={12} color={colors.muted} />
@@ -9129,10 +9904,10 @@ export default function RoomChatScreen() {
                         accessibilityLabel="Leave chat"
                         accessibilityState={{ disabled: busy, busy }}
                         disabled={busy}
-                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
+                        onPress={() => { const close = closeExpandedRoomActions(room.id); Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
                           { text: 'Cancel', style: 'cancel' },
-                          { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setExpandedRoomActionsId(null); }) },
-                        ])}
+                          { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { if (await leaveRoomAndClean(room.id)) close(); }) },
+                        ]); }}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(239,68,68,0.16)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.40)', opacity: busy ? 0.45 : 1 }}
                       >
                         <Trash2 size={12} color="#F87171" />
@@ -9365,14 +10140,14 @@ export default function RoomChatScreen() {
                   </FeedbackPressable>
                   <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Unread and double tick stay same</Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <FeedbackPressable accessibilityLabel={room.pinned ? 'Unpin chat' : 'Pin chat'} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void toggleRoomPin(room, () => setNotificationRoomId(null))}
+                    <FeedbackPressable accessibilityLabel={room.pinned ? 'Unpin chat' : 'Pin chat'} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void toggleRoomPin(room, closeNotificationRoom(room.id))}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: busy ? 0.45 : 1 }}>
                       <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin chat' : 'Pin chat'}</Text>
                     </FeedbackPressable>
-                    <FeedbackPressable accessibilityLabel="Leave chat" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
+                    <FeedbackPressable accessibilityLabel="Leave chat" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => { const close = closeNotificationRoom(room.id); Alert.alert(roomDisplayTitle(room, me), 'Leave this chat?', [
                       { text: 'Cancel', style: 'cancel' },
-                      { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { await leaveRoomAndClean(room.id); setNotificationRoomId(null); }) },
-                    ])}
+                      { text: 'Leave chat', style: 'destructive', onPress: () => void act(async () => { if (await leaveRoomAndClean(room.id)) close(); }) },
+                    ]); }}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,92,92,0.12)', borderColor: 'rgba(255,92,92,0.35)', borderWidth: 1, opacity: busy ? 0.45 : 1 }}>
                       <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave chat</Text>
                     </FeedbackPressable>
@@ -9383,6 +10158,7 @@ export default function RoomChatScreen() {
           );
         })()}
         <SheetModal visible={showCreate} onClose={() => {
+          if (busyRef.current) return;
           if (!newRoomName.trim()) { setShowCreate(false); return; }
           Alert.alert('Chat name entered', 'Closing will discard the chat name you entered. Close anyway?', [
             { text: 'Keep it', style: 'cancel' },
@@ -9392,24 +10168,30 @@ export default function RoomChatScreen() {
             <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth , paddingBottom: Math.max(28, insets.bottom + 16) }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Start a new chat</Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <TextInput accessibilityLabel="Chat name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Chat name, for example Weekend plans"
+                <TextInput accessibilityLabel="Chat name" editable={!busy} value={newRoomName} onChangeText={setNewRoomName} placeholder="Chat name, for example Weekend plans"
                   placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
-                <FeedbackPressable accessibilityLabel="Paste chat name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
+                <FeedbackPressable accessibilityLabel="Paste chat name" disabled={busy} onPress={() => void pasteRoomSheet('create')}
                   style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></FeedbackPressable>
               </View>
               <FeedbackPressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
                 const captured = captureAccount();
+                const navigationAtStart = roomNavigationIntentRef.current;
                 const room = await createRoom(newRoomName.trim(), n.profile.displayName, ownAvatarRef);
                 if (!isCapturedAccountCurrent(captured)) return;
                 setNewRoomName(''); setShowCreate(false);
                 applyRooms([...roomsRef.current.filter(item => item.id !== room.id), room], undefined, { captured });
-                await refreshRooms();
-                if (!isCapturedAccountCurrent(captured)) return;
-                await openRoom(room);
+                // A confirmed create is independent of the optional
+                // list refresh. Open the returned room immediately.
+                if (screenFocusedRef.current && roomNavigationIntentRef.current === navigationAtStart) {
+                  const opening = openRoom(room);
+                  void refreshRooms().catch(() => undefined);
+                  await opening;
+                } else void refreshRooms().catch(() => undefined);
               })} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || !newRoomName.trim() ? 0.5 : 1 }]}>
                 <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Create chat</Text>
               </FeedbackPressable>
               <CloseSheetButton onPress={() => {
+                if (busyRef.current) return;
                 if (!newRoomName.trim()) { setShowCreate(false); return; }
                 Alert.alert('Chat name entered', 'Closing will discard the chat name you entered. Close anyway?', [
                   { text: 'Keep it', style: 'cancel' },
@@ -9419,6 +10201,7 @@ export default function RoomChatScreen() {
             </View>
         </SheetModal>
         <SheetModal visible={showJoin} onClose={() => {
+          if (busyRef.current) return;
           if (!joinCode.trim()) { setShowJoin(false); return; }
           Alert.alert('Invite code entered', 'Closing will discard the invite code you entered. Close anyway?', [
             { text: 'Keep it', style: 'cancel' },
@@ -9429,35 +10212,41 @@ export default function RoomChatScreen() {
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Join with an invite code</Text>
               <Animated.View style={{ transform: [{ translateX: joinShake }] }}>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => { setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 12)); setJoinError(''); }} placeholder="ABC123"
+                <TextInput accessibilityLabel="Invite code" editable={!busy} value={joinCode} onChangeText={value => { setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 12)); setJoinError(''); }} placeholder="ABC123"
                   autoCapitalize="characters" placeholderTextColor={colors.muted} maxLength={12} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: joinError ? colors.danger : colors.line, letterSpacing: 3, fontWeight: '800' }]} />
-                <FeedbackPressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 12); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard is empty. Copy the code and paste it here.'); })}
+                <FeedbackPressable accessibilityLabel="Paste invite code" disabled={busy} onPress={() => void pasteRoomSheet('join')}
                   style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></FeedbackPressable>
               </View>
               </Animated.View>
               {!!joinError && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13, fontWeight: '700' }}>{joinError}</Text>}
-              <FeedbackPressable disabled={busy || joinCode.length < 6} onPress={() => void (async () => {
+              <FeedbackPressable disabled={busy || joinCode.length < 6} onPress={() => void act(async () => {
                 const captured = captureAccount();
+                const navigationAtStart = roomNavigationIntentRef.current;
                 setJoinError('');
+                let joined: Awaited<ReturnType<typeof joinRoom>>;
                 try {
-                  const joined = await joinRoom(joinCode, n.profile.displayName, ownAvatarRef);
-                  if (!isCapturedAccountCurrent(captured)) return;
-                  setJoinCode(''); setShowJoin(false);
-                  applyRooms([...roomsRef.current.filter(item => item.id !== joined.room.id), joined.room], undefined, { captured });
-                  await refreshRooms();
-                  if (!isCapturedAccountCurrent(captured)) return;
-                  await openRoom(joined.room);
-                  if (joined.alreadyMember && isCapturedAccountCurrent(captured)) showToast('You are already in this chat 🐣');
+                  joined = await joinRoom(joinCode, n.profile.displayName, ownAvatarRef);
                 } catch (e) {
                   if (!isCapturedAccountCurrent(captured)) return;
                   setJoinError(e instanceof Error ? e.message : 'Could not join. Check the code.');
                   void hapticTabSelect();
                   Animated.sequence([10, -10, 7, -7, 0].map(toValue => Animated.timing(joinShake, { toValue, duration: 55, useNativeDriver: true }))).start();
+                  return;
                 }
-              })()} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || joinCode.length < 6 ? 0.5 : 1 }]}>
+                if (!isCapturedAccountCurrent(captured)) return;
+                setJoinCode(''); setShowJoin(false);
+                applyRooms([...roomsRef.current.filter(item => item.id !== joined.room.id), joined.room], undefined, { captured });
+                if (screenFocusedRef.current && roomNavigationIntentRef.current === navigationAtStart) {
+                  const opening = openRoom(joined.room);
+                  void refreshRooms().catch(() => undefined);
+                  await opening;
+                  if (joined.alreadyMember && isCapturedAccountCurrent(captured) && activeRoomRef.current === joined.room.id && screenFocusedRef.current) showToast('You are already in this chat 🐣');
+                } else void refreshRooms().catch(() => undefined);
+              })} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || joinCode.length < 6 ? 0.5 : 1 }]}>
                 <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Join</Text>
               </FeedbackPressable>
               <CloseSheetButton onPress={() => {
+                if (busyRef.current) return;
                 if (!joinCode.trim()) { setShowJoin(false); return; }
                 Alert.alert('Invite code entered', 'Closing will discard the invite code you entered. Close anyway?', [
                   { text: 'Keep it', style: 'cancel' },
@@ -9470,6 +10259,14 @@ export default function RoomChatScreen() {
     );
   }
 
+  // A jump can leave missing pages between two already loaded
+  // segments even when there are no rows older than the first one.
+  // Offer a separate gap fetch before ordinary oldest-page history.
+  const visibleHistoryGap = !roomSearch.trim() && historyGapsRef.current?.roomId === activeRoom.id
+    ? historyGapsRef.current.gaps[0] : undefined;
+  const historyGapCursor = visibleHistoryGap && (messages.find(item => item.id === visibleHistoryGap.beforeId)
+    ?? messages.find(item => !item.queued && !item.id.startsWith('local-') && visibleHistoryGap.beforeAt !== undefined
+      && compareMessageOrder(item, { id: visibleHistoryGap.beforeId, roomId: activeRoom.id, userId: '', createdAt: visibleHistoryGap.beforeAt, seq: visibleHistoryGap.beforeSeq }) >= 0));
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
   const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
@@ -9483,11 +10280,108 @@ export default function RoomChatScreen() {
   // Restrict the actual viewport below chrome: the pinned/search bars
   // cannot cover messages or intercept taps in the scrolling list.
   const roomUploadBarVisible = (activeAlbumUpload?.roomId === activeRoom.id) || uploadProgress?.roomId === activeRoom.id;
-  const showUnreadAbovePill = unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0;
-  const showBelowPill = newBelowCount > 0 || hiddenBelowItems > 0;
+  const showUnreadAbovePill = !showRoomSearch && unreadRemaining > 0 && chatAtBottom && !unreadDividerVisible && !!unreadAnchor && newBelowCount === 0 && hiddenBelowItems === 0;
+  const showBelowPill = !showRoomSearch && (newBelowCount > 0 || hiddenBelowItems > 0);
   const chatListBottomPadding = roomChatListBottomPadding(keyboardOpen, roomUploadBarVisible, showUnreadAbovePill || showBelowPill);
   const attachmentLayout = attachmentPopoverLayout(windowWidth, windowHeight, insets.top, composerBottomTarget, attachmentAnchorHeight);
-  const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
+  const accessoryTopHeight = accessoryTopMeasure?.token === renderedOpeningToken ? accessoryTopMeasure.height : 0;
+  const accessoryBottomHeight = accessoryBottomMeasure?.token === renderedOpeningToken ? accessoryBottomMeasure.height : 0;
+  const currentComposerHeight = composerMeasure?.token === renderedOpeningToken ? composerMeasure.height : 0;
+  const normalChatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
+  const keyboardLayout = availableChatKeyboardLayout({
+    platform: Platform.OS, bodyHeight: Math.abs(chatBodySize.width - windowWidth) < 2 ? chatBodySize.height : 0,
+    keyboardOpen: keyboardOpen && !recording && !voicePreview, composerBottom: composerBottomTarget,
+    width: windowWidth, safeTop: insets.top, fontScale, measuredComposerHeight: currentComposerHeight,
+    pinned: pinnedIds.length > 0, searching: showRoomSearch, error: !!error,
+    replying: !!(replyTo || editing), mentionCount: showRoomSearch ? 0 : mentionSuggestions.length,
+    otherAccessoryHeight: accessoryTopHeight + accessoryBottomHeight,
+  });
+  const compactChatChrome = keyboardLayout.compact;
+  const actualHeaderClearance = compactChatChrome ? keyboardLayout.headerClearance : floatingHeaderClearance;
+  const actualSearchClearance = compactChatChrome ? keyboardLayout.searchClearance : showRoomSearch ? 60 : 0;
+  const actualPinClearance = compactChatChrome ? keyboardLayout.pinClearance : pinnedIds.length ? PINNED_BAR_CLEARANCE : 0;
+  const chatTopClearance = compactChatChrome
+    ? actualHeaderClearance + actualSearchClearance + actualPinClearance + keyboardLayout.errorClearance
+    : normalChatTopClearance;
+  const mentionPanelHeight = keyboardLayout.mentionMaxHeight;
+  const auxiliaryBudget = Math.max(0, keyboardLayout.upperBudget - chatTopClearance
+    - keyboardLayout.replyHeight - keyboardLayout.replyMarginBottom
+    - (mentionPanelHeight > 0 && mentionSuggestions.length && !showRoomSearch ? mentionPanelHeight + 6 : 0));
+  // Yoga cannot measure an intrinsic child when its outer cap is zero.
+  // A bounded 1pt measurement opportunity costs no space for an empty
+  // accessory and lets a newly appearing card report its natural height.
+  const topAccessoryBudget = Math.min(Math.max(1, accessoryTopHeight), auxiliaryBudget);
+  const bottomAccessoryBudget = Math.min(Math.max(1, accessoryBottomHeight), Math.max(0, auxiliaryBudget - Math.min(accessoryTopHeight, topAccessoryBudget)));
+  const updateAccessoryHeight = (setter: (update: (current: OpeningMeasurement | null) => OpeningMeasurement | null) => void, height: number, cap?: number) => {
+    if (!composerRoomCurrent() || !Number.isFinite(height) || height < 0 || cap === 0) return;
+    setter(current => current?.token === renderedOpeningToken && Math.abs(current.height - height) < 1
+      ? current : { token: renderedOpeningToken, height });
+  };
+  const compactDismissNeeded = keyboardLayout.upperConstrained || keyboardLayout.mentionOverlay
+    || keyboardLayout.listBudget < 18 || accessoryTopHeight + accessoryBottomHeight > auxiliaryBudget;
+  const composerKeyboardEscape = compactChatChrome && keyboardLayout.upperBudget < actualHeaderClearance - 4;
+  const compactPinnedIndex = pinnedIds.length ? ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length : 0;
+  const compactPinnedId = pinnedIds[compactPinnedIndex];
+  const jumpCompactPin = () => {
+    if (!compactPinnedId || busyRef.current) return;
+    jumpToMessage(compactPinnedId);
+    if (pinnedIds.length > 1) setPinCycle(current => current + 1);
+  };
+  const unpinChatMessage = (pinnedId: string) => void act(async () => {
+    if (pinPendingRef.current > 0) return;
+    const captured = captureAccount();
+    const roomId = activeRoom.id;
+    const seq = pinSeqRef.current + 1;
+    pinSeqRef.current = seq;
+    const pinRevision = ++pinSnapshotRevisionRef.current;
+    const openToken = openRoomTokenRef.current;
+    const previousPinned = pinnedIds;
+    const previousPinCycle = pinCycle;
+    const optimisticPinned = previousPinned.filter(id => id !== pinnedId);
+    setPinnedIds(optimisticPinned);
+    setPinCycle(0);
+    pinPendingRef.current += 1;
+    try {
+      const result = await pinRoomMessage(roomId, pinnedId, false);
+      if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
+      if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(result.pinnedMessageIds);
+      setPinCycle(0);
+      showToast('Pin removed 📌');
+      void refreshRooms().catch(() => undefined);
+    } catch (e) {
+      if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
+      if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+      setPinCycle(previousPinCycle);
+      throw e;
+    } finally {
+      settlePinOperation(captured);
+    }
+  });
+  const compactStatus = compactChatChrome ? headerPresenceStatus({
+    members: activeRoom.members, memberCount: activeRoom.memberCount, me,
+    recordingLabel: activeRecorders.length ? 'recording audio...' : undefined,
+    typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
+  }) : null;
+  const renderMentionRows = () => mentionSuggestions.map(({ member, name }) => (
+    <FeedbackPressable
+      key={member.userId}
+      accessibilityLabel={`Mention ${name}`}
+      onPress={() => {
+        if (!composerRoomCurrent()) return;
+        const replaced = replaceMentionQueryAtCursor(
+          draftRef.current,
+          name,
+          draftCursorRef.current ?? undefined,
+        );
+        setDraft(replaced.text, replaced.cursor);
+      }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 9 }}
+    >
+      <ProfileAvatar name={name} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
+      <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800' }}>@{name}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 0, color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{memberPresenceLabel(member)}</Text>
+    </FeedbackPressable>
+  ));
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
       // Leaving an unlocked secret chat lands on the secret list.
@@ -9543,8 +10437,57 @@ export default function RoomChatScreen() {
         inset back into the frame-height calculation on a send/layout pass.
         iOS still uses the existing composer inset. */}
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <View style={{ flex: 1, minHeight: 0 }} onLayout={event => {
+        if (openRoomTokenRef.current !== renderedOpeningToken) return;
+        const { width, height } = event.nativeEvent.layout;
+        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+          setChatBodySize(current => Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1 ? current : { width, height });
+        }
+      }}>
       {chatListReady && !openingHidden && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={roomWallpaperPreference?.animation === false} />}
       {chatListReady && !openingHidden && !heavyChat && showWallpaperPhoto && <><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</>}
+      {/* Keep the composer outside this bounded upper region so native
+          keyboard resizing cannot push it below the IME. The same wrapper
+          stays mounted on both sides of the compact threshold. */}
+      <View style={{ flex: 1, minHeight: 0, ...(compactChatChrome ? { overflow: 'hidden' as const } : {}) }}>
+      {compactChatChrome ? (
+        <View style={[styles.roomHeader, { paddingTop: insets.top + 4, paddingBottom: 4, paddingHorizontal: 8,
+          height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0, gap: 4 }]}>
+          <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
+            <ChevronLeft size={23} color={floatingGlass.text} strokeWidth={2.2} />
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="View profile photo" onPress={viewHeaderPeer} disabled={!headerPeer} hitSlop={2}
+            style={{ width: 28, height: 44, flexShrink: 0, justifyContent: 'center' }}>
+            <RoomPeerAvatar room={activeRoom} me={me} size={28} />
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
+            style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}>
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ color: floatingGlass.text, fontSize: 14, fontWeight: '700' }}>{roomDisplayTitle(activeRoom, me)}</Text>
+            {!!compactStatus && <Text accessibilityLabel={`${activeRoom.secret ? 'Secret · ' : ''}${compactStatus.label}`} numberOfLines={1}
+              maxFontSizeMultiplier={1.1} style={{ color: compactStatus.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: 11, fontWeight: '500' }}>
+              {activeRoom.secret ? '🔒 ' : ''}{compactStatus.kind === 'lastSeen' ? compactLastSeenLabel(compactStatus.label)
+                : compactStatus.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : compactStatus.label}
+            </Text>}
+          </FeedbackPressable>
+          {!!compactPinnedId && keyboardLayout.pinCollapsed && <FeedbackPressable accessibilityLabel={`Pinned message ${compactPinnedIndex + 1} of ${pinnedIds.length}. Tap to jump. Long press to unpin`}
+            accessibilityState={{ disabled: busy }} disabled={busy} onPress={jumpCompactPin} onLongPress={() => unpinChatMessage(compactPinnedId)} hitSlop={0}
+            style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
+            <Pin size={18} color={dm.accent} strokeWidth={2.2} />
+          </FeedbackPressable>}
+          {compactDismissNeeded && <FeedbackPressable accessibilityLabel={keyboardLayout.mentionOverlay ? 'Show mentions by hiding keyboard' : 'Hide keyboard to show chat controls'}
+            onPress={Keyboard.dismiss} hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
+            {keyboardLayout.mentionOverlay ? <Text style={{ color: floatingGlass.text, fontWeight: '800', fontSize: 18 }}>@</Text> : <ChevronDown size={22} color={floatingGlass.text} />}
+          </FeedbackPressable>}
+          <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }}
+            hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
+            {showRoomSearch ? <X size={20} color={floatingGlass.text} /> : <Search size={20} color={floatingGlass.text} />}
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={0} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
+            style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
+            <MoreHorizontal size={22} color={floatingGlass.text} />
+          </FeedbackPressable>
+        </View>
+      ) : (
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal, height: insets.top + 8 + floatingHeader.pillHeight + 8, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0 }]}>
         <View style={{ width: floatingHeader.sideWidth, alignItems: 'flex-start', alignSelf: 'flex-start', marginTop: floatingHeader.actionTop }}>
         <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle]}>
@@ -9581,8 +10524,9 @@ export default function RoomChatScreen() {
             return (
               <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: Math.min(windowWidth - 24, 300), flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
                 {!!activeRoom.secret && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}><Lock accessibilityLabel="Secret chat on" size={11} color={floatingGlass.muted} /><Text style={{ color: floatingGlass.muted, fontSize: 11, fontWeight: '600' }}>Secret ·</Text></View>}
-                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '500', includeFontPadding: false }}>
-                  {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label) : status.label}
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' ? '800' : '500', includeFontPadding: false }}>
+                  {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label)
+                    : status.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : status.label}
                 </Text>
               </View>
             );
@@ -9597,10 +10541,11 @@ export default function RoomChatScreen() {
         </FeedbackPressable>
         </View>
       </View>
+      )}
       {showRoomSearch ? (
-        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && typeof searchResults.total === 'number' ? searchResults.total : Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
+        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && typeof searchResults.total === 'number' ? searchResults.total : Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: actualHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} height={compactChatChrome ? Math.max(44, actualSearchClearance - 4) : undefined} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
       ) : null}
-      {pinnedIds.length > 0 && (() => {
+      {pinnedIds.length > 0 && !(compactChatChrome && keyboardLayout.pinCollapsed) && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;
         const pinnedId = pinnedIds[pinIndex]!;
         const pinnedMessage = messages.find(item => item.id === pinnedId)
@@ -9623,35 +10568,8 @@ export default function RoomChatScreen() {
               jumpToMessage(pinnedId);
               if (pinnedIds.length > 1) setPinCycle(current => current + 1);
             }}
-            onLongPress={() => void act(async () => {
-              if (pinPendingRef.current > 0) return;
-              const captured = captureAccount();
-              const roomId = activeRoom.id;
-              const seq = pinSeqRef.current + 1;
-              pinSeqRef.current = seq;
-              const previousPinned = pinnedIds;
-              const previousPinCycle = pinCycle;
-              const optimisticPinned = previousPinned.filter(id => id !== pinnedId);
-              setPinnedIds(optimisticPinned);
-              setPinCycle(0);
-              pinPendingRef.current += 1;
-              try {
-                const result = await pinRoomMessage(roomId, pinnedId, false);
-                if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId) return;
-                setPinnedIds(result.pinnedMessageIds);
-                setPinCycle(0);
-                showToast('Pin removed 📌');
-                void refreshRooms().catch(() => undefined);
-              } catch (e) {
-                if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId) return;
-                setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
-                setPinCycle(previousPinCycle);
-                throw e;
-              } finally {
-                pinPendingRef.current = Math.max(0, pinPendingRef.current - 1);
-              }
-            })}
-            style={[styles.pinnedBanner, styles.floatingGlass, { top: floatingHeaderClearance + (showRoomSearch ? 60 : 0), backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill, borderColor: Platform.OS === 'android' ? dm.line : floatingGlass.border, opacity: busy ? 0.55 : 1 }, !customChatChrome && { borderRadius: 14, shadowOpacity: 0, elevation: 0, borderWidth: StyleSheet.hairlineWidth }]}
+            onLongPress={() => unpinChatMessage(pinnedId)}
+            style={[styles.pinnedBanner, styles.floatingGlass, { top: actualHeaderClearance + actualSearchClearance, ...(compactChatChrome ? { minHeight: 36, height: 36, paddingVertical: 4 } : {}), backgroundColor: Platform.OS === 'android' ? dm.surfaceStrong : floatingGlass.pill, borderColor: Platform.OS === 'android' ? dm.line : floatingGlass.border, opacity: busy ? 0.55 : 1 }, !customChatChrome && { borderRadius: 14, shadowOpacity: 0, elevation: 0, borderWidth: StyleSheet.hairlineWidth }]}
           >
             <Pin size={17} color={dm.accent} strokeWidth={2.1} />
             <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, minWidth: 0, color: Platform.OS === 'android' ? dm.text : floatingGlass.text, fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: false }}>
@@ -9664,8 +10582,8 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         );
       })()}
-      {!!error && <Text accessibilityRole="alert" numberOfLines={2} style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), left: 18, right: 18, zIndex: 35, elevation: 8, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, textAlign: 'center', overflow: 'hidden' }]}>{error}</Text>}
-      <View style={{ flex: 1, marginTop: chatTopClearance }}>
+      {!!error && <Text accessibilityRole="alert" numberOfLines={compactChatChrome ? 1 : 2} style={[styles.error, { color: colors.danger, position: 'absolute', top: actualHeaderClearance + actualSearchClearance + actualPinClearance, left: 18, right: 18, zIndex: 35, elevation: 8, backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, textAlign: 'center', overflow: 'hidden' }, compactChatChrome && { marginVertical: 0, height: keyboardLayout.errorClearance - 4, paddingVertical: 6 }]}>{error}</Text>}
+      <View style={{ flex: 1, marginTop: chatTopClearance, ...(compactChatChrome ? { minHeight: 0 } : {}) }}>
       {!chatListReady ? <View style={{ flex: 1 }} /> : (
       <FlatList
         key={`${activeRoomId ?? 'room'}:${renderedOpeningToken}`}
@@ -9674,7 +10592,8 @@ export default function RoomChatScreen() {
         accessibilityElementsHidden={openingHidden}
         importantForAccessibility={openingHidden ? 'no-hide-descendants' : 'auto'}
         onScroll={event => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current
+            || searchViewportRef.current?.restoring) return;
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
           listOffsetYRef.current = contentOffset.y;
           // A scroll echo may carry an older virtual content estimate.
@@ -9711,7 +10630,7 @@ export default function RoomChatScreen() {
           // closed. Back at the real bottom the plain newest
           // window takes over again. The capped end is not the
           // real bottom: the anchor and new below count stay
-          // until the pill tap clears them.
+          // until navigation and actual viewability resolve them.
           if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId) {
             // Anchor at the first rendered row. The rendered
             // rows are the newest window so this slice keeps
@@ -9736,15 +10655,14 @@ export default function RoomChatScreen() {
             setHeavyDisplayLimit(25);
           }
           setChatAtBottom(current => (current === atBottomRef.current ? current : atBottomRef.current));
-          if (atBottomRef.current) {
-            newBelowIdsRef.current.clear();
-            setNewBelowCount(current => current === 0 ? current : 0);
-          }
+          // Geometry is not evidence of visibility (particularly under a
+          // full-screen cover). applyViewedChange consumes only seen IDs.
         }}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
+          if (searchViewportRef.current?.restoring) searchViewportRef.current = null;
           revealOpeningPosition(renderedOpeningToken);
           manualJumpRequestRef.current += 1;
           cancelComposerFollow();
@@ -9782,6 +10700,9 @@ export default function RoomChatScreen() {
           chatScrollResumeRef.current = null;
           chatDraggingRef.current = false;
           setChatScrolling(false);
+          const settlePresence = pendingPresenceFollowRef.current;
+          pendingPresenceFollowRef.current = null;
+          settlePresence?.();
         }}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
         scrollEventThrottle={keyboardOpen || (openingHidden && Platform.OS === 'android') ? 16 : 64}
@@ -9795,7 +10716,7 @@ export default function RoomChatScreen() {
         maintainVisibleContentPosition={composerFollowRoom === activeRoomId
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
           const previousHeight = listContentHeightRef.current;
           const distanceBefore = chatDistanceFromEnd(
             listContentHeightRef.current,
@@ -9803,6 +10724,7 @@ export default function RoomChatScreen() {
             listOffsetYRef.current,
           );
           listContentHeightRef.current = height;
+          if (searchViewportRef.current?.restoring) return;
           if (revealedOpeningRef.current !== renderedOpeningToken) { requestOpeningPosition(renderedOpeningToken); return; }
           // Native already clamps an offset beyond a shrinking end.
           // Avoid a second correction from an old scroll echo.
@@ -9810,13 +10732,14 @@ export default function RoomChatScreen() {
           scrollChatToEndIfNeeded(false, distanceBefore);
         }}
         onLayout={event => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
           const distanceBefore = chatDistanceFromEnd(
             listContentHeightRef.current,
             listLayoutHeightRef.current,
             listOffsetYRef.current,
           );
           listLayoutHeightRef.current = event.nativeEvent.layout.height;
+          if (searchViewportRef.current?.restoring) return;
           if (revealedOpeningRef.current !== renderedOpeningToken) { requestOpeningPosition(renderedOpeningToken); return; }
           scrollChatToEndIfNeeded(false, distanceBefore);
         }}
@@ -9835,16 +10758,26 @@ export default function RoomChatScreen() {
             requestOpeningPosition(renderedOpeningToken);
             return;
           }
-          if (chatDraggingRef.current || scrollToIndexRetryRef.current >= 2) return;
-          listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-          scrollToIndexRetryRef.current += 1;
+          if (chatDraggingRef.current || scrollToIndexRetryRef.current >= 2 || !screenFocusedRef.current || AppState.currentState !== 'active') return;
           const token = openRoomTokenRef.current;
           const jumpRequest = manualJumpRequestRef.current;
+          const target = manualJumpTargetRef.current;
+          if (!target || target.token !== token || target.request !== jumpRequest) return;
+          const resolveIndex = () => displayItemsRef.current.findIndex(item =>
+            item.kind === 'message' ? item.message.id === target.messageId
+            : item.kind === 'album' || item.kind === 'stack' ? item.messages.some(entry => entry.id === target.messageId)
+            : false);
+          const currentIndex = resolveIndex();
+          if (currentIndex < 0) return;
+          listRef.current?.scrollToOffset({ offset: info.averageItemLength * currentIndex, animated: false });
+          scrollToIndexRetryRef.current += 1;
           requestAnimationFrame(() => {
-            if (activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== token || jumpRequest !== manualJumpRequestRef.current || chatDraggingRef.current) return;
+            if (activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== token || jumpRequest !== manualJumpRequestRef.current || chatDraggingRef.current || !screenFocusedRef.current || AppState.currentState !== 'active') return;
+            const retryIndex = resolveIndex();
+            if (retryIndex < 0) return;
             try {
               listRef.current?.scrollToIndex({
-                index: info.index,
+                index: retryIndex,
                 animated: false,
                 viewPosition: 0,
                 viewOffset: 8,
@@ -9900,17 +10833,23 @@ export default function RoomChatScreen() {
           })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older results'}</Text>
           </FeedbackPressable>
-        ) : hasMore && !roomSearch ? (
-          <FeedbackPressable accessibilityLabel="Load older messages" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
+        ) : (hasMore || historyGapCursor) && !roomSearch ? (
+          <FeedbackPressable accessibilityLabel={historyGapCursor ? "Load missing messages" : "Load older messages"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
             const captured = captureAccount();
-            const first = messages[0];
+            const gap = historyGapCursor ? visibleHistoryGap : undefined;
+            const first = historyGapCursor || messages[0];
             const roomId = activeRoom.id;
             const token = openRoomTokenRef.current;
+            const pinPage = capturePinPage(roomId);
             if (!first || first.queued) return;
             const atFetchStart = messagesRef.current;
             const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
             if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
             const incoming = safeHistoryPage(roomId, result.messages);
+            if (gap && !incoming.length) {
+              setError('The missing messages are unavailable. Please try again.');
+              return;
+            }
             const knownIds = new Set(messagesRef.current.map(old => old.id));
             const older = incoming.filter(item => !knownIds.has(item.id));
             // This page ends right before the cursor row, so it
@@ -9932,8 +10871,8 @@ export default function RoomChatScreen() {
               anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };
               setUnreadAnchor(anchorRef.current);
             }
-            if (pinPendingRef.current === 0 && result.pinnedMessageIds) setPinnedIds(result.pinnedMessageIds);
-            setHasMore(result.hasMore);
+            if (result.pinnedMessageIds) applyPinPage(pinPage, result.pinnedMessageIds);
+            if (!gap) setHasMore(result.hasMore);
             // Heavy chat slices to the last heavyDisplayLimit items, so
             // a fetched older page stayed hidden behind Show earlier.
             // Anchor the window at the first fetched row instead.
@@ -9943,7 +10882,7 @@ export default function RoomChatScreen() {
             // light chat the full list already shows the page,
             // and a stale anchor sliced the window the moment
             // heavy latched on later.
-            if (firstOlder && heavyChatRef.current) {
+            if (!gap && firstOlder && heavyChatRef.current) {
               // An album page can merge into an album row that
               // was already loaded, or complete a partial album
               // so the row key flips. The anchor names the
@@ -9957,7 +10896,7 @@ export default function RoomChatScreen() {
               setHeavyAnchorKey(chatDisplayKeyForMessage(firstOlder));
             }
           })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older messages'}</Text>
+            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : historyGapCursor ? 'Load missing messages' : 'View older messages'}</Text>
           </FeedbackPressable>
         ) : null}
         ListFooterComponent={(
@@ -9968,6 +10907,7 @@ export default function RoomChatScreen() {
             colors={colors}
             holdRemoval={chatScrolling}
             reducedMotion={reducedMotion}
+            captureExpansionFollow={capturePresenceExpansionFollow}
           />
         )}
         renderItem={renderChatItem}
@@ -10062,7 +11002,7 @@ export default function RoomChatScreen() {
         <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel={`${unreadRemaining} unread messages above. Tap to jump to new messages`}
-          onPress={() => { void hapticButtonPress(); jumpToMessage(unreadAnchor.firstUnreadId); }}
+          onPress={() => { if (chatCoveredRef.current || openRoomTokenRef.current !== renderedOpeningToken) return; void hapticButtonPress(); jumpToMessage(unreadAnchor.firstUnreadId); }}
           style={{ position: 'absolute', alignSelf: 'center', bottom: roomUploadBarVisible ? 82 : 8, zIndex: 30, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
         >
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↑ {unreadRemaining} unread</Text>
@@ -10075,11 +11015,14 @@ export default function RoomChatScreen() {
             ? `${newBelowCount} new messages. Tap to scroll to latest`
             : `${hiddenBelowItems} messages below. Tap to scroll to latest`}
           onPress={() => {
+            if (chatCoveredRef.current || showRoomSearchRef.current || chatDraggingRef.current
+              || activeRoomRef.current !== activeRoom.id || openRoomTokenRef.current !== renderedOpeningToken
+              || AppState.currentState !== 'active') return;
             void hapticButtonPress();
             // Scrolling has not happened yet: only measured offsets establish the end.
             trulyAtEndRef.current = false;
-            newBelowIdsRef.current.clear();
-            setNewBelowCount(0);
+            // Keep the badge until viewability confirms those messages.
+            // An interrupted jump must not consume arrivals.
             // Clear the heavy anchor too. A capped anchored
             // window does not render the newest rows, so
             // scrolling to its end never reached them.
@@ -10091,7 +11034,7 @@ export default function RoomChatScreen() {
             cancelComposerFollow();
             requestAnimationFrame(() => {
               requestAnimationFrame(() => {
-                if (activeRoomRef.current === activeRoom.id && openRoomTokenRef.current === token && manualJumpRequestRef.current === intent && !chatDraggingRef.current && !chatCoveredRef.current) listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: true });
+                if (activeRoomRef.current === activeRoom.id && openRoomTokenRef.current === token && manualJumpRequestRef.current === intent && !chatDraggingRef.current && !chatCoveredRef.current && AppState.currentState === 'active') listRef.current?.scrollToOffset({ offset: Math.max(0, listContentHeightRef.current - listLayoutHeightRef.current), animated: true });
               });
             });
           }}
@@ -10106,6 +11049,7 @@ export default function RoomChatScreen() {
           roomId={activeRoom.id}
           message={(editing ?? replyTo) as RoomMessage}
           editing={!!editing}
+          compactHeight={compactChatChrome ? keyboardLayout.replyHeight : undefined}
           onCancel={() => { if (editing) setDraft(''); setReplyTo(null); setEditing(null); }}
         />
       )}
@@ -10121,6 +11065,10 @@ export default function RoomChatScreen() {
         onDeleteForMe={() => undefined}
         onUnsend={() => undefined}
       />
+      <View style={compactChatChrome ? { maxHeight: topAccessoryBudget, overflow: 'hidden' } : undefined}
+        accessibilityElementsHidden={compactChatChrome && topAccessoryBudget === 0}
+        importantForAccessibility={compactChatChrome && topAccessoryBudget === 0 ? 'no-hide-descendants' : 'auto'}>
+      <View ref={accessoryTopRef} collapsable={false} style={{ flexShrink: 0 }} onLayout={event => updateAccessoryHeight(setAccessoryTopMeasure, event.nativeEvent.layout.height, compactChatChrome ? topAccessoryBudget : undefined)}>
       {chatListReady && (
       <RoomMusicParty
         visible={screenFocused}
@@ -10138,7 +11086,7 @@ export default function RoomChatScreen() {
       {showEmoji && (
         <View style={[styles.emojiRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
           {EMOJIS.map((emoji, index) => (
-            <EnterMotion key={emoji} delay={index * 22}><MotionPressable accessibilityLabel={stickerMode ? `Send sticker ${emoji}` : `Add emoji ${emoji}`} onPress={() => { if (stickerMode) { void hapticButtonPress(); void sendStickerEmoji(emoji); } else setDraft(current => current + emoji); }} style={styles.emojiButton}>
+            <EnterMotion key={emoji} delay={index * 22}><MotionPressable accessibilityLabel={stickerMode ? `Send sticker ${emoji}` : `Add emoji ${emoji}`} onPress={() => { if (!composerRoomCurrent()) return; if (stickerMode) { void hapticButtonPress(); void sendStickerEmoji(emoji); } else setDraft(current => current + emoji); }} style={styles.emojiButton}>
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </MotionPressable></EnterMotion>
           ))}
@@ -10147,29 +11095,19 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         </View>
       )}
-      {mentionSuggestions.length > 0 && (
-        <View style={{ marginHorizontal: 10, marginBottom: 6, maxHeight: 248, borderWidth: 0, borderColor: 'transparent', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
-          {mentionSuggestions.map(({ member, name }) => (
-            <FeedbackPressable
-              key={member.userId}
-              accessibilityLabel={`Mention ${name}`}
-              onPress={() => {
-                const replaced = replaceMentionQueryAtCursor(
-                  draftRef.current,
-                  name,
-                  draftCursorRef.current ?? undefined,
-                );
-                setDraft(replaced.text, replaced.cursor);
-              }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 9 }}
-            >
-              <ProfileAvatar name={name} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
-              <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800' }}>@{name}</Text>
-              <Text numberOfLines={1} style={{ flexShrink: 0, color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{memberPresenceLabel(member)}</Text>
-            </FeedbackPressable>
-          ))}
+      </View>
+      </View>
+      {mentionSuggestions.length > 0 && (!compactChatChrome || !showRoomSearch && mentionPanelHeight > 0) && (
+        <View style={{ marginHorizontal: 10, marginBottom: 6, maxHeight: compactChatChrome ? mentionPanelHeight : 248, borderWidth: 0, borderColor: 'transparent', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
+          <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: compactChatChrome ? mentionPanelHeight : 248 }}>
+            {renderMentionRows()}
+          </ScrollView>
         </View>
       )}
+      <View style={compactChatChrome ? { maxHeight: bottomAccessoryBudget, overflow: 'hidden' } : undefined}
+        accessibilityElementsHidden={compactChatChrome && bottomAccessoryBudget === 0}
+        importantForAccessibility={compactChatChrome && bottomAccessoryBudget === 0 ? 'no-hide-descendants' : 'auto'}>
+      <View ref={accessoryBottomRef} collapsable={false} style={{ flexShrink: 0 }} onLayout={event => updateAccessoryHeight(setAccessoryBottomMeasure, event.nativeEvent.layout.height, compactChatChrome ? bottomAccessoryBudget : undefined)}>
       <VideoUploadCards accountId={accountId} roomId={activeRoom.id} heavyChat={heavyChat} customWallpaper={!!(activeTheme || presetWallpaper || showWallpaperPhoto)} glass={floatingGlass}
         accent={dm.accent} danger={colors.danger} blurTint={headerBlurTint} scheme={colorScheme} />
       {!!activeRoom.silentSend && (
@@ -10178,6 +11116,9 @@ export default function RoomChatScreen() {
           <Text style={{ color: floatingGlass.text, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>Silent on · /unsilent to turn off</Text>
         </View>
       )}
+      </View>
+      </View>
+      </View>
       {voicePreview ? (
         <Animated.View style={{ marginBottom: composerBottom }}>
           <VoicePreviewBar
@@ -10186,8 +11127,9 @@ export default function RoomChatScreen() {
             waveform={voicePreview.waveform}
             colors={colors}
             busy={busy}
-            onDelete={deleteVoicePreview}
-            onSend={sendVoicePreview}
+            isPlaybackCurrent={() => composerRoomCurrent() && voicePreviewRef.current?.uri === voicePreview.uri && !showAiChatRef.current}
+            onDelete={() => { if (composerRoomCurrent()) deleteVoicePreview(); }}
+            onSend={() => { if (composerRoomCurrent()) sendVoicePreview(); }}
           />
         </Animated.View>
       ) : recording ? (
@@ -10198,14 +11140,15 @@ export default function RoomChatScreen() {
           composerBottom={composerBottom}
           dm={dm}
           dataRef={recordDataRef}
-          onStopPreview={() => { void hapticButtonPress(); void stopRecordingToPreview(); }}
-          onCancel={() => { void hapticButtonPress(); void cancelRecording(); }}
-          onTogglePause={() => { void hapticButtonPress(); toggleRecordingPause(); }}
-          onSend={() => { void hapticButtonPress(); void stopRecordingToPreview(true); }}
-          onAutoStop={() => { void stopRecordingToPreview(); }}
+          onStopPreview={() => { if (!composerRoomCurrent()) return; void hapticButtonPress(); void stopRecordingToPreview(); }}
+          onCancel={() => { if (!composerRoomCurrent()) return; void hapticButtonPress(); void cancelRecording(); }}
+          onTogglePause={() => { if (!composerRoomCurrent()) return; void hapticButtonPress(); toggleRecordingPause(); }}
+          onSend={() => { if (!composerRoomCurrent()) return; void hapticButtonPress(); void stopRecordingToPreview(true); }}
+          onAutoStop={() => { if (composerRoomCurrent()) void stopRecordingToPreview(); }}
         />
       ) : (
         <RoomComposer
+          key={`${activeRoom.id}:${renderedOpeningToken}`}
           ref={composerRef}
           initialValue={draftRef.current}
           busy={busy}
@@ -10215,15 +11158,20 @@ export default function RoomChatScreen() {
           blurTint={headerBlurTint}
           safeMode={heavyChat || !(activeTheme || presetWallpaper || showWallpaperPhoto)}
           keyboardOpen={keyboardOpen}
+          inputMaxHeight={keyboardLayout.composerMaxHeight}
+          keyboardDismissOnly={composerKeyboardEscape}
+          keyboardDismissLabel={keyboardLayout.mentionOverlay ? 'Show mentions by hiding keyboard' : 'Hide keyboard to show chat controls'}
           onFocus={() => {
+            if (!composerRoomCurrent()) return;
             if (!heavyCappedRef.current && !showRoomSearchRef.current && !replyTo && !editing
               && (atBottomRef.current || chatDistanceFromEnd(listContentHeightRef.current, listLayoutHeightRef.current, listOffsetYRef.current) < CHAT_AT_BOTTOM_DISTANCE_PX + 76)) {
               armComposerFollow(activeRoom.id);
               followComposerViewport();
             }
           }}
-          onBlur={cancelComposerFollow}
+          onBlur={() => { if (composerRoomCurrent()) cancelComposerFollow(); }}
           onChangeText={value => {
+            if (!composerRoomCurrent()) return;
             // New user input may resize a multiline composer; callbacks
             // caused by programmatic scrolling never replenish the budget.
             if (Platform.OS === 'android' && composerFollowRoomRef.current === activeRoom.id && draftRef.current !== value) androidComposerFollower.arm();
@@ -10252,6 +11200,7 @@ export default function RoomChatScreen() {
               lastTypingSentAtRef.current = now;
             }
             typingTimer.current = setTimeout(() => {
+              if (!composerRoomCurrent()) return;
               socketRef.current?.sendTyping(roomId, false);
               if (typingRoomRef.current === roomId) {
                 typingActiveRef.current = false;
@@ -10260,14 +11209,19 @@ export default function RoomChatScreen() {
             }, 2500);
           }}
           onSelectionChange={cursor => {
+            if (!composerRoomCurrent()) return;
             draftCursorRef.current = cursor;
             updateMentionQuery(draftRef.current, cursor);
           }}
           attachOpen={showAttach}
-          onAttachmentAnchorLayout={onAttachmentAnchorLayout}
-          onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) armComposerFollow(activeRoom.id); void hapticButtonPress(); void sendText(); }}
-          onRecord={() => void startRecording()}
-          onAttach={() => { void hapticStrongSelection(); if (!showAttach) { Keyboard.dismiss(); setAttachPanel('main'); } setShowAttach(current => !current); }}
+          onAttachmentAnchorLayout={height => {
+            if (!composerRoomCurrent() || !Number.isFinite(height) || height <= 0) return;
+            onAttachmentAnchorLayout(height);
+            updateAccessoryHeight(setComposerMeasure, height);
+          }}
+          onSend={() => { if (!composerRoomCurrent()) return; if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) armComposerFollow(activeRoom.id); void hapticButtonPress(); void sendText(); }}
+          onRecord={() => { if (composerRoomCurrent()) void startRecording(); }}
+          onAttach={() => { if (!composerRoomCurrent()) return; void hapticStrongSelection(); if (!showAttach) { Keyboard.dismiss(); setAttachPanel('main'); } setShowAttach(current => !current); }}
         />
       )}
       {attachMounted && !recording && !voicePreview && (
@@ -10298,7 +11252,7 @@ export default function RoomChatScreen() {
               {attachPanel === 'main' && (
                 <View style={{ gap: 5 }}>
                 {([
-                  { label: 'Camera', color: '#626268', Icon: Camera, onPress: () => { if (busyRef.current) return; setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, replyToId: replyTo?.id, sourceDraft: draftRef.current }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId && !busyRef.current) setShowCamera(true); }, 350); } },
+                  { label: 'Camera', color: '#626268', Icon: Camera, onPress: () => { if (busyRef.current) return; setShowAttach(false); const context = { ...captureAccount(), roomId: activeRoom.id, token: openRoomTokenRef.current, replyToId: replyTo?.id, sourceDraft: draftRef.current }; cameraContextRef.current = context; setCameraSession(value => value + 1); setTimeout(() => { if (cameraContextRef.current === context && isCapturedAccountCurrent(context) && activeRoomRef.current === context.roomId && openRoomTokenRef.current === context.token && screenFocusedRef.current && !chatCoveredRef.current && AppState.currentState === 'active' && !busyRef.current) setShowCamera(true); }, 350); } },
                   { label: 'Media', color: '#8B5CF6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images', 'videos']) },
                   { label: 'Documents', color: '#2589F5', Icon: FileText, onPress: () => void sendDocument() },
                   { label: 'Steps', color: '#F97316', Icon: Footprints, onPress: () => void sendSteps() },
@@ -10306,7 +11260,7 @@ export default function RoomChatScreen() {
                 ] as const).map(({ label, color, Icon, onPress }) => (
                     <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={label}
                       accessibilityState={{ disabled: busy, busy }} disabled={busy}
-                      onPress={() => { if (!busyRef.current) { void hapticStrongSelection(); onPress(); } }}
+                      onPress={() => { if (composerRoomCurrent() && !busyRef.current) { void hapticStrongSelection(); onPress(); } }}
                       style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 16, opacity: busy ? 0.45 : 1 }}>
                       <View style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: color, flexShrink: 0 }}>
                         <Icon size={22} color="#FFFFFF" strokeWidth={2.1} />
@@ -10375,8 +11329,8 @@ export default function RoomChatScreen() {
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>
                   <FeedbackPressable
-                    accessibilityLabel={`Remove photo ${index + 1}`} hitSlop={9}
-                    onPress={() => { void hapticButtonPress(); setAlbumDraft(current => current ? { ...current, photos: current.photos.filter((_item, itemIndex) => itemIndex !== index) } : current); }}
+                    accessibilityLabel={`Remove photo ${index + 1}`} hitSlop={9} disabled={albumDraftSending}
+                    onPress={() => { if (albumSendingRef.current.has(albumDraft.id) || albumDraftRef.current?.id !== albumDraft.id) return; void hapticButtonPress(); setAlbumDraft(current => current?.id === albumDraft.id ? { ...current, photos: current.photos.filter((_item, itemIndex) => itemIndex !== index) } : current); }}
                     style={{ position: 'absolute', right: 5, top: 5, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
                   >
                     <X size={15} color="#FFFFFF" strokeWidth={2.6} />
@@ -10384,7 +11338,7 @@ export default function RoomChatScreen() {
                 </View>
               ))}
               {albumDraft.photos.length < ROOM_ALBUM_MAX_PHOTOS && (
-                <FeedbackPressable accessibilityLabel="Add more photos" onPress={() => void addMoreAlbumPhotos()} style={{ width: 86, height: 104, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: dm.accent, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <FeedbackPressable accessibilityLabel="Add more photos" disabled={albumDraftSending} onPress={() => void addMoreAlbumPhotos()} style={{ width: 86, height: 104, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: dm.accent, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                   <Plus size={26} color={dm.accent} />
                   <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '900' }}>Add more</Text>
                 </FeedbackPressable>
@@ -10393,7 +11347,8 @@ export default function RoomChatScreen() {
             <TextInput
               accessibilityLabel="Album caption"
               value={albumDraft.caption}
-              onChangeText={caption => setAlbumDraft(current => current ? { ...current, caption } : current)}
+              editable={!albumDraftSending}
+              onChangeText={caption => { if (albumSendingRef.current.has(albumDraft.id)) return; setAlbumDraft(current => current?.id === albumDraft.id ? { ...current, caption } : current); }}
               placeholder="Add a caption"
               placeholderTextColor={colors.muted}
               maxLength={2000}
@@ -10402,11 +11357,11 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview is sharp and loads fast. Tap any photo for the original.</Text>
             <FeedbackPressable
               accessibilityLabel={`Send ${albumDraft.photos.length} photos`}
-              disabled={albumDraft.photos.length < 2 || busy}
+              disabled={albumDraft.photos.length < 2 || busy || albumDraftSending}
               onPress={() => void sendAlbumDraft()}
-              style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 2 || busy ? 0.5 : 1 }]}
+              style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 2 || busy || albumDraftSending ? 0.5 : 1 }]}
             >
-              <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Send {albumDraft.photos.length} photos</Text>
+              <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>{albumDraftSending ? 'Sending…' : `Send ${albumDraft.photos.length} photos`}</Text>
             </FeedbackPressable>
           </View>
         )}
@@ -10419,7 +11374,26 @@ export default function RoomChatScreen() {
         onClose={() => setActionFor(null)}
         onReact={(emoji, options) => handleReaction(actionFor, emoji, Boolean(options?.burst), () => setActionFor(null))}
         onCancelSending={() => { if (actionFor) cancelQueuedSending(actionFor); }}
-        onReply={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest && !latest.queued) { setReplyTo(latest); setEditing(null); setTimeout(() => composerRef.current?.focus(), 60); } setActionFor(null); }}
+        onReply={() => {
+          const latest = actionFor ? latestLiveMessage(actionFor.id) : null;
+          if (latest && !latest.queued) {
+            const captured = captureAccount();
+            const roomId = activeRoomRef.current;
+            const token = openRoomTokenRef.current;
+            setReplyTo(latest);
+            setEditing(null);
+            if (replyFocusTimerRef.current) clearTimeout(replyFocusTimerRef.current);
+            const timer = setTimeout(() => {
+              if (replyFocusTimerRef.current !== timer) return;
+              replyFocusTimerRef.current = null;
+              if (isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId
+                && openRoomTokenRef.current === token && replyTargetRef.current?.id === latest.id
+                && screenFocusedRef.current && !chatCoveredRef.current && AppState.currentState === 'active') composerRef.current?.focus();
+            }, 60);
+            replyFocusTimerRef.current = timer;
+          }
+          setActionFor(null);
+        }}
         onSaveVideo={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) openFullVideo(latest, true); }}
         onSavePhoto={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) runImageAction(latest, 'save'); }}
         onSharePhoto={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) runImageAction(latest, 'share'); }}
@@ -10435,6 +11409,8 @@ export default function RoomChatScreen() {
           const roomId = activeRoom.id;
           const seq = pinSeqRef.current + 1;
           pinSeqRef.current = seq;
+          const pinRevision = ++pinSnapshotRevisionRef.current;
+          const openToken = openRoomTokenRef.current;
           const previousPinned = pinnedIds;
           const previousPinCycle = pinCycle;
           const pinning = !previousPinned.includes(target.id);
@@ -10447,19 +11423,19 @@ export default function RoomChatScreen() {
           pinPendingRef.current += 1;
           void pinRoomMessage(roomId, target.id, pinning)
             .then(result => {
-              if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId) return;
-              setPinnedIds(result.pinnedMessageIds);
+              if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
+              if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(result.pinnedMessageIds);
               setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
               showToast(pinning ? 'Message pinned' : 'Pin removed');
               void refreshRooms().catch(() => undefined);
             })
             .catch(e => {
-              if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId) return;
-              setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+              if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
+              if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
               setPinCycle(previousPinCycle);
               setError(e instanceof Error ? e.message : 'Pin could not be updated.');
             })
-            .finally(() => { pinPendingRef.current = Math.max(0, pinPendingRef.current - 1); });
+            .finally(() => { settlePinOperation(captured); });
         }}
         onDeleteForMe={() => {
           const target = actionFor;
@@ -10486,10 +11462,10 @@ export default function RoomChatScreen() {
                 [target.id],
                 album ? [album] : [target],
               ).filter(item => item.id !== target.id));
+              pinSnapshotRevisionRef.current += 1;
               setPinnedIds(current => (current.includes(target.id)
                 ? current.filter(id => id !== target.id)
                 : current));
-              if (replyTo?.id === target.id) setReplyTo(null);
             }
             showToast('Deleted for you', {
               label: 'Undo delete for me',
@@ -10505,12 +11481,11 @@ export default function RoomChatScreen() {
                 // on the server always, but never insert the message
                 // into a different room's open chat.
                 if (restored && activeRoomRef.current === roomId) {
-                  setMessages(current => refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored));
+                  setMessages(current => restoreRoomReplyQuotes(refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored), restored));
                   if (pinPendingRef.current === 0) {
+                    const pinPage = capturePinPage(roomId);
                     void roomMessages(roomId, undefined, undefined, 1).then(result => {
-                      if (isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId && pinPendingRef.current === 0) {
-                        setPinnedIds(result.pinnedMessageIds ?? []);
-                      }
+                      applyPinPage(pinPage, result.pinnedMessageIds ?? []);
                     }).catch(() => undefined);
                   }
                 }
@@ -10569,33 +11544,21 @@ export default function RoomChatScreen() {
           const names = new Map(members.map(member => [member.userId, memberDisplayName(member)]));
           applyRooms(roomsRef.current.map(item => item.id === room.id ? mergeRoomSnapshotFields(item, { ...room, members }, ['members', 'memberCount']) : item), undefined, { captured });
           if (activeRoomRef.current === room.id) {
+            // Nickname changes are metadata updates. Never replace a
+            // message snapshot merely to refresh sender display names:
+            // edits, deletes and reactions may land concurrently.
             setMessages(current => {
               let next: RoomMessage[] | null = null;
               current.forEach((item, index) => {
                 const senderName = names.get(item.userId) ?? item.senderName;
-                if (senderName === item.senderName) return;
+                const replyName = item.replyTo?.userId ? names.get(item.replyTo.userId) : undefined;
+                if (senderName === item.senderName && (!replyName || replyName === item.replyTo?.senderName)) return;
                 next ??= [...current];
-                next[index] = { ...item, senderName };
+                next[index] = { ...item, senderName, replyTo: item.replyTo && replyName ? { ...item.replyTo, senderName: replyName } : item.replyTo };
               });
               return next ?? current;
             });
           }
-          void roomMessages(room.id).then(result => {
-            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== room.id) return;
-            const fetchedById = new Map(result.messages.map(message => [message.id, message]));
-            setMessages(current => {
-              let next: RoomMessage[] | null = null;
-              current.forEach((item, index) => {
-                const fetched = fetchedById.get(item.id);
-                if (!fetched) return;
-                const mergedMessage = mergeRoomMessageReceiptState(item, fetched);
-                if (plainValuesEqual(item, mergedMessage)) return;
-                next ??= [...current];
-                next[index] = mergedMessage;
-              });
-              return next ?? current;
-            });
-          }).catch(() => undefined);
         }}
         onToast={showToast}
         libraryRevision={libraryRevision}
@@ -10654,7 +11617,13 @@ export default function RoomChatScreen() {
             onResponderTerminate={() => fullImageGestures.cancel(renderedFullImageRequest)}
             accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
             onAccessibilityTap={handleFullImageTap}
-            onLayout={event => { const { width, height } = event.nativeEvent.layout; if (width > 0 && height > 0) fullImageViewportRef.current = { width, height }; }}
+            onLayout={event => {
+              const { width, height } = event.nativeEvent.layout;
+              if (fullImageRequestRef.current !== renderedFullImageRequest || width <= 0 || height <= 0) return;
+              const previous = fullImageViewportRef.current ?? fullImageWindowRef.current;
+              fullImageViewportRef.current = { width, height };
+              if (previous.width !== width || previous.height !== height) fullImageGestures.resize(renderedFullImageRequest);
+            }}
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', backgroundColor: colors.bg }}
           >
             {!!fullImage && (
@@ -10779,7 +11748,7 @@ export default function RoomChatScreen() {
               >
                 <TextInput
                   value={fullImageReply}
-                  onChangeText={value => { setFullImageReply(value); setFullImageReplySent(false); }}
+                  onChangeText={value => { if (composerRoomCurrent() && fullImageRequestRef.current === renderedFullImageRequest) { setFullImageReply(value); setFullImageReplySent(false); } }}
                   onFocus={() => setFullImageControls(true)}
                   placeholder={fullImageReplySent ? 'Reply sent. Write another reply' : 'Reply to this photo'}
                   placeholderTextColor="rgba(255,255,255,0.72)"
@@ -10869,6 +11838,7 @@ export default function RoomChatScreen() {
         </View>
         </KeyboardAvoidingView>
       </Modal>
+      </View>
     </KeyboardAvoidingView>
     </ChatTransition>
   );

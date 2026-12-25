@@ -37,6 +37,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { mergeFoodLogUpdate, parseChatAction, sameCoachSavedMeal, sameFoodLogEntry, scaleChatFood, scaleChatFoodEdit, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
+import { availableCoachKeyboardLayout } from '../../shared/coachKeyboardLayout';
 import { chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
@@ -146,6 +147,12 @@ interface CoachComposerProps {
   hasPhoto: boolean;
   tinyChat: boolean;
   keyboardOpen: boolean;
+  inputMaxHeight: number;
+  compactTools: boolean;
+  dismissKeyboardTool: boolean;
+  compactToolsDetail: string;
+  onRemovePhoto: () => void;
+  canUseTools: () => boolean;
   onSend: (text: string) => void;
   onAttachPress: () => void;
   onPasteEmpty: () => void;
@@ -158,7 +165,7 @@ interface CoachComposerProps {
 // in a ref, so typing triggers no React state update at all. Only the
 // empty to non empty flip updates state to light up the send button.
 const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(function CoachComposer(
-  { themeMode, busy, recording, hasPhoto, tinyChat, keyboardOpen, onSend, onAttachPress, onPasteEmpty, onToggleDictation, onVoicePress }, ref,
+  { themeMode, busy, recording, hasPhoto, tinyChat, keyboardOpen, inputMaxHeight, compactTools, dismissKeyboardTool, compactToolsDetail, onRemovePhoto, canUseTools, onSend, onAttachPress, onPasteEmpty, onToggleDictation, onVoicePress }, ref,
 ) {
   const inputRef = useRef<TextInput | null>(null);
   const draftRef = useRef('');
@@ -184,31 +191,58 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   const sendDisabled = busy || (!hasText && !hasPhoto);
   const showSend = hasText || hasPhoto;
   const toolWidth = tinyChat ? 34 : 40;
+  useEffect(() => { if (compactTools) setToolsOpen(false); }, [compactTools]);
+  const pasteMessage = () => {
+    setToolsOpen(false);
+    const generation = draftGenerationRef.current;
+    void pasteClipboardText().then(text => {
+      if (generation !== draftGenerationRef.current || !canUseTools()) return;
+      if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
+      else onPasteEmpty();
+    });
+  };
+  const openCompactTools = () => {
+    setToolsOpen(false);
+    const generation = draftGenerationRef.current;
+    const current = () => generation === draftGenerationRef.current && canUseTools();
+    const photoAction = () => {
+      if (!current()) return;
+      if (!hasPhoto) { onAttachPress(); return; }
+      Alert.alert('Photo attached', 'Replace or remove the photo without losing your message.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove photo', style: 'destructive', onPress: () => { if (current()) onRemovePhoto(); } },
+        { text: 'Replace photo', onPress: () => { if (current()) onAttachPress(); } },
+      ], { cancelable: true });
+    };
+    // Android supports three alert buttons. A nested photo menu keeps
+    // both replace/remove available without a row consuming IME height.
+    Alert.alert('More tools', compactToolsDetail || undefined, [
+      { text: hasPhoto ? 'Photo options' : 'Photo', onPress: photoAction },
+      { text: 'Paste', onPress: () => { if (current()) pasteMessage(); } },
+      { text: 'Hide keyboard', onPress: () => { if (current()) Keyboard.dismiss(); } },
+    ], { cancelable: true });
+  };
   return (
     <View style={{ gap: 8 }}>
-      {toolsOpen && (
+      {toolsOpen && !compactTools && (
         <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 6 }}>
           <FeedbackPressable accessibilityLabel="Attach food photo" onPress={() => { setToolsOpen(false); onAttachPress(); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
             <ImageIcon size={17} color={C.text} />
             <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Photo</Text>
           </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Paste message" onPress={() => {
-            setToolsOpen(false);
-            const generation = draftGenerationRef.current;
-            void pasteClipboardText().then(text => {
-              if (generation !== draftGenerationRef.current) return;
-              if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
-              else onPasteEmpty();
-            });
-          }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
+          <FeedbackPressable accessibilityLabel="Paste message" onPress={pasteMessage} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
             <Copy size={16} color={C.muted} />
             <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Paste</Text>
           </FeedbackPressable>
         </View>
       )}
       <View style={{ flexDirection: 'row', gap: tinyChat ? 3 : 5, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: 26, padding: 4 }}>
-        <FeedbackPressable accessibilityLabel={toolsOpen ? 'Close tools' : 'More tools'} onPress={() => setToolsOpen(current => !current)} hitSlop={5} style={{ width: toolWidth, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
-          {toolsOpen ? <X size={20} color={C.muted} /> : <Plus size={22} color={C.muted} />}
+        <FeedbackPressable accessibilityLabel={dismissKeyboardTool ? 'Hide keyboard to access more tools' : toolsOpen && !compactTools ? 'Close tools' : 'More tools'} onPress={() => {
+          if (dismissKeyboardTool) { setToolsOpen(false); Keyboard.dismiss(); }
+          else if (compactTools) openCompactTools();
+          else setToolsOpen(current => !current);
+        }} hitSlop={5} style={{ width: toolWidth, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center', ...(dismissKeyboardTool ? { alignSelf: 'flex-start' } : {}) }}>
+          {dismissKeyboardTool ? <ChevronDown size={22} color={C.muted} /> : toolsOpen && !compactTools ? <X size={20} color={C.muted} /> : <Plus size={22} color={C.muted} />}
         </FeedbackPressable>
         <TextInput
           ref={inputRef}
@@ -224,7 +258,7 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
           multiline
           maxLength={1000}
           selectionColor={C.text}
-          style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE, maxHeight: keyboardOpen ? 74 : CHAT_INPUT_STYLE.maxHeight }}
+          style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE, maxHeight: inputMaxHeight || (keyboardOpen ? 74 : CHAT_INPUT_STYLE.maxHeight) }}
         />
         <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation} hitSlop={5}
           style={{ width: toolWidth, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
@@ -400,19 +434,21 @@ const CoachAssistantText = memo(function CoachAssistantText({ content, messageId
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'bodyLogs', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'recentFoods', 'routines', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'bodyLogs', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'recentFoods', 'routines', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'calendarDate', 'calendarTimezoneOffset', 'calendarTimezoneId', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
   const aiProcessing = useAiProcessing();
   const today = n.todayDate;
+  const chatCalendarKey = `${n.calendarDate}:${n.calendarTimezoneOffset}:${n.calendarTimezoneId}`;
   const waterText = (ml: number) => formatWaterMl(ml, n.appSettings.waterUnit);
   const weightText = (kg: number) => formatWeightKg(kg, n.appSettings.unitSystem);
   const owner = n.user?.id;
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const { spriteId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compactChat = windowWidth < 380;
   const tinyChat = windowWidth < 350;
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const conversationListEpochRef = useRef(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
@@ -440,7 +476,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [drawerSearch, setDrawerSearch] = useState('');
   const [menuFor, setMenuFor] = useState<ChatConversation | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const coachMenuSessionRef = useRef<{ owner: string | undefined; id: string } | null>(null);
+  const renameDraftRef = useRef('');
+  const renameFlightRef = useRef(new Set<string>());
   const [photo, setPhoto] = useState<AttachedPhoto | null>(null);
+  const handleCompactRemovePhoto = useCallback(() => setPhoto(current => current === photo ? null : current), [photo]);
   const [busy, setBusy] = useState(false);
   const thinkingVolume = useStableAnimatedValue(0);
   const reducedMotion = useReducedMotion();
@@ -453,12 +494,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [recording, setRecording] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [coachBodySize, setCoachBodySize] = useState({ width: 0, height: 0 });
+  const [coachNormalMeasure, setCoachNormalMeasure] = useState<{ key: string; header?: number; photo?: number; note?: number } | null>(null);
+  const coachMeasureOwnerRef = useRef({ key: '', compact: false });
   const keyboardDurationRef = useRef(240);
   const composerPadding = useStableAnimatedValue(18);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [voiceContext, setVoiceContext] = useState('');
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
   const [memories, setMemories] = useState<CoachMemory[]>([]);
+  const memoryListEpochRef = useRef(0);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
   const [editingMemory, setEditingMemory] = useState<CoachMemory | null>(null);
@@ -490,11 +535,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     drafts.delete(next);
   }, []);
   const appliedInitialPromptRef = useRef<string | null>(null);
+  // Initial history adoption keeps the startup draft, but any manual
+  // conversation switch must invalidate a delayed route prompt.
+  const promptNavigationRef = useRef(0);
   useEffect(() => {
     const prompt = initialPrompt?.trim();
     if (!prompt || appliedInitialPromptRef.current === prompt) return;
     appliedInitialPromptRef.current = prompt;
-    const timer = setTimeout(() => composerRef.current?.append(prompt), 80);
+    const ownerAtPrompt = ownerRef.current;
+    const intent = promptNavigationRef.current;
+    const timer = setTimeout(() => {
+      if (ownerRef.current === ownerAtPrompt && promptNavigationRef.current === intent) {
+        composerRef.current?.append(prompt);
+      }
+    }, 80);
     return () => clearTimeout(timer);
   }, [initialPrompt]);
   const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
@@ -554,7 +608,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (dictationCleanupRef.current === cleanup) dictationCleanupRef.current = null;
     });
   }, [recorder, deleteCoachDictationFile]);
-  const invalidateCoachComposer = useCallback(() => {
+  const invalidateCoachComposer = useCallback((adoptingStartupDraft = false) => {
+    if (!adoptingStartupDraft) promptNavigationRef.current += 1;
     conversationIntentRef.current += 1;
     cancelDictation();
     if (dictationJobRef.current !== null) {
@@ -590,12 +645,17 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     cancelCoachScroll();
   }, [cancelCoachScroll]);
 
+  const ownsChatChrome = !onBack;
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
     setScreenFocused(true);
     aiProcessing.setAiCoachChatOpen(true);
-    setChatImmersive(true);
-    setChatFullBleed(true);
+    // Nested Coach is presented by RoomChatScreen; the parent owns
+    // tab chrome so our passive cleanup cannot undo its next DM layout.
+    if (ownsChatChrome) {
+      setChatImmersive(true);
+      setChatFullBleed(true);
+    }
     return () => {
       focusedRef.current = false;
       cancelCoachScroll();
@@ -604,18 +664,68 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       coachGestureRef.current = false;
       if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
       aiProcessing.setAiCoachChatOpen(false);
-      setChatImmersive(false);
-      setChatFullBleed(false);
+      if (ownsChatChrome) {
+        setChatImmersive(false);
+        setChatFullBleed(false);
+      }
       cancelDictation();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiProcessing, cancelDictation]));
+  }, [aiProcessing, cancelDictation, ownsChatChrome]));
+
+  const closeCoachMenu = useCallback(() => {
+    coachMenuSessionRef.current = null;
+    renameDraftRef.current = '';
+    setMenuFor(null);
+    setRenameText('');
+    setRenameBusy(false);
+  }, []);
+  const openCoachMenu = (conversation: ChatConversation) => {
+    const session = { owner: ownerRef.current, id: conversation.id };
+    coachMenuSessionRef.current = session;
+    renameDraftRef.current = conversation.title;
+    setMenuFor(conversation);
+    setRenameText(conversation.title);
+    setRenameBusy(renameFlightRef.current.has(JSON.stringify([session.owner, session.id])));
+  };
+  const changeCoachRenameDraft = (text: string) => {
+    if (!coachMenuSessionRef.current) return;
+    renameDraftRef.current = text;
+    setRenameText(text);
+  };
+  const saveCoachChatName = async () => {
+    const session = coachMenuSessionRef.current;
+    const name = renameDraftRef.current.trim();
+    if (!session || !name || ownerRef.current !== session.owner) return;
+    const key = JSON.stringify([session.owner, session.id]);
+    if (renameFlightRef.current.has(key)) return;
+    renameFlightRef.current.add(key);
+    setRenameBusy(true);
+    const current = () => ownerRef.current === session.owner && coachMenuSessionRef.current === session;
+    try {
+      const updated = await oracleRenameChatConversation(session.id, name);
+      if (ownerRef.current !== session.owner) return;
+      conversationListEpochRef.current += 1;
+      setConversations(items => items.map(item => item.id === updated.id ? updated : item));
+      // Closing/reopening a sheet or editing its draft is a newer
+      // intent. A late completion may update its list row only.
+      if (current() && renameDraftRef.current.trim() === name) closeCoachMenu();
+    } catch (e) {
+      if (current() && renameDraftRef.current.trim() === name) setError(e instanceof Error ? e.message : 'The name could not be changed.');
+    } finally {
+      renameFlightRef.current.delete(key);
+      const active = coachMenuSessionRef.current;
+      if (active && ownerRef.current === session.owner && active.owner === session.owner && active.id === session.id) setRenameBusy(false);
+    }
+  };
 
   // A different account must never inherit this screen's chats, memories,
   // action cards or attached photo. In-flight replies check ownerRef too.
   useEffect(() => {
     if (previousOwnerRef.current === owner) return;
     previousOwnerRef.current = owner;
+    conversationListEpochRef.current += 1;
+    memoryListEpochRef.current += 1;
     conversationDraftsRef.current.clear();
     invalidateCoachComposer();
     cancelCoachScroll();
@@ -641,6 +751,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     lastAssistantMessageIdRef.current = null;
     setHasMoreHistory(false);
     setLoading(false);
+    loadingMoreTokenRef.current += 1;
     setLoadingMore(false);
     loadingMoreRef.current = false;
     setSteps(null);
@@ -651,8 +762,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setDrawer(false);
     setDrawerSearch('');
     setMemoryOpen(false);
-    setMenuFor(null);
-    setRenameText('');
+    closeCoachMenu();
     setMode('fast');
     setSmartAvailable(null);
     setAiThemeId(null);
@@ -661,7 +771,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     sendingRef.current = false;
     setBusy(false);
     composerRef.current?.clear();
-  }, [owner, cancelCoachScroll, cancelDictation, invalidateCoachComposer]);
+  }, [owner, cancelCoachScroll, cancelDictation, invalidateCoachComposer, closeCoachMenu]);
 
   // Android pauses Expo recorders on background rather than releasing them.
   // A permission prompt may temporarily background the activity before prepare.
@@ -705,33 +815,49 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   const refreshConversations = useCallback(async (force = false) => {
     const ownerAtStart = ownerRef.current;
-    const result = await oracleChatConversations({ force });
-    if (ownerRef.current !== ownerAtStart) return [];
-    setConversations(current => (plainValuesEqual(current, result.conversations) ? current : result.conversations));
-    setSmartAvailable(result.smartAvailable);
-    return result.conversations;
+    const epoch = ++conversationListEpochRef.current;
+    const currentRequest = () => ownerRef.current === ownerAtStart && conversationListEpochRef.current === epoch;
+    try {
+      const result = await oracleChatConversations({ force });
+      if (!currentRequest()) return [];
+      setConversations(current => (plainValuesEqual(current, result.conversations) ? current : result.conversations));
+      setSmartAvailable(result.smartAvailable);
+      return result.conversations;
+    } catch (error) {
+      if (!currentRequest()) return [];
+      throw error;
+    }
   }, []);
 
   const refreshMemories = useCallback(async (force = false) => {
     const ownerAtStart = ownerRef.current;
-    const result = await oracleListCoachMemories({ force });
-    if (ownerRef.current !== ownerAtStart) return [];
-    setMemories(current => (plainValuesEqual(current, result) ? current : result));
-    return result;
+    const epoch = ++memoryListEpochRef.current;
+    const currentRequest = () => ownerRef.current === ownerAtStart && memoryListEpochRef.current === epoch;
+    try {
+      const result = await oracleListCoachMemories({ force });
+      if (!currentRequest()) return [];
+      setMemories(current => (plainValuesEqual(current, result) ? current : result));
+      return result;
+    } catch (error) {
+      if (!currentRequest()) return [];
+      throw error;
+    }
   }, []);
 
   const openConversation = useCallback(async (id: string, adoptUnassignedDraft = false) => {
     const ownerAtOpen = ownerRef.current;
-    const intent = invalidateCoachComposer();
+    const adoptingStartupDraft = adoptUnassignedDraft && activeIdRef.current === null && !conversationDraftsRef.current.has(id);
+    const intent = invalidateCoachComposer(adoptingStartupDraft);
     const current = () => conversationIntentRef.current === intent && activeIdRef.current === id && ownerRef.current === ownerAtOpen;
     cancelCoachScroll();
     coachAtBottomRef.current = true;
-    if (!(adoptUnassignedDraft && activeIdRef.current === null && !conversationDraftsRef.current.has(id))) switchCoachDraft(id);
+    if (!adoptingStartupDraft) switchCoachDraft(id);
     activeIdRef.current = id;
     setActiveId(id);
     setDrawer(false);
     setLoading(true);
     setHasMoreHistory(false);
+    loadingMoreTokenRef.current += 1;
     setLoadingMore(false);
     loadingMoreRef.current = false;
     setError('');
@@ -763,11 +889,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setLoadingMore(true);
     const targetId = activeId;
     const ownerAtLoad = ownerRef.current;
+    const intentAtLoad = conversationIntentRef.current;
     const before = messages[0]!.createdAt;
     const beforeId = messages[0]!.id;
     try {
       const result = await oracleChatConversationMessages(targetId, { limit: 20, before, beforeId });
-      if (activeIdRef.current !== targetId || ownerRef.current !== ownerAtLoad) return;
+      if (activeIdRef.current !== targetId || ownerRef.current !== ownerAtLoad
+        || conversationIntentRef.current !== intentAtLoad || loadingMoreTokenRef.current !== loadingMoreToken) return;
       setHasMoreHistory(result.hasMore);
       if (result.messages.length) {
         setMessages(current => mergeChatMessages(result.messages, current));
@@ -816,14 +944,21 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       .catch(() => undefined);
     if (signedIn) {
       void refreshMemories().catch(() => undefined);
-      setLoading(true);
-      void refreshConversations()
+      const listIntent = conversationIntentRef.current;
+      const listOwner = ownerRef.current;
+      const ownsLoading = !activeIdRef.current;
+      const currentList = () => active && ownerRef.current === listOwner && conversationIntentRef.current === listIntent;
+      if (ownsLoading) setLoading(true);
+      const listRequest = refreshConversations();
+      const listEpoch = conversationListEpochRef.current;
+      const currentListRequest = () => currentList() && conversationListEpochRef.current === listEpoch;
+      void listRequest
         .then(async list => {
-          if (!active) return;
+          if (!currentListRequest()) return;
           if (list.length && !activeIdRef.current) await openConversation(list[0]!.id, true);
         })
-        .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Chats could not be loaded.'); })
-        .finally(() => { if (active) setLoading(false); });
+        .catch(e => { if (currentListRequest() && ownsLoading) setError(e instanceof Error ? e.message : 'Chats could not be loaded.'); })
+        .finally(() => { if (currentList() && ownsLoading) setLoading(false); });
     }
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -905,10 +1040,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const handleComposerSend = useCallback((text: string) => { void sendRef.current(text); }, []);
   const handleQuickAction = useCallback((prompt: string) => { void hapticTabSelect(); void sendRef.current(prompt); }, []);
   const handleToggleDictation = useCallback(() => { void dictationRef.current(); }, []);
+  const canUseCoachTools = useCallback(() => focusedRef.current, []);
   const handleAttachPress = useCallback(() => {
+    const selectionOwner = ownerRef.current;
+    const selectionIntent = conversationIntentRef.current;
+    const current = () => focusedRef.current && ownerRef.current === selectionOwner && conversationIntentRef.current === selectionIntent;
+    if (!current()) return;
     Alert.alert('Send a photo', 'Ask your coach about the food in your photo.', [
-      { text: 'Gallery', onPress: () => void attachRef.current(false) },
-      { text: 'Camera', onPress: () => void attachRef.current(true) },
+      { text: 'Gallery', onPress: () => { if (current()) void attachRef.current(false); } },
+      { text: 'Camera', onPress: () => { if (current()) void attachRef.current(true); } },
       { text: 'Cancel', style: 'cancel' },
     ]);
   }, []);
@@ -940,6 +1080,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       const conversation = await oracleCreateChatConversation();
       if (ownerRef.current !== ownerAtStart) return;
       localMessagesRef.current.delete(conversation.id);
+      conversationListEpochRef.current += 1;
       setConversations(items => [conversation, ...items.filter(item => item.id !== conversation.id)]);
       if (!current()) return;
       cancelCoachScroll();
@@ -1008,6 +1149,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       localMessagesRef.current.delete(startKey);
       const draft = conversationDraftsRef.current.get(null);
       if (draft) { conversationDraftsRef.current.set(conversation.id, draft); conversationDraftsRef.current.delete(null); }
+      conversationListEpochRef.current += 1;
       setConversations(current => current.some(item => item.id === conversation.id) ? current : [conversation, ...current]);
       if (conversationIntentRef.current === intent && activeIdRef.current === null) {
         activeIdRef.current = conversation.id;
@@ -1059,10 +1201,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (editingMemory) {
         const updated = await oracleUpdateCoachMemory(editingMemory.id, text);
         if (ownerRef.current !== ownerAtStart) return;
+        memoryListEpochRef.current += 1;
         setMemories(current => current.map(memory => memory.id === updated.id ? updated : memory));
       } else {
         const created = await oracleCreateCoachMemory(text);
         if (ownerRef.current !== ownerAtStart) return;
+        memoryListEpochRef.current += 1;
         setMemories(current => [created, ...current.filter(memory => memory.id !== created.id)]);
       }
       setMemoryDraft('');
@@ -1080,6 +1224,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     try {
       await oracleDeleteCoachMemory(memory.id);
       if (ownerRef.current !== ownerAtStart) return;
+      memoryListEpochRef.current += 1;
       setMemories(current => current.filter(item => item.id !== memory.id));
       void hapticDelete();
     } catch (e) {
@@ -1225,6 +1370,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         if (ownerRef.current !== ownerAtStart) return;
         const memory = await oracleCreateCoachMemory(action.text);
         if (ownerRef.current !== ownerAtStart) return;
+        memoryListEpochRef.current += 1;
         setMemories(current => [memory, ...current.filter(item => item.id !== memory.id)]);
         const reply = assistantMessage(`Saved to Coach memory: ${memory.text}`);
         appendActionReply(reply, { kind: 'memory', status: 'done', memory }, key, ownerAtStart);
@@ -1382,7 +1528,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       } else if (card.kind === 'forgetMemory') {
         if (!memoriesRef.current.some(memory => memory.id === card.memory.id && memory.text === card.memory.text)) throw new Error('stale card');
         await oracleDeleteCoachMemory(card.memory.id);
-        if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        if (ownerRef.current === ownerAtStart) {
+          memoryListEpochRef.current += 1;
+          setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        }
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Forgot this memory: ${card.memory.text}`;
       } else if (card.kind === 'deleteWeight') {
@@ -1488,12 +1637,18 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       } else if (card.kind === 'forgetMemory') {
         if (memoriesRef.current.some(memory => memory.id === card.memory.id)) throw new Error('already restored');
         const restored = await oracleCreateCoachMemory(card.memory.text);
-        if (ownerRef.current === ownerAtStart) setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
+        if (ownerRef.current === ownerAtStart) {
+          memoryListEpochRef.current += 1;
+          setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
+        }
         replyText = 'Undone. That memory was restored.';
       } else if (card.kind === 'memory') {
         if (!memoriesRef.current.some(memory => memory.id === card.memory.id && memory.text === card.memory.text)) throw new Error('stale card');
         await oracleDeleteCoachMemory(card.memory.id);
-        if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        if (ownerRef.current === ownerAtStart) {
+          memoryListEpochRef.current += 1;
+          setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        }
         replyText = 'Undone. That memory was deleted.';
       } else if (card.kind === 'weight') {
         const current = fresh.weights.find(log => log.date === card.date);
@@ -1655,7 +1810,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           activeIdRef.current = result.conversationId;
           setActiveId(result.conversationId);
         }
-        if (typeof result.smartAvailable === 'boolean') setSmartAvailable(result.smartAvailable);
+        if (typeof result.smartAvailable === 'boolean') {
+          conversationListEpochRef.current += 1;
+          setSmartAvailable(result.smartAvailable);
+        }
         if (chatMode === 'smart' && result.smartAvailable === false) {
           setVoiceNote('Smart mode is not on yet, so Fast mode answered instead 🐣');
         }
@@ -1854,7 +2012,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       setRecording(false);
       if (dictationTimerRef.current) clearTimeout(dictationTimerRef.current);
       dictationTimerRef.current = null;
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      await stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })).catch(() => undefined);
       if (stillCurrent()) {
         setBusy(false);
         setVoiceNote('');
@@ -1927,6 +2085,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
     }
     if (result.conversation) {
+      conversationListEpochRef.current += 1;
       setConversations(current => {
         const candidate = [
           result.conversation!,
@@ -2071,6 +2230,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }
 
   const messageItems = useMemo(() => {
+    void chatCalendarKey;
     let lastDay = '';
     let dayStart = Number.POSITIVE_INFINITY;
     let dayEnd = Number.NEGATIVE_INFINITY;
@@ -2087,7 +2247,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       lastDay = day;
       return { message, day, showDay };
     });
-  }, [messages]);
+  }, [messages, chatCalendarKey]);
   const isInverted = signedIn && messageItems.length > 0;
   coachInvertedRef.current = isInverted;
   // Commit the new list orientation before scheduling its first bottom anchor.
@@ -2146,7 +2306,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   // The row's own action card arrives as a prop, so this renderer stays
   // stable across card status changes and memoised rows can skip.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAiTheme, compactChat, n.appSettings.unitSystem, n.appSettings.waterUnit, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, reducedMotion, spriteId, themeMode]);
+  }, [activeAiTheme, compactChat, n.appSettings.unitSystem, n.appSettings.waterUnit, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, reducedMotion, spriteId, themeMode, chatCalendarKey]);
   const renderMessage = useCallback(
     ({ item }: { item: CoachMessageItem }) => (
       <MemoCoachRow item={item} actionCard={actionCards[item.message.id]} renderRow={renderMessageRow} />
@@ -2162,13 +2322,42 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       : contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
   }, [edgeScroll, isInverted]);
 
+  // Both platforms measure the inner body after native resize and KAV
+  // residual padding. Never subtract the IME again from this number.
+  const coachMeasureKey = JSON.stringify([windowWidth, fontScale, keyboardOpen, insets.top, !!photo, voiceNote]);
+  const normalMeasure = coachNormalMeasure?.key === coachMeasureKey ? coachNormalMeasure : null;
+  const coachLayout = availableCoachKeyboardLayout({
+    bodyHeight: Math.abs(coachBodySize.width - windowWidth) < 2 ? coachBodySize.height : 0,
+    keyboardOpen, safeTop: insets.top, safeBottom: insets.bottom, fontScale,
+    hasPhoto: !!photo, hasVoiceNote: !!voiceNote, smartFallback: mode === 'smart' && smartAvailable === false,
+    normalHeaderHeight: normalMeasure?.header, normalPhotoHeight: normalMeasure?.photo, normalVoiceNoteHeight: normalMeasure?.note,
+  });
+  const compactHeight = coachLayout.compact;
+  coachMeasureOwnerRef.current = { key: coachMeasureKey, compact: compactHeight };
+  const rememberNormalHeight = (part: 'header' | 'photo' | 'note', height: number) => {
+    // A compact/clipped measurement is not intrinsic normal geometry.
+    if (compactHeight || coachMeasureOwnerRef.current.compact || coachMeasureOwnerRef.current.key !== coachMeasureKey || !Number.isFinite(height) || height <= 0) return;
+    setCoachNormalMeasure(current => current?.key === coachMeasureKey && Math.abs((current[part] ?? 0) - height) < 1
+      ? current : { ...(current?.key === coachMeasureKey ? current : {}), key: coachMeasureKey, [part]: height });
+  };
+  const compactToolsDetail = [
+    photo ? 'Photo attached. You can replace or remove it from Photo options.' : '',
+    voiceNote,
+    mode === 'smart' && smartAvailable === false ? 'Smart is not on yet, so Fast will be used.' : '',
+  ].filter(Boolean).join('\n\n');
+  const dismissKeyboardTool = compactHeight && (!coachLayout.composerFits || coachLayout.upperBudget < coachLayout.headerHeight);
   const headerTextColor = activeAiTheme ? (activeAiTheme.isLight ? '#1E1B4B' : '#FFFFFF') : C.text;
   const headerPillDark = activeAiTheme ? !activeAiTheme.isLight : isDarkUi;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior="padding">
+      <View style={{ flex: 1, minHeight: 0 }} onLayout={event => {
+        const { width, height } = event.nativeEvent.layout;
+        setCoachBodySize(current => Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1 ? current : { width, height });
+      }}>
       {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} paused={!screenFocused || coachScrolling} />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 8 : 14, paddingTop: insets.top + (keyboardOpen ? 4 : 8), paddingBottom: keyboardOpen ? 5 : 8, gap: tinyChat ? 6 : compactChat ? 8 : 10, backgroundColor: activeAiTheme ? 'transparent' : C.bg, overflow: 'hidden', borderBottomColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <View style={{ flex: 1, minHeight: 0, overflow: compactHeight ? 'hidden' : 'visible' }}>
+      <View onLayout={event => rememberNormalHeight('header', event.nativeEvent.layout.height)} style={{ flexDirection: 'row', alignItems: 'center', ...(compactHeight ? { height: coachLayout.headerHeight, flexShrink: 0 } : {}), paddingHorizontal: compactChat ? 8 : 14, paddingTop: insets.top + (keyboardOpen ? 4 : 8), paddingBottom: keyboardOpen ? 5 : 8, gap: tinyChat ? 6 : compactChat ? 8 : 10, backgroundColor: activeAiTheme ? 'transparent' : C.bg, overflow: 'hidden', borderBottomColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => { Keyboard.dismiss(); if (onBack) onBack(); else router.navigate('/chat' as never); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: activeAiTheme ? (headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)') : 'transparent', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: activeAiTheme ? StyleSheet.hairlineWidth : 0 }}>
           <ArrowLeft size={21} color={headerTextColor} />
         </FeedbackPressable>
@@ -2176,7 +2365,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} active={screenFocused && !coachScrolling && !keyboardOpen} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: headerTextColor, fontSize: 20, lineHeight: 24, fontWeight: '700', letterSpacing: -0.4 }}>AI Coach</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={compactHeight ? 1.2 : undefined} style={{ color: headerTextColor, fontSize: compactHeight ? 16 : 20, lineHeight: compactHeight ? 18 : 24, fontWeight: '700', letterSpacing: -0.4 }}>AI Coach</Text>
           <FeedbackPressable
             accessibilityLabel={mode === 'fast' ? 'Fast mode. Tap to switch to Smart mode' : 'Smart mode. Tap to switch to Fast mode'}
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}
@@ -2184,7 +2373,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 1 }}
           >
             {mode === 'fast' ? <Zap size={12} color={headerTextColor} /> : <Sparkles size={12} color={headerTextColor} />}
-            <Text style={{ color: headerTextColor, fontSize: 12, lineHeight: 15, fontWeight: '800' }}>
+            <Text numberOfLines={compactHeight ? 1 : undefined} maxFontSizeMultiplier={compactHeight ? 1.2 : undefined} style={{ color: headerTextColor, fontSize: compactHeight ? 11 : 12, lineHeight: compactHeight ? 13 : 15, fontWeight: '800' }}>
               {mode === 'fast' ? 'Fast' : 'Smart'}
             </Text>
             <ChevronDown size={12} color={activeAiTheme ? (activeAiTheme.isLight ? 'rgba(30,27,75,0.65)' : 'rgba(255,255,255,0.72)') : C.muted} />
@@ -2200,7 +2389,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </FeedbackPressable>
       </View>
 
-      {mode === 'smart' && smartAvailable === false && (
+      {!compactHeight && mode === 'smart' && smartAvailable === false && (
         <Text style={{ color: C.muted, fontSize: 11, paddingHorizontal: 16, paddingBottom: 4 }}>Smart is not on yet, so Fast will be used</Text>
       )}
 
@@ -2321,13 +2510,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           </View>
         )}
       />
+      </View>
       {signedIn && (
-        <Animated.View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: keyboardOpen ? 4 : 8, paddingBottom: composerPadding, backgroundColor: C.bg, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth }}>
-          {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
-          {!!photo && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <FastImage uri={photo.uri} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
-              <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
+        <Animated.View style={{ flexShrink: 0, paddingHorizontal: compactChat ? 8 : 12, paddingTop: keyboardOpen ? 4 : 8, paddingBottom: compactHeight ? 8 : composerPadding, backgroundColor: C.bg, borderTopColor: C.line, borderTopWidth: StyleSheet.hairlineWidth }}>
+          {!!voiceNote && !coachLayout.voiceNoteOverlay && <Text onLayout={event => rememberNormalHeight('note', event.nativeEvent.layout.height + 6)}
+            numberOfLines={compactHeight ? 1 : undefined} style={{ color: C.muted, fontSize: 11, ...(compactHeight ? { lineHeight: 15, maxHeight: coachLayout.voiceNoteHeight - 4, includeFontPadding: false } : {}), textAlign: 'center', marginBottom: compactHeight ? 4 : 6 }}>{voiceNote}</Text>}
+          {!!photo && !coachLayout.photoOverlay && (
+            <View onLayout={event => rememberNormalHeight('photo', event.nativeEvent.layout.height + 8)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: compactHeight ? 4 : 8, ...(compactHeight ? { height: coachLayout.photoHeight - 4, overflow: 'hidden' } : {}) }}>
+              <FastImage uri={photo.uri} style={{ width: compactHeight ? 36 : 54, height: compactHeight ? 36 : 54, borderRadius: 14 }} resizeMode="cover" />
+              <Text numberOfLines={compactHeight ? 1 : undefined} style={{ color: C.text, fontSize: 13, ...(compactHeight ? { lineHeight: 17 } : {}), flex: 1 }}>{compactHeight ? 'Photo attached' : 'Photo attached. Write your question and send it 📷'}</Text>
               <FeedbackPressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
           )}
@@ -2340,6 +2531,12 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             hasPhoto={!!photo}
             tinyChat={tinyChat}
             keyboardOpen={keyboardOpen}
+            inputMaxHeight={coachLayout.inputMaxHeight}
+            compactTools={coachLayout.toolsOverlay}
+            dismissKeyboardTool={dismissKeyboardTool}
+            compactToolsDetail={compactHeight ? compactToolsDetail : ''}
+            onRemovePhoto={handleCompactRemovePhoto}
+            canUseTools={canUseCoachTools}
             onSend={handleComposerSend}
             onAttachPress={handleAttachPress}
             onPasteEmpty={handlePasteEmpty}
@@ -2348,8 +2545,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           />
         </Animated.View>
       )}
+      </View>
 
       <AiCoachVoiceModal
+        focused={screenFocused}
         key={owner ?? 'guest'}
         visible={voiceOpen}
         accountId={n.user?.id}
@@ -2362,7 +2561,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       />
 
 
-      <Modal visible={memoryOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
+      <Modal visible={screenFocused && memoryOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
           <View style={{ overflow: 'hidden', backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
@@ -2405,7 +2604,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={drawer} transparent statusBarTranslucent animationType="none" onRequestClose={() => setDrawer(false)}>
+      <Modal visible={screenFocused && drawer} transparent statusBarTranslucent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
           <Animated.View style={{ width: '86%', maxWidth: 340, overflow: 'hidden', paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: C.card, borderRightColor: C.line, borderRightWidth: StyleSheet.hairlineWidth, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
@@ -2503,7 +2702,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800', fontSize: 14, flex: 1 }}>{conversation.title}</Text>
                     <Text style={{ color: C.muted, fontSize: 10 }}>{listTimeLabel(conversation.updatedAt)}</Text>
-                    <FeedbackPressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => { setMenuFor(conversation); setRenameText(conversation.title); }} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
+                    <FeedbackPressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => openCoachMenu(conversation)} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
                       <MoreVertical size={17} color={C.muted} />
                     </FeedbackPressable>
                   </View>
@@ -2516,61 +2715,57 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </View>
       </Modal>
 
-      <Modal visible={!!menuFor} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMenuFor(null)}>
+      <Modal visible={screenFocused && !!menuFor} transparent statusBarTranslucent animationType="slide" onRequestClose={closeCoachMenu}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.52)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
-          <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
+          <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={closeCoachMenu} style={{ flex: 1 }} />
           <View style={{ overflow: 'hidden', backgroundColor: Platform.OS === 'android' ? (isDarkUi ? 'rgba(20,20,28,0.97)' : 'rgba(255,255,255,0.97)') : isDarkUi ? 'rgba(20,20,28,0.86)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
             <GuardedBlurView androidParentSurface intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.card} />
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
-            <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
+            <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={changeCoachRenameDraft} maxLength={80}
               placeholder="Chat name" placeholderTextColor={C.muted}
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15 }} />
-            <FeedbackPressable accessibilityLabel="Save chat name" onPress={() => void (async () => {
-              if (!menuFor || !renameText.trim()) return;
-              const ownerAtStart = ownerRef.current;
-              const target = menuFor;
-              try {
-                const updated = await oracleRenameChatConversation(target.id, renameText.trim());
-                if (ownerRef.current !== ownerAtStart) return;
-                setConversations(current => current.map(item => item.id === updated.id ? updated : item));
-                setMenuFor(null);
-                setRenameText('');
-              } catch (e) {
-                if (ownerRef.current !== ownerAtStart) return;
-                setError(e instanceof Error ? e.message : 'The name could not be changed.');
-              }
-            })()} style={{ backgroundColor: C.coral, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
+            <FeedbackPressable accessibilityLabel="Save chat name" accessibilityState={{ disabled: renameBusy, busy: renameBusy }} disabled={renameBusy} onPress={() => void saveCoachChatName()} style={{ backgroundColor: C.coral, borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: renameBusy ? 0.6 : 1 }}>
               <Text style={{ color: C.onAccent, fontWeight: '800' }}>Save name</Text>
             </FeedbackPressable>
             <FeedbackPressable accessibilityLabel="Delete chat" onPress={() => {
               if (!menuFor) return;
+              const session = coachMenuSessionRef.current;
+              if (!session || session.id !== menuFor.id || session.owner !== ownerRef.current) return;
+              const target = menuFor;
               Alert.alert('Delete this chat?', 'This chat and its messages will be removed.', [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
-                  const ownerAtStart = ownerRef.current;
-                  const target = menuFor;
+                  if (coachMenuSessionRef.current !== session || ownerRef.current !== session.owner) return;
+                  const ownerAtStart = session.owner;
                   try {
                     await oracleDeleteChatConversation(target.id);
                     if (ownerRef.current !== ownerAtStart) return;
                     localMessagesRef.current.delete(target.id);
                     conversationDraftsRef.current.delete(target.id);
                     void hapticDelete();
+                    conversationListEpochRef.current += 1;
                     setConversations(current => current.filter(item => item.id !== target.id));
                     if (activeIdRef.current === target.id) {
                       invalidateCoachComposer();
+                      cancelCoachScroll();
+                      coachAtBottomRef.current = true;
+                      setLoading(false);
+                      loadingMoreTokenRef.current += 1;
+                      loadingMoreRef.current = false;
+                      setLoadingMore(false);
                       setPhoto(null);
                       switchCoachDraft(null, true);
                       activeIdRef.current = null;
                       setActiveId(null);
                       setMessages([]);
                       setActionCards({});
+                      setVoiceActionMessageId(null);
                       setHasMoreHistory(false);
                       setFailedSend(null);
                     }
-                    setMenuFor(null);
-                    setRenameText('');
+                    if (coachMenuSessionRef.current === session) closeCoachMenu();
                   } catch (e) {
-                    if (ownerRef.current !== ownerAtStart) return;
+                    if (ownerRef.current !== ownerAtStart || coachMenuSessionRef.current !== session) return;
                     setError(e instanceof Error ? e.message : 'The chat could not be deleted.');
                   }
                 })() },
@@ -2578,7 +2773,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             }} style={{ backgroundColor: C.cardInner, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.danger, fontWeight: '800' }}>Delete chat</Text>
             </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
+            <FeedbackPressable accessibilityLabel="Close chat options" onPress={closeCoachMenu} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
               <Text style={{ color: C.text, fontWeight: '900' }}>Close</Text>
             </FeedbackPressable>
           </View>

@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   sessions: [] as string[],
   resolves: [] as (() => void)[],
   removed: [] as string[],
+  pending: new Set<string>(),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('expo-file-system', () => ({ File: class { size=1024; }, Paths: {} }));
@@ -19,9 +20,9 @@ vi.mock('../src/lib/oracleAuth', () => ({
 }));
 vi.mock('../src/lib/chatMediaCache', () => ({ activeChatMediaCacheAccount: () => 'owner' }));
 vi.mock('../src/lib/roomOfflineQueue', () => ({
-  clearPendingMessageUnsends: async () => undefined,
+  clearPendingMessageUnsends: async (_owner:string, items:{messageId:string}[]) => { items.forEach(item=>state.pending.delete(item.messageId)); },
   isPermanentPendingUnsendFailure: () => false, persistQueuedFile: async (_source: string, id: string) => 'file:///room-queue/' + id + '.mp4',
-  recordPendingMessageUnsends: async () => undefined, removeQueuedFile: async (uri: string) => { state.removed.push(uri); },
+  recordPendingMessageUnsends: async (_owner:string, items:{messageId:string}[]) => { items.forEach(item=>state.pending.add(item.messageId)); }, removeQueuedFile: async (uri: string) => { state.removed.push(uri); },
 }));
 
 const makeRecord = (id: string): VideoUploadRecord => ({
@@ -119,4 +120,66 @@ it('malformed HTTP 200 multipart completion keeps source and retries', async () 
   expect(live.state).toBe('done');
   expect(live.messageId).toBe('landed');
   expect(state.removed).toEqual([old.sourceUri]);
+});
+
+
+it('malformed video cancellation delete acknowledgement keeps landed unsend pending', async () => {
+  vi.resetModules();
+  state.pending.clear();
+  const old={...makeRecord('cancel-landed'),uploadId:'old',receivedParts:[1],bytesUploaded:1024,state:'paused' as const,pausedByUser:true};
+  state.storage.set('reshape.videoUploads.owner.v1',JSON.stringify([old]));
+  let complete: ((response: Response)=>void)|undefined;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/old/complete')) return new Promise<Response>(resolve=>{complete=resolve;});
+    if(url.endsWith('/old') && init?.method==='DELETE') return new Response(JSON.stringify({error:'processing'}),{status:409});
+    if(url.endsWith('/messages/landed') && init?.method==='DELETE') return new Response('<html>proxy</html>',{status:200});
+    throw new Error('unexpected '+url);
+  }));
+  const queue=await import('../src/lib/videoUploadQueue');
+  const running=queue.resumeVideoUpload(old);
+  await vi.waitFor(()=>expect(complete).toBeTypeOf('function'));
+  await queue.cancelVideoUpload(old);
+  complete!(new Response(JSON.stringify({message:{id:'landed'}}),{status:200}));
+  await running;
+  expect(state.pending.has('landed')).toBe(true);
+  expect(await queue.loadVideoUploads('owner')).toEqual([]);
+});
+
+
+it('uncertain cancelled completion survives restart, reconciles landed message, never restarts upload', async () => {
+  vi.resetModules();
+  state.pending.clear(); state.removed.length=0;
+  const old={...makeRecord('uncertain-cancel'),uploadId:'old',receivedParts:[1],bytesUploaded:1024,state:'paused' as const,pausedByUser:true};
+  state.storage.set('reshape.videoUploads.owner.v1',JSON.stringify([old]));
+  let rejectComplete: ((error: Error)=>void)|undefined;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/old/complete')) return new Promise<Response>((_resolve,reject)=>{rejectComplete=reject;});
+    if(url.endsWith('/old') && init?.method==='DELETE') return new Response(JSON.stringify({error:'processing'}),{status:409});
+    if(url.endsWith('/old')) return new Response(JSON.stringify({state:'processing'}),{status:200});
+    throw new Error('unexpected '+url);
+  }));
+  let queue=await import('../src/lib/videoUploadQueue');
+  const running=queue.resumeVideoUpload(old);
+  await vi.waitFor(()=>expect(rejectComplete).toBeTypeOf('function'));
+  await queue.cancelVideoUpload(old);
+  rejectComplete!(new Error('lost response'));
+  await running;
+  expect(await queue.loadVideoUploads('owner')).toEqual([]);
+  const raw=JSON.parse(state.storage.get('reshape.videoUploads.owner.v1')!);
+  expect(raw).toEqual([expect.objectContaining({clientMessageId:'uncertain-cancel',state:'cancelled',uploadId:'old'})]);
+  vi.resetModules();
+  const calls: string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    calls.push((init?.method??'GET')+' '+url);
+    if(url.endsWith('/old') && init?.method==='DELETE') return new Response(JSON.stringify({ok:true,state:'cancelled'}),{status:200});
+    if(url.endsWith('/old')) return new Response(JSON.stringify({state:'cancelled',message:{id:'landed-after-cancel'}}),{status:200});
+    if(url.endsWith('/messages/landed-after-cancel') && init?.method==='DELETE') return new Response(JSON.stringify({message:{id:'landed-after-cancel',deleted:true}}),{status:200});
+    throw new Error('unexpected '+url);
+  }));
+  queue=await import('../src/lib/videoUploadQueue');
+  await queue.reconcileVideoUploads('owner');
+  expect(calls.some(call=>call.includes('/messages/landed-after-cancel'))).toBe(true);
+  expect(calls.every(call=>!call.startsWith('POST'))).toBe(true);
+  expect(state.pending.size).toBe(0);
+  expect(JSON.parse(state.storage.get('reshape.videoUploads.owner.v1')!)).toEqual([]);
 });

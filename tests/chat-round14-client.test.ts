@@ -74,15 +74,16 @@ describe('round 14 chat client', () => {
 
   it('uses ordered inserts and missing-message merges in the room screen', () => {
     expect(roomChat).toContain('return insertMessageInOrder(current, event.message);');
-    expect(roomChat).toContain('setMessages(current => refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored));');
+    expect(roomChat).toContain('setMessages(current => restoreRoomReplyQuotes(refreshAlbumCountsAfterRestore(insertMessageInOrder(current, restored), restored), restored));');
     expect(roomChat).toContain('const merged = mergeMissingMessages(current, incoming, atFetchStart);');
     expect(roomChat).not.toContain('if (!merged.some(old => old.id === item.id)) merged.push(item);');
-    expect(roomChat).toContain('].sort(compareMessageOrder)));');
+    expect(roomChat).toContain('mergeOpeningRoomCache(cachedMessages, current, queuedHere(), room.id)');
   });
 
   it('keeps message identity on nickname save and identical coach lists', () => {
-    expect(roomChat).toContain('const fetchedById = new Map(result.messages.map(message => [message.id, message]));');
-    expect(roomChat).toContain('if (senderName === item.senderName) return;');
+    const nickname = roomChat.split('onNicknameSaved={')[1]!.split('onToast=')[0];
+    expect(nickname).not.toContain('roomMessages(');
+    expect(nickname).toContain('if (senderName === item.senderName && (!replyName || replyName === item.replyTo?.senderName)) return;');
     expect(roomChat).not.toContain('const fetched = result.messages.find(next => next.id === item.id);');
     expect(aiChat).toContain('plainValuesEqual(current, result.conversations) ? current : result.conversations');
     expect(aiChat).toContain('plainValuesEqual(current, result) ? current : result');

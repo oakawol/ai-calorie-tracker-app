@@ -41,6 +41,6 @@ describe('composer send transition', () => {
     expect(appends.indexOf('if (!ownMedia && followComposerViewport()) return;')).toBeLessThan(appends.indexOf('const timers'));
     expect(appends.match(/if \(!ownMedia && followComposerViewport\(\)\) return;/g)).toHaveLength(2);
     expect(appends).toContain('...(ownMedia ? [260] : [])');
-    expect(screen).toContain('onSend={() => { if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) armComposerFollow(activeRoom.id);');
+    expect(screen).toContain('onSend={() => { if (!composerRoomCurrent()) return; if (!editing && !heavyCappedRef.current && !showRoomSearchRef.current) armComposerFollow(activeRoom.id);');
   });
 });

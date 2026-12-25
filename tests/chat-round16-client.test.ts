@@ -112,7 +112,7 @@ describe('round 16 list and header', () => {
     expect(screen).toContain("alignSelf: 'center', maxWidth: '100%'");
     expect(screen).toContain('width: floatingHeader.sideWidth');
     expect(screen).not.toContain('<AndroidLastSeenIsland');
-    expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
+    expect(screen).toContain('const normalChatTopClearance = floatingHeaderClearance');
   });
 
   it('search closes while typing and toast clears the ios keyboard', () => {
@@ -122,7 +122,7 @@ describe('round 16 list and header', () => {
 
   it('upload pill and error reserve list space with a solid error pill', () => {
     expect(screen).toContain('paddingTop: 8, paddingBottom: chatListBottomPadding');
-    expect(screen).toContain('const chatTopClearance = floatingHeaderClearance');
+    expect(screen).toContain('const normalChatTopClearance = floatingHeaderClearance');
     expect(screen).toContain('(error ? 52 : 0)');
     expect(screen).toContain('backgroundColor: dm.surfaceStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: dm.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10');
   });
@@ -156,7 +156,7 @@ describe('round 16 presence secret and commands', () => {
 
 describe('round 16 sync and layout details', () => {
   it('pinned syncs on reconnect and undo unsend are guarded', () => {
-    expect(screen).toContain('if (pinPendingRef.current === 0) setPinnedIds(result.pinnedMessageIds ?? []);');
+    expect(screen).toContain('applyPinPage(pinPage, result.pinnedMessageIds ?? []);');
     expect(screen).toContain('runDeleteGuarded(`delete:${roomId}:${target.id}`');
     expect(screen).toContain('runDeleteGuarded(`undo:${roomId}:${target.id}`');
     expect(screen).toContain('runDeleteGuarded(`unsend:${roomId}:${target.id}`');
@@ -173,9 +173,9 @@ describe('round 16 sync and layout details', () => {
     expect(layout.maxHeight).toBe(252);
     expect(layout.bottom + layout.maxHeight).toBeLessThanOrEqual(460 - 44 - 16);
     expect(screen).toContain('.slice(0, 5)');
-    expect(screen).toContain('maxHeight: 248');
+    expect(screen).toContain('maxHeight: compactChatChrome ? mentionPanelHeight : 248');
     expect(screen).toContain("flex: 1, flexShrink: 1, minWidth: 0, color: colors.text, fontWeight: '800'");
-    expect(screen).toContain('minHeight: 44, maxHeight: keyboardOpen ? 66 : 106');
+    expect(screen).toContain('minHeight: 44, maxHeight: inputMaxHeight ?? (keyboardOpen ? 66 : 106)');
   });
 
   it('caption widths tie to media and badges sit top right', () => {

@@ -61,7 +61,7 @@ describe('round16 OS badge hydration', () => {
   });
 
   it('bridge writes the OS badge only after hydration and layout resets per account', () => {
-    expect(bridge).toContain('!isSocialUnreadHydrated()');
+    expect(bridge).toContain('subscribeSocialUnreadBadgeSnapshot(writer.submit)');
     expect(layout).toContain('resetSocialUnread();');
   });
 });

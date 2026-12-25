@@ -30,7 +30,7 @@ function fixture(){
     aiJobKey:(_:string,id:string)=>id,oracleSendChat:vi.fn(async()=>({})),
     localMessagesRef:{current:new Map()},conversationDraftsRef,
     mergeChatMessages:(a:unknown[],b:unknown[])=>[...a,...b],
-    refreshConversations:async()=>[],refreshMemories:async()=>[],
+    conversationListEpochRef:{current:0},refreshConversations:async()=>[],refreshMemories:async()=>[],
     setActiveId:vi.fn(),setSmartAvailable:vi.fn(),setVoiceNote:vi.fn(),setMessages:vi.fn(),
   };
   const send=(override:Record<string,unknown>={})=>extract('  async function send(text','  sendRef.current = send;', {...env,...override},'send');

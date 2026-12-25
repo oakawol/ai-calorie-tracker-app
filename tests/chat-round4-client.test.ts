@@ -130,7 +130,7 @@ describe('stale fetch merge freshness', () => {
 
   it('screen fetches merge with a fetch-start snapshot', () => {
     expect(screen).toContain('mergeFetchedMessages(current, merged.messages, atFetchStart, { freshComplete: !result.hasMore })');
-    expect(screen.match(/mergeFetchedMessages\(current, result\.messages, atFetchStart, \{ freshComplete: !result\.hasMore \}\)/g)).toHaveLength(2);
+    expect(screen.match(/mergeFetchedMessages\(current, incoming, atFetchStart, \{ freshComplete: !result\.hasMore \}\)/g)).toHaveLength(2);
   });
 });
 

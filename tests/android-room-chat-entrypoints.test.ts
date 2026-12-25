@@ -64,6 +64,8 @@ describe('Android chat hardware back and platform picker entry points', () => {
     const context = {
       activeRoomId: 'room', showAiChat: false, leaveChat,
       showAttach: false, attachPanel: 'main', setShowAttach: vi.fn(), setAttachPanel: vi.fn(),
+      Platform: { OS: 'android' }, showRoomSearch: false, showEmoji: false,
+      setRoomSearch: vi.fn(), setShowRoomSearch: vi.fn(), setShowEmoji: vi.fn(), setStickerMode: vi.fn(),
       useCallback: (fn: unknown) => fn,
       // Navigation mounts screens even when blurred. Ordinary effects run
       // at mount; focus effects only subscribe on focus.
@@ -88,6 +90,17 @@ describe('Android chat hardware back and platform picker entry points', () => {
     context.attachPanel = 'main';
     expect(currentHandler?.()).toBe(true);
     expect(context.setShowAttach).toHaveBeenCalledWith(false);
+    expect(leaveChat).toHaveBeenCalledOnce();
+    context.showAttach = false;
+    context.showRoomSearch = true;
+    expect(currentHandler?.()).toBe(true);
+    expect(context.setRoomSearch).toHaveBeenCalledWith('');
+    expect(context.setShowRoomSearch).toHaveBeenCalledWith(false);
+    context.showRoomSearch = false;
+    context.showEmoji = true;
+    expect(currentHandler?.()).toBe(true);
+    expect(context.setShowEmoji).toHaveBeenCalledWith(false);
+    expect(context.setStickerMode).toHaveBeenCalledWith(false);
     expect(leaveChat).toHaveBeenCalledOnce();
     cleanup?.();
     expect(currentHandler).toBeUndefined();
