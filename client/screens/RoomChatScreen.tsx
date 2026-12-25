@@ -3452,7 +3452,9 @@ export default function RoomChatScreen() {
   const openingRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openingWatchRef = useRef<{ token: number; started: number; requested: string | null } | null>(null);
   const openingVisibleRef = useRef<{ token: number; keys: Set<string> } | null>(null);
-  const openingLatestRef = useRef({ token: 0, ready: false, loading: true, awaitingUnread: false, anchorId: null as string | null });
+  const openingLatestRef = useRef({ token: 0, ready: false, warmCache: false, loading: true, awaitingUnread: false, anchorId: null as string | null });
+  const warmCacheOpeningRef = useRef<number | null>(null);
+  const [openingSkeletonToken, setOpeningSkeletonToken] = useState<number | null>(null);
   const clearOpeningWork = useCallback(() => {
     if (openingFrameRef.current !== null) cancelAnimationFrame(openingFrameRef.current);
     if (openingRetryRef.current !== null) clearTimeout(openingRetryRef.current);
@@ -3754,6 +3756,16 @@ export default function RoomChatScreen() {
     return () => { alive = false; };
   }, [activeRoomId, screenFocused, showAiChat, renderedOpeningToken, captureAccount, isCapturedAccountCurrent]);
   const openingHidden = !!activeRoomId && revealedOpeningToken !== renderedOpeningToken;
+  // Fast warm opens never flash a skeleton: keep the list hidden until
+  // measured, but only paint placeholders for an opening that lasts.
+  useEffect(() => {
+    if (!openingHidden) return undefined;
+    const token = renderedOpeningToken;
+    const timer = setTimeout(() => {
+      if (openRoomTokenRef.current === token && revealedOpeningRef.current !== token) setOpeningSkeletonToken(token);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [openingHidden, renderedOpeningToken]);
   const chatCovered = openingHidden || !screenFocused || showAiChat || showRoomSearch || showAttach
     || !!actionFor || !!reactionFor || !!fullImage || !!fullVideo
     || !!albumDraft || !!pfpView || showMembers || showWallpaper
@@ -4461,6 +4473,12 @@ export default function RoomChatScreen() {
       setMessages([]);
     }
     activeRoomRef.current = room.id;
+    warmCacheOpeningRef.current = null;
+    // Hide app tab chrome in the same tap commit as entering the room.
+    if (screenFocusedRef.current && isCapturedAccountCurrent(captured)) {
+      setChatImmersive(true);
+      setChatFullBleed(true);
+    }
     // The first frame must already know that cache/history is loading.
     setLoading(true);
     setUpdating(false);
@@ -4578,6 +4596,10 @@ export default function RoomChatScreen() {
     if (openingPage.applied > 0) { setLoading(false); setUpdating(false); return; }
     if (cached) cachedMessages = safeHistoryPage(room.id, cached.messages);
     if (cached && cachedMessages.length) {
+      warmCacheOpeningRef.current = token;
+      // Cached content can mount with the same state update instead of
+      // waiting an extra scheduled frame. The position gate stays active.
+      setChatListReadyRoomId(room.id);
       setMessages(current => mergeOpeningRoomCache(cachedMessages, current, queuedHere(), room.id));
       if (anchorRef.current?.roomId === room.id) {
         anchorRef.current = { ...recomputeUnreadUnloaded(anchorRef.current, cachedMessages, meRef.current), roomId: room.id };
@@ -5907,7 +5929,7 @@ export default function RoomChatScreen() {
   // those intermediate offsets behind a skeleton, then reveal from
   // the measured target. No opening scroll survives the reveal.
   const openingAnchorId = unreadAnchor?.roomId === activeRoomId ? unreadAnchor.firstUnreadId : null;
-  openingLatestRef.current = { token: renderedOpeningToken, ready: chatListReady, loading, awaitingUnread: !!activeRoom?.unread && !openingAnchorId && (loading || updating), anchorId: openingAnchorId };
+  openingLatestRef.current = { token: renderedOpeningToken, ready: chatListReady, warmCache: warmCacheOpeningRef.current === renderedOpeningToken, loading, awaitingUnread: !!activeRoom?.unread && !openingAnchorId && (loading || updating), anchorId: openingAnchorId };
   const requestOpeningPosition = useCallback((token: number) => {
     if (token !== openRoomTokenRef.current || revealedOpeningRef.current === token || openingFrameRef.current !== null) return;
     openingFrameRef.current = requestAnimationFrame(() => {
@@ -5927,7 +5949,9 @@ export default function RoomChatScreen() {
       // If an unread anchor is not locally available and history cannot
       // be reached promptly, show the measured cached end. Unread badge
       // and manual jump remain; never pretend the missing row was seen.
-      const fallback = elapsed >= 1600;
+      // The warm cached history may lack the exact unread anchor. Do not
+      // wait the cold-open 1.6s for network when a measured safe end exists.
+      // An already loaded unread anchor still gets its full positioning window.
       const stored = lastViewableRef.current?.roomId === roomId ? lastViewableRef.current.info.viewableItems : [];
       const readKeys = new Set(stored.map(entry => chatDisplayItemKey(entry.item)));
       // A very tall album can exceed the normal percentage used for
@@ -5936,6 +5960,8 @@ export default function RoomChatScreen() {
       const keys = openingVisibleRef.current?.token === token ? openingVisibleRef.current.keys : readKeys;
       const anchorIndex = latest.anchorId ? rows.findIndex(item => displayItemMessageIds(item).includes(latest.anchorId!)) : -1;
       const latestRow = rows.at(-1);
+      const missingUnreadTarget = (latest.awaitingUnread && !latest.anchorId) || (!!latest.anchorId && anchorIndex < 0);
+      const fallback = elapsed >= (latest.warmCache && missingUnreadTarget ? 350 : 1600);
       const action = openingPositionAction({
         pending: true, listReady: latest.ready, loading: latest.loading, awaitingUnread: latest.awaitingUnread, rows: rows.length,
         anchorId: latest.anchorId, anchorIndex,
@@ -5979,7 +6005,7 @@ export default function RoomChatScreen() {
         openingRetryRef.current = setTimeout(() => {
           openingRetryRef.current = null;
           requestOpeningPosition(token);
-        }, 80);
+        }, latest.warmCache ? 32 : 80);
       }
     });
   }, [revealOpeningPosition]);
@@ -10450,7 +10476,48 @@ export default function RoomChatScreen() {
           keyboard resizing cannot push it below the IME. The same wrapper
           stays mounted on both sides of the compact threshold. */}
       <View style={{ flex: 1, minHeight: 0, ...(compactChatChrome ? { overflow: 'hidden' as const } : {}) }}>
-      {compactChatChrome ? (
+      {keyboardLayout.compactCenteredHeader ? (
+        <View style={[styles.roomHeader, { paddingTop: insets.top + 3, paddingBottom: 2, paddingHorizontal: 8,
+          height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0, alignItems: 'flex-start', gap: 3 }]}>
+          <View style={{ width: 84, flexShrink: 0, alignItems: 'flex-start', marginTop: 3 }}>
+            <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={2}
+              style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
+              <ChevronLeft size={23} color={floatingGlass.text} strokeWidth={2.2} />
+            </FeedbackPressable>
+          </View>
+          <View accessibilityLabel="Compact centered chat header" style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
+            <FeedbackPressable accessibilityLabel="View profile photo" hitSlop={0} disabled={!headerPeer} onPress={viewHeaderPeer}
+              style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={[styles.floatingGlass, { width: 34, height: 34, borderRadius: 17, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
+                <RoomPeerAvatar room={activeRoom} me={me} size={34} />
+              </View>
+              {activeRecorders.length ? <View style={{ position: 'absolute', right: -5, bottom: -3 }}><RecordingMicPulse size={10} /></View>
+                : activeRoom.members.some(member => member.online && member.userId !== me) ? <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 9, height: 9, borderRadius: 5, borderWidth: 1, backgroundColor: dm.online, borderColor: colors.bg }} /> : null}
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }}
+              style={[styles.floatingNamePill, { overflow: 'hidden', flex: 0, flexShrink: 0, alignSelf: 'center', height: 22, maxWidth: '100%', paddingVertical: 0, paddingHorizontal: 8, borderWidth: StyleSheet.hairlineWidth, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ color: floatingGlass.text, fontSize: 13, fontWeight: '700', lineHeight: 16, includeFontPadding: false, flexShrink: 1 }}>{roomDisplayTitle(activeRoom, me)}</Text>
+                <ChevronRight size={12} color={floatingGlass.muted} strokeWidth={2.4} />
+              </View>
+            </FeedbackPressable>
+            {!!compactStatus && <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minWidth: 0, maxWidth: '100%', height: 15 }}>
+              {!!activeRoom.secret && <Lock accessibilityLabel="Secret chat on" size={10} color={floatingGlass.muted} />}
+              <Text accessibilityLabel={`${activeRoom.secret ? 'Secret · ' : ''}${compactStatus.label}`} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ color: compactStatus.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: 10, lineHeight: 13, fontWeight: '500', includeFontPadding: false, flexShrink: 1 }}>
+                {compactStatus.kind === 'lastSeen' ? compactLastSeenLabel(compactStatus.label) : compactStatus.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : compactStatus.label}
+              </Text>
+            </View>}
+          </View>
+          <View style={{ width: 84, flexShrink: 0, flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 3 }}>
+            <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} hitSlop={2} style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
+              {showRoomSearch ? <X size={20} color={floatingGlass.text} /> : <Search size={20} color={floatingGlass.text} />}
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Chat menu" hitSlop={2} onPress={() => { profileHandoffRef.current = null; setShowMembers(true); }} style={[styles.headerCircle, headerCircleStyle, { width: 40, height: 40, borderRadius: 20 }]}>
+              <MoreHorizontal size={22} color={floatingGlass.text} />
+            </FeedbackPressable>
+          </View>
+        </View>
+      ) : compactChatChrome ? (
         <View style={[styles.roomHeader, { paddingTop: insets.top + 4, paddingBottom: 4, paddingHorizontal: 8,
           height: actualHeaderClearance - 4, backgroundColor: headerBackground, borderBottomWidth: 0, elevation: 0, gap: 4 }]}>
           <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} hitSlop={0} style={[styles.headerCircle, headerCircleStyle, { width: 44, height: 44, borderRadius: 22 }]}>
@@ -10713,7 +10780,7 @@ export default function RoomChatScreen() {
         windowSize={Platform.OS === 'android' ? 5 : 7}
         // Do not let native history anchoring fight a measured bottom scroll.
         // The anchor is restored on blur, keyboard dismissal, drag or room exit.
-        maintainVisibleContentPosition={composerFollowRoom === activeRoomId
+        maintainVisibleContentPosition={composerFollowRoom === activeRoomId || openingHidden
           ? undefined : { minIndexForVisible: 0 }}
         onContentSizeChange={(_width, height) => {
           if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
@@ -10913,7 +10980,7 @@ export default function RoomChatScreen() {
         renderItem={renderChatItem}
       />
       )}
-      {openingHidden && <View style={StyleSheet.absoluteFill} pointerEvents="auto"><SkeletonBubbles topPadding={14} /></View>}
+      {openingHidden && <View style={StyleSheet.absoluteFill} pointerEvents="auto">{openingSkeletonToken === renderedOpeningToken && <SkeletonBubbles topPadding={14} />}</View>}
       {((!!activeAlbumUpload && activeAlbumUpload.roomId === activeRoom.id)
         || uploadProgress?.roomId === activeRoom.id) && (() => {
         const albumUpload = activeAlbumUpload?.roomId === activeRoom.id ? activeAlbumUpload : null;

@@ -40,11 +40,11 @@ int main(){
     auto pre=measure(width,root,padding,normalTop,reply,mentions,accessoryTop,accessoryBottom,composer,bottom,keyboardTop,false);
     bool ok=(!fits||std::abs(next.visible-next.height)<1)
       && (compact|| (std::abs(pre.top-next.top)<1&&std::abs(pre.list-next.list)<1));
-    std::cout<<name<<" compact="<<compact<<" input="<<next.visible<<"/"<<next.height<<" list="<<next.list<<" upper="<<next.upper<<" "<<(ok?"PASS":"FAIL")<<"\n";
+    std::cout<<name<<" compact="<<compact<<" input="<<next.visible<<"/"<<next.height<<" list="<<next.list<<" originalHeaderList="<<pre.list<<" upper="<<next.upper<<" "<<(ok?"PASS":"FAIL")<<"\n";
     count++;if(!ok)failed++;
   }
   const float zero=probeAccessory(0,120),probe=probeAccessory(1,120),empty=probeAccessory(1,0);
   std::cout<<"accessory-native-probe cap0="<<zero<<" cap1="<<probe<<" empty="<<empty<<"\n";
   if(zero!=0||probe!=120||empty!=0)failed++;
-  return count==10&&!failed?0:1;
+  return count==11&&!failed?0:1;
 }

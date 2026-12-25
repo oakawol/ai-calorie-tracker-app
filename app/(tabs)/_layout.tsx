@@ -102,9 +102,9 @@ const TabHeader = React.memo(function TabHeader({ desktop, tabletLandscape, widt
   </>;
 });
 
-const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors, immersive, immersiveAnim, pillX, tabWidth, activeIndex, previewIndex, onTabPress, panHandlers, onBarLayout, navClassic, navLeft, navRight, navBottom, navBorderRadius, navPadding, navPaddingBottom, tabletNavbarLeftValue, tabletNavbarWidthValue, socialUnread }: { socialUnread: number;
+const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors, immersive, pillX, tabWidth, activeIndex, previewIndex, onTabPress, panHandlers, onBarLayout, navClassic, navLeft, navRight, navBottom, navBorderRadius, navPadding, navPaddingBottom, tabletNavbarLeftValue, tabletNavbarWidthValue, socialUnread }: { socialUnread: number;
   tabletLandscape: boolean; colors: AppPalette; immersive: boolean;
-  immersiveAnim: Animated.Value; pillX: Animated.Value; tabWidth: number;
+  pillX: Animated.Value; tabWidth: number;
   activeIndex: number; previewIndex: number | null;
   onTabPress: (index: number, wasActive: boolean) => void;
   panHandlers: ReturnType<typeof PanResponder.create>['panHandlers'];
@@ -116,14 +116,17 @@ const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors,
   const navLayout = { classic: navClassic, left: navLeft, right: navRight, bottom: navBottom, borderRadius: navBorderRadius, padding: navPadding, paddingBottom: navPaddingBottom };
   const tabletNavbar = { left: tabletNavbarLeftValue, width: tabletNavbarWidthValue };
   const navigation = renderTabNavItems(false, activeIndex, previewIndex, colors, onTabPress, socialUnread);
-  return <Animated.View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} {...panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => onBarLayout(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: StyleSheet.hairlineWidth, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : StyleSheet.hairlineWidth, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : StyleSheet.hairlineWidth, borderBottomWidth: navLayout.classic ? 0 : StyleSheet.hairlineWidth, backgroundColor: colors.card, borderColor: colors.line, overflow: 'hidden', opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }] }]}>
+  // The tab footer must never paint over an active chat, including a
+  // native animation restart. The absolute bar stays mounted so its width
+  // and selected pill do not reset on returning to Social.
+  return <View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} {...panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => onBarLayout(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: StyleSheet.hairlineWidth, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : StyleSheet.hairlineWidth, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : StyleSheet.hairlineWidth, borderBottomWidth: navLayout.classic ? 0 : StyleSheet.hairlineWidth, backgroundColor: colors.card, borderColor: colors.line, overflow: 'hidden', opacity: immersive ? 0 : 1 }]}>
         {tabWidth > 0 && (activeIndex >= 0 || previewIndex !== null) && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: colors.cardInner, borderWidth: 0, borderRadius: navLayout.classic ? 14 : 18, bottom: navLayout.paddingBottom, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
         {navigation[0]}
         {navigation[1]}
         <FloatingAdd variant="navbar" />
         {navigation[2]}
         {navigation[3]}
-      </Animated.View>;
+      </View>;
 });
 
 const TabNavigator = React.memo(function TabNavigator({ bg }: { bg: string }) {
@@ -318,7 +321,7 @@ export default function TabLayout() {
           </View>
         )}
       </View>
-      {!desktop && <MobileTabBar socialUnread={socialUnread} tabletLandscape={tabletLandscape} colors={colors} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
+      {!desktop && <MobileTabBar socialUnread={socialUnread} tabletLandscape={tabletLandscape} colors={colors} immersive={immersive || fullBleed} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}
     </View>
   </View>;

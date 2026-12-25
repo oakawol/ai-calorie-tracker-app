@@ -27,6 +27,8 @@ export interface AvailableChatKeyboardLayoutInput {
 export interface AvailableChatKeyboardLayout {
   usableHeight: number;
   compact: boolean;
+  /** Small centered iMessage header for phone IME mode; extreme viewports use the single-row escape. */
+  compactCenteredHeader: boolean;
   headerClearance: number;
   pinClearance: number;
   searchClearance: number;
@@ -89,7 +91,8 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
   // the actual row as well, rather than assuming every draft is one line.
   const composerReserve = Math.max(composerMaxHeight + 2, finiteNonNegative(input.measuredComposerHeight));
   const upperBudget = Math.max(0, usableHeight - composerReserve - bottomGap);
-  const normalHeader = floatingChatHeaderClearance(finiteNonNegative(input.width) || 390, safeTop);
+  const width = finiteNonNegative(input.width) || 390;
+  const normalHeader = floatingChatHeaderClearance(width, safeTop);
   const other = finiteNonNegative(input.otherAccessoryHeight);
   const mentionCount = Math.floor(finiteNonNegative(input.mentionCount));
   const suggestionRow = Math.max(48, Math.ceil(17 * scale + 18));
@@ -105,7 +108,11 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
   // On opening or while keyboard closed, preserve the existing layout.
   // The measured child body is independent of descendants, so compacting
   // chrome doesn't create a measurement feedback loop.
-  const compact = measured && input.keyboardOpen && normalNeed > upperBudget;
+  // Phones deliberately shrink the big centered header on keyboard open,
+  // even if the composer technically fits. Keep tablet/desktop normal
+  // unless its measured available space actually needs compaction.
+  const compact = measured && input.keyboardOpen && (width < 600 || normalNeed > upperBudget);
+  let compactCenteredHeader = false;
   let headerClearance = normalHeader;
   let pinClearance = normalPin;
   let searchClearance = normalSearch;
@@ -123,6 +130,15 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
     // sender/text summary. Let that line grow with accessibility scaling.
     replyHeight = input.replying ? Math.max(44, Math.ceil(18 * scale + 12)) : 0;
     replyMarginBottom = input.replying ? 4 : 0;
+    // Preserve the iMessage centered avatar/name in ordinary phone IME
+    // mode. Require meaningful remaining message space and all controls;
+    // narrow, accessibility-scaled or very short screens keep the already
+    // validated single-row escape rather than clip the composer.
+    const centeredClearance = safeTop + 84;
+    const centeredList = upperBudget - centeredClearance - pinClearance
+      - searchClearance - errorClearance - replyHeight - replyMarginBottom - other - mentionBlock;
+    compactCenteredHeader = width >= 340 && width < 600 && scale <= 1.35 && centeredList >= 100;
+    if (compactCenteredHeader) headerClearance = centeredClearance;
     const leftWithPin = upperBudget - headerClearance - pinClearance
       - searchClearance - errorClearance - replyHeight - replyMarginBottom - other;
     const interactiveNeed = mentionCount && !input.searching
@@ -149,7 +165,7 @@ export function availableChatKeyboardLayout(input: AvailableChatKeyboardLayoutIn
     usedMentionBlock = mentionMaxHeight > 0 ? mentionMaxHeight + MENTION_MARGIN : 0;
   }
   return {
-    usableHeight, compact, headerClearance, pinClearance, searchClearance,
+    usableHeight, compact, compactCenteredHeader, headerClearance, pinClearance, searchClearance,
     errorClearance, replyHeight, replyMarginBottom, composerMaxHeight,
     composerReserve, bottomGap, mentionMaxHeight, pinCollapsed, mentionOverlay,
     listBudget: Math.max(0, availableForListAndMentions - usedMentionBlock),

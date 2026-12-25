@@ -13,7 +13,7 @@ describe('adaptive chat keyboard layout', () => {
     for (const input of [
       { ...base, bodyHeight: 0 },
       { ...base, bodyHeight: 568, keyboardOpen: false, composerBottom: 14 },
-      { ...base, width: 390, safeTop: 47, bodyHeight: 844, composerBottom: 312 },
+      { ...base, width: 768, safeTop: 47, bodyHeight: 1024, composerBottom: 312 },
     ]) {
       const result = availableChatKeyboardLayout(input);
       expect(result.compact).toBe(false);
@@ -24,6 +24,23 @@ describe('adaptive chat keyboard layout', () => {
       expect(result.composerMaxHeight).toBe(input.keyboardOpen ? 66 : 106);
       expect(result.pinCollapsed).toBe(false);
     }
+  });
+
+  it('shrinks an ordinary phone to the approved centered iMessage header only while the keyboard is open', () => {
+    const normalPhone = { ...base, width: 390, safeTop: 47, bodyHeight: 844, composerBottom: 312 };
+    const ios = availableChatKeyboardLayout(normalPhone);
+    const android = availableChatKeyboardLayout({ ...normalPhone, platform: 'android', bodyHeight: 544, composerBottom: 12 });
+    expect(ios).toEqual(android);
+    expect(ios).toMatchObject({ compact: true, compactCenteredHeader: true, headerClearance: 131, pinClearance: 40, replyHeight: 44, composerFits: true });
+    expect(ios.headerClearance).toBeLessThan(floatingChatHeaderClearance(390,47));
+    expect(ios.listBudget).toBeGreaterThanOrEqual(100);
+    const closed=availableChatKeyboardLayout({ ...normalPhone, keyboardOpen:false, composerBottom:14 });
+    expect(closed.compact).toBe(false); expect(closed.compactCenteredHeader).toBe(false);
+    expect(closed.headerClearance).toBe(floatingChatHeaderClearance(390,47));
+    const compactFallback=availableChatKeyboardLayout(base);
+    expect(compactFallback.compact).toBe(true); expect(compactFallback.compactCenteredHeader).toBe(false);
+    const large=availableChatKeyboardLayout({ ...normalPhone, fontScale:2.5 });
+    expect(large.compactCenteredHeader).toBe(false);
   });
 
   it('subtracts iOS IME once and does not subtract already resized Android', () => {

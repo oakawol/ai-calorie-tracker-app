@@ -57,7 +57,7 @@ function scheduledFixture(platform: 'android' | 'ios' = 'ios') {
   const rows = [{ id: 'old' }, { id: 'new' }];
   const revealedOpeningRef = ref<number|null>(null), openingFrameRef = ref<number|null>(null), openingRetryRef = ref<ReturnType<typeof setTimeout>|null>(null);
   const lastViewableRef = ref({roomId:'room', info:{viewableItems:[{item:rows[0]!}]}});
-  const latest = ref({token:1,ready:true,loading:false,awaitingUnread:false,anchorId:null as string|null});
+  const latest = ref({token:1,ready:true,warmCache:false,loading:false,awaitingUnread:false,anchorId:null as string|null});
   const openRoomTokenRef=ref(1), listOffsetYRef=ref(0), listContentHeightRef=ref(3200), listLayoutHeightRef=ref(600);
   const bottom=vi.fn(), offset=vi.fn(), jump=vi.fn(), index=vi.fn();
   const revealOpeningPosition=vi.fn((token:number)=>{
@@ -107,6 +107,61 @@ describe('actual room opening scheduler',()=>{
     f.rows.push({id:'unloaded'});f.request(1);vi.advanceTimersByTime(16);expect(f.index).toHaveBeenCalled();
     f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[2]!}];f.request(1);vi.advanceTimersByTime(16);
     expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+  });
+  it('warm cached open with an unavailable unread anchor falls back promptly but never shows unmeasured old rows',()=>{
+    vi.useFakeTimers(); const f=scheduledFixture('android');
+    f.env.openingLatestRef.current.warmCache=true;
+    f.env.openingLatestRef.current.anchorId='unloaded';
+    f.request(1); vi.advanceTimersByTime(340);
+    expect(f.jump).toHaveBeenCalledExactlyOnceWith('unloaded',true);
+    expect(f.offset).not.toHaveBeenCalled(); expect(f.reveal).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(f.offset).toHaveBeenCalledWith({offset:2600,animated:false});
+    expect(f.reveal).not.toHaveBeenCalled();
+    f.env.listOffsetYRef.current=2600;
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1); vi.advanceTimersByTime(40);
+    expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    const before=f.offset.mock.calls.length; vi.advanceTimersByTime(3000);
+    expect(f.offset).toHaveBeenCalledTimes(before);
+  });
+  it('warm cached open still protects a known unread target and cold missing anchor keeps its window',()=>{
+    vi.useFakeTimers(); const f=scheduledFixture('android');
+    f.env.openingLatestRef.current.warmCache=true;
+    f.env.openingLatestRef.current.anchorId='new';
+    f.request(1); vi.advanceTimersByTime(600);
+    expect(f.index).toHaveBeenCalled(); expect(f.offset).not.toHaveBeenCalled(); expect(f.reveal).not.toHaveBeenCalled();
+    f.env.lastViewableRef.current.info.viewableItems=[{item:f.rows[1]!}];
+    f.request(1); vi.advanceTimersByTime(40); expect(f.reveal).toHaveBeenCalledExactlyOnceWith(1);
+    const cold=scheduledFixture('android'); cold.env.openingLatestRef.current.anchorId='unloaded';
+    cold.request(1); vi.advanceTimersByTime(1000);
+    expect(cold.jump).toHaveBeenCalledExactlyOnceWith('unloaded',true); expect(cold.offset).not.toHaveBeenCalled();
+  });
+  it('delays the placeholder but never the actual room-position gate and keeps cache mounting token scoped',()=>{
+    expect(screen).toContain('openingSkeletonToken === renderedOpeningToken && <SkeletonBubbles');
+    expect(screen).toContain('if (openRoomTokenRef.current === token && revealedOpeningRef.current !== token) setOpeningSkeletonToken(token)');
+    expect(screen).toContain('}, 120);');
+    expect(screen).toContain('warmCacheOpeningRef.current = token;');
+    expect(screen).toContain('maintainVisibleContentPosition={composerFollowRoom === activeRoomId || openingHidden');
+    expect(screen).toContain('if (screenFocusedRef.current && isCapturedAccountCurrent(captured)) {\n      setChatImmersive(true);\n      setChatFullBleed(true);');
+  });
+  it('actual delayed skeleton callback drops a fast reveal and a manually reopened old token',()=>{
+    vi.useFakeTimers();
+    const start=screen.indexOf('  useEffect(() => {\n    if (!openingHidden) return undefined;');
+    const end=screen.indexOf('  const chatCovered',start);
+    const code=transpileModule(screen.slice(start,end),{compilerOptions:{target:ScriptTarget.ES2022}}).outputText;
+    const openRoomTokenRef={current:1},revealedOpeningRef={current:null as number|null},setOpeningSkeletonToken=vi.fn();
+    const run=(token:number)=>{
+      let cleanup:(()=>void)|undefined;
+      const scope={useEffect:(fn:()=>undefined|(()=>void))=>{cleanup=fn()},openingHidden:true,renderedOpeningToken:token,openRoomTokenRef,revealedOpeningRef,setOpeningSkeletonToken};
+      new Function(...Object.keys(scope),code)(...Object.values(scope)); return cleanup;
+    };
+    const clean=run(1); vi.advanceTimersByTime(80); revealedOpeningRef.current=1;
+    vi.advanceTimersByTime(100); expect(setOpeningSkeletonToken).not.toHaveBeenCalled(); clean?.();
+    openRoomTokenRef.current=2; revealedOpeningRef.current=null; run(2);
+    vi.advanceTimersByTime(60); openRoomTokenRef.current=3; run(3);
+    vi.advanceTimersByTime(70); expect(setOpeningSkeletonToken).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(50); expect(setOpeningSkeletonToken).toHaveBeenCalledExactlyOnceWith(3);
   });
   it('native callback starvation has bounded fail-open and no post-reveal scrolls',()=>{
     vi.useFakeTimers(); const f=scheduledFixture();f.request(1);vi.advanceTimersByTime(2600);

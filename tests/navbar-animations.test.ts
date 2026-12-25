@@ -50,17 +50,20 @@ describe('smooth chat chrome slide', () => {
     expect(immersive).not.toContain('AsyncStorage');
   });
 
-  it('slides only the header upward and the navbar downward', () => {
+  it('slides only the header upward and hard hides the footer during chat', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
     expect(layout).toContain('height: desktop ? 72 : 58');
     expect(layout).toContain('CHAT_CHROME_ANIMATION.headerTranslateY');
-    expect(layout).toContain('CHAT_CHROME_ANIMATION.navbarTranslateY');
+    const footer = layout.slice(layout.indexOf('const MobileTabBar ='), layout.indexOf('const TabNavigator ='));
+    expect(footer).toContain('opacity: immersive ? 0 : 1');
+    expect(footer).not.toContain('immersiveAnim');
+    expect(layout).toContain('immersive={immersive || fullBleed} pillX={pillX}');
     expect(layout).not.toContain('NAVBAR_CRACKS');
     expect(layout).not.toContain('NAVBAR_SHARDS');
     expect(layout).not.toContain('navbarShardMotion');
     expect(layout).not.toContain('navbarScale');
     expect(layout).toContain('outputRange: [0, CHAT_CHROME_ANIMATION.headerTranslateY]');
-    expect(layout).toContain('outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY]');
+    expect(footer).not.toContain('outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY]');
     expect(layout).toContain('subscribeChatFullBleed');
     expect(layout).toContain('marginTop: !desktop && fullBleed');
     expect(layout).not.toContain('navbarShardMotion(navbarAnimation');

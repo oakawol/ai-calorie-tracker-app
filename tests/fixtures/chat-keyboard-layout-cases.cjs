@@ -27,6 +27,7 @@ const cases = [
   { name:'android-resize-pin-reply', width:320, root:288, padding:0, platform:'android', top:20, bottom:12, keyboard:true, pinned:true, reply:true },
   { name:'android-overlay-pin-reply', width:320, root:568, padding:280, platform:'android', top:20, bottom:12, keyboard:true, pinned:true, reply:true },
   { name:'ios-small-large-font', width:320, root:568, padding:0, platform:'ios', top:20, bottom:292, keyboard:true, pinned:true, reply:true, font:2.5 },
+  { name:'android-phone-centered', width:360, root:410, padding:0, platform:'android', top:24, bottom:12, keyboard:true },
   { name:'ios-normal-premium', width:390, root:844, padding:0, platform:'ios', top:47, bottom:312, keyboard:true, pinned:true, reply:true },
   { name:'ios-normal-large-font', width:390, root:844, padding:0, platform:'ios', top:47, bottom:312, keyboard:true, font:2.5 },
   { name:'small-keyboard-closed', width:320, root:568, padding:0, platform:'android', top:20, bottom:14, keyboard:false, pinned:true, reply:true },
