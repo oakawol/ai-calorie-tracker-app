@@ -219,9 +219,19 @@ export async function loadCachedAvatarUri(
     ensureDirectory(directory);
     const fileName = avatarCacheFileName(kind, id, version, avatarCacheExtensionForMime(mimeType));
     const file = new File(directory, fileName);
-    if (file.exists) file.delete();
-    file.create();
-    file.write(bytes);
+    const temp = new File(directory, `.tmp-${fileName}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    try {
+      temp.create();
+      temp.write(bytes);
+      if ((temp.size ?? 0) !== bytes.length) {
+        throw new Error('This photo could not be saved on this phone.');
+      }
+      if (file.exists) file.delete();
+      temp.rename(fileName);
+    } catch (error) {
+      try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
+      throw error;
+    }
     forgetIdentity(accountId, kind, id);
     setBounded(memory, key, file.uri);
     pruneOlderVersions(directory, kind, id, fileName, version);

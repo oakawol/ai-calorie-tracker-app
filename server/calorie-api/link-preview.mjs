@@ -366,6 +366,7 @@ export function parseLinkPreviewHtml(html, finalUrl) {
 
 function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = false }) {
   const { parsed, address, family } = target;
+  const bareHost = parsed.hostname.replace(/^\[|\]$/g, '');
   const transport = parsed.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -387,7 +388,7 @@ function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = fa
         if (options && options.all) callback(null, [{ address, family }]);
         else callback(null, address, family);
       },
-      servername: net.isIP(parsed.hostname) ? undefined : parsed.hostname,
+      servername: net.isIP(bareHost) ? undefined : bareHost,
       timeout: timeoutMs,
     }, response => {
       const chunks = [];

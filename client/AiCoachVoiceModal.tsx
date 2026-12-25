@@ -218,9 +218,34 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
 
   useEffect(() => { stateRef.current = state; }, [state]);
 
+  const plusHandoffRef = useRef<(() => void) | null>(null);
+  const finishPlusHandoff = useCallback(() => {
+    const action = plusHandoffRef.current;
+    plusHandoffRef.current = null;
+    action?.();
+  }, []);
+  const handoffPlusAction = useCallback((action: () => void) => {
+    if (plusHandoffRef.current) return;
+    const openingAtTap = photoOpeningRef.current;
+    const ownerAtTap = accountRef.current;
+    const pending = () => {
+      if (!visibleRef.current || !focusedRef.current || photoOpeningRef.current !== openingAtTap || accountRef.current !== ownerAtTap) return;
+      action();
+    };
+    plusHandoffRef.current = pending;
+    setPlusOpen(false);
+    // iOS must finish native modal dismissal before presenting camera/photo picker.
+    if (Platform.OS !== 'ios') {
+      requestAnimationFrame(() => {
+        if (plusHandoffRef.current === pending) finishPlusHandoff();
+      });
+    }
+  }, [finishPlusHandoff]);
+
   useEffect(() => {
     setAskText('');
     setAskOpen(false);
+    plusHandoffRef.current = null;
     setPlusOpen(false);
     setSettingsOpen(false);
     setVoiceName('Aoede');
@@ -245,6 +270,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     clearPendingPhoto();
     setAskText('');
     setAskOpen(false);
+    plusHandoffRef.current = null;
     setPlusOpen(false);
     setSettingsOpen(false);
   }, [visible, clearPendingPhoto]);
@@ -1004,6 +1030,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     stopMicNow();
     setAskText('');
     setAskOpen(false);
+    plusHandoffRef.current = null;
     setPlusOpen(false);
     setSettingsOpen(false);
     void hapticStrongSelection();
@@ -1404,7 +1431,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
               <View style={{ flex: 1, height: 58, borderRadius: 999, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 18 }}>
                 <FeedbackPressable
                   accessibilityLabel="More voice options"
-                  onPress={() => { setPlusOpen(true); void hapticStrongSelection(); }}
+                  onPress={() => { plusHandoffRef.current = null; setPlusOpen(true); void hapticStrongSelection(); }}
                   style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Plus size={22} color={mutedText} />
@@ -1435,13 +1462,13 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           )}
         </View>
 
-        <Modal visible={visible && focused && plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
-          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setPlusOpen(false)}>
+        <Modal visible={visible && focused && plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => { plusHandoffRef.current = null; setPlusOpen(false); }} onDismiss={Platform.OS === 'ios' ? finishPlusHandoff : undefined}>
+          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => { plusHandoffRef.current = null; setPlusOpen(false); }}>
             <View style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 10 }}>
               {[
                 { label: 'Ask AI Coach', icon: Send, action: () => { setPlusOpen(false); setAskOpen(true); } },
-                { label: 'Camera', icon: Camera, action: () => void sendPhoto(true) },
-                { label: 'Photo', icon: ImageIcon, action: () => void sendPhoto(false) },
+                { label: 'Camera', icon: Camera, action: () => handoffPlusAction(() => void sendPhoto(true)) },
+                { label: 'Photo', icon: ImageIcon, action: () => handoffPlusAction(() => void sendPhoto(false)) },
                 { label: 'Share transcript', icon: Share2, action: () => void shareTranscript() },
               ].map(item => (
                 <FeedbackPressable
@@ -1460,7 +1487,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
 
         <Modal visible={visible && focused && settingsOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
           <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
-            <FeedbackPressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
+            <Pressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
               <Text style={{ color: surfaceText, fontSize: 20, fontWeight: '900' }}>Voice settings</Text>
               <View style={{ gap: 8 }}>
                 <Text style={{ color: mutedText, fontWeight: '800' }}>Voice</Text>
@@ -1499,7 +1526,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Apply and reconnect</Text>
               </FeedbackPressable>
-            </FeedbackPressable>
+            </Pressable>
           </FeedbackPressable>
         </Modal>
       </KeyboardAvoidingView>

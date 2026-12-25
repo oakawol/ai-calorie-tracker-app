@@ -60,20 +60,37 @@ export async function askCompanion(question: string, ctx: CompanionContext): Pro
         `User: ${trimmed}`,
       ].join('\n');
 
-      const res = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { maxOutputTokens: 256 },
+            }),
+          }
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+          };
+          const parts = data.candidates?.[0]?.content?.parts;
+          const text = Array.isArray(parts)
+            ? parts
+                .filter(part => part && part.thought !== true && typeof part.text === 'string')
+                .map(part => part.text as string)
+                .join('')
+                .trim()
+            : '';
+          if (text) return text;
         }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: { content?: { parts?: { text?: string }[] } }[];
-        };
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text;
+      } finally {
+        clearTimeout(timer);
       }
     }
   } catch {

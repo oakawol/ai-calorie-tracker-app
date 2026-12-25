@@ -30,6 +30,7 @@ import X from 'lucide-react-native/icons/x';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import FastImage from './FastImage';
 import { FeedbackPressable } from './Motion';
+import { useMotionAppState } from './motionEnvironment';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import {
   addRoomMusicSong,
@@ -72,13 +73,15 @@ import {
 const REACTIONS = ['❤️', '🔥', '😂', '👍', '😮', '🎉'];
 
 function useMusicClock(active: boolean): number {
+  const appActive = useMotionAppState() === 'active';
+  const running = active && appActive;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
-    if (!active) return;
+    if (!running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [running]);
   return now;
 }
 

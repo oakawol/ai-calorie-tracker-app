@@ -24,11 +24,28 @@ async function playNative(kind: 'pop' | 'chime', gain: number): Promise<void> {
     ? require('../../assets/sounds/pop.wav')
     : require('../../assets/sounds/chime.wav');
   const player = audio.createAudioPlayer(source);
-  player.volume = gain;
-  player.play();
-  setTimeout(() => {
+  let released = false;
+  let subscription: { remove: () => void } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cleanup = () => {
+    if (released) return;
+    released = true;
+    if (timer !== undefined) clearTimeout(timer);
+    try { subscription?.remove(); } catch { /* Listener already released. */ }
     try { player.remove(); } catch { /* Player already released. */ }
-  }, kind === 'pop' ? 500 : 900);
+  };
+  try {
+    if (typeof player.addListener === 'function') {
+      subscription = player.addListener('playbackStatusUpdate', status => {
+        if (status?.didJustFinish) cleanup();
+      });
+    }
+    timer = setTimeout(cleanup, 3000);
+    player.volume = gain;
+    player.play();
+  } catch {
+    cleanup();
+  }
 }
 
 function playWeb(kind: 'pop' | 'chime', gain: number): void {

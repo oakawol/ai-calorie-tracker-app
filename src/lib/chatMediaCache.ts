@@ -3,6 +3,7 @@ import { bytesToBase64 } from '../../shared/base64';
 import { Platform } from 'react-native';
 import {
   chatMediaCacheAccountFolder,
+  chatMediaCacheBaseMessageId,
   chatMediaCacheFileIsPair,
   chatMediaCacheFileIsRole,
   chatMediaCacheFileName,
@@ -10,6 +11,7 @@ import {
   chatMediaCacheIdentities,
   chatMediaCacheIdentity,
   chatMediaCacheIdentityGroup,
+  chatMediaCacheRole,
   chatMediaCacheRoomFolder,
   findChatMediaCacheFile,
   parseChatMediaCacheFileName,
@@ -52,6 +54,7 @@ const memory = new Map<string, string>();
 // memory. Prune, remove and clear drop the mark with the entry, so
 // a deleted file is never served from a stale mark.
 const verified = new Map<string, string>();
+const lastAccessByKey = new Map<string, number>();
 const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
@@ -62,6 +65,17 @@ const MEMORY_MAX = 400;
 const MEMORY_DATA_MAX = 8_000_000;
 let memoryDataSize = 0;
 const MISSES_MAX = 1000;
+const LAST_ACCESS_MAX = 1000;
+
+function setLastAccess(key: string, at: number): void {
+  lastAccessByKey.delete(key);
+  lastAccessByKey.set(key, at);
+  while (lastAccessByKey.size > LAST_ACCESS_MAX) {
+    const oldest = lastAccessByKey.keys().next().value;
+    if (oldest === undefined) break;
+    lastAccessByKey.delete(oldest);
+  }
+}
 
 // memory/misses were unbounded: every message ever viewed (and, on web,
 // whole originals as data URIs) stayed for the life of the process.
@@ -257,11 +271,37 @@ function pruneDirectory(
   // listFiles hides zero-byte and .tmp files, so prune never saw them:
   // a crash mid-write leaked a partial file per attempt, forever.
   for (const file of rawFiles) {
-    const tmp = file.name.match(/^\.tmp-[a-z0-9]+-(\d+)-/i);
+    const tmp = file.name.match(/^\.tmp-[a-z0-9]+(?:-(?:original|preview))?-(\d+)-/i);
     if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { deleteFile(file); deleted.add(file); }
     else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) { deleteFile(file); deleted.add(file); }
   }
   const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
+  // Consult in-memory access times for LRU ranking without renaming
+  // files under mounted image views or the open viewer.
+  const prefix = `${accountId}|${roomId}|${kind}|${thumb ? 'thumb' : 'media'}|`;
+  const accessByRole = new Map<string, number>();
+  for (const [k, at] of lastAccessByKey) {
+    if (!k.startsWith(prefix)) continue;
+    const msgId = k.slice(prefix.length);
+    const role = chatMediaCacheRole(msgId);
+    for (const id of chatMediaCacheIdentities(msgId)) {
+      const rk = `${chatMediaCacheIdentityGroup(id)}:${role}`;
+      const prev = accessByRole.get(rk) ?? 0;
+      if (at > prev) accessByRole.set(rk, at);
+    }
+  }
+  const candidates = files.map(file => {
+    const parsed = parseChatMediaCacheFileName(file.name);
+    if (!parsed) return { file, name: file.name, uri: file.uri, size: file.size };
+    const group = chatMediaCacheIdentityGroup(parsed.identity);
+    const memAccess = Math.max(
+      accessByRole.get(`${group}:${parsed.role ?? 'original'}`) ?? 0,
+      parsed.role === null ? (accessByRole.get(`${group}:preview`) ?? 0) : 0,
+    );
+    const effectiveAccess = Math.max(parsed.lastAccessAt, memAccess);
+    if (effectiveAccess === parsed.lastAccessAt) return { file, name: file.name, uri: file.uri, size: file.size };
+    return { file, name: file.name.replace(/^\d+-/, `${Math.floor(effectiveAccess)}-`), uri: file.uri, size: file.size };
+  });
   // A photo keeps two files in this folder: the original and its 2048px
   // preview, one pair identity with a role each. Prune counts
   // pairs so photos stay whole instead of splitting pairs at
@@ -271,7 +311,8 @@ function pruneDirectory(
   // Thumbs keep two hundred. Original pairs keep thirty.
   const limit = thumb ? 200 : 30;
   const prunedIdentities = new Set<string>();
-  for (const file of chatMediaCacheFilesToPrune(files, limit)) {
+  for (const candidate of chatMediaCacheFilesToPrune(candidates, limit)) {
+    const file = candidate.file;
     const parsed = parseChatMediaCacheFileName(file.name);
     deleteFile(file);
     deleted.add(file);
@@ -297,6 +338,9 @@ function pruneDirectory(
       .map(file => parseChatMediaCacheFileName(file.name)?.identity)
       .filter((identity): identity is string => Boolean(identity)),
   );
+  const prunedGroups = !thumb && prunedIdentities.size
+    ? new Set([...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)))
+    : null;
   for (const key of [...memory.keys()]) {
     if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
     const messageId = key.split('|').pop() || '';
@@ -305,19 +349,34 @@ function pruneDirectory(
     if (isThumb !== thumb) {
       // Pruning originals also deleted their thumbnails above. Drop
       // those marks too, or verify once would serve a deleted thumb.
-      const prunedGroups = new Set(
-        [...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)),
-      );
-      if (!thumb && isThumb
+      if (prunedGroups
         && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
         forgetMemory(key);
+        lastAccessByKey.delete(key);
         addMiss(key);
       }
       continue;
     }
     if (!identities.some(identity => remainingIdentities.has(identity))) {
       forgetMemory(key);
+      lastAccessByKey.delete(key);
       addMiss(key);
+    }
+  }
+  for (const key of [...lastAccessByKey.keys()]) {
+    if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
+    const messageId = key.split('|').pop() || '';
+    const isThumb = key.includes('|thumb|');
+    const identities = chatMediaCacheIdentities(messageId);
+    if (isThumb !== thumb) {
+      if (prunedGroups
+        && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
+        lastAccessByKey.delete(key);
+      }
+      continue;
+    }
+    if (!identities.some(identity => remainingIdentities.has(identity))) {
+      lastAccessByKey.delete(key);
     }
   }
   return survivors;
@@ -334,8 +393,11 @@ function touchFile(
   // Never rename on touch. The file name carries the access stamp
   // and mounted bubbles plus the open viewer keep the old path in
   // state. Renaming under them made photos blank and change while
-  // scrolling. Prune runs on save with roomy limits instead.
-  setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), file.uri);
+  // scrolling. Track access time in memory so prime cooldown and
+  // LRU pruning still work without moving files.
+  const key = memoryKey(accountId, roomId, kind, messageId, thumb);
+  setLastAccess(key, Date.now());
+  setMemory(key, file.uri);
   return file;
 }
 
@@ -390,13 +452,17 @@ export function cachedChatMediaLastAccessSync(
   accountId: string | null | undefined = activeAccountId,
 ): number | null {
   if (!accountId || !roomId || !messageId) return null;
-  const remembered = memory.get(memoryKey(accountId, roomId, kind, messageId, thumb));
+  const key = memoryKey(accountId, roomId, kind, messageId, thumb);
+  const inMemoryAccess = lastAccessByKey.get(key) ?? 0;
+  const remembered = memory.get(key);
   const rememberedName = remembered?.split('/').pop() || '';
   const rememberedAccess = parseChatMediaCacheFileName(rememberedName)?.lastAccessAt;
-  if (rememberedAccess) return rememberedAccess;
+  if (rememberedAccess) return Math.max(inMemoryAccess, rememberedAccess);
   const file = storedFile(accountId, roomId, kind, messageId, thumb);
-  if (!file) return null;
-  return parseChatMediaCacheFileName(file.name)?.lastAccessAt ?? null;
+  if (!file) return inMemoryAccess || null;
+  const fileAccess = parseChatMediaCacheFileName(file.name)?.lastAccessAt ?? null;
+  if (fileAccess === null) return inMemoryAccess || null;
+  return Math.max(inMemoryAccess, fileAccess);
 }
 
 async function loadCachedFile(options: {
@@ -503,15 +569,17 @@ async function loadCachedFile(options: {
     }
     ensureDirectory(directory);
     const identity = chatMediaCacheIdentity(options.messageId);
-    for (const candidate of listFiles(directory)) {
-      if (candidate.name.startsWith(`.tmp-${identity}-`)) deleteFile(candidate);
+    const role = chatMediaCacheRole(options.messageId);
+    const tempPrefix = `.tmp-${identity}-${role}-`;
+    for (const candidate of listRawFiles(directory)) {
+      if (candidate.name.startsWith(tempPrefix)) deleteFile(candidate);
     }
     // Thumbnails are least recently used by view time, not message time.
     // With message time an old album photo thumbnail was pruned in the
     // same save that downloaded it, so every viewer visit refetched it.
     const lastAccessAt = options.touch || thumb ? Date.now() : options.createdAt;
     const finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
-    const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
+    const tempFile = new File(directory, `${tempPrefix}${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
     try {
       if (download.fileUri) {
         new File(download.fileUri).copy(tempFile);
@@ -546,6 +614,7 @@ async function loadCachedFile(options: {
     const survivors = pruneDirectory(accountId, options.roomId, options.kind, thumb);
     const ready = findChatMediaCacheFile(survivors, options.messageId);
     if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
+    if (options.touch || thumb) setLastAccess(key, lastAccessAt);
     setMemory(key, ready.uri);
     misses.delete(key);
     return ready.uri;
@@ -596,17 +665,20 @@ export function removeCachedChatMedia(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!accountId) return;
+  const baseId = chatMediaCacheBaseMessageId(messageId);
+  const pairIds = [baseId, `${baseId}-preview-v4`];
   // Deleting a message while its download is in flight used to let the
   // job write the file back afterwards, resurrecting deleted media.
-  for (const thumb of [false, true]) {
-    const key = memoryKey(accountId, roomId, kind, messageId, thumb);
-    const removal = pendingRemoval.get(key);
-    if (removal) removal.cancelled = true;
+  for (const id of pairIds) {
+    for (const thumb of [false, true]) {
+      const key = memoryKey(accountId, roomId, kind, id, thumb);
+      const removal = pendingRemoval.get(key);
+      if (removal) removal.cancelled = true;
+      forgetMemory(key);
+      lastAccessByKey.delete(key);
+      addMiss(key);
+    }
   }
-  forgetMemory(memoryKey(accountId, roomId, kind, messageId, false));
-  forgetMemory(memoryKey(accountId, roomId, kind, messageId, true));
-  addMiss(memoryKey(accountId, roomId, kind, messageId, false));
-  addMiss(memoryKey(accountId, roomId, kind, messageId, true));
   // Whole pair goes, original and preview, legacy preview
   // naming included, whichever id form named the message.
   for (const thumb of [false, true]) {
@@ -627,11 +699,16 @@ export function removeCachedChatMediaThumb(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!accountId) return;
-  const key = memoryKey(accountId, roomId, kind, messageId, true);
-  const removal = pendingRemoval.get(key);
-  if (removal) removal.cancelled = true;
-  forgetMemory(key);
-  addMiss(key);
+  const baseId = chatMediaCacheBaseMessageId(messageId);
+  const pairIds = [baseId, `${baseId}-preview-v4`];
+  for (const id of pairIds) {
+    const key = memoryKey(accountId, roomId, kind, id, true);
+    const removal = pendingRemoval.get(key);
+    if (removal) removal.cancelled = true;
+    forgetMemory(key);
+    lastAccessByKey.delete(key);
+    addMiss(key);
+  }
   for (const file of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
     const parsed = parseChatMediaCacheFileName(file.name);
     if (parsed && chatMediaCacheFileIsPair(parsed, messageId)) deleteFile(file);
@@ -650,6 +727,9 @@ export function clearChatMediaRoomCache(
   roomGenerations.set(`${accountId}|${roomId}`, (roomGenerations.get(`${accountId}|${roomId}`) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) forgetMemory(key);
+  }
+  for (const key of [...lastAccessByKey.keys()]) {
+    if (key.startsWith(`${accountId}|${roomId}|`)) lastAccessByKey.delete(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) misses.delete(key);
@@ -735,6 +815,9 @@ export function clearChatMediaCache(accountId: string | null | undefined = activ
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|`)) forgetMemory(key);
+  }
+  for (const key of [...lastAccessByKey.keys()]) {
+    if (key.startsWith(`${accountId}|`)) lastAccessByKey.delete(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(`${accountId}|`)) misses.delete(key);

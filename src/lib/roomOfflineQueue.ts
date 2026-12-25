@@ -846,12 +846,14 @@ export function queueSendFailure(
   status: number | undefined,
   message: string,
 ): QueueSendFailure {
+  const isMissingFile = status === undefined
+    && /queued file is no longer on this phone|enoent|no such file|file does not exist|file not found|missing file|couldn't be opened.*no such file|failed to find.*file/i.test(message);
   const isClientHttpError = typeof status === 'number'
     && status >= 400 && status < 500 && status !== 408 && status !== 429;
-  const retryable = status === 429 || status === 408 || status === 401
+  const retryable = !isMissingFile && (status === 429 || status === 408 || status === 401
     || (typeof status === 'number' && status >= 500)
     || /upload (part )?did not finish|will retry automatically/i.test(message)
-    || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|timed out|timeout|Network|fetch/i.test(message));
+    || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|timed out|timeout|Network|fetch/i.test(message)));
   const attempts = retryable ? entry.attempts : entry.attempts + 1;
   return { retryable, attempts, drop: !retryable && attempts >= 2 };
 }

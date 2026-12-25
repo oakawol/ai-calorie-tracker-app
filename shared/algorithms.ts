@@ -398,14 +398,12 @@ export function calculateStreak(
   let previousDay = 0;
 
   const applyMissedDays = (previousDate: string, missed: number) => {
-    if (chain > 0 && freezes > 0) {
-      const used = Math.min(missed, freezes);
-      for (let offset = 1; offset <= used; offset += 1) {
+    if (chain > 0 && freezes >= missed) {
+      for (let offset = 1; offset <= missed; offset += 1) {
         protectedDates.push(shiftDate(previousDate, offset));
       }
-      freezes -= used;
-      freezesUsed += used;
-      if (used < missed) chain = 0;
+      freezes -= missed;
+      freezesUsed += missed;
     } else {
       chain = 0;
     }

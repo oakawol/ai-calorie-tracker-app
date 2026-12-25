@@ -343,6 +343,7 @@ export default function SettingsScreen() {
   wakingDraftRef.current = { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id };
   const latestAccountRef = useRef(n.user?.id);
   latestAccountRef.current = n.user?.id;
+  const soundSaveSeqRef = useRef(0);
   useEffect(() => () => {
     const draft = wakingDraftRef.current;
     // Never save one account's waking draft into the next account.
@@ -552,13 +553,37 @@ export default function SettingsScreen() {
               <Text style={s.label}>System</Text>
               <Text style={s.sub}>Appearance follows your phone. Pure Black in dark mode and Pure White in light mode.</Text>
               <AppIconPicker />
-              <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
-              <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' })} />
-              <ToggleRow label="Sound effects" detail="Gentle sounds for saved meals, water and wins." value={settings.soundEffects} onChange={(soundEffects) => { setSoundSettings(soundEffects, settings.soundVolume); void n.updateAppSettings({ soundEffects }); if (soundEffects) void playPopSound(); }} />
-              <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => { setSoundSettings(settings.soundEffects, value / 10); void n.updateAppSettings({ soundVolume: value / 10 }); void playPopSound(); }} />
+              <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Unit system could not save.'); }); }} />
+              <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Navigation bar style could not save.'); }); }} />
+              <ToggleRow label="Sound effects" detail="Gentle sounds for saved meals, water and wins." value={settings.soundEffects} onChange={(soundEffects) => {
+                const ownerAtTap = n.user?.id;
+                const seq = ++soundSaveSeqRef.current;
+                const prevEnabled = settings.soundEffects;
+                const prevVolume = settings.soundVolume;
+                setSoundSettings(soundEffects, prevVolume);
+                void n.updateAppSettings({ soundEffects }).catch((error) => {
+                  if (latestAccountRef.current !== ownerAtTap) return;
+                  if (soundSaveSeqRef.current === seq) setSoundSettings(prevEnabled, prevVolume);
+                  setMessage(error instanceof Error ? error.message : 'Sound effects could not save.');
+                });
+                if (soundEffects) void playPopSound();
+              }} />
+              <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => {
+                const ownerAtTap = n.user?.id;
+                const seq = ++soundSaveSeqRef.current;
+                const prevEnabled = settings.soundEffects;
+                const prevVolume = settings.soundVolume;
+                setSoundSettings(prevEnabled, value / 10);
+                void n.updateAppSettings({ soundVolume: value / 10 }).catch((error) => {
+                  if (latestAccountRef.current !== ownerAtTap) return;
+                  if (soundSaveSeqRef.current === seq) setSoundSettings(prevEnabled, prevVolume);
+                  setMessage(error instanceof Error ? error.message : 'Sound volume could not save.');
+                });
+                void playPopSound();
+              }} />
 
               <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Features</Text>
-              <SegmentSlider label="Day cutoff hour" value={settings.dayCutoffHour} min={0} max={6} step={1} format={(value) => `${String(value).padStart(2, '0')}:00`} onChange={(dayCutoffHour) => void n.updateAppSettings({ dayCutoffHour })} />
+              <SegmentSlider label="Day cutoff hour" value={settings.dayCutoffHour} min={0} max={6} step={1} format={(value) => `${String(value).padStart(2, '0')}:00`} onChange={(dayCutoffHour) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ dayCutoffHour }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Day cutoff hour could not save.'); }); }} />
               <Text style={s.sub}>Meals and water logged before this hour count toward the previous diary day.</Text>
 
               <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Nutrition</Text>
@@ -580,7 +605,8 @@ export default function SettingsScreen() {
                           : selectedNutrients.length >= 2
                             ? [...selectedNutrients.slice(1), nutrient]
                             : [...selectedNutrients, nutrient];
-                        void n.updateAppSettings({ homeNutrients: next });
+                        const ownerAtTap = n.user?.id;
+                        void n.updateAppSettings({ homeNutrients: next }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Home nutrients could not save.'); });
                       }}
                       style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.text, borderColor: C.text }]}
                     >
@@ -603,12 +629,12 @@ export default function SettingsScreen() {
                   })().catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); });
                 }}
               />
-              <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => void n.updateAppSettings({ fastingTracker })} />
-              <ChoiceRow label="Hydration unit" options={['ml', 'fl oz']} value={settings.waterUnit === 'ml' ? 'ml' : 'fl oz'} onChange={(value) => void n.updateAppSettings({ waterUnit: value === 'ml' ? 'ml' : 'fl oz' === value ? 'floz' : 'ml' })} />
+              <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ fastingTracker }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Fasting tracker could not save.'); }); }} />
+              <ChoiceRow label="Hydration unit" options={['ml', 'fl oz']} value={settings.waterUnit === 'ml' ? 'ml' : 'fl oz'} onChange={(value) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ waterUnit: value === 'ml' ? 'ml' : 'fl oz' === value ? 'floz' : 'ml' }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Hydration unit could not save.'); }); }} />
               <Text style={s.sub}>Glass size</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {[100, 150, 200, 250, 300].map((ml) => (
-                  <FeedbackPressable key={ml} accessibilityRole="radio" accessibilityState={{ checked: settings.glassSizeMl === ml }} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { if (settings.glassSizeMl === ml) return; void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.text, borderColor: C.text }]}>
+                  <FeedbackPressable key={ml} accessibilityRole="radio" accessibilityState={{ checked: settings.glassSizeMl === ml }} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { if (settings.glassSizeMl === ml) return; const ownerAtTap = n.user?.id; void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Glass size could not save.'); }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.text, borderColor: C.text }]}>
                     <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.bg }]}>{glassLabel(ml)}</Text>
                   </FeedbackPressable>
                 ))}
@@ -618,10 +644,11 @@ export default function SettingsScreen() {
               <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
                 const wakingTime = wakingTimeInput.trim();
                 if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;
-                void n.updateAppSettings({ wakingTime }).catch((error) => setMessage(error instanceof Error ? error.message : 'Waking time could not save.'));
+                const ownerAtTap = n.user?.id;
+                void n.updateAppSettings({ wakingTime }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Waking time could not save.'); });
               }} />
               {!isValidClockTime(wakingTimeInput) && <Text style={s.sub}>Use a full time like 8:00 AM. Your last valid reminder schedule stays active.</Text>}
-              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { void n.updateAppSettings({ reminderFrequency }).catch((error) => setMessage(error instanceof Error ? error.message : 'Reminder frequency could not save.')); }} />
+              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ reminderFrequency }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Reminder frequency could not save.'); }); }} />
               <ToggleRow
                 label="Automatic reminders"
                 detail="Meal and water reminders on this device. Permission is asked when you turn this on."

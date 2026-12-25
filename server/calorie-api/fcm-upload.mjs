@@ -29,6 +29,18 @@ function readTokenState(tokenFile) {
   try { return JSON.parse(fs.readFileSync(tokenFile, 'utf8')); } catch { return null; }
 }
 
+function writeTokenState(tokenFile, state) {
+  const resolved = path.resolve(tokenFile);
+  const temporary = `${resolved}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
+    fs.chmodSync(temporary, 0o600);
+    fs.renameSync(temporary, resolved);
+  } finally {
+    try { fs.unlinkSync(temporary); } catch {}
+  }
+}
+
 export function fcmUploadTokenValid(token, tokenFile, nowMs = Date.now()) {
   const saved = readTokenState(tokenFile);
   if (!saved || !token || Number(saved.expiresAt || 0) < nowMs || Number(saved.attemptsLeft ?? 5) <= 0) return false;
@@ -51,7 +63,7 @@ export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now()) {
   if (!matches) return false;
   const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
   if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
-  else fs.writeFileSync(tokenFile, JSON.stringify({ ...saved, attemptsLeft }), { mode: 0o600 });
+  else writeTokenState(tokenFile, { ...saved, attemptsLeft });
   return attemptsLeft >= 0;
 }
 
@@ -76,7 +88,7 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
   const setLine = (text, name, value) => {
     const line = `${name}=${value}`;
     return new RegExp(`^${name}=.*$`, 'm').test(text)
-      ? text.replace(new RegExp(`^${name}=.*$`, 'm'), line)
+      ? text.replace(new RegExp(`^${name}=.*$`, 'm'), () => line)
       : `${text.replace(/\n?$/, '\n')}${line}\n`;
   };
   env = setLine(env, 'FCM_SERVICE_ACCOUNT_FILE', absoluteTarget);

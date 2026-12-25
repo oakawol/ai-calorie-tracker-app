@@ -14,9 +14,9 @@ import { weeklyReportPdf } from './report.mjs';
 import { loginCodeEmailHtml } from './email-template.mjs';
 import {
   ROOM_MEDIA_FORMATS, SVG_MAX_BYTES, classifyRoomMediaFile, cleanRoomMediaMimeType,
-  detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead,
-  roomDocumentPreviewFromBuffer, roomMediaExtensionForMime, roomMediaFormatForMime,
-  roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
+  detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead, readRoomMediaHeadAsync,
+  roomDocumentPreviewFromBufferAsync, roomMediaExtensionForMime, roomMediaFormatForMime,
+  roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFileAsync,
 } from './room-media-formats.mjs';
 import {
   GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GEMINI_TRANSCRIBE_LIVE_MODEL,
@@ -65,7 +65,7 @@ import {
   WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame, readClientWsFrameHeader, validateWsClosePayload,
 } from './ws-fragments.mjs';
 import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
-import { containsInlinePhoto, decodeScannerMediaBytes, finiteResourceLimit, validateDiaryData } from './server-guards.mjs';
+import { containsInlinePhoto, decodeScannerMediaBytes, finiteResourceLimit, sniffScannerImageMime, validateDiaryData } from './server-guards.mjs';
 import { startAttemptRace } from './scanner-race.mjs';
 import {
   DIARY_BODY_MAX_BYTES, PACKET_NEGATIVE_CACHE_TTL_MS,
@@ -4667,6 +4667,13 @@ function secureInstallValid(token, tokenFile) {
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   } catch { return false; }
 }
+let envWriteChain = Promise.resolve();
+function withEnvWriteLock(fn) {
+  const run = envWriteChain.then(fn, fn);
+  envWriteChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+let fcmInstallInFlight = false;
 async function handleFcmInstall(req, res, url) {
   const token = url.searchParams.get('token') || '';
   if (req.method === 'GET') {
@@ -4687,15 +4694,22 @@ document.getElementById('upload').addEventListener('click', async () => {
 </script>`);
   }
   if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
-  if (!consumeFcmUploadAttempt(token, FCM_INSTALL_TOKEN_FILE)) return json(res, 410, { error: 'This one time link is no longer valid. Ask for a fresh secure link.' });
-  const chunks = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > FCM_UPLOAD_MAX_BYTES) return json(res, 413, { error: 'File is too large.' }); chunks.push(chunk); }
-  const result = installFcmServiceAccount(Buffer.concat(chunks), { targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE });
-  if (!result.ok) return json(res, 400, { error: result.error });
-  fs.rmSync(FCM_INSTALL_TOKEN_FILE, { force: true });
-  json(res, 200, { ok: true });
-  setTimeout(() => process.exit(0), 500);
+  if (fcmInstallInFlight) return json(res, 409, { error: 'Already installing. Wait a moment and check again.' });
+  fcmInstallInFlight = true;
+  try {
+    if (!consumeFcmUploadAttempt(token, FCM_INSTALL_TOKEN_FILE)) return json(res, 410, { error: 'This one time link is no longer valid. Ask for a fresh secure link.' });
+    const chunks = []; let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > FCM_UPLOAD_MAX_BYTES) return json(res, 413, { error: 'File is too large.' }); chunks.push(chunk); }
+    const result = await withEnvWriteLock(() => installFcmServiceAccount(Buffer.concat(chunks), { targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE }));
+    if (!result.ok) return json(res, 400, { error: result.error });
+    fs.rmSync(FCM_INSTALL_TOKEN_FILE, { force: true });
+    json(res, 200, { ok: true });
+    setTimeout(() => process.exit(0), 500);
+  } finally {
+    fcmInstallInFlight = false;
+  }
 }
+let r2InstallInFlight = false;
 async function handleR2Install(req, res, url) {
   const token = url.searchParams.get('token') || '';
   if (req.method === 'GET') {
@@ -4703,19 +4717,25 @@ async function handleR2Install(req, res, url) {
     return htmlPage(res, 200, 'Connect video storage', `<h1>Connect video storage</h1><p>Create one R2 API token in Cloudflare with <b>Object Read and Write</b> for the <b>${R2_INSTALL_BUCKET}</b> bucket only. Paste its two values here. They go straight to the Oakawol server and are never shown in chat.</p><p><b>Never paste these values in chat.</b> This link is one time and expires soon.</p><form method="post" action="/calorie-api/secure/r2-key?token=${encodeURIComponent(token)}"><label>Bucket<input type="text" name="bucket" value="${R2_INSTALL_BUCKET}" readonly required></label><label>Access Key ID<input type="password" name="accessKeyId" autocomplete="off" required placeholder="Access Key ID"></label><label>Secret Access Key<input type="password" name="secretAccessKey" autocomplete="off" required placeholder="Secret Access Key"></label><button type="submit">Check and install on server</button></form>`);
   }
   if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
-  if (!consumeR2InstallAttempt(token, R2_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
-  const chunks = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > R2_INSTALL_MAX_BYTES) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
-  const form = new URLSearchParams(Buffer.concat(chunks).toString());
-  const result = await installR2Credentials({
-    bucket: form.get('bucket') || '',
-    accessKeyId: form.get('accessKeyId') || '',
-    secretAccessKey: form.get('secretAccessKey') || '',
-  }, { env: process.env, envFile: ENV_FILE });
-  if (!result.ok) return htmlPage(res, 400, 'Values not accepted', `<h1>Values not accepted</h1><p>${result.error}</p><p>Go back and try again while this link is still valid.</p>`);
-  fs.rmSync(R2_INSTALL_TOKEN_FILE, { force: true });
-  htmlPage(res, 200, 'Video storage connected', '<h1>Done</h1><p>Video storage is connected and checked. Chat videos will now move to the private bucket. The server is restarting.</p>');
-  setTimeout(() => process.exit(0), 500);
+  if (r2InstallInFlight) return htmlPage(res, 409, 'Already installing', '<h1>Already installing</h1><p>Wait a moment and check again.</p>');
+  r2InstallInFlight = true;
+  try {
+    if (!consumeR2InstallAttempt(token, R2_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+    const chunks = []; let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > R2_INSTALL_MAX_BYTES) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
+    const form = new URLSearchParams(Buffer.concat(chunks).toString());
+    const result = await withEnvWriteLock(() => installR2Credentials({
+      bucket: form.get('bucket') || '',
+      accessKeyId: form.get('accessKeyId') || '',
+      secretAccessKey: form.get('secretAccessKey') || '',
+    }, { env: process.env, envFile: ENV_FILE }));
+    if (!result.ok) return htmlPage(res, 400, 'Values not accepted', `<h1>Values not accepted</h1><p>${result.error}</p><p>Go back and try again while this link is still valid.</p>`);
+    fs.rmSync(R2_INSTALL_TOKEN_FILE, { force: true });
+    htmlPage(res, 200, 'Video storage connected', '<h1>Done</h1><p>Video storage is connected and checked. Chat videos will now move to the private bucket. The server is restarting.</p>');
+    setTimeout(() => process.exit(0), 500);
+  } finally {
+    r2InstallInFlight = false;
+  }
 }
 function htmlPage(res, status, title, body) {
   // Secure install pages carry a one time token and take secrets.
@@ -4748,19 +4768,21 @@ async function handleGeminiInstall(req, res, url) {
     const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
     if (!/^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Google AI Studio key. Go back and try again.</p>');
     fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
-    let env = '';
-    try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
-    const line = `GEMINI_API_KEY=${key}`;
-    env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
-    const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-    try {
-      fs.writeFileSync(tempEnv, env, { mode: 0o600 });
-      fs.chmodSync(tempEnv, 0o600);
-      fs.renameSync(tempEnv, ENV_FILE);
-    } finally {
-      // The temp holds the key. Never leave it behind.
-      try { fs.unlinkSync(tempEnv); } catch {}
-    }
+    await withEnvWriteLock(() => {
+      let env = '';
+      try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
+      const line = `GEMINI_API_KEY=${key}`;
+      env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, () => line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
+      const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+      try {
+        fs.writeFileSync(tempEnv, env, { mode: 0o600 });
+        fs.chmodSync(tempEnv, 0o600);
+        fs.renameSync(tempEnv, ENV_FILE);
+      } finally {
+        // The temp holds the key. Never leave it behind.
+        try { fs.unlinkSync(tempEnv); } catch {}
+      }
+    });
     htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -9662,6 +9684,7 @@ function handleCoachVoiceSocket(req, socket) {
   authTimer.unref?.();
 
   const startUpstream = async (rawContext, voiceName, language) => {
+    try {
     const context = await buildCoachContext(user.id, rawContext, {
       baseMaxChars: 7000, memoryMaxChars: 2000, memoryFirst: true,
     });
@@ -9772,10 +9795,16 @@ function handleCoachVoiceSocket(req, socket) {
               assistantSpeakingUntil = playback.speakingUntilMs;
               assistantEchoTailUntil = playback.speakingUntilMs;
               lastAssistantAt = now();
+              const ECHO_REFERENCE_MAX_BYTES = 1024 * 1024;
+              const chunkNow = now();
               echoReferenceChunks = [
-                ...echoReferenceChunks.filter(chunk => chunk.endMs >= now() - 5000),
+                ...echoReferenceChunks.filter(chunk => chunk.endMs >= chunkNow - 5000),
                 { startMs: playback.startMs, endMs: playback.endMs, buffer: pcm16 },
               ];
+              let echoTotalBytes = echoReferenceChunks.reduce((sum, chunk) => sum + chunk.buffer.length, 0);
+              while (echoTotalBytes > ECHO_REFERENCE_MAX_BYTES && echoReferenceChunks.length > 1) {
+                echoTotalBytes -= echoReferenceChunks.shift().buffer.length;
+              }
               send({ type: 'audio', data: pcm16.toString('base64') });
               send({ type: 'state', state: 'speaking' });
             }
@@ -9877,6 +9906,10 @@ function handleCoachVoiceSocket(req, socket) {
       currentUpstream.connect();
     };
     connectModel(GEMINI_LIVE_MODEL);
+    } catch (error) {
+      console.error('coach voice upstream start failed:', error?.message || error);
+      finish('error', 'Voice chat could not connect. Please try again shortly.');
+    }
   };
 
   const handleEvent = event => {
@@ -9909,7 +9942,10 @@ function handleCoachVoiceSocket(req, socket) {
         cleanVoiceText(event.context, COACH_CONTEXT_MAX_CHARS),
         cleanVoiceText(event.voiceName, 30) || 'Aoede',
         ['auto', 'hindi', 'english'].includes(event.language) ? event.language : 'auto',
-      );
+      ).catch(error => {
+        console.error('coach voice upstream start failed:', error?.message || error);
+        finish('error', 'Voice chat could not connect. Please try again shortly.');
+      });
       return;
     }
     armIdle();
@@ -9955,11 +9991,11 @@ function handleCoachVoiceSocket(req, socket) {
         echoReferenceChunks = [];
         send({ type: 'interrupted' });
         send({ type: 'state', state: 'listening' });
-        upstream.sendJson({ realtimeInput: { audio: { data: echoResult.buffer.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
+        upstream.sendJson({ realtimeInput: { audio: { data: (echoResult?.buffer || pcm).toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
         return;
       }
       if (micNow < assistantSpeakingUntil && !echoResult) return;
-      const cleaned = echoResult ? echoResult.buffer : pcm;
+      const cleaned = echoResult?.buffer || pcm;
       upstream.sendJson({ realtimeInput: { audio: { data: cleaned.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
       return;
     }
@@ -9984,11 +10020,11 @@ function handleCoachVoiceSocket(req, socket) {
     }
     if (event?.type === 'image' && typeof event.data === 'string' && event.data.length <= 5600000) {
       if (!memoryRateLimit(`coach-voice-image:${user.id}`, 20, 60000)) return;
-      const mimeType = String(event.mimeType || '').split(';')[0].trim().toLowerCase();
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return;
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
       const image = Buffer.from(event.data, 'base64');
       if (image.length < 100 || image.length > 4 * 1024 * 1024) return;
+      const mimeType = sniffScannerImageMime(image);
+      if (!mimeType) return;
       assistantInterrupted = false;
       if (assistantCaption) { flushAssistant(); turnNumber += 1; }
       flushUser();
@@ -10053,7 +10089,13 @@ function handleCoachVoiceSocket(req, socket) {
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }
-      handleEvent(event);
+      try {
+        handleEvent(event);
+      } catch (err) {
+        console.error('coach voice event error:', err instanceof Error ? err.message : String(err));
+        closeProtocol(1011);
+        return;
+      }
       if (finished) return;
     }
   });
@@ -10184,7 +10226,11 @@ function handleRoomSocket(req, socket) {
       }
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
-      try { event = JSON.parse(assembled.payload.toString()); } catch { continue; }
+      try { event = JSON.parse(assembled.payload.toString()); } catch {
+        if (!user) { socket.destroy(); return; }
+        continue;
+      }
+      try {
       if (!user) {
         if (event?.type !== 'auth' || typeof event.token !== 'string' || event.token.length > 512) { socket.destroy(); return; }
         if (!memoryRateLimit(`room-ws-auth-ip:${ip}`, 60, 60000)
@@ -10294,6 +10340,11 @@ function handleRoomSocket(req, socket) {
           socket.oakawolLastPongAt = now();
           wsSend(socket, { type: 'pong' });
         }
+      }
+      } catch (error) {
+        console.error('room socket handler failed:', error?.message || error);
+        closeProtocol(1011);
+        return;
       }
     }
   });
@@ -10736,7 +10787,13 @@ function handleTranscribeLiveSocket(req, socket) {
       if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }
-      handleEvent(event);
+      try {
+        handleEvent(event);
+      } catch (error) {
+        console.error('transcribe live handler failed:', error?.message || error);
+        closeProtocol(1011);
+        return;
+      }
       if (finished) return;
     }
   });
@@ -11984,53 +12041,55 @@ const server = http.createServer(async (req, res) => {
         };
         const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
+        let moved = false;
         try {
-          received = await streamRequestToFile(req, tempPath, ROOM_DOCUMENT_MAX_BYTES);
-        } catch (error) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          if (error?.message === 'too large') return json(res, 413, { error: 'That document is over 25 MB. Send a smaller document.' });
-          return json(res, 400, { error: 'The document upload did not finish. Please try again.' });
-        }
-        if (received < 1) { try { fs.unlinkSync(tempPath); } catch {} return json(res, 400, { error: 'That document is empty.' }); }
-        const detectedDocument = detectRoomMediaFormat(readRoomMediaHead(tempPath), declaredType, fileName, 'document');
-        if (!detectedDocument || !await scanRoomMediaFile(tempPath)) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 400, { error: 'That document does not match its file type. Please send the original file again.' });
-        }
-        const documentCheck = validateRoomDocumentFile(tempPath, detectedDocument);
-        if (!documentCheck.ok) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 400, { error: documentCheck.error });
-        }
-        mimeType = detectedDocument.mimeType;
-        row.mime_type = mimeType;
-        row.media_original_mime = mimeType;
-        row.media_original_bytes = received;
-        row.media_preview_mime = 'application/json';
-        row.media_preview_bytes = 0;
-        row.media_format = detectedDocument.label;
-        if (clientMessageId) {
-          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
-          if (existing) {
+          try {
+            received = await streamRequestToFile(req, tempPath, ROOM_DOCUMENT_MAX_BYTES);
+          } catch (error) {
+            if (error?.message === 'too large') return json(res, 413, { error: 'That document is over 25 MB. Send a smaller document.' });
+            return json(res, 400, { error: 'The document upload did not finish. Please try again.' });
+          }
+          if (received < 1) return json(res, 400, { error: 'That document is empty.' });
+          const documentHead = await readRoomMediaHeadAsync(tempPath);
+          const detectedDocument = detectRoomMediaFormat(documentHead, declaredType, fileName, 'document');
+          if (!detectedDocument || !await scanRoomMediaFile(tempPath)) {
+            return json(res, 400, { error: 'That document does not match its file type. Please send the original file again.' });
+          }
+          const documentCheck = await validateRoomDocumentFileAsync(tempPath, detectedDocument, documentHead);
+          if (!documentCheck.ok) {
+            return json(res, 400, { error: documentCheck.error });
+          }
+          mimeType = detectedDocument.mimeType;
+          row.mime_type = mimeType;
+          row.media_original_mime = mimeType;
+          row.media_original_bytes = received;
+          row.media_preview_mime = 'application/json';
+          row.media_preview_bytes = 0;
+          row.media_format = detectedDocument.label;
+          if (clientMessageId) {
+            const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+            if (existing) {
+              return json(res, 200, existingMessageBody(roomId, existing, user.id));
+            }
+          }
+          if (!sessionStillExists(user)) {
+            return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+          }
+          if (!roomMember(roomId, user.id)) {
+            return json(res, 404, { error: 'Room not found.' });
+          }
+          const documentQuotaNow = roomMediaQuotaDenied(roomId, user.id, received);
+          if (documentQuotaNow) {
+            return json(res, documentQuotaNow.status, { error: documentQuotaNow.error });
+          }
+          const finalPath = roomOriginalMediaPath(row);
+          fs.renameSync(tempPath, finalPath);
+          moved = true;
+        } finally {
+          if (!moved) {
             try { fs.unlinkSync(tempPath); } catch {}
-            return json(res, 200, existingMessageBody(roomId, existing, user.id));
           }
         }
-        if (!sessionStillExists(user)) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
-        }
-        if (!roomMember(roomId, user.id)) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 404, { error: 'Room not found.' });
-        }
-        const documentQuotaNow = roomMediaQuotaDenied(roomId, user.id, received);
-        if (documentQuotaNow) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, documentQuotaNow.status, { error: documentQuotaNow.error });
-        }
-        const finalPath = roomOriginalMediaPath(row);
-        fs.renameSync(tempPath, finalPath);
         row.bytes = received;
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -13466,7 +13525,7 @@ const server = http.createServer(async (req, res) => {
                 const cachedByHash = documentPreviewCache.get(hashKey);
                 preview = cachedByHash
                   ? { ...cachedByHash, fileName, bytes: docBuffer.length }
-                  : roomDocumentPreviewFromBuffer(docBuffer, format, fileName);
+                  : await roomDocumentPreviewFromBufferAsync(docBuffer, format, fileName);
                 documentPreviewCache.set(hashKey, preview);
                 documentPreviewCache.set(messageKey, preview);
               }

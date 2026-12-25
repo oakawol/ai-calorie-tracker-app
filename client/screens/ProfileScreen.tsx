@@ -59,6 +59,7 @@ export default function ProfileScreen() {
   const [deleteText, setDeleteText] = useState('');
   const [showCalculation, setShowCalculation] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
+  const [weeklyReportStatus, setWeeklyReportStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
   // Saved journey values as field text. Untouched fields follow these when
@@ -106,6 +107,7 @@ export default function ProfileScreen() {
   const formAccountRef = useRef<string | undefined>(n.user?.id);
   const accountRef = useRef<string | undefined>(n.user?.id);
   accountRef.current = n.user?.id;
+  const actSeqRef = useRef(0);
   const [rawFields, setRawFields] = useState<Record<string, string>>({});
   const rawValue = (key: string, computed: string) => rawFields[key] ?? computed;
   const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
@@ -145,17 +147,34 @@ export default function ProfileScreen() {
   // journeySource is derived from the profile and units in the deps.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unitSystem, waterUnit]);
-  useEffect(() => {
-    setWeeklyReport(null);
-    if (n.authKind !== 'oracle' || !n.user?.id) return;
-    let active = true;
+  const weeklyReportRequestRef = useRef(0);
+  const loadWeeklyReportEmail = useCallback(() => {
+    const requestId = ++weeklyReportRequestRef.current;
+    if (n.authKind !== 'oracle' || !n.user?.id) {
+      setWeeklyReport(null);
+      setWeeklyReportStatus('loading');
+      return;
+    }
+    setWeeklyReportStatus('loading');
     void n.weeklyReportEmail(n.user.id)
-      .then((value) => { if (active) setWeeklyReport(value); })
-      .catch(() => { if (active) setWeeklyReport(null); });
-    return () => { active = false; };
+      .then((value) => {
+        if (weeklyReportRequestRef.current !== requestId) return;
+        setWeeklyReport(value);
+        setWeeklyReportStatus('ready');
+      })
+      .catch(() => {
+        if (weeklyReportRequestRef.current !== requestId) return;
+        setWeeklyReport(null);
+        setWeeklyReportStatus('error');
+      });
   // Refetch per account, not only when the auth kind flips.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.authKind, n.user?.id]);
+  useEffect(() => {
+    setWeeklyReport(null);
+    loadWeeklyReportEmail();
+    return () => { weeklyReportRequestRef.current += 1; };
+  }, [loadWeeklyReportEmail]);
 
   useEffect(() => {
     if (formAccountRef.current !== n.user?.id) {
@@ -175,6 +194,8 @@ export default function ProfileScreen() {
       prevExternalProfileRef.current = n.profile;
       setConfirmDelete(false);
       setDeleteText('');
+      actSeqRef.current += 1;
+      setBusy(false);
       return;
     }
     // Per field external sync. A field changed in Settings or
@@ -232,6 +253,7 @@ export default function ProfileScreen() {
   }, [n.profile, sortedWeights]);
 
   const act = async (fn: () => Promise<unknown>, success: string, ownerAtTap?: string) => {
+    const seq = ++actSeqRef.current;
     setBusy(true);
     setMessage('');
     setMessageIsError(false);
@@ -247,7 +269,9 @@ export default function ProfileScreen() {
         setMessage(e instanceof Error ? e.message : 'Something went wrong.');
       }
     } finally {
-      setBusy(false);
+      if (actSeqRef.current === seq && (ownerAtTap === undefined || (accountRef.current ?? 'guest') === ownerAtTap)) {
+        setBusy(false);
+      }
     }
   };
 
@@ -725,7 +749,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       {n.authKind === 'oracle' && (<>
-        <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.text} size={22} />} {...sectionProps('privacy-reports')}>
+        <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReportStatus === 'loading' ? 'checking' : weeklyReportStatus === 'error' ? 'unavailable' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.text} size={22} />} {...sectionProps('privacy-reports')}>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on your private server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
@@ -734,12 +758,18 @@ export default function ProfileScreen() {
               <Text style={s.sub}>Every Monday morning we email a PDF summary of your week to {n.user?.email}.</Text>
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
-              <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
-                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value, ownerAtTap); if ((accountRef.current ?? 'guest') === ownerAtTap) setWeeklyReport(saved); }, 'Weekly report email setting saved.', ownerAtTap); }}
+              <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReportStatus !== 'ready'}
+                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value, ownerAtTap); if ((accountRef.current ?? 'guest') === ownerAtTap) { setWeeklyReport(saved); setWeeklyReportStatus('ready'); } }, 'Weekly report email setting saved.', ownerAtTap); }}
                 trackColor={{ true: C.green, false: C.line }} thumbColor="#FFFFFF" ios_backgroundColor={C.line} />
-              <Text style={{ color: weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
+              <Text style={{ color: weeklyReportStatus === 'error' ? C.danger : weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReportStatus === 'loading' ? 'Loading' : weeklyReportStatus === 'error' ? 'Unavailable' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>
           </View>
+          {weeklyReportStatus === 'error' && (
+            <View style={{ gap: 8 }}>
+              <Text accessibilityRole="alert" style={[s.sub, { color: C.danger }]}>Could not load your weekly PDF email setting. Check your connection and try again.</Text>
+              <Button title="Retry" secondary disabled={busy} onPress={loadWeeklyReportEmail} />
+            </View>
+          )}
         </ProfileSection>
         <ProfileSection id="danger-zone" title="Danger zone" summary="Permanently delete your account and private data" danger icon={<TriangleAlert color={C.danger} size={22} />} {...sectionProps('danger-zone')}>
           <Text style={[s.label, { color: C.danger }]}>Delete account</Text>

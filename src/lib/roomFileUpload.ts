@@ -49,6 +49,14 @@ export interface RoomFileUploadDeps {
   loadLegacy?: () => Promise<LegacyFileSystem | null>;
   readFileBytes?: (fileUri: string) => Promise<ArrayBuffer>;
   fileSize?: (fileUri: string) => Promise<number>;
+  fileExists?: (fileUri: string) => Promise<boolean>;
+}
+
+const MISSING_LOCAL_FILE_MESSAGE = 'That queued file is no longer on this phone.';
+
+function isMissingLocalFileError(error: unknown): boolean {
+  const detail = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? '');
+  return /enoent|no such file|file does not exist|file not found|missing file|queued file is no longer on this phone|couldn't be opened.*no such file|failed to find.*file/i.test(detail);
 }
 
 function uploadError(message: string, status?: number): Error & { status?: number } {
@@ -80,11 +88,19 @@ async function defaultFileSize(fileUri: string): Promise<number> {
   return new File(fileUri).size ?? 0;
 }
 
+async function defaultFileExists(fileUri: string): Promise<boolean> {
+  const { File } = await import('expo-file-system');
+  return new File(fileUri).exists !== false;
+}
+
 function uploadWithRequest(
   input: RoomFileUploadInput,
   readFileBytes: (fileUri: string) => Promise<ArrayBuffer>,
 ): Promise<Record<string, unknown>> {
-  return readFileBytes(input.fileUri).then(bytes => new Promise((resolve, reject) => {
+  return readFileBytes(input.fileUri).catch(error => {
+    if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
+    throw error;
+  }).then(bytes => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', input.url);
     xhr.timeout = input.timeoutMs;
@@ -118,7 +134,23 @@ export async function uploadRoomFile(
   if (!legacy?.createUploadTask || !legacy.FileSystemUploadType || !legacy.FileSystemSessionType) {
     return uploadWithRequest(input, readFileBytes);
   }
-  const expectedBytes = await (deps.fileSize ?? defaultFileSize)(input.fileUri).catch(() => 0);
+  let expectedBytes: number | undefined;
+  if (deps.fileExists) {
+    const exists = await deps.fileExists(input.fileUri).catch(() => true);
+    if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
+  } else if (deps.fileSize) {
+    expectedBytes = await deps.fileSize(input.fileUri).catch(() => 0);
+    if (expectedBytes <= 0) {
+      const exists = await defaultFileExists(input.fileUri).catch(() => true);
+      if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
+    }
+  } else {
+    const exists = await defaultFileExists(input.fileUri).catch(() => true);
+    if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
+  }
+  if (expectedBytes === undefined) {
+    expectedBytes = await (deps.fileSize ?? defaultFileSize)(input.fileUri).catch(() => 0);
+  }
   let timedOut = false;
   let task: LegacyUploadTask;
   try {
@@ -136,7 +168,8 @@ export async function uploadRoomFile(
         if (total > 0) input.onProgress(Math.min(1, Math.max(0, data.totalBytesSent / total)));
       },
     );
-  } catch {
+  } catch (error) {
+    if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
     return uploadWithRequest(input, readFileBytes);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,9 +189,10 @@ export async function uploadRoomFile(
   } catch (error) {
     if (timedOut) throw uploadError(input.messages.timedOut);
     if (error instanceof Error && (error as { status?: number }).status !== undefined) throw error;
+    if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
     // An older native binary without the upload task fails
     // before any byte is sent so the old request is safe here.
-    const detail = error instanceof Error ? `${error.name} ${error.message}` : '';
+    const detail = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? '');
     if (/unavailability|uploadTaskStartAsync|not available/i.test(detail)) {
       return uploadWithRequest(input, readFileBytes);
     }

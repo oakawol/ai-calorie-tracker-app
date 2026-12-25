@@ -813,6 +813,7 @@ function roomDownloadDirectory(
   kind: 'room-originals' | 'room-documents',
   roomId: string,
   accountId: string | null,
+  create = true,
 ): InstanceType<FileSystemModule['Directory']> {
   const dir = new fs.Directory(
     fs.Paths.document,
@@ -820,13 +821,14 @@ function roomDownloadDirectory(
     chatMediaCacheAccountFolder(accountId || 'guest'),
     chatMediaCacheRoomFolder(roomId),
   );
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  if (create && !dir.exists) dir.create({ intermediates: true, idempotent: true });
   return dir;
 }
 function roomVoiceDirectory(
   fs: FileSystemModule,
   roomId: string,
   accountId: string | null,
+  create = true,
 ): InstanceType<FileSystemModule['Directory']> {
   const dir = new fs.Directory(
     fs.Paths.cache,
@@ -834,7 +836,28 @@ function roomVoiceDirectory(
     chatMediaCacheAccountFolder(accountId || 'guest'),
     chatMediaCacheRoomFolder(roomId),
   );
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  if (create && !dir.exists) dir.create({ intermediates: true, idempotent: true });
+  return dir;
+}
+function roomPhotosDirectory(
+  fs: FileSystemModule,
+  roomId: string | undefined,
+  accountId: string | null,
+  create = true,
+): InstanceType<FileSystemModule['Directory']> {
+  const dir = roomId
+    ? new fs.Directory(
+        fs.Paths.cache,
+        'room-photos',
+        chatMediaCacheAccountFolder(accountId || 'guest'),
+        chatMediaCacheRoomFolder(roomId),
+      )
+    : new fs.Directory(
+        fs.Paths.cache,
+        'room-photos',
+        chatMediaCacheAccountFolder(accountId || 'guest'),
+      );
+  if (create && !dir.exists) dir.create({ intermediates: true, idempotent: true });
   return dir;
 }
 function deleteEntry(entry: { exists: boolean; delete: () => void }): void {
@@ -869,9 +892,11 @@ export async function removeRoomDownloadsForMessage(
   const fs = await import('expo-file-system').catch(() => null);
   if (!fs) return;
   for (const kind of ['room-originals', 'room-documents'] as const) {
-    deleteFilesMatching(fs, roomDownloadDirectory(fs, kind, roomId, accountId ?? null), name => name.startsWith(`${messageId}-`));
+    deleteFilesMatching(fs, roomDownloadDirectory(fs, kind, roomId, accountId ?? null, false), name => name.startsWith(`${messageId}-`));
   }
-  deleteFilesMatching(fs, roomVoiceDirectory(fs, roomId, accountId ?? null), name => name === `room-voice-${messageId}.m4a`);
+  deleteFilesMatching(fs, roomVoiceDirectory(fs, roomId, accountId ?? null, false), name => name === `room-voice-${messageId}.m4a`);
+  deleteFilesMatching(fs, roomPhotosDirectory(fs, roomId, accountId ?? null, false), name => name.startsWith(`room-photo-${messageId}-`));
+  deleteFilesMatching(fs, roomPhotosDirectory(fs, undefined, accountId ?? null, false), name => name.startsWith(`room-photo-${messageId}-`));
   deleteLegacyMessageDownloads(fs, messageId);
 }
 
@@ -883,9 +908,10 @@ export async function removeRoomDownloadsForRoom(
   const fs = await import('expo-file-system').catch(() => null);
   if (!fs) return;
   for (const kind of ['room-originals', 'room-documents'] as const) {
-    deleteEntry(roomDownloadDirectory(fs, kind, roomId, accountId ?? null));
+    deleteEntry(roomDownloadDirectory(fs, kind, roomId, accountId ?? null, false));
   }
-  deleteEntry(roomVoiceDirectory(fs, roomId, accountId ?? null));
+  deleteEntry(roomVoiceDirectory(fs, roomId, accountId ?? null, false));
+  deleteEntry(roomPhotosDirectory(fs, roomId, accountId ?? null, false));
 }
 
 export async function clearRoomDownloadsForAccount(accountId: string | null | undefined): Promise<void> {
@@ -898,7 +924,14 @@ export async function clearRoomDownloadsForAccount(accountId: string | null | un
     deleteFilesMatching(fs, new fs.Directory(fs.Paths.document, kind), () => true);
   }
   deleteEntry(new fs.Directory(fs.Paths.cache, 'room-voice', chatMediaCacheAccountFolder(accountId)));
-  deleteFilesMatching(fs, new fs.Directory(fs.Paths.cache), name => (name.startsWith('room-voice-') && name.endsWith('.m4a')) || (name.startsWith('room-video-') && !/-\d+-\d+\.[^.]+$/.test(name)));
+  deleteEntry(new fs.Directory(fs.Paths.cache, 'room-photos', chatMediaCacheAccountFolder(accountId)));
+  deleteFilesMatching(
+    fs,
+    new fs.Directory(fs.Paths.cache),
+    name => (name.startsWith('room-photo-') && !name.startsWith('room-photo-save-'))
+      || (name.startsWith('room-voice-') && name.endsWith('.m4a'))
+      || (name.startsWith('room-video-') && !/-\d+-\d+\.[^.]+$/.test(name)),
+  );
 }
 
 
@@ -917,7 +950,6 @@ async function writeRoomFileAtomic(
     const expectedLength = typeof bytes === 'string' ? (new FileClass(bytes).size ?? 0) : bytes.length;
     if (typeof bytes === 'string') {
       new FileClass(bytes).copy(temp);
-      try { new FileClass(bytes).delete(); } catch { /* temp cleanup only */ }
     } else {
       temp.create();
       temp.write(bytes);
@@ -925,6 +957,9 @@ async function writeRoomFileAtomic(
     if ((temp.size ?? 0) !== expectedLength) throw new Error('This file could not be saved on this phone. Please try again.');
     if (file.exists) file.delete();
     temp.rename(finalName);
+    if (typeof bytes === 'string') {
+      try { new FileClass(bytes).delete(); } catch { /* temp cleanup only */ }
+    }
   } catch (error) {
     try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
     if (typeof bytes === 'string') {
@@ -1874,13 +1909,18 @@ export async function roomImagePreviewFileUri(roomId: string, message: RoomMessa
 export async function roomImageLocalInfo(
   fileUri: string,
   message?: RoomMessage,
+  roomId?: string,
+  accountId: string | null | undefined = activeChatMediaCacheAccount(),
 ): Promise<{ uri: string; mimeType: string | null }> {
+  const expectedAccount = accountId ?? null;
   let uri = fileUri;
   let detected: string | null = null;
   try {
-    const { File, Paths } = await import('expo-file-system');
+    const fs = await import('expo-file-system');
+    const { File } = fs;
     const file = new File(fileUri);
-    if (file.exists && (file.size ?? 0) > 0) {
+    const expectedSize = file.size ?? 0;
+    if (file.exists && expectedSize > 0) {
       const handle = file.open();
       try {
         detected = detectRoomImageMimeType(handle.readBytes(64));
@@ -1890,17 +1930,41 @@ export async function roomImageLocalInfo(
       const extension = detected ? roomImageExtension(detected) : null;
       const currentExtension = fileUri.split('?')[0]!.split('#')[0]!.split('.').pop()?.toLowerCase();
       if (extension && currentExtension !== extension && !(detected === 'image/jpeg' && currentExtension === 'jpeg')) {
-        const keySource = fileUri.split('?')[0]!.split('#')[0]!;
-        let hash = 0;
-        for (let i = 0; i < keySource.length; i += 1) {
-          hash = ((hash << 5) - hash + keySource.charCodeAt(i)) | 0;
+        const targetRoomId = roomId ?? message?.roomId;
+        const msgId = message?.id;
+        const stamp = targetRoomId && msgId ? downloadStamp(targetRoomId, msgId, expectedAccount) : null;
+        const repairValid = () => activeChatMediaCacheAccount() === expectedAccount
+          && (stamp === null || !targetRoomId || !msgId || downloadStillValid(targetRoomId, msgId, expectedAccount, stamp));
+        if (repairValid()) {
+          const keySource = fileUri.split('?')[0]!.split('#')[0]!;
+          let hash = 0;
+          for (let i = 0; i < keySource.length; i += 1) {
+            hash = ((hash << 5) - hash + keySource.charCodeAt(i)) | 0;
+          }
+          const dir = roomPhotosDirectory(fs, targetRoomId, expectedAccount, true);
+          const msgPrefix = msgId && !/[/\\]/.test(msgId) ? `${msgId}-` : '';
+          const targetName = `room-photo-${msgPrefix}${Math.abs(hash).toString(36)}-${expectedSize}.${extension}`;
+          const copy = new File(dir, targetName);
+          if (!copy.exists || (copy.size ?? 0) !== expectedSize) {
+            const temp = new File(dir, `.tmp-${targetName}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+            try {
+              if (!repairValid()) throw new Error('Chat account changed.');
+              file.copy(temp);
+              if ((temp.size ?? 0) !== expectedSize) {
+                throw new Error('Repaired image copy was incomplete.');
+              }
+              if (!repairValid()) throw new Error('Chat account changed.');
+              if (copy.exists) copy.delete();
+              temp.rename(targetName);
+              uri = copy.uri;
+            } catch (error) {
+              try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
+              throw error;
+            }
+          } else if (repairValid()) {
+            uri = copy.uri;
+          }
         }
-        const copy = new File(
-          Paths.cache,
-          `room-photo-${Math.abs(hash).toString(36)}-${file.size ?? 0}.${extension}`,
-        );
-        if (!copy.exists) file.copy(copy);
-        uri = copy.uri;
       }
     }
   } catch {
@@ -1921,8 +1985,9 @@ export async function roomImageFileInfo(
   message: RoomMessage,
   refresh = false,
 ): Promise<{ uri: string; mimeType: string | null }> {
+  const accountId = activeChatMediaCacheAccount();
   const uri = await roomImageFileUri(roomId, message, refresh);
-  return roomImageLocalInfo(uri, message);
+  return roomImageLocalInfo(uri, message, roomId, accountId);
 }
 
 export async function roomVideoFileUri(roomId: string, message: RoomMessage): Promise<string> {
@@ -2012,9 +2077,20 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
             ? next.message.previewBytes || next.message.originalBytes || next.message.bytes || 0
             : next.message.originalBytes || next.message.bytes || 0
           : next.message.previewBytes || next.message.originalBytes || next.message.bytes || 0;
-        // A large saved file only gets the touch. A large missing
-        // file still waits for a tap from the person.
-        if (savedNow || (primeBytes > 0 && primeBytes <= AUTO_MEDIA_PRIME_MAX_BYTES)) {
+        // Never bypass AUTO_MEDIA_PRIME_MAX_BYTES or expectedBytes when
+        // in-memory savedNow is stale: always validate expectedBytes and
+        // refuse auto-download if the file exceeds the prime size cap.
+        const canAutoDownload = primeBytes > 0 && primeBytes <= AUTO_MEDIA_PRIME_MAX_BYTES;
+        if (savedNow || canAutoDownload) {
+          const expectedBytes = kind === 'video'
+            ? next.message.previewBytes || next.message.bytes
+            : roomImageUsesSafePreview(next.message)
+              // Same trusted size the viewer uses. The raw previewBytes
+              // can be the original size for an older photo, and the
+              // real preview download then failed its size check here
+              // on every prime while the viewer accepted it.
+              ? trustedRoomPreviewBytes(next.message)
+              : next.message.originalBytes || next.message.bytes;
           await loadCachedChatMedia({
             touch: true,
             roomId: next.roomId,
@@ -2029,15 +2105,7 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
                   roomImageUsesSafePreview(next.message) ? null : next.message.fileName,
                 )
               : 'mp4',
-            expectedBytes: savedNow ? 0 : kind === 'video'
-              ? next.message.previewBytes || next.message.bytes
-              : roomImageUsesSafePreview(next.message)
-                // Same trusted size the viewer uses. The raw previewBytes
-                // can be the original size for an older photo, and the
-                // real preview download then failed its size check here
-                // on every prime while the viewer accepted it.
-                ? trustedRoomPreviewBytes(next.message)
-                : next.message.originalBytes || next.message.bytes,
+            expectedBytes,
             accountId: next.accountId,
             resolveFormat: kind === 'photo'
               ? download => roomImageCacheFormat(
@@ -2059,13 +2127,19 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
                     : next.message,
                 )
               : undefined,
-            download: () => kind === 'video'
-              ? roomVideoDownload(next.roomId, next.message)
-              : roomMediaDownload(
-                  next.roomId,
-                  next.message.id,
-                  roomImageUsesSafePreview(next.message) ? 'preview' : 'original',
-                ),
+            download: () => {
+              if (!canAutoDownload) {
+                return Promise.reject(new Error('Auto-prime skipped for large media.'));
+              }
+              return kind === 'video'
+                ? roomVideoDownload(next.roomId, next.message)
+                : roomMediaDownload(
+                    next.roomId,
+                    next.message.id,
+                    roomImageUsesSafePreview(next.message) ? 'preview' : 'original',
+                    () => activeChatMediaCacheAccount() === next.accountId,
+                  );
+            },
           });
         }
       } catch {
@@ -2294,6 +2368,7 @@ let retry: ReturnType<typeof setTimeout> | null = null;
 let authRetry: ReturnType<typeof setTimeout> | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 let authTimer: ReturnType<typeof setTimeout> | null = null;
+let stallFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 let attempts = 0;
 let ready = false;
 let live = false;
@@ -2406,6 +2481,7 @@ function socketDeliveredAlready(roomId: string, at: number, seq?: number): boole
 function clearRoomSocketTimers(): void {
   if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
   if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+  if (stallFallbackTimer) { clearTimeout(stallFallbackTimer); stallFallbackTimer = null; }
 }
 
 const scheduleRetry = (): void => {
@@ -2582,25 +2658,40 @@ async function connectSharedSocket(gen: number): Promise<void> {
   const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
   const current = new WebSocket(url);
   socket = current;
-  // CONNECTING can hang too, before onopen can install an auth watchdog.
-  authTimer = setTimeout(() => {
+  const stallAuthWatchdog = () => {
     authTimer = null;
-    if (socket === current && !ready) {
-      try { current.close(); } catch { /* reconnect handles it */ }
-    }
-  }, 15000);
+    if (socket !== current || ready) return;
+    try { current.close(); } catch { /* reconnect handles it */ }
+    // Fallback cleanup/retry if a stalled native socket never emits onclose.
+    if (stallFallbackTimer) clearTimeout(stallFallbackTimer);
+    stallFallbackTimer = setTimeout(() => {
+      stallFallbackTimer = null;
+      if (socket !== current || ready) return;
+      socket = null;
+      ready = false;
+      readyUserId = null;
+      lastSentPresence = null;
+      socketDeliveredAt.clear();
+      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+      emitRoomSocketLive(false);
+      scheduleRetry();
+    }, 1000);
+  };
+  // CONNECTING can hang too, before onopen can install an auth watchdog.
+  authTimer = setTimeout(stallAuthWatchdog, 15000);
   current.onopen = () => {
     if (socket !== current) return;
-    current.send(JSON.stringify({ type: 'auth', token }));
+    try {
+      current.send(JSON.stringify({ type: 'auth', token }));
+    } catch {
+      if (authTimer) clearTimeout(authTimer);
+      stallAuthWatchdog();
+      return;
+    }
     // Heartbeat only starts after ready. A socket that opens but
     // never answers auth was a zombie: no retry, no live state.
     if (authTimer) clearTimeout(authTimer);
-    authTimer = setTimeout(() => {
-      authTimer = null;
-      if (socket === current && !ready) {
-        try { current.close(); } catch { /* reconnect handles it */ }
-      }
-    }, 15000);
+    authTimer = setTimeout(stallAuthWatchdog, 15000);
   };
   current.onmessage = event => {
     if (socket !== current) return;

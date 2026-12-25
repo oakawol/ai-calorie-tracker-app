@@ -199,7 +199,8 @@ export interface HealthConnectBackgroundStatus {
 }
 
 /** Background-read feature and permission status. Never prompts. */
-export function getHealthConnectBackgroundStatus(): Promise<HealthConnectBackgroundStatus> {
+export function getHealthConnectBackgroundStatus(options?: { fresh?: boolean }): Promise<HealthConnectBackgroundStatus> {
+  if (options?.fresh) backgroundStatusInFlight = null;
   if (!backgroundStatusInFlight) {
     const job = getHealthConnectBackgroundStatusOnce();
     backgroundStatusInFlight = job;
@@ -213,7 +214,7 @@ async function getHealthConnectBackgroundStatusOnce(): Promise<HealthConnectBack
   if (!module) return { featureAvailable: null, granted: false };
   const [feature, granted] = await Promise.all([
     module.getFeatureStatus(module.HealthConnectFeature.READ_HEALTH_DATA_IN_BACKGROUND).catch(() => null),
-    grantedPermissions(module).catch(() => []),
+    grantedPermissions(module, true).catch(() => []),
   ]);
   return {
     featureAvailable: feature === null ? null : feature === module.FeatureStatus.AVAILABLE,
@@ -224,7 +225,7 @@ async function getHealthConnectBackgroundStatusOnce(): Promise<HealthConnectBack
 export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
   const module = await load();
   if (!module) return false;
-  const status = await getHealthConnectBackgroundStatus();
+  const status = await getHealthConnectBackgroundStatus({ fresh: true });
   if (status.granted) return true;
   if (status.featureAvailable === false) return false;
   const result = await module.requestPermission([{ accessType: 'read', recordType: 'BackgroundAccessPermission' }]).catch(() => []);
@@ -551,35 +552,39 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   for (const input of [...stepInputs, ...distanceInputs]) if (input.source) sources.add(input.source);
 
   const labels = EXERCISE_LABELS(module);
-  const exerciseSessions: WalkingSession[] = (await Promise.all(
-    (exerciseRecords?.records ?? []).filter(r => labels.has(r.exerciseType)).slice(-30).map(async (record): Promise<WalkingSession | null> => {
-    const start = Date.parse(record.startTime); const end = Date.parse(record.endTime);
-    if (!(end > start)) return null;
-    const durationMinutes = (end - start) / 60000;
-    // Aggregate over the session window so overlapping sources reconcile;
-    // fall back to the real overlapping records only if aggregate fails.
-    const [stepsAgg, distanceAgg, energyAgg] = await Promise.all([
-      canSteps ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
-      canDistance ? module.aggregateRecord({ recordType: 'Distance', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
-      canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
-    ]);
-    const distanceMeters = knownAggregateValue(distanceAgg?.DISTANCE?.inMeters, distanceAgg?.dataOrigins)
-      ?? intervalValueForWindow(distanceInputs, start, end, record.metadata?.dataOrigin ?? null);
-    return {
-      id: `exercise-${record.metadata?.id ?? `${start}-${end}`}`,
-      kind: 'exercise',
-      label: record.title?.trim() || labels.get(record.exerciseType) || 'Exercise',
-      start: new Date(start).toISOString(), end: new Date(end).toISOString(),
-      durationMinutes,
-      steps: knownAggregateValue(stepsAgg?.COUNT_TOTAL, stepsAgg?.dataOrigins),
-      distanceMeters,
-      activeCalories: knownAggregateValue(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energyAgg?.dataOrigins)
-        ?? intervalValueForWindow(energyInputs, start, end, record.metadata?.dataOrigin ?? null),
-      paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
-      source: originLabel(record.metadata?.dataOrigin),
-    };
-    }),
-  )).filter((session): session is WalkingSession => session !== null);
+  const rawExerciseRecords = (exerciseRecords?.records ?? []).filter(r => labels.has(r.exerciseType)).slice(-30);
+  const exerciseSessions: WalkingSession[] = [];
+  for (let i = 0; i < rawExerciseRecords.length; i += 5) {
+    const batch = rawExerciseRecords.slice(i, i + 5);
+    const batchSessions = await Promise.all(batch.map(async (record): Promise<WalkingSession | null> => {
+      const start = Date.parse(record.startTime); const end = Date.parse(record.endTime);
+      if (!(end > start)) return null;
+      const durationMinutes = (end - start) / 60000;
+      // Aggregate over the session window so overlapping sources reconcile;
+      // fall back to the real overlapping records only if aggregate fails.
+      const [stepsAgg, distanceAgg, energyAgg] = await Promise.all([
+        canSteps ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
+        canDistance ? module.aggregateRecord({ recordType: 'Distance', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
+        canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
+      ]);
+      const distanceMeters = knownAggregateValue(distanceAgg?.DISTANCE?.inMeters, distanceAgg?.dataOrigins)
+        ?? intervalValueForWindow(distanceInputs, start, end, record.metadata?.dataOrigin ?? null);
+      return {
+        id: `exercise-${record.metadata?.id ?? `${start}-${end}`}`,
+        kind: 'exercise',
+        label: record.title?.trim() || labels.get(record.exerciseType) || 'Exercise',
+        start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+        durationMinutes,
+        steps: knownAggregateValue(stepsAgg?.COUNT_TOTAL, stepsAgg?.dataOrigins),
+        distanceMeters,
+        activeCalories: knownAggregateValue(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energyAgg?.dataOrigins)
+          ?? intervalValueForWindow(energyInputs, start, end, record.metadata?.dataOrigin ?? null),
+        paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
+        source: originLabel(record.metadata?.dataOrigin),
+      };
+    }));
+    for (const session of batchSessions) if (session !== null) exerciseSessions.push(session);
+  }
 
   const derived = deriveWalkingSessions(stepInputs, {
     distanceRecords: distanceInputs, energyRecords: energyInputs,

@@ -412,13 +412,17 @@ export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
   const weight = num(profile.weight) || (allWeights.at(-1)?.weight ?? null);
   const height = num(profile.height) || null;
   const bmi = weight && height ? weight / ((height / 100) ** 2) : null;
+  const rawBodyFat = profile.bodyFatPct;
+  const hasValidBodyFat = typeof rawBodyFat === 'number' && Number.isFinite(rawBodyFat) && rawBodyFat >= 5 && rawBodyFat <= 60;
   let bmr = null;
-  if (weight && height && num(profile.age)) {
-    bmr = profile.bodyFatPct !== undefined && profile.bodyFatPct !== null
-      ? 370 + 21.6 * weight * (1 - num(profile.bodyFatPct) / 100)
-      : 10 * weight + 6.25 * height - 5 * num(profile.age) + (profile.sex === 'male' ? 5 : profile.sex === 'female' ? -161 : profile.sex === 'transgender' && profile.calculationBasis === 'male' ? 5 : profile.sex === 'transgender' && profile.calculationBasis === 'female' ? -161 : -78);
+  if (weight && hasValidBodyFat) {
+    bmr = Math.round(370 + 21.6 * weight * (1 - rawBodyFat / 100));
+  } else if (weight && height && num(profile.age)) {
+    bmr = Math.round(10 * weight + 6.25 * height - 5 * num(profile.age) + (profile.sex === 'male' ? 5 : profile.sex === 'female' ? -161 : profile.sex === 'transgender' && profile.calculationBasis === 'male' ? 5 : profile.sex === 'transgender' && profile.calculationBasis === 'female' ? -161 : -78));
   }
-  const maintenance = bmr ? Math.round(bmr * (num(profile.activity) || 1.375)) : null;
+  const rawActivity = num(profile.activity) || 1.375;
+  const normalizedActivity = rawActivity === 1.55 ? 1.45 : rawActivity === 1.725 ? 1.625 : rawActivity === 1.9 ? 1.8 : rawActivity;
+  const maintenance = bmr ? Math.round(bmr * normalizedActivity) : null;
   // Coverage never rounds a partial week to full or a tiny
   // known part to zero: 199 of 200 logs is 99.5 percent, one
   // known log in a thousand is 0.1 percent, and both stay

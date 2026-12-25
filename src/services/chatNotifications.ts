@@ -120,16 +120,36 @@ async function notificationApiFetch(
   init: RequestInit = {},
   timeoutMs = PUSH_REQUEST_TIMEOUT_MS,
 ): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  const externalSignal = init.signal;
+  if (externalSignal?.aborted) throw new Error('aborted');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
-    if (controller.signal.aborted) throw new Error('timed out');
+    if (controller.signal.aborted) throw new Error(externalSignal?.aborted ? 'aborted' : 'timed out');
     return { ok: response.ok, status: response.status, body };
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onAbort);
   }
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 const activeRoomListeners = new Set<(roomId: string | null) => void>();
@@ -186,7 +206,12 @@ export async function refreshNtfyCompanionStatus(owner?: string): Promise<boolea
       headers: { Authorization: `Bearer ${session}` },
     }).catch(() => null);
     if (!current() || await oracleSessionTokenForOwner(owner) !== session || !current()) return false;
-    if (!response?.ok) return ntfyCompanionConnected;
+    if (!response?.ok) {
+      if (response && (response.status === 401 || response.status === 403 || response.status === 404)) {
+        ntfyCompanionConnected = false;
+      }
+      return ntfyCompanionConnected;
+    }
     ntfyCompanionConnected = response.body.connected === true;
     return ntfyCompanionConnected;
   } catch {
@@ -414,10 +439,19 @@ export type ChatPushReason =
  * Cute local notifications still work while the app is alive, and step
  * milestones work closed-app through backgroundSteps.
  */
-async function registerChatNotificationsOnce(options?: { ask?: boolean }, generation = registerGeneration): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+type RegisterAttempt = { controller: AbortController; scope: string | null; blockedScopes?: Set<string> };
+type RegisterOnceResult = { permission: boolean; push: boolean; reason: ChatPushReason; retryable?: boolean };
+
+async function registerChatNotificationsOnce(
+  options?: { ask?: boolean },
+  generation = registerGeneration,
+  attempt?: RegisterAttempt,
+): Promise<RegisterOnceResult> {
   if (Platform.OS === 'web') return { permission: false, push: false, reason: 'web' };
+  const signal = attempt?.controller.signal;
   try {
     const module = await notifications();
+    if (signal?.aborted || generation !== registerGeneration) return { permission: false, push: false, reason: 'server-error', retryable: false };
     const permission = await permissionGranted(module, options?.ask !== false);
     if (!permission) return { permission: false, push: false, reason: 'permission-denied' };
     let token = '';
@@ -438,22 +472,31 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
     }
     const session = await oracleSessionToken().catch(() => null);
     if (!token || !session) return { permission: true, push: false, reason: 'no-session' };
+    const sessionScope = pushTokenPersistKey(session);
+    if (attempt) {
+      attempt.scope = sessionScope;
+      if (attempt.blockedScopes?.has(sessionScope)) {
+        attempt.controller.abort();
+        return { permission: true, push: false, reason: 'server-error', retryable: false };
+      }
+    }
     const registrationKey = sha256(`${session}:${Platform.OS}:${tokenType}:${token}`);
     if (registrationKey === lastRegisteredKey && !pushTokenRepostDue(lastRegisteredAt, Date.now())) {
       return { permission: true, push: true, reason: 'registered' };
     }
-    if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
+    if (signal?.aborted || generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error', retryable: false };
     const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
       body: JSON.stringify({ token, platform: Platform.OS, tokenType }),
+      signal,
     }).catch(() => null);
     if (response?.ok) {
-      if (generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error' };
+      if (signal?.aborted || generation !== registerGeneration) return { permission: true, push: false, reason: 'server-error', retryable: false };
       lastRegisteredToken = token;
       lastRegisteredTokenType = tokenType;
       lastRegisteredKey = registrationKey;
-      lastRegisteredScope = pushTokenPersistKey(session);
+      lastRegisteredScope = sessionScope;
       lastRegisteredAt = Date.now();
       await persistRegisteredPushToken(session, token, tokenType, lastRegisteredAt);
       if (!tokenListenerStarted) {
@@ -461,6 +504,9 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
         module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
       }
       return { permission: true, push: true, reason: 'registered' };
+    }
+    if (response && (response.status === 401 || response.status === 403)) {
+      return { permission: true, push: false, reason: 'server-error', retryable: false };
     }
     return { permission: true, push: false, reason: 'server-error' };
   } catch {
@@ -484,26 +530,34 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }, genera
  */
 let registerGeneration = 0;
 let registerInFlight: Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> | null = null;
+const activeRegistrations = new Set<RegisterAttempt>();
 const pushRegistrationChain = createTaskChain();
 
 export function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
   if (registerInFlight && !options?.ask) return registerInFlight;
   const generation = registerGeneration;
+  const attempt: RegisterAttempt = { controller: new AbortController(), scope: null };
+  activeRegistrations.add(attempt);
   const job = pushRegistrationChain.enqueue(async () => {
-    if (generation !== registerGeneration) {
-      return { permission: true, push: false, reason: 'server-error' as ChatPushReason };
+    try {
+      if (attempt.controller.signal.aborted || generation !== registerGeneration) {
+        return { permission: true, push: false, reason: 'server-error' as ChatPushReason };
+      }
+      await ensureChatDeliveredTask();
+      void flushPendingDeliveredAcks().catch(() => undefined);
+      let result = await registerChatNotificationsOnce(options, generation, attempt);
+      for (const delay of [1500, 4000]) {
+        if (attempt.controller.signal.aborted || generation !== registerGeneration) break;
+        if (result.push || result.retryable === false || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
+        const waited = await abortableDelay(delay, attempt.controller.signal);
+        if (!waited || attempt.controller.signal.aborted || generation !== registerGeneration) break;
+        result = await registerChatNotificationsOnce({ ask: false }, generation, attempt);
+      }
+      const { retryable: _retryable, ...publicResult } = result;
+      return publicResult;
+    } finally {
+      activeRegistrations.delete(attempt);
     }
-    await ensureChatDeliveredTask();
-    void flushPendingDeliveredAcks().catch(() => undefined);
-    let result = await registerChatNotificationsOnce(options, generation);
-    for (const delay of [1500, 4000]) {
-      if (generation !== registerGeneration) return result;
-      if (result.push || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
-      await new Promise(resolve => setTimeout(resolve, delay));
-      if (generation !== registerGeneration) return result;
-      result = await registerChatNotificationsOnce({ ask: false }, generation);
-    }
-    return result;
   });
   registerInFlight = job;
   const clear = () => { if (registerInFlight === job) registerInFlight = null; };
@@ -518,16 +572,36 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
   const sessionPromise = knownSession
     ? Promise.resolve<string | null>(knownSession)
     : oracleSessionToken().catch(() => null);
+  const knownScope = knownSession ? pushTokenPersistKey(knownSession) : null;
   // An expiry callback can arrive after the same device registered a
-  // newer session. Never abort that fresh registration or delete it.
-  if (knownSession && lastRegisteredScope && lastRegisteredScope !== pushTokenPersistKey(knownSession)) {
+  // newer session, including on cold start while that newer session's
+  // registration is still in flight and lastRegisteredScope is null.
+  // Never abort that fresh registration or delete it.
+  if (knownScope && lastRegisteredScope && lastRegisteredScope !== knownScope) {
     return pushRegistrationChain.enqueue(async () => { await clearPendingDeliveredAcks(knownSession); });
   }
-  registerGeneration += 1;
-  registerInFlight = null;
-  seenMusicInvites.clear();
-  seenChatBanners.clear();
-  seenGameBanners.clear();
+  if (knownScope && !lastRegisteredScope && [...activeRegistrations].some(item => item.scope !== null && item.scope !== knownScope)) {
+    for (const item of activeRegistrations) {
+      if (item.scope === knownScope) item.controller.abort();
+    }
+    return pushRegistrationChain.enqueue(async () => { await clearPendingDeliveredAcks(knownSession); });
+  }
+  for (const item of activeRegistrations) {
+    if (!knownScope || item.scope === knownScope) {
+      item.controller.abort();
+    } else if (item.scope === null) {
+      item.blockedScopes ??= new Set();
+      item.blockedScopes.add(knownScope);
+    }
+  }
+  const unregisterCallGeneration = registerGeneration;
+  if (!knownScope) {
+    registerGeneration += 1;
+    registerInFlight = null;
+    seenMusicInvites.clear();
+    seenChatBanners.clear();
+    seenGameBanners.clear();
+  }
   return pushRegistrationChain.enqueue(async () => {
     const session = await sessionPromise;
     if (session) await clearPendingDeliveredAcks(session);
@@ -538,6 +612,10 @@ export function unregisterChatNotifications(knownSession?: string): Promise<void
     // registration, while the old callback still bears a valid token.
     const currentSession = await oracleSessionToken().catch(() => null);
     if (currentSession && currentSession !== session && await loadPersistedPushToken(currentSession)) return;
+    if (knownScope && (!currentSession || currentSession === session)) {
+      if (registerGeneration === unregisterCallGeneration) registerGeneration += 1;
+      registerInFlight = null;
+    }
     seenMusicInvites.clear();
     seenChatBanners.clear();
     seenGameBanners.clear();
@@ -677,7 +755,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
       : message.kind === 'voice' ? '🎤 Voice note received'
       : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent`
       : message.kind === 'video' ? '🎬 Video sent'
-      : message.text.slice(0, 120);
+      : (message.text ?? '').slice(0, 120);
     const mentioned = !!me && (message.mentions ?? []).includes(me);
     const secret = options?.secret === true;
     try {

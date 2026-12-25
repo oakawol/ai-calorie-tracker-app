@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isRunningInExpoGo } from 'expo';
+import * as BackgroundTask from 'expo-background-task';
+import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { localDate } from '../../shared/dates';
 import {
@@ -231,7 +233,7 @@ export function runBackgroundStepCheck(): Promise<string | null> {
 
 // ---------------------------------------------------------------- Android
 
-let androidTaskDefined: Promise<boolean> | undefined;
+let androidTaskDefined = false;
 let androidQueue: Promise<unknown> = Promise.resolve();
 
 // WorkManager has one device-wide task identifier. Serialize native
@@ -243,35 +245,32 @@ function enqueueAndroid<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function ensureAndroidTaskDefined(): Promise<boolean> {
-  if (Platform.OS !== 'android' || isRunningInExpoGo()) return Promise.resolve(false);
-  androidTaskDefined ??= (async () => {
-    try {
-      const TaskManager = await import('expo-task-manager');
-      const BackgroundTask = await import('expo-background-task');
-      if (!TaskManager.isTaskDefined(ANDROID_STEP_TASK)) {
-        TaskManager.defineTask(ANDROID_STEP_TASK, async () => {
-          try {
-            await runBackgroundStepCheck();
-            return BackgroundTask.BackgroundTaskResult.Success;
-          } catch {
-            return BackgroundTask.BackgroundTaskResult.Failed;
-          }
-        });
-      }
-      return true;
-    } catch {
-      return false; // older APK without the native module; foreground checks still work
+function ensureAndroidTaskDefined(): boolean {
+  if (Platform.OS !== 'android' || isRunningInExpoGo()) return false;
+  if (androidTaskDefined) return true;
+  try {
+    if (!TaskManager.isTaskDefined(ANDROID_STEP_TASK)) {
+      TaskManager.defineTask(ANDROID_STEP_TASK, async () => {
+        try {
+          await runBackgroundStepCheck();
+          return BackgroundTask.BackgroundTaskResult.Success;
+        } catch {
+          return BackgroundTask.BackgroundTaskResult.Failed;
+        }
+      });
     }
-  })();
-  return androidTaskDefined;
+    androidTaskDefined = true;
+    return true;
+  } catch {
+    androidTaskDefined = false;
+    return false; // older APK without the native module; foreground checks still work
+  }
 }
 
 async function registerAndroidTask(): Promise<void> {
-  if (!await ensureAndroidTaskDefined()) {
+  if (!ensureAndroidTaskDefined()) {
     throw new Error('This build does not include the background task module. A new APK or IPA is needed. Until then, steps are checked when the app opens.');
   }
-  const BackgroundTask = await import('expo-background-task');
   const status = await BackgroundTask.getStatusAsync();
   if (status !== BackgroundTask.BackgroundTaskStatus.Available) {
     throw new Error('Background tasks are not available on this phone. Steps are checked when the app opens.');
@@ -284,9 +283,8 @@ async function registerAndroidTask(): Promise<void> {
 }
 
 async function androidTaskRegistered(): Promise<boolean> {
-  if (Platform.OS !== 'android') return false;
+  if (Platform.OS !== 'android' || isRunningInExpoGo()) return false;
   try {
-    const TaskManager = await import('expo-task-manager');
     return await TaskManager.isTaskRegisteredAsync(ANDROID_STEP_TASK);
   } catch {
     return false;
@@ -350,7 +348,7 @@ function ensureIosSubscription(): Promise<void> {
 // Task definition and the iOS subscription must exist from module load,
 // including headless/background starts where no screen ever mounts.
 // app/_layout.tsx imports this module for exactly that side effect.
-if (Platform.OS === 'android') void ensureAndroidTaskDefined();
+if (Platform.OS === 'android' && !isRunningInExpoGo()) ensureAndroidTaskDefined();
 if (Platform.OS === 'ios') void ensureIosSubscription();
 
 // ------------------------------------------------------------------- API
@@ -507,13 +505,13 @@ export async function disableBackgroundSteps(): Promise<string> {
  * app updates and account switches.
  */
 async function unregisterAndroidTask(): Promise<void> {
+  if (Platform.OS !== 'android' || isRunningInExpoGo()) return;
   try {
-    const BackgroundTask = await import('expo-background-task');
     await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
   } catch { /* already unregistered */ }
 }
 
-async function pauseBackgroundStepsMechanism(epoch: number = configEpoch): Promise<void> {
+async function pauseBackgroundStepsMechanism(epoch: number = configEpoch, disableDelivery = false): Promise<void> {
   if (Platform.OS === 'android') {
     await enqueueAndroid(async () => {
       if (!configStillCurrent(epoch)) return;
@@ -526,6 +524,7 @@ async function pauseBackgroundStepsMechanism(epoch: number = configEpoch): Promi
       iosSubscription?.remove();
       iosSubscription = null;
       await module.clearBackgroundTypes().catch(() => false);
+      if (disableDelivery) await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
     }).catch(() => undefined);
   }
 }
@@ -647,8 +646,8 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
   // as part of an account-specific delete. Stop wakes for the current
   // deleting owner even when its stored configuration cannot be read.
   const config = await readConfig().catch(() => readConfig().catch(() => null));
-  const ownConfig = !accountId || (config !== null && (!config.accountId || config.accountId === accountId));
-  if (ownConfig || (!config && foregroundOwnerKnown && foregroundOwner === accountId)) await pauseBackgroundStepsMechanism(epoch).catch(() => undefined);
+  const ownConfig = !accountId ? !config?.accountId : config?.accountId === accountId;
+  if (ownConfig || (!config && foregroundOwnerKnown && foregroundOwner === accountId)) await pauseBackgroundStepsMechanism(epoch, ownConfig).catch(() => undefined);
   const keys = ownConfig ? [CONFIG_KEY, LEGACY_ANDROID_CONFIG_KEY] : [];
   if (accountId) {
     const prefix = `@oakawol/step-milestones/${accountId}/`;
@@ -659,16 +658,17 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
   // delete lands first and is then removed, and a stale write queued
   // after it is dropped by the epoch guard.
   await enqueueConfig(async () => {
+    let keysToRemove = keys;
     if (epoch !== configEpoch && ownConfig) {
       // A newer explicit enable after the delete owns the config now.
-      const current = await readConfigRaw();
-      if (current.config.enabled && current.config.accountId !== accountId) {
-        await AsyncStorage.multiRemove(keys.filter(key => key !== CONFIG_KEY && key !== LEGACY_ANDROID_CONFIG_KEY))
-          .catch(() => undefined);
-        return;
+      // Preserve config keys whether it belongs to the same or another
+      // account, and still remove milestone keys if reading config fails.
+      const current = await readConfigRaw().catch(() => null);
+      if (!current || current.config.enabled) {
+        keysToRemove = keys.filter(key => key !== CONFIG_KEY && key !== LEGACY_ANDROID_CONFIG_KEY);
       }
     }
-    await AsyncStorage.multiRemove(keys).catch(() => undefined);
+    if (keysToRemove.length) await AsyncStorage.multiRemove(keysToRemove).catch(() => undefined);
   }).catch(() => undefined);
 }
 

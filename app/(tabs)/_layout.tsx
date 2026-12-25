@@ -158,20 +158,20 @@ export default function TabLayout() {
   const warmIntent = useRef('');
   const owner = n.user?.id;
   const warmAllowed = startupWarmReady && lowPower === false && n.ready && n.profile.onboardingCompleted;
-  warmIntent.current = warmAllowed ? JSON.stringify([owner, cleanPath]) : '';
+  const currentWarmIntent = warmAllowed ? JSON.stringify([owner, cleanPath]) : '';
+  warmIntent.current = currentWarmIntent;
   useFocusEffect(useCallback(() => {
-    if (!startupWarmReady || lowPower !== false || !n.ready || !n.profile.onboardingCompleted) return;
+    if (!currentWarmIntent) return;
     const target = nextWarmTab(cleanPath);
     if (!target) return;
-    const intent = warmIntent.current;
     return enqueueIdleWork(async () => {
-      if (intent && warmIntent.current === intent && !tabScreenLoaded(target)) loadTabScreen(target);
+      if (warmIntent.current === currentWarmIntent && !tabScreenLoaded(target)) loadTabScreen(target);
     });
-  }, [cleanPath, startupWarmReady, lowPower, n.ready, n.profile.onboardingCompleted, owner]));
+  }, [cleanPath, currentWarmIntent]));
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
-  useEffect(() => { resetSocialUnread(); if (!n.user) { setSocialUnread(0, undefined, 0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadSummary().then(summary => { if (alive) setSocialUnread(summary.total, revision, summary.secretCount); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
+  useEffect(() => { resetSocialUnread(); if (!owner) { setSocialUnread(0, undefined, 0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadSummary().then(summary => { if (alive) setSocialUnread(summary.total, revision, summary.secretCount); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [owner]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useStableAnimatedValue(0);
   const pillIntentRef = useRef<{ target: number; reduced: boolean } | null>(null);

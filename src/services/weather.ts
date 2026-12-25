@@ -8,7 +8,14 @@ export const WEATHER_MEMORY_MS = 10 * 60 * 1000;
 let memory: { weather: WeatherData; fetchedAt: number } | null = null;
 let storedJson: string | null | undefined;
 let storedRead: Promise<string | null> | null = null;
-let inFlight: { force: boolean; job: Promise<WeatherData> } | null = null;
+type WeatherInFlight = {
+  force: boolean;
+  job: Promise<WeatherData>;
+  controller: AbortController;
+  supersededBy: Promise<WeatherData> | null;
+};
+let inFlight: WeatherInFlight | null = null;
+let fetchSeq = 0;
 
 export function peekIndoreWeather(): WeatherData | null {
   return memory?.weather ?? null;
@@ -35,8 +42,7 @@ export async function loadCachedIndoreWeather(): Promise<WeatherData | null> {
   }
 }
 
-async function fetchIndoreWeather(force: boolean): Promise<WeatherData> {
-  const controller = new AbortController();
+async function fetchIndoreWeather(force: boolean, controller: AbortController, seq: number): Promise<WeatherData> {
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
     const response = await fetch(CALORIE_API_URL + '/weather/indore' + (force ? '?refresh=1' : ''), {
@@ -45,12 +51,14 @@ async function fetchIndoreWeather(force: boolean): Promise<WeatherData> {
     });
     const body = await response.json().catch(() => null) as unknown;
     if (!response.ok || !isIndoreWeather(body)) throw new Error('Weather unavailable.');
-    memory = { weather: body, fetchedAt: Date.now() };
-    const json = JSON.stringify(body);
-    if (json !== await readStoredJson()) {
-      await AsyncStorage.setItem(CACHE_KEY, json)
-        .then(() => { storedJson = json; })
-        .catch(() => undefined);
+    if (seq === fetchSeq) {
+      memory = { weather: body, fetchedAt: Date.now() };
+      const json = JSON.stringify(body);
+      if (json !== await readStoredJson() && seq === fetchSeq) {
+        await AsyncStorage.setItem(CACHE_KEY, json)
+          .then(() => { if (seq === fetchSeq) storedJson = json; })
+          .catch(() => undefined);
+      }
     }
     return body;
   } finally {
@@ -63,12 +71,20 @@ export function getIndoreWeather(force = false): Promise<WeatherData> {
     return Promise.resolve(memory.weather);
   }
   if (inFlight && (!force || inFlight.force)) return inFlight.job;
-  const prior = inFlight?.job;
-  const job = prior
-    ? prior.catch(() => null).then(() => fetchIndoreWeather(true))
-    : fetchIndoreWeather(force);
-  const entry = { force, job };
+  const previous = inFlight && force && !inFlight.force ? inFlight : null;
+  const controller = new AbortController();
+  const seq = ++fetchSeq;
+  const entry: WeatherInFlight = { force, job: null as unknown as Promise<WeatherData>, controller, supersededBy: null };
+  const job = fetchIndoreWeather(force, controller, seq).catch(error => {
+    if (entry.supersededBy) return entry.supersededBy;
+    throw error;
+  });
+  entry.job = job;
   inFlight = entry;
+  if (previous) {
+    previous.supersededBy = job;
+    previous.controller.abort();
+  }
   const clear = () => { if (inFlight === entry) inFlight = null; };
   void job.then(clear, clear);
   return job;

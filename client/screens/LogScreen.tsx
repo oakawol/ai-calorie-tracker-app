@@ -117,6 +117,14 @@ function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null
 
 function autoMeal(): MealType { return mealForNow(); }
 
+function parseDecimalInput(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed === '.' || trimmed === ',') return Number.NaN;
+  if (/^\d{1,3},\d{3}$/.test(trimmed)) return Number.NaN;
+  if (!/^\d*(?:[.,]\d*)?$/.test(trimmed)) return Number.NaN;
+  return Number(trimmed.replace(',', '.'));
+}
+
 function baseGrams(serving: string): number | null {
   const match = serving.match(/(\d+(?:\.\d+)?)\s*g\b/i);
   const value = match ? Number(match[1]) : null;
@@ -696,6 +704,13 @@ export default function LogScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
   const latch = useRef(false);
+  const [scanLatched, setScanLatched] = useState(false);
+  const [barcodeLookupRunning, setBarcodeLookupRunning] = useState(false);
+  const barcodeLookupSeqRef = useRef(0);
+  const setScanLatch = React.useCallback((value: boolean) => {
+    latch.current = value;
+    setScanLatched(value);
+  }, []);
   const [barcode, setBarcode] = useState('');
   const [aiHint, setAiHint] = useState('');
   const [facing, setFacing] = useState<'back' | 'front'>('back');
@@ -771,6 +786,7 @@ export default function LogScreen() {
     return () => cancelAnimationFrame(frame);
   }, [mode, params.t]);
   const externalAddKeyRef = useRef<string | null>(null);
+  const lastHandledDeepLinkRef = useRef<string | null>(null);
 
   useEffect(() => {
     aiProcessing.dropAiJobsExceptOwner(accountOwnerKey);
@@ -800,10 +816,20 @@ export default function LogScreen() {
     setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
     setMessage('');
     latch.current = false;
+    setScanLatched(false);
+    barcodeLookupSeqRef.current += 1;
+    setBarcodeLookupRunning(false);
     addingRef.current = false;
     setBusy(false);
   }, [accountOwnerKey, aiProcessing, closeFoodCamera]);
   useEffect(() => {
+    if (!params.mode && !['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
+      lastHandledDeepLinkRef.current = null;
+      return;
+    }
+    const deepLinkKey = `${params.mode ?? ''}|${params.meal ?? ''}|${params.t ?? ''}`;
+    if (lastHandledDeepLinkRef.current === deepLinkKey) return;
+    lastHandledDeepLinkRef.current = deepLinkKey;
     if (params.mode) {
       const mapped: AddMode = params.mode === 'AI Photo' ? 'Photo' : params.mode === 'Describe' ? 'Voice' : params.mode === 'Quick Add' ? 'QuickAdd' : (params.mode as AddMode);
       if (['Photo', 'Voice', 'Search', 'Barcode', 'QuickAdd'].includes(mapped)) {
@@ -822,12 +848,13 @@ export default function LogScreen() {
         }
         setMode(mapped);
         if (mapped === 'Photo') openFoodCamera(false);
+        else closeFoodCamera();
         setMeal(['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '') ? params.meal as MealType : autoMeal());
       }
     } else if (['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
       setMeal(params.meal as MealType);
     }
-  }, [openFoodCamera, params.mode, params.meal, params.t, setSelectedDate, today]);
+  }, [closeFoodCamera, openFoodCamera, params.mode, params.meal, params.t, setSelectedDate, today]);
   // A repeat widget tap with the same mode leaves route params
   // unchanged, so the link event itself resets the day to today.
   useEffect(() => {
@@ -992,7 +1019,7 @@ export default function LogScreen() {
     editName: food && editName.trim() && editName.trim() !== food.name ? editName : undefined,
     favorite,
   });
-  const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false, target?: { date: string; meal: MealType } | null, preserve?: PreviewDraft) => {
+  const openPreview = (item: Food, editLog?: Pick<FoodLog, 'id' | 'meal' | 'date'> | null, keepEditing = false, target?: { date: string; meal: MealType } | null, preserve?: PreviewDraft) => {
     // A new draft is a new session. A slow save or bookmark from
     // the old draft must never close or message over this one.
     previewSessionRef.current += 1;
@@ -1025,7 +1052,7 @@ export default function LogScreen() {
     if (editLog) {
       setEditingLog({ id: editLog.id, meal: editLog.meal, date: editLog.date });
       setMeal(editLog.meal);
-    } else if (!keepEditing) {
+    } else if (editLog === null || !keepEditing) {
       setEditingLog(null);
     }
     // Photos belong to one estimate only. A stale photo must never attach
@@ -1089,7 +1116,7 @@ export default function LogScreen() {
   // rejected with a plain message and the old quantity stays.
   const editQtyText = (text: string) => {
     setQtyText(text);
-    const value = Number(text.replace(',', '.'));
+    const value = parseDecimalInput(text);
     if (!text.trim() || !Number.isFinite(value) || value <= 0) return;
     const cap = unit === 'gram' ? 5000 : unit === 'piece' ? 200 : 20;
     if (value > cap) {
@@ -1100,7 +1127,7 @@ export default function LogScreen() {
     if (food) syncInputs(baseMacros, quantityMultiplier(unit, value, baseQuantity), effectiveCookingStyle);
   };
   const finishQtyText = () => {
-    const value = Number(qtyText.replace(',', '.'));
+    const value = parseDecimalInput(qtyText);
     const cap = unit === 'gram' ? 5000 : unit === 'piece' ? 200 : 20;
     if (!qtyText.trim() || !Number.isFinite(value) || value <= 0 || value > cap) {
       setQtyText(String(Math.round(qty * 10000) / 10000));
@@ -1125,7 +1152,7 @@ export default function LogScreen() {
   };
   const editMacro = (key: keyof Macros, text: string) => {
     setMacroInputs(prev => ({ ...prev, [key]: text }));
-    const value = Number(text);
+    const value = parseDecimalInput(text);
     if (!text.trim() || !Number.isFinite(value) || value < 0) return;
     // Typed below a positive cooking extra: switch to Home Normal so the
     // typed total stays exact on Add, Save, Bookmark and quantity change
@@ -1161,7 +1188,7 @@ export default function LogScreen() {
       setBaseExtras(prev => ({ ...prev, [extraKey]: undefined }));
       return;
     }
-    const value = Number(text);
+    const value = parseDecimalInput(text);
     if (!Number.isFinite(value) || value < 0) return;
     // Typed saturated fat is the total as cooked. It wins over the
     // cooking style in preview, validation and the saved meal.
@@ -1289,10 +1316,16 @@ export default function LogScreen() {
   // A cleared or invalid macro box must not silently save the old value.
   // Optional nutrients may stay blank, which means unknown, not zero.
   const macroInputsValid = () =>
-    (['calories', 'protein', 'carbs', 'fat'] as const).every(key =>
-      macroInputs[key].trim() !== '' && Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0) &&
-    (['fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const).every(key =>
-      macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
+    (['calories', 'protein', 'carbs', 'fat'] as const).every(key => {
+      if (!macroInputs[key].trim()) return false;
+      const value = parseDecimalInput(macroInputs[key]);
+      return Number.isFinite(value) && value >= 0;
+    }) &&
+    (['fiber', 'sugar', 'sodium', 'saturated', 'trans', 'added'] as const).every(key => {
+      if (!macroInputs[key].trim()) return true;
+      const value = parseDecimalInput(macroInputs[key]);
+      return Number.isFinite(value) && value >= 0;
+    });
   const extraCapsError = (): string | null => {
     const finalGrams = baseQuantity.grams
       ? cookingStyleServingGrams(baseQuantity.grams * multiplier, effectiveCookingStyle, multiplier, baseMacros.fat * Math.max(0.000001, multiplier))
@@ -1304,7 +1337,7 @@ export default function LogScreen() {
     const extraCap = Math.max(3000, estimateCapsForGrams(finalGrams).optional);
     for (const key of ['fiber', 'sugar'] as const) {
       if (!macroInputs[key].trim()) continue;
-      const value = Number(macroInputs[key]);
+      const value = parseDecimalInput(macroInputs[key]);
       const label = key === 'fiber' ? 'Fiber' : 'Sugar';
       if (!Number.isFinite(value) || value < 0) return label + ' must be a valid number or stay blank if unknown.';
       if (value > extraCap) return label + ' must be up to ' + Math.round(extraCap) + ' g. Lower ' + key + ' or leave it blank if unknown.';
@@ -1312,16 +1345,16 @@ export default function LogScreen() {
         return label + ' cannot be more than the food weight (' + finalGrams + ' g). Lower ' + key + ' or increase quantity.';
       }
     }
-    const fiberValue = macroInputs.fiber.trim() ? Number(macroInputs.fiber) : undefined;
+    const fiberValue = macroInputs.fiber.trim() ? parseDecimalInput(macroInputs.fiber) : undefined;
     if (scaled && fiberExceedsCarbs(fiberValue, scaled.carbs)) {
       return 'Fiber cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower fiber or raise carbs.';
     }
-    const sugarValue = macroInputs.sugar.trim() ? Number(macroInputs.sugar) : undefined;
+    const sugarValue = macroInputs.sugar.trim() ? parseDecimalInput(macroInputs.sugar) : undefined;
     if (sugarValue !== undefined && scaled && sugarValue > scaled.carbs + 0.5) {
       return 'Sugar cannot be more than total carbs (' + Math.round(scaled.carbs * 10) / 10 + ' g). Lower sugar or raise carbs.';
     }
     const optionalValue = (key: 'sodium' | 'saturated' | 'trans' | 'added') =>
-      macroInputs[key].trim() ? Number(macroInputs[key]) : undefined;
+      macroInputs[key].trim() ? parseDecimalInput(macroInputs[key]) : undefined;
     const sodiumValue = optionalValue('sodium');
     const saturatedValue = optionalValue('saturated');
     const transValue = optionalValue('trans');
@@ -1481,7 +1514,7 @@ export default function LogScreen() {
       busySessionRef.current = 0;
       setBusy(false);
     }
-    setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); setFavorite(false); favoriteRoutineRef.current = null; latch.current = false; };
+    setFood(null); setEditingLog(null); setScanTarget(null); setAiHint(''); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); setFavorite(false); favoriteRoutineRef.current = null; setScanLatch(false); };
 
   const lookup = (code: string, barcodeType?: string) => {
     if (latch.current) return;
@@ -1492,12 +1525,17 @@ export default function LogScreen() {
       setMessage(error instanceof Error ? error.message : 'This barcode type is not supported for food lookup.');
       return;
     }
-    latch.current = true;
+    setScanLatch(true);
     setMissingBarcode('');
     setMessage('');
     const jobOwner = accountOwnerKey;
     const target = captureScanTarget();
-    aiProcessing.startAiJob({
+    const lookupSeq = ++barcodeLookupSeqRef.current;
+    setBarcodeLookupRunning(true);
+    const finishLookup = () => {
+      if (barcodeLookupSeqRef.current === lookupSeq) setBarcodeLookupRunning(false);
+    };
+    const started = aiProcessing.startAiJob({
       ownerKey: jobOwner,
       key: aiJobKey('barcode', lookupCode, [`${target.date}:${target.meal}`]),
       title: 'Checking the barcode',
@@ -1511,11 +1549,13 @@ export default function LogScreen() {
       resultRoute: '/log',
       task: signal => getFoodByBarcode(lookupCode, signal, { accountId: n.user?.id }),
       onResult: item => {
+        finishLookup();
         if (accountOwnerRef.current !== jobOwner) return;
         openPreview(item, undefined, false, target);
         setMessage('Barcode product found. Check label numbers before saving.', 'success');
       },
       onError: error => {
+        finishLookup();
         if (accountOwnerRef.current !== jobOwner) return;
         if (error instanceof BarcodeNotFoundError) {
           setMissingBarcode(error.code);
@@ -1523,8 +1563,15 @@ export default function LogScreen() {
         }
         setMessage(error.message);
       },
-      onCancel: () => { if (accountOwnerRef.current === jobOwner) setMessage('Barcode check cancelled.', 'info'); },
+      onCancel: () => {
+        finishLookup();
+        if (accountOwnerRef.current === jobOwner) setMessage('Barcode check cancelled.', 'info');
+      },
     });
+    if (!started) {
+      finishLookup();
+      setScanLatch(false);
+    }
   };
 
 
@@ -1628,6 +1675,8 @@ export default function LogScreen() {
     const hint = aiHint;
     setAiHint('');
     const previousFood = food;
+    const sessionAtStart = previewSessionRef.current;
+    const editingLogAtStart = editingLog;
     const jobOwner = accountOwnerKey;
     const target = currentScanTarget(previousFood);
     setFood(null);
@@ -1653,23 +1702,23 @@ export default function LogScreen() {
         signal,
       )),
       onResult: estimate => {
-        if (accountOwnerRef.current !== jobOwner) return;
+        if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
         const item = foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri });
         setPendingPhoto(front); pendingPhotoOwnerRef.current = item.id;
         setPacketPhotos({ front, back }); packetPhotosOwnerRef.current = item.id;
-        openPreview(item, undefined, true, target);
+        openPreview(item, editingLogAtStart, true, target);
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
           : '', 'info');
       },
       onError: error => {
-        if (accountOwnerRef.current !== jobOwner) return;
-        if (previousFood) { setFood(previousFood); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
+        if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
+        if (previousFood) { setFood(previousFood); setEditingLog(editingLogAtStart); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
         setMessage(error.message);
       },
       onCancel: () => {
-        if (accountOwnerRef.current !== jobOwner) return;
-        if (previousFood) { setFood(previousFood); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
+        if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
+        if (previousFood) { setFood(previousFood); setEditingLog(editingLogAtStart); setScanTarget({ foodId: previousFood.id, date: target.date, meal: target.meal }); }
         setMessage('Two photo packet check cancelled.', 'info');
       },
     });
@@ -1869,7 +1918,7 @@ export default function LogScreen() {
 
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); closeFoodCamera(); setMode(null); setMissingBarcode(''); setMessage(''); }}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); previewSessionRef.current += 1; closeFoodCamera(); setMode(null); setMissingBarcode(''); setMessage(''); }}
         style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Nutrition</Text>
@@ -1879,7 +1928,7 @@ export default function LogScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <FeedbackPressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
-          onPress={() => { void hapticTabSelect(); switchAddMode(id); setMissingBarcode(''); latch.current = false; setMessage(''); }}
+          onPress={() => { void hapticTabSelect(); switchAddMode(id); setMissingBarcode(''); setScanLatch(false); setMessage(''); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.text : C.cardInner, borderColor: mode === id ? C.text : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.bg : C.text} />
           <Text style={{ fontSize: 12, color: mode === id ? C.bg : C.text, fontWeight: '600' }}>{id}</Text>
@@ -1960,7 +2009,7 @@ export default function LogScreen() {
               const routineMacros = sumMacros(routine.foods);
               return <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
-              onLongPress={() => Alert.alert('Remove from Saved?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
+              onLongPress={() => Alert.alert('Remove from Saved?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id).catch(error => setMessage(error instanceof Error ? error.message : 'Could not remove from Saved. Please try again.')) }])}
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
@@ -2028,15 +2077,19 @@ export default function LogScreen() {
         // valid known weight, so an honest 5 kg pack typed by hand
         // passes. Blank or invalid serving grams keeps the old caps
         // here and still gets its own message below.
-        const typedServingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
+        const typedServingGrams = quick.servingGrams.trim() ? parseDecimalInput(quick.servingGrams) : undefined;
+        const quickCalories = parseDecimalInput(quick.calories);
+        const quickProtein = parseDecimalInput(quick.protein);
+        const quickCarbs = parseDecimalInput(quick.carbs);
+        const quickFat = parseDecimalInput(quick.fat);
         const quickCaps = estimateCapsForGrams(
           typedServingGrams !== undefined && Number.isFinite(typedServingGrams)
             && typedServingGrams >= 1 && typedServingGrams <= 5000
             ? typedServingGrams : 0,
         );
-        if (vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
-          Number(quick.calories) > quickCaps.calories ||
-          [quick.protein, quick.carbs, quick.fat].some(v => Number(v) > quickCaps.macro)) {
+        if (vals.some(v => !v.trim() || !Number.isFinite(parseDecimalInput(v)) || parseDecimalInput(v) < 0) ||
+          quickCalories > quickCaps.calories ||
+          [quickProtein, quickCarbs, quickFat].some(v => v > quickCaps.macro)) {
           // True zero is valid for water and black coffee. Blank and
           // invalid values above still fail.
           setMessage('Calories must be up to ' + Math.round(quickCaps.calories) + ' kcal. Protein and carbs and fat must each be up to ' + Math.round(quickCaps.macro) + ' g.'); return;
@@ -2046,10 +2099,10 @@ export default function LogScreen() {
           setMessage('Serving grams must be between 1 and 5000. Leave it blank if unknown.'); return;
         }
         const optionalValues = {
-          fiber: quick.fiber.trim() ? Number(quick.fiber) : undefined,
-          sugar: quick.sugar.trim() ? Number(quick.sugar) : undefined,
-          sodium: quick.sodium.trim() ? Number(quick.sodium) : undefined,
-          saturatedFat: quick.saturatedFat.trim() ? Number(quick.saturatedFat) : undefined,
+          fiber: quick.fiber.trim() ? parseDecimalInput(quick.fiber) : undefined,
+          sugar: quick.sugar.trim() ? parseDecimalInput(quick.sugar) : undefined,
+          sodium: quick.sodium.trim() ? parseDecimalInput(quick.sodium) : undefined,
+          saturatedFat: quick.saturatedFat.trim() ? parseDecimalInput(quick.saturatedFat) : undefined,
         };
         if (Object.values(optionalValues).some(v => v !== undefined && (!Number.isFinite(v) || v < 0))) {
           setMessage('Optional nutrients must be valid numbers or left blank if unknown.'); return;
@@ -2066,13 +2119,13 @@ export default function LogScreen() {
             : overGramLimit[0] + ' must be up to 3000 g. Lower it or leave it blank if unknown.');
           return;
         }
-        if (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > Number(quick.fat) + 0.1) {
+        if (optionalValues.saturatedFat !== undefined && optionalValues.saturatedFat > quickFat + 0.1) {
           setMessage('Saturated fat cannot be more than total fat.'); return;
         }
-        if (fiberExceedsCarbs(optionalValues.fiber, Number(quick.carbs))) {
+        if (fiberExceedsCarbs(optionalValues.fiber, quickCarbs)) {
           setMessage('Fiber cannot be more than total carbs (' + quick.carbs + ' g). Lower fiber or raise carbs.'); return;
         }
-        if (optionalValues.sugar !== undefined && optionalValues.sugar > Number(quick.carbs) + 0.5) {
+        if (optionalValues.sugar !== undefined && optionalValues.sugar > quickCarbs + 0.5) {
           setMessage('Sugar cannot be more than total carbs (' + quick.carbs + ' g). Lower sugar or raise carbs.'); return;
         }
         const sodiumLimit = servingGrams ? servingGrams * 1000 : 100000;
@@ -2082,10 +2135,10 @@ export default function LogScreen() {
         // Shared physical check with the preview and scanner. Blank
         // optional nutrients stay unknown and are never checked as zero.
         const physicalError = physicalNutritionError({
-          calories: Number(quick.calories),
-          protein: Number(quick.protein),
-          carbs: Number(quick.carbs),
-          fat: Number(quick.fat),
+          calories: quickCalories,
+          protein: quickProtein,
+          carbs: quickCarbs,
+          fat: quickFat,
           fiber: optionalValues.fiber,
           sugar: optionalValues.sugar,
           saturatedFat: optionalValues.saturatedFat,
@@ -2093,7 +2146,7 @@ export default function LogScreen() {
           servingGrams,
         });
         if (physicalError) { setMessage(physicalError); return; }
-        const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
+        const macros = { calories: quickCalories, protein: quickProtein, carbs: quickCarbs, fat: quickFat };
         // Blank fiber or sugar stays unknown. A same-name catalogue entry
         // is a different portion and must not fill these numbers.
         const manualFiber = optionalValues.fiber;
@@ -2159,10 +2212,10 @@ export default function LogScreen() {
           <StampChip label={facing === 'back' ? 'Back camera' : 'Front camera'} selected={facing === 'front'} onPress={() => setFacing(f => f === 'back' ? 'front' : 'back')} />
         </View>
       </>}
-      {mode === 'Barcode' && latch.current && !busy && <Button title="Scan another barcode" secondary onPress={() => { latch.current = false; setMessage('Point your camera at a barcode to try again.', 'info'); }} />}
+      {mode === 'Barcode' && scanLatched && !busy && !barcodeLookupRunning && <Button title="Scan another barcode" secondary onPress={() => { setScanLatch(false); setMessage('Point your camera at a barcode to try again.', 'info'); }} />}
       {mode === 'Barcode' && <>
         <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} keyboardType="number-pad" />
-        <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { latch.current = false; lookup(barcode); }} />
+        <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { setScanLatch(false); lookup(barcode); }} />
         <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
         {!!missingBarcode && <View style={{ gap: 10, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 16 }}>
           <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
@@ -2602,6 +2655,8 @@ export default function LogScreen() {
               <Button title="Check transcript again" secondary disabled={busy || !editTranscript.trim()} onPress={() => {
                 if (!food) return;
                 const snapshot = food;
+                const sessionAtStart = previewSessionRef.current;
+                const editingLogAtStart = editingLog;
                 const draft = capturePreviewDraft();
                 const transcriptText = editTranscript.trim();
                 const jobOwner = accountOwnerKey;
@@ -2618,13 +2673,13 @@ export default function LogScreen() {
                   resultRoute: '/log',
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
-                    if (accountOwnerRef.current !== jobOwner) return;
+                    if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
                     const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                    openPreview(corrected, undefined, true, target, draft);
+                    openPreview(corrected, editingLogAtStart, true, target, draft);
                     setMessage('Checked from your transcript. Your quantity and edits stayed. Confirm the numbers before saving.', 'success');
                   },
-                  onError: error => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
-                  onCancel: () => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('Transcript check cancelled.', 'info'); },
+                  onError: error => { if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return; setFood(snapshot); setEditingLog(editingLogAtStart); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
+                  onCancel: () => { if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return; setFood(snapshot); setEditingLog(editingLogAtStart); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('Transcript check cancelled.', 'info'); },
                 });
               }} />
             </View>}
@@ -2714,6 +2769,8 @@ export default function LogScreen() {
                 <Button style={compact ? { width: '100%' } : undefined} title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => {
                   if (!food) return;
                   const snapshot = food;
+                  const sessionAtStart = previewSessionRef.current;
+                  const editingLogAtStart = editingLog;
                   const correctionText = correction.trim();
                   const photo = pendingPhotoOwnerRef.current === snapshot.id ? pendingPhoto : null;
                   const packetFront = packetPhotosOwnerRef.current === snapshot.id ? packetPhotos.front : undefined;
@@ -2757,21 +2814,21 @@ export default function LogScreen() {
                         ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)
                         : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. ' + draftContext + ' Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
                     onResult: estimate => {
-                      if (accountOwnerRef.current !== jobOwner) return;
+                      if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return;
                       if (packetFront && packetBack) {
                         const item = foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri });
                         setPendingPhoto(packetFront); pendingPhotoOwnerRef.current = item.id;
                         setPacketPhotos({ front: packetFront, back: packetBack }); packetPhotosOwnerRef.current = item.id;
-                        openPreview(item, undefined, true, target, draft);
+                        openPreview(item, editingLogAtStart, true, target, draft);
                       } else {
                         const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                        openPreview(corrected, undefined, true, target, draft);
+                        openPreview(corrected, editingLogAtStart, true, target, draft);
                       }
                       setCorrection('');
                       setMessage('AI corrected it. Your quantity and edits stayed. Check the numbers before saving.', 'success');
                     },
-                    onError: error => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
-                    onCancel: () => { if (accountOwnerRef.current !== jobOwner) return; setFood(snapshot); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('AI correction cancelled.', 'info'); },
+                    onError: error => { if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return; setFood(snapshot); setEditingLog(editingLogAtStart); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage(error.message); },
+                    onCancel: () => { if (accountOwnerRef.current !== jobOwner || previewSessionRef.current !== sessionAtStart) return; setFood(snapshot); setEditingLog(editingLogAtStart); if (target) setScanTarget({ foodId: snapshot.id, date: target.date, meal: target.meal }); setMessage('AI correction cancelled.', 'info'); },
                   });
                 }} />
               </View>

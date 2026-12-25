@@ -35,15 +35,48 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
   const scrollRef = useRef<ScrollView>(null);
   const lastIndex = useRef(index);
   const dragging = useRef(false);
+  const programmatic = useRef(false);
+  const dragEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(false);
 
+  const clearDragEndTimer = useCallback(() => {
+    if (dragEndTimer.current) {
+      clearTimeout(dragEndTimer.current);
+      dragEndTimer.current = null;
+    }
+  }, []);
+
+  const clearProgrammaticTimer = useCallback(() => {
+    if (programmaticTimer.current) {
+      clearTimeout(programmaticTimer.current);
+      programmaticTimer.current = null;
+    }
+  }, []);
+
+  const scrollToIndex = useCallback((targetIndex: number, animated: boolean) => {
+    clearProgrammaticTimer();
+    programmatic.current = true;
+    scrollRef.current?.scrollTo({ y: targetIndex * ITEM_HEIGHT, animated });
+    programmaticTimer.current = setTimeout(() => {
+      programmaticTimer.current = null;
+      programmatic.current = false;
+    }, animated ? 450 : 100);
+  }, [clearProgrammaticTimer]);
+
+  useEffect(() => () => {
+    clearDragEndTimer();
+    clearProgrammaticTimer();
+  }, [clearDragEndTimer, clearProgrammaticTimer]);
+
   useEffect(() => {
-    if (!dragging.current) {
-      scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: mounted.current });
+    const needsInitialScroll = !mounted.current;
+    if (!dragging.current && (needsInitialScroll || lastIndex.current !== index)) {
+      scrollToIndex(index, mounted.current);
     }
     mounted.current = true;
     lastIndex.current = index;
-  }, [index]);
+  }, [index, scrollToIndex]);
 
   const chooseIndex = (nextIndex: number, haptic = true) => {
     const clamped = Math.max(0, Math.min(values.length - 1, nextIndex));
@@ -54,14 +87,17 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
   };
 
   const fromScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (programmatic.current) return;
     chooseIndex(Math.round(event.nativeEvent.contentOffset.y / ITEM_HEIGHT));
   };
 
   const nudge = (direction: 1 | -1) => {
+    clearDragEndTimer();
+    dragging.current = false;
     onFocus?.();
     const next = Math.max(0, Math.min(values.length - 1, lastIndex.current + direction));
     chooseIndex(next);
-    scrollRef.current?.scrollTo({ y: next * ITEM_HEIGHT, animated: true });
+    scrollToIndex(next, true);
   };
 
   const display = useCallback(
@@ -101,9 +137,35 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
           snapToInterval={ITEM_HEIGHT}
           decelerationRate="fast"
           contentContainerStyle={{ paddingVertical: ITEM_HEIGHT * 2 }}
-          onScrollBeginDrag={() => { dragging.current = true; onFocus?.(); }}
-          onScrollEndDrag={event => { dragging.current = false; fromScroll(event); }}
-          onMomentumScrollEnd={event => { dragging.current = false; fromScroll(event); }}
+          onScrollBeginDrag={() => {
+            clearDragEndTimer();
+            clearProgrammaticTimer();
+            programmatic.current = false;
+            dragging.current = true;
+            onFocus?.();
+          }}
+          onScrollEndDrag={event => {
+            fromScroll(event);
+            clearDragEndTimer();
+            const y = event.nativeEvent.contentOffset.y;
+            dragEndTimer.current = setTimeout(() => {
+              dragEndTimer.current = null;
+              if (programmatic.current || !dragging.current) return;
+              dragging.current = false;
+              chooseIndex(Math.round(y / ITEM_HEIGHT));
+            }, Platform.OS === 'web' ? 120 : 100);
+          }}
+          onMomentumScrollBegin={clearDragEndTimer}
+          onMomentumScrollEnd={event => {
+            clearDragEndTimer();
+            dragging.current = false;
+            if (programmatic.current) {
+              clearProgrammaticTimer();
+              programmatic.current = false;
+              return;
+            }
+            fromScroll(event);
+          }}
           onScroll={fromScroll}
           scrollEventThrottle={16}
         >

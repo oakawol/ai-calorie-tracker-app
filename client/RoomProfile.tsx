@@ -229,7 +229,7 @@ export default function RoomProfile({
   const [videoSelection, setVideoMessage] = useState<RoomMessage | null>(null);
   const isMessageAvailableRef = useRef(isMessageAvailable);
   isMessageAvailableRef.current = isMessageAvailable;
-  const messageAvailable = (message: RoomMessage) => !message.deleted && isMessageAvailableRef.current(message.id);
+  const messageAvailable = useCallback((message: RoomMessage) => !message.deleted && isMessageAvailableRef.current(message.id), []);
   const videoMessage = videoSelection && messageAvailable(videoSelection) ? videoSelection : null;
   useLayoutEffect(() => {
     if (videoSelection && !videoMessage) setVideoMessage(null);
@@ -398,12 +398,12 @@ export default function RoomProfile({
     });
   }, [me, room.id, room.members, visible]);
 
-  const selectTab = (next: RoomLibraryKind) => {
+  const selectTab = useCallback((next: RoomLibraryKind) => {
     if (next === tab) return;
     void hapticTabSelect();
     setTab(next);
     if (!libraryRef.current[next].loaded) void loadLibrary(next, true);
-  };
+  }, [loadLibrary, tab]);
 
   const saveNickname = async (member: RoomMember, forcedNickname?: string) => {
     if (savingNicknameRef.current || !mountedRef.current || !visibleRef.current || ownerRef.current !== me || roomIdRef.current !== room.id) return;
@@ -460,7 +460,7 @@ export default function RoomProfile({
     }
   };
 
-  const openDocument = async (message: RoomMessage) => {
+  const openDocument = useCallback(async (message: RoomMessage) => {
     if (!visibleRef.current || !mountedRef.current || openingDocumentRef.current || !messageAvailable(message)) return;
     const targetRoomId = room.id;
     const seq = ++documentOpenSeqRef.current;
@@ -498,7 +498,7 @@ export default function RoomProfile({
         setOpeningDocument('');
       }
     }
-  };
+  }, [me, messageAvailable, onToast, room.id]);
 
   const openVideo = useCallback((message: RoomMessage) => {
     if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me || message.deleted || !isMessageAvailableRef.current(message.id)) return;
@@ -517,7 +517,7 @@ export default function RoomProfile({
     }))), [current.items]);
   const mediaSize = Math.max(1, Math.floor((width - 32 - 8) / 3));
 
-  const header = (
+  const header = useMemo(() => (
     <View style={{ backgroundColor: dm.bg }}>
       <View style={{ height: 52, justifyContent: 'center', paddingHorizontal: 14 }}>
         <FeedbackPressable
@@ -623,7 +623,7 @@ export default function RoomProfile({
         })}
       </View>
     </View>
-  );
+  ), [avatar, dm, onClose, onCopyInvite, onCustomize, onMusic, onSearch, onViewAvatar, room.inviteCode, selectTab, tab, title]);
 
   const empty = (
     <View style={{ alignItems: 'center', paddingHorizontal: 32, paddingVertical: 54, gap: 8 }}>
@@ -660,7 +660,7 @@ export default function RoomProfile({
     </View>
   ) : null;
 
-  const renderDocument = ({ item }: { item: RoomMessage }) => {
+  const renderDocument = useCallback(({ item }: { item: RoomMessage }) => {
     const extension = (item.formatLabel || item.fileName?.split('.').pop() || 'FILE').slice(0, 8).toUpperCase();
     const size = sizeLabel(item.originalBytes || item.bytes);
     return (
@@ -684,9 +684,9 @@ export default function RoomProfile({
         {openingDocument === item.id ? <ActivityIndicator color={dm.accent} /> : <Download size={21} color={dm.accent} />}
       </FeedbackPressable>
     );
-  };
+  }, [dm, openDocument, openingDocument]);
 
-  const renderLink = ({ item }: { item: { key: string; message: RoomMessage; url: string; openUrl: string; isPreview: boolean } }) => {
+  const renderLink = useCallback(({ item }: { item: { key: string; message: RoomMessage; url: string; openUrl: string; isPreview: boolean } }) => {
     const preview = item.isPreview ? item.message.linkPreview : undefined;
     let host = preview?.host || '';
     if (!host) {
@@ -716,7 +716,7 @@ export default function RoomProfile({
         <ChevronRight size={20} color={dm.muted} />
       </FeedbackPressable>
     );
-  };
+  }, [dm, me, messageAvailable, onToast, room.id]);
 
   const mediaColumnWrapperStyle = useMemo(() => ({ gap: 4, paddingHorizontal: 16 }), []);
   const mediaContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18, gap: 4 }), [insets.bottom]);

@@ -172,11 +172,16 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
     throw new Error('The meal estimator is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
+  let tooLarge = false;
   try {
     const result = await response.text();
-    if (result.length > 65536) throw new Error('Response too large');
+    if (result.length > 262144) {
+      tooLarge = true;
+      throw new Error('Response too large');
+    }
     payload = JSON.parse(result);
   } catch {
+    if (tooLarge) throw new Error('The meal estimator returned too much data. Try describing fewer items at once.');
     throw new Error(signal.aborted ? 'Voice meal estimation timed out. Please try again.' : 'The meal estimator returned an unreadable result. Please try again.');
   }
   const candidate: unknown = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates[0] : null;
@@ -605,7 +610,7 @@ export function statedPacketCount(
   const scale = values.reduce((sum, amount) => sum + amount.scale, 0);
   if (!(scale > 0 && scale <= 20)) return { ambiguous: true };
   const count = values.every(amount => amount.count !== undefined)
-    ? values.reduce((sum, amount) => sum + amount.count!, 0) : undefined;
+    ? Number(values.reduce((sum, amount) => sum + amount.count!, 0).toFixed(2)) : undefined;
   return { scale, ...(count !== undefined ? { count } : {}), grams: scale * packGrams };
 }
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
@@ -675,11 +680,27 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
           }
           const grams = stated.grams ?? (packGrams ? stated.scale * packGrams : undefined);
           if (grams) scaled.serving_grams = Math.round(grams * 10) / 10;
-          const label = stated.count !== undefined
-            ? `${stated.count} ${stated.count === 1 ? 'pack' : 'packs'}`
+          const roundedCount = stated.count !== undefined ? Number(stated.count.toFixed(2)) : undefined;
+          const label = roundedCount !== undefined
+            ? `${roundedCount} ${roundedCount === 1 ? 'pack' : 'packs'}`
             : grams ? `${Math.round(grams * 10) / 10} g` : '1 pack';
+          // Scale ingredient macros proportionally alongside totals.
+          // Keep printed_per_serve_calories untouched because it represents
+          // the printed front-of-pack per-serve value used for SKU matching.
+          if (Array.isArray(gated.ingredients) && gated.ingredients.length) {
+            scaled.ingredients = gated.ingredients.map(item => ({
+              ...item,
+              quantity: gated.ingredients!.length === 1 ? label : item.quantity,
+              estimated_calories: Math.round(item.estimated_calories * stated.scale),
+              protein_g: Math.round(item.protein_g * stated.scale * 10) / 10,
+              carbs_g: Math.round(item.carbs_g * stated.scale * 10) / 10,
+              fat_g: Math.round(item.fat_g * stated.scale * 10) / 10,
+              ...(typeof item.fiber_g === 'number' ? { fiber_g: Math.round(item.fiber_g * stated.scale * 10) / 10 } : {}),
+              ...(typeof item.sugar_g === 'number' ? { sugar_g: Math.round(item.sugar_g * stated.scale * 10) / 10 } : {}),
+            }));
+          }
           scaled.quantity = label;
-          scaled.serving_description = grams && stated.count !== undefined
+          scaled.serving_description = grams && roundedCount !== undefined
             ? `${label} (${Math.round(grams * 10) / 10} g)` : label;
           gated = scaled as unknown as ScannerEstimate;
         }

@@ -40,7 +40,7 @@ function DiceFace({ value, color, size = 54 }: { value: number | null; color: st
   );
 }
 
-export default function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
+function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
   game: ChatGameState;
   me: string;
   busy: boolean;
@@ -62,6 +62,15 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
   // the existing safety timeout; the parent lock is independent.
   const [pending, setPending] = useState(false);
   const pendingRef = useRef<{ version: number; game: ChatGameState; sawDifferent: boolean; sawBusy: boolean } | null>(null);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (pendingTimerRef.current) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    pendingRef.current = null;
+    setPending(false);
+  }, [me]);
   useEffect(() => {
     const sent = pendingRef.current;
     if (!sent) return;
@@ -85,10 +94,15 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
   useEffect(() => {
     if (!pending) return undefined;
     const timer = setTimeout(() => {
+      pendingTimerRef.current = null;
       pendingRef.current = null;
       setPending(false);
     }, 8000);
-    return () => clearTimeout(timer);
+    pendingTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (pendingTimerRef.current === timer) pendingTimerRef.current = null;
+    };
   }, [pending]);
   const effectiveBusy = busy || pending;
   const [now, setNow] = useState(() => Date.now());
@@ -517,3 +531,5 @@ export default function ChatGameCard({ game, me, busy, onAction, onReopen, names
     </View>
   );
 }
+
+export default React.memo(ChatGameCard);

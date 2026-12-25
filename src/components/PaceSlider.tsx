@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, Text, View, type LayoutChangeEvent } from 'react-native';
 import AlertTriangle from 'lucide-react-native/icons/alert-triangle';
 import Check from 'lucide-react-native/icons/check';
 import { effectivePacePlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
@@ -43,6 +43,9 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   calorieFloorKcal?: number;
 }) {
   const [width, setWidth] = useState(0);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const originRef = useRef(0);
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const animation = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -50,6 +53,10 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const color = paceColor(rate, goal);
   const minRate = paceMin(goal);
   const maxRate = paceMax(goal);
+  const minRateRef = useRef(minRate);
+  minRateRef.current = minRate;
+  const maxRateRef = useRef(maxRate);
+  maxRateRef.current = maxRate;
   const paceLabel = paceDifficulty(rate, goal);
   const chips = goal === 'gain' ? GAIN_CHIPS : LOSE_CHIPS;
   const fraction = Math.min(1, Math.max(0, (rate - minRate) / (maxRate - minRate)));
@@ -59,6 +66,13 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   useEffect(() => () => {
     if (animation.current) clearInterval(animation.current);
   }, []);
+
+  useEffect(() => {
+    if (animation.current) {
+      clearInterval(animation.current);
+      animation.current = null;
+    }
+  }, [goal]);
 
   const applyRate = (next: number, strong = false) => {
     const clamped = snapPace(next, goal);
@@ -73,24 +87,39 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     else if (strong || crossedSection) void hapticStrongSelection();
     else void hapticStrongSnap();
   };
+  const applyRef = useRef(applyRate);
+  applyRef.current = applyRate;
 
-  const setFromX = (x: number) => {
-    if (!width) return;
-    if (animation.current) clearInterval(animation.current);
-    applyRate(minRate + Math.min(1, Math.max(0, x / width)) * (maxRate - minRate));
-  };
-
-  const setFromEvent = (event: GestureResponderEvent) => setFromX(event.nativeEvent.locationX);
-
-  const pan = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: setFromEvent,
-    onPanResponderMove: setFromEvent,
-    onPanResponderRelease: () => { void hapticStrongSelection(); },
-    onPanResponderTerminate: () => { void hapticTabSelect(); },
-    onPanResponderTerminationRequest: () => false,
-  });
+  const pan = useMemo(() => {
+    const setFromX = (x: number) => {
+      const w = widthRef.current;
+      if (!w || !Number.isFinite(x)) return;
+      if (animation.current) {
+        clearInterval(animation.current);
+        animation.current = null;
+      }
+      const min = minRateRef.current;
+      const max = maxRateRef.current;
+      applyRef.current(min + Math.min(1, Math.max(0, x / w)) * (max - min));
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: event => {
+        const { pageX, locationX } = event.nativeEvent;
+        if (Number.isFinite(pageX) && Number.isFinite(locationX)) {
+          originRef.current = pageX - locationX;
+        }
+        if (Number.isFinite(locationX)) setFromX(locationX);
+      },
+      onPanResponderMove: event => {
+        setFromX(event.nativeEvent.pageX - originRef.current);
+      },
+      onPanResponderRelease: () => { void hapticStrongSelection(); },
+      onPanResponderTerminate: () => { void hapticTabSelect(); },
+      onPanResponderTerminationRequest: () => false,
+    });
+  }, []);
 
   const animateTo = (target: number) => {
     if (animation.current) clearInterval(animation.current);
@@ -100,7 +129,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     animation.current = setInterval(() => {
       const progress = Math.min(1, (Date.now() - startedAt) / 380);
       const eased = 1 - Math.pow(1 - progress, 3);
-      applyRate(start + (target - start) * eased);
+      applyRef.current(start + (target - start) * eased);
       if (progress >= 1 && animation.current) {
         clearInterval(animation.current);
         animation.current = null;

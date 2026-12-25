@@ -29,6 +29,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
   const paceVeryHard = rate >= 0.9;
   const stepsVeryHard = (steps ?? 0) >= 12500;
   const previousRef = useRef({ step, goal, paceVeryHard, stepsVeryHard, noticeKey: notice?.key ?? '' });
+  const lastAnnouncedNameRef = useRef<string | null>(null);
 
   const scheduleHide = useCallback((delay = COMPANION_SPEAK_MS) => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -52,8 +53,10 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
 
   useEffect(() => {
     if (focus !== 'name' || !nameValid) return;
+    if (lastAnnouncedNameRef.current === firstName) return;
+    lastAnnouncedNameRef.current = firstName;
     speak(`Cool name, ${firstName}!`, 2000);
-  }, [firstName, focus, name, nameValid, speak]);
+  }, [firstName, focus, nameValid, speak]);
 
   useEffect(() => {
     const previous = previousRef.current;

@@ -137,13 +137,17 @@ export function mergeMissingMessages<T extends CacheMessageLike>(
   atFetchStart: T[] = [],
 ): T[] {
   const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
-  const knownIds = new Set(current.map(message => message.id));
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < current.length; i += 1) {
+    const id = current[i]!.id;
+    if (!indexById.has(id)) indexById.set(id, i);
+  }
   let merged: T[] | null = null;
   for (const message of incoming) {
-    if (!knownIds.has(message.id) && snapshotById.has(message.id)) continue;
-    if (knownIds.has(message.id)) {
-      const index = (merged ?? current).findIndex(item => item.id === message.id);
-      const local = (merged ?? current)[index];
+    const existingIndex = indexById.get(message.id);
+    if (existingIndex === undefined && snapshotById.has(message.id)) continue;
+    if (existingIndex !== undefined) {
+      const local = (merged ?? current)[existingIndex];
       const snapshot = snapshotById.get(message.id);
       if (local && snapshot && snapshot !== local && !local.queued) continue;
       // A fetched copy of a row already on screen can be newer
@@ -153,12 +157,12 @@ export function mergeMissingMessages<T extends CacheMessageLike>(
       if (local && fresherMessage(local, message) === message
         && !plainValuesEqual(local, message)) {
         merged ??= [...current];
-        merged[index] = message;
+        merged[existingIndex] = message;
       }
       continue;
     }
-    knownIds.add(message.id);
     merged ??= [...current];
+    indexById.set(message.id, merged.length);
     merged.push(message);
   }
   if (!merged) {

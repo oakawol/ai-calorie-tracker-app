@@ -107,12 +107,13 @@ async function readCache(strict = false): Promise<Cache> {
 }
 async function writeCache(cache: Cache): Promise<void> {
   const now = Date.now();
-  const entries = Object.entries(cache)
+  const valid = Object.entries(cache)
     .filter(([key, entry]) => cacheEntryFresh(entry, now)
       && (!entry.corrected || (entry.accountId && key === correctedCacheKey(entry.food.barcode!, entry.accountId))))
-    .sort((a, b) => b[1].savedAt - a[1].savedAt)
-    .slice(0, 300);
-  await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    .sort((a, b) => b[1].savedAt - a[1].savedAt);
+  const corrected = valid.filter(([, entry]) => entry.corrected);
+  const normal = valid.filter(([, entry]) => !entry.corrected).slice(0, 300);
+  await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries([...corrected, ...normal])));
 }
 // Cache writes run one at a time. A correction save and an
 // account deletion clear used to read the same snapshot and

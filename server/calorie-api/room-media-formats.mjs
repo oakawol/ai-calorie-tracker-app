@@ -1,7 +1,12 @@
 import fs from 'node:fs';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { svgDimensionsSafe } from './server-round18.mjs';
 import { svgUseExpansionSafe } from './server-round19.mjs';
+
+const inflateAsync = promisify(zlib.inflate);
+const inflateRawAsync = promisify(zlib.inflateRaw);
+const yieldToEventLoop = () => new Promise(resolve => setImmediate(resolve));
 
 const ROWS = [
   ['image', 'image/jpeg', 'jpg', 'JPEG', ['jpg', 'jpeg', 'jfif', 'pjpeg']],
@@ -459,6 +464,17 @@ export function readRoomMediaHead(filePath, maxBytes = 262144) {
   }
 }
 
+export async function readRoomMediaHeadAsync(filePath, maxBytes = 262144) {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
 function findEndOfCentralDirectory(buffer) {
   const min = Math.max(0, buffer.length - 65557);
   for (let offset = buffer.length - 22; offset >= min; offset -= 1) {
@@ -526,7 +542,7 @@ function makeDocumentPreviewBudget(options = {}) {
 }
 
 function zipEntryData(buffer, entry, maxBytes = DOCUMENT_PREVIEW_ENTRY_MAX_BYTES) {
-  if (!entry || entry.uncompressedSize > maxBytes || entry.flags & 1) return null;
+  if (!entry || entry.uncompressedSize > maxBytes || (entry.method === 0 && entry.compressedSize > maxBytes) || entry.flags & 1) return null;
   const offset = entry.localOffset;
   if (offset + 30 > buffer.length || buffer.readUInt32LE(offset) !== 0x04034b50) return null;
   const nameLength = buffer.readUInt16LE(offset + 26);
@@ -544,45 +560,100 @@ function zipEntryData(buffer, entry, maxBytes = DOCUMENT_PREVIEW_ENTRY_MAX_BYTES
   return null;
 }
 
+async function zipEntryDataAsync(buffer, entry, maxBytes = DOCUMENT_PREVIEW_ENTRY_MAX_BYTES) {
+  if (!entry || entry.uncompressedSize > maxBytes || (entry.method === 0 && entry.compressedSize > maxBytes) || entry.flags & 1) return null;
+  const offset = entry.localOffset;
+  if (offset + 30 > buffer.length || buffer.readUInt32LE(offset) !== 0x04034b50) return null;
+  const nameLength = buffer.readUInt16LE(offset + 26);
+  const extraLength = buffer.readUInt16LE(offset + 28);
+  const start = offset + 30 + nameLength + extraLength;
+  const end = start + entry.compressedSize;
+  if (end > buffer.length) return null;
+  const data = buffer.subarray(start, end);
+  try {
+    if (entry.method === 0) return Buffer.from(data);
+    if (entry.method === 8) return await inflateRawAsync(data, { maxOutputLength: maxBytes });
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const ZIP_DOCUMENT_EXTENSIONS = new Set(['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub']);
+const REQUIRED_ZIP_ENTRIES = {
+  docx: ['[Content_Types].xml', 'word/document.xml'],
+  xlsx: ['[Content_Types].xml', 'xl/workbook.xml'],
+  pptx: ['[Content_Types].xml', 'ppt/presentation.xml'],
+  odt: ['mimetype', 'content.xml'],
+  ods: ['mimetype', 'content.xml'],
+  odp: ['mimetype', 'content.xml'],
+  epub: ['mimetype', 'META-INF/container.xml'],
+};
+
 function unsafeZipEntryName(name) {
   return !name || name.startsWith('/') || name.split('/').includes('..') || /^[a-z]:/i.test(name);
+}
+
+function validateRoomDocumentHead(head, format) {
+  if (isExecutableSignature(head)) return { ok: false, error: 'That file type is not allowed.' };
+  if (!roomMediaSignatureOk(head, format.mimeType, `file.${format.extension}`)) {
+    return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
+  }
+  return { ok: true };
+}
+
+function validateRoomZipBuffer(buffer, format) {
+  const zip = zipEntries(buffer);
+  if (!zip) return { ok: false, error: 'That document package could not be read safely.' };
+  if (zip.totalUncompressed > 250 * 1024 * 1024) return { ok: false, error: 'That document expands too much to open safely.' };
+  if (zip.entries.some(entry => entry.method === 0 && entry.compressedSize !== entry.uncompressedSize)) {
+    return { ok: false, error: 'That document package could not be read safely.' };
+  }
+  if (zip.entries.some(entry => unsafeZipEntryName(entry.name) || entry.flags & 1)) {
+    return { ok: false, error: 'That document package is not safe to open.' };
+  }
+  if (zip.entries.some(entry => /(?:^|\/)vbaProject\.bin$/i.test(entry.name))) {
+    return { ok: false, error: 'Documents with macros are not allowed.' };
+  }
+  const names = new Set(zip.entries.map(entry => entry.name));
+  const required = REQUIRED_ZIP_ENTRIES[format.extension] || [];
+  if (required.some(name => !names.has(name))) {
+    return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
+  }
+  return { ok: true };
 }
 
 export function validateRoomDocumentFile(filePath, format) {
   const stat = fs.statSync(filePath);
   if (!stat.size) return { ok: false, error: 'That document is empty.' };
   const head = readRoomMediaHead(filePath, 262144);
-  if (isExecutableSignature(head)) return { ok: false, error: 'That file type is not allowed.' };
-  if (!roomMediaSignatureOk(head, format.mimeType, `file.${format.extension}`)) {
-    return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
-  }
-  if (['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub'].includes(format.extension)) {
-    const buffer = fs.readFileSync(filePath);
-    const zip = zipEntries(buffer);
-    if (!zip) return { ok: false, error: 'That document package could not be read safely.' };
-    if (zip.totalUncompressed > 250 * 1024 * 1024) return { ok: false, error: 'That document expands too much to open safely.' };
-    if (zip.entries.some(entry => unsafeZipEntryName(entry.name) || entry.flags & 1)) {
-      return { ok: false, error: 'That document package is not safe to open.' };
-    }
-    if (zip.entries.some(entry => /(?:^|\/)vbaProject\.bin$/i.test(entry.name))) {
-      return { ok: false, error: 'Documents with macros are not allowed.' };
-    }
-    const names = new Set(zip.entries.map(entry => entry.name));
-    const required = {
-      docx: ['[Content_Types].xml', 'word/document.xml'],
-      xlsx: ['[Content_Types].xml', 'xl/workbook.xml'],
-      pptx: ['[Content_Types].xml', 'ppt/presentation.xml'],
-      odt: ['mimetype', 'content.xml'],
-      ods: ['mimetype', 'content.xml'],
-      odp: ['mimetype', 'content.xml'],
-      epub: ['mimetype', 'META-INF/container.xml'],
-    }[format.extension] || [];
-    if (required.some(name => !names.has(name))) {
-      return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
-    }
+  const headCheck = validateRoomDocumentHead(head, format);
+  if (!headCheck.ok) return headCheck;
+  if (ZIP_DOCUMENT_EXTENSIONS.has(format.extension)) {
+    return validateRoomZipBuffer(fs.readFileSync(filePath), format);
   }
   if (format.extension === 'json') {
     try { JSON.parse(fs.readFileSync(filePath, 'utf8')); }
+    catch { return { ok: false, error: 'That JSON file could not be read.' }; }
+  }
+  return { ok: true };
+}
+
+export async function validateRoomDocumentFileAsync(filePath, format, preloadedHead = null) {
+  const stat = await fs.promises.stat(filePath);
+  if (!stat.size) return { ok: false, error: 'That document is empty.' };
+  const head = preloadedHead || await readRoomMediaHeadAsync(filePath, 262144);
+  const headCheck = validateRoomDocumentHead(head, format);
+  if (!headCheck.ok) return headCheck;
+  if (ZIP_DOCUMENT_EXTENSIONS.has(format.extension)) {
+    const buffer = await fs.promises.readFile(filePath);
+    await yieldToEventLoop();
+    return validateRoomZipBuffer(buffer, format);
+  }
+  if (format.extension === 'json') {
+    const text = await fs.promises.readFile(filePath, 'utf8');
+    await yieldToEventLoop();
+    try { JSON.parse(text); }
     catch { return { ok: false, error: 'That JSON file could not be read.' }; }
   }
   return { ok: true };
@@ -612,6 +683,70 @@ function cleanPreviewText(text, maxChars = 16000) {
   return { text: clean.slice(0, maxChars), truncated: clean.length > maxChars };
 }
 
+function findNextPdfStream(raw, fromPos, budget) {
+  let searchPos = fromPos;
+  while (searchPos < raw.length) {
+    if (!budget.check(1)) return null;
+    const marker = raw.indexOf('stream', searchPos);
+    if (marker < 0) return null;
+    if (marker >= 3 && raw.slice(marker - 3, marker) === 'end') {
+      searchPos = marker + 6;
+      continue;
+    }
+    let start = -1;
+    if (raw[marker + 6] === '\n') start = marker + 7;
+    else if (raw[marker + 6] === '\r' && raw[marker + 7] === '\n') start = marker + 8;
+    else {
+      searchPos = marker + 6;
+      continue;
+    }
+    let endSearch = start;
+    while (endSearch < raw.length) {
+      if (!budget.check(1)) return null;
+      const endMarker = raw.indexOf('endstream', endSearch);
+      if (endMarker < 0) return null;
+      if (endMarker > start && raw[endMarker - 1] === '\n') {
+        const end = endMarker >= start + 2 && raw[endMarker - 2] === '\r' ? endMarker - 2 : endMarker - 1;
+        return { marker, start, end, nextPos: endMarker + 9 };
+      }
+      endSearch = endMarker + 9;
+    }
+    return null;
+  }
+  return null;
+}
+
+function pdfStreamHasFilter(raw, marker) {
+  const dictStart = raw.lastIndexOf('<<', marker);
+  const dictHeader = dictStart >= 0 && marker - dictStart <= 4096
+    ? raw.slice(dictStart, marker)
+    : raw.slice(Math.max(0, marker - 512), marker);
+  return /\/Filter\b/.test(dictHeader);
+}
+
+function looksLikeZlibStream(buffer) {
+  return buffer.length >= 2 && buffer[0] === 0x78
+    && (buffer[1] === 0x01 || buffer[1] === 0x5e || buffer[1] === 0x9c || buffer[1] === 0xda);
+}
+
+function appendPdfTextPieces(text, pieces, totalLength, maxLength = 24000) {
+  for (const item of text.matchAll(/\((?:\\.|[^\\)]){1,500}\)\s*Tj/g)) {
+    const value = item[0].slice(1, item[0].lastIndexOf(')')).replace(/\\([()\\])/g, '$1');
+    pieces.push(value);
+    totalLength += value.length + 1;
+    if (totalLength >= maxLength) return totalLength;
+  }
+  for (const item of text.matchAll(/\[([\s\S]{0,2000}?)\]\s*TJ/g)) {
+    for (const part of item[1].matchAll(/\((?:\\.|[^\\)]){1,500}\)/g)) {
+      const value = part[0].slice(1, -1).replace(/\\([()\\])/g, '$1');
+      pieces.push(value);
+      totalLength += value.length + 1;
+      if (totalLength >= maxLength) return totalLength;
+    }
+  }
+  return totalLength;
+}
+
 function pdfPreview(buffer, budget) {
   const raw = buffer.toString('latin1');
   const warnings = [];
@@ -619,26 +754,29 @@ function pdfPreview(buffer, budget) {
   const pageCount = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
   const title = raw.match(/\/Title\s*\(([^)]{1,200})\)/)?.[1]?.replace(/\\([()\\])/g, '$1') || '';
   const pieces = [];
-  const streamPattern = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let match;
+  let totalLength = 0;
+  let pos = 0;
   let streams = 0;
-  while ((match = streamPattern.exec(raw)) && streams < 80 && pieces.join(' ').length < 24000) {
+  while (streams < 80 && totalLength < 24000) {
     if (!budget.check(1)) break;
+    const found = findNextPdfStream(raw, pos, budget);
+    if (!found) break;
+    pos = found.nextPos;
     streams += 1;
-    let content = Buffer.from(match[1], 'latin1');
+    let content = Buffer.from(raw.slice(found.start, found.end), 'latin1');
     const outputCap = Math.min(DOCUMENT_PREVIEW_ENTRY_MAX_BYTES, budget.remainingBytes);
-    try { content = zlib.inflateSync(content, { maxOutputLength: outputCap }); } catch { /* plain stream */ }
-    if (content.length > outputCap) content = content.subarray(0, outputCap);
-    budget.spend(content.length);
-    const text = content.toString('latin1');
-    for (const item of text.matchAll(/\((?:\\.|[^\\)]){1,500}\)\s*Tj/g)) {
-      pieces.push(item[0].slice(1, item[0].lastIndexOf(')')).replace(/\\([()\\])/g, '$1'));
-    }
-    for (const item of text.matchAll(/\[([\s\S]{0,2000}?)\]\s*TJ/g)) {
-      for (const part of item[1].matchAll(/\((?:\\.|[^\\)]){1,500}\)/g)) {
-        pieces.push(part[0].slice(1, -1).replace(/\\([()\\])/g, '$1'));
+    const hasFilter = pdfStreamHasFilter(raw, found.marker);
+    if (hasFilter || looksLikeZlibStream(content)) {
+      try {
+        content = zlib.inflateSync(content, { maxOutputLength: outputCap });
+      } catch {
+        budget.spend(Math.min(content.length, outputCap));
+        continue;
       }
     }
+    if (content.length > outputCap) content = content.subarray(0, outputCap);
+    budget.spend(content.length);
+    totalLength = appendPdfTextPieces(content.toString('latin1'), pieces, totalLength);
   }
   const cleaned = cleanPreviewText(pieces.join(' ').replace(/\s+/g, ' '));
   if (budget.exhausted) warnings.push('Preview stopped at the safe time or size limit.');
@@ -743,4 +881,118 @@ export function roomDocumentPreviewFromBuffer(buffer, format, fileName, options 
 export function roomDocumentPreview(filePath, format, fileName, options = {}) {
   const buffer = fs.readFileSync(filePath);
   return roomDocumentPreviewFromBuffer(buffer, format, fileName, options);
+}
+
+async function pdfPreviewAsync(buffer, budget) {
+  const raw = buffer.toString('latin1');
+  const warnings = [];
+  if (/\/(?:JavaScript|JS|OpenAction|Launch|EmbeddedFile)\b/.test(raw)) warnings.push('This PDF contains active content. It is shown as text only.');
+  const pageCount = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
+  const title = raw.match(/\/Title\s*\(([^)]{1,200})\)/)?.[1]?.replace(/\\([()\\])/g, '$1') || '';
+  const pieces = [];
+  let totalLength = 0;
+  let pos = 0;
+  let streams = 0;
+  while (streams < 80 && totalLength < 24000) {
+    if (!budget.check(1)) break;
+    const found = findNextPdfStream(raw, pos, budget);
+    if (!found) break;
+    pos = found.nextPos;
+    streams += 1;
+    let content = Buffer.from(raw.slice(found.start, found.end), 'latin1');
+    const outputCap = Math.min(DOCUMENT_PREVIEW_ENTRY_MAX_BYTES, budget.remainingBytes);
+    const hasFilter = pdfStreamHasFilter(raw, found.marker);
+    if (hasFilter || looksLikeZlibStream(content)) {
+      try {
+        content = await inflateAsync(content, { maxOutputLength: outputCap });
+      } catch {
+        budget.spend(Math.min(content.length, outputCap));
+        if (streams % 8 === 0) await yieldToEventLoop();
+        continue;
+      }
+    }
+    if (content.length > outputCap) content = content.subarray(0, outputCap);
+    budget.spend(content.length);
+    totalLength = appendPdfTextPieces(content.toString('latin1'), pieces, totalLength);
+    if (streams % 8 === 0) await yieldToEventLoop();
+  }
+  const cleaned = cleanPreviewText(pieces.join(' ').replace(/\s+/g, ' '));
+  if (budget.exhausted) warnings.push('Preview stopped at the safe time or size limit.');
+  return { title, pageCount: pageCount || undefined, warnings, ...cleaned, truncated: cleaned.truncated || budget.exhausted };
+}
+
+async function zipDocumentPreviewAsync(buffer, format, budget) {
+  const zip = zipEntries(buffer);
+  if (!zip) return { text: '', truncated: false, entries: [], warnings: ['This package could not be previewed safely.'] };
+  const entries = zip.entries.filter(entry => !entry.name.endsWith('/')).slice(0, 200)
+    .map(entry => ({ name: entry.name.slice(0, 180), bytes: entry.uncompressedSize }));
+  const wanted = {
+    docx: [/^word\/document\.xml$/],
+    xlsx: [/^xl\/sharedStrings\.xml$/, /^xl\/worksheets\/sheet\d+\.xml$/],
+    pptx: [/^ppt\/slides\/slide\d+\.xml$/],
+    odt: [/^content\.xml$/],
+    ods: [/^content\.xml$/],
+    odp: [/^content\.xml$/],
+    epub: [/\.(?:xhtml|html|htm)$/i],
+    zip: [],
+  }[format.extension] || [];
+  const pieces = [];
+  for (const entry of zip.entries) {
+    if (!wanted.some(pattern => pattern.test(entry.name))) continue;
+    const entryCap = Math.min(DOCUMENT_PREVIEW_ENTRY_MAX_BYTES, budget.remainingBytes);
+    if (!budget.check(1) || entry.uncompressedSize > entryCap) {
+      budget.exhausted = true;
+      break;
+    }
+    const data = await zipEntryDataAsync(buffer, entry, entryCap);
+    if (!data) continue;
+    budget.spend(data.length);
+    const text = xmlToText(data.toString('utf8'));
+    if (text) pieces.push(text);
+    if (budget.exhausted) break;
+    if (pieces.join('\n\n').length > 24000) break;
+    await yieldToEventLoop();
+  }
+  const cleaned = cleanPreviewText(pieces.join('\n\n'));
+  return {
+    ...cleaned,
+    truncated: cleaned.truncated || budget.exhausted,
+    entries,
+    warnings: budget.exhausted ? ['Preview stopped at the safe time or size limit.'] : [],
+  };
+}
+
+export async function roomDocumentPreviewFromBufferAsync(buffer, format, fileName, options = {}) {
+  const base = {
+    kind: 'document',
+    format: format.label,
+    fileName,
+    bytes: buffer.length,
+    safePreview: true,
+    entries: [],
+    warnings: [],
+    title: '',
+    text: '',
+    truncated: false,
+  };
+  const budget = makeDocumentPreviewBudget(options);
+  if (format.extension === 'pdf') return { ...base, ...(await pdfPreviewAsync(buffer, budget)) };
+  if (['doc', 'xls', 'ppt'].includes(format.extension)) {
+    await yieldToEventLoop();
+    return { ...base, ...legacyOfficePreview(buffer, budget) };
+  }
+  if (ZIP_DOCUMENT_EXTENSIONS.has(format.extension)) {
+    return { ...base, ...(await zipDocumentPreviewAsync(buffer, format, budget)) };
+  }
+  const textBuffer = buffer.subarray(0, Math.min(buffer.length, 256 * 1024));
+  let text = textBuffer.toString('utf8');
+  if (format.extension === 'rtf') {
+    text = text.replace(/\\par[d]?\b/g, '\n').replace(/\\'[0-9a-f]{2}/gi, ' ')
+      .replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '');
+  }
+  if (format.extension === 'json' && textBuffer.length === buffer.length) {
+    try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* validation already ran */ }
+  }
+  const cleaned = cleanPreviewText(text);
+  return { ...base, ...cleaned, truncated: cleaned.truncated || textBuffer.length < buffer.length };
 }

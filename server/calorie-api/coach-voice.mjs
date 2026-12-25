@@ -268,7 +268,7 @@ export function subtractEchoReference(mic, reference) {
     bestOffset + tap >= 0 && bestOffset + tap + micSamples.length <= referenceSamples.length);
   if (!taps.length || bestScore < 0.04) {
     return {
-      bytes: mic, echoRemoved: false,
+      buffer: mic, echoRemoved: false,
       correlation: Math.sqrt(Math.max(0, Math.min(1, bestScore))),
       residualLevel: originalLevel, delaySamples: bestOffset,
     };
@@ -276,10 +276,8 @@ export function subtractEchoReference(mic, reference) {
   const size = taps.length;
   const matrix = Array.from({ length: size }, () => new Array(size).fill(0));
   const vector = new Array(size).fill(0);
-  let micEnergy = 0;
   for (let index = 0; index < micSamples.length; index += 2) {
     const micValue = micSamples[index] ?? 0;
-    micEnergy += micValue * micValue;
     const values = taps.map(tap => referenceSamples[bestOffset + tap + index] ?? 0);
     for (let row = 0; row < size; row += 1) {
       vector[row] = (vector[row] ?? 0) + micValue * (values[row] ?? 0);
@@ -299,17 +297,19 @@ export function subtractEchoReference(mic, reference) {
   if (coefficientMass > 2.5) coefficients = coefficients.map(value => value * 2.5 / coefficientMass);
   const residualSamples = new Float32Array(micSamples.length);
   let residualEnergy = 0;
+  let fullMicEnergy = 0;
   for (let index = 0; index < micSamples.length; index += 1) {
     let echo = 0;
     for (let tapIndex = 0; tapIndex < taps.length; tapIndex += 1) {
       echo += (coefficients[tapIndex] ?? 0)
         * (referenceSamples[bestOffset + (taps[tapIndex] ?? 0) + index] ?? 0);
     }
-    const residual = Math.max(-1, Math.min(1, (micSamples[index] ?? 0) - echo));
+    const micValue = micSamples[index] ?? 0;
+    fullMicEnergy += micValue * micValue;
+    const residual = Math.max(-1, Math.min(1, micValue - echo));
     residualSamples[index] = residual;
     residualEnergy += residual * residual;
   }
-  const fullMicEnergy = micEnergy * 2;
   const explained = fullMicEnergy > 0 ? 1 - residualEnergy / fullMicEnergy : 0;
   const correlation = Math.sqrt(Math.max(0, Math.min(1, explained)));
   if (correlation < 0.30) {
@@ -562,8 +562,8 @@ export class GeminiLiveSocket {
         this.open = true;
         clearTimeout(connectTimer);
         const rest = handshake.subarray(split + 4);
-        if (rest.length) this.readFrames(rest);
         this.onEvent?.({ type: 'socket_open' });
+        if (rest.length) this.readFrames(rest);
         return;
       }
       this.readFrames(chunk);
@@ -662,12 +662,14 @@ export class GeminiLiveSocket {
       this.fragmentBytes = 0;
       this.fragmentOpcode = 0;
       if (fullOpcode !== 0x1 && fullOpcode !== 0x2) continue;
+      let payloadJson;
       try {
-        const payloadJson = JSON.parse(full.toString('utf8'));
-        for (const event of normalizeGeminiLiveEvent(payloadJson)) this.onEvent?.(event);
+        payloadJson = JSON.parse(full.toString('utf8'));
       } catch {
         this.fail(new Error('Gemini Live sent an unreadable message'));
+        continue;
       }
+      for (const event of normalizeGeminiLiveEvent(payloadJson)) this.onEvent?.(event);
     }
   }
 

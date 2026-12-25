@@ -618,7 +618,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       return started;
     });
     recordedOperationRef.current = start;
-    if (!await start || generation !== generationRef.current) return;
+    const started = await start;
+    if (generation !== generationRef.current || !focusedRef.current || AppState.currentState === 'background') return;
+    if (!started) throw new Error('Voice recording could not start. Please try again.');
     setRecordingState('recording');
     recordingStateRef.current = 'recording';
     setBusy(false);

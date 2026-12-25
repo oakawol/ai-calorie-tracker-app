@@ -1339,21 +1339,37 @@ export interface QueuedRoomEntry {
 // inside it. Everything else sorts by createdAt, and the
 // client id breaks exact ties so the order never depends on
 // which snapshot a flusher happened to hold.
+const EPOCH_MS_FLOOR = 1_000_000_000_000;
+
 export function compareQueuedEntries(
   a: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex' | 'queueSeq'>,
   b: Pick<QueuedRoomEntry, 'clientId' | 'createdAt' | 'albumId' | 'albumIndex' | 'queueSeq'>,
 ): number {
-  // Reserved tap order wins. An album shares one sequence for
-  // its whole block however many photos it holds, so the block
-  // total never spreads it across later taps in the same
-  // millisecond, and photos order by album index inside it.
-  if (typeof a.queueSeq === 'number' && typeof b.queueSeq === 'number'
-    && a.queueSeq !== b.queueSeq) {
-    return a.queueSeq - b.queueSeq;
-  }
-  const baseAt = (entry: typeof a) => entry.albumId
-    ? entry.createdAt - (entry.albumIndex ?? 0)
-    : entry.createdAt;
+  const baseAt = (entry: typeof a) => {
+    const base = entry.albumId
+      ? entry.createdAt - (entry.albumIndex ?? 0)
+      : entry.createdAt;
+    return Number.isFinite(base) ? base : 0;
+  };
+  // Single consistent total-order tuple across entries with and without
+  // queueSeq so sorting is strictly transitive. Production queueSeq is a
+  // monotonic epoch-ms timestamp on the same timeline as baseAt (group 0);
+  // non-epoch counter queueSeq values sort in group 1 so they cannot
+  // invert legacy epoch-ms entries.
+  const orderTuple = (entry: typeof a): [number, number] => {
+    const base = baseAt(entry);
+    if (typeof entry.queueSeq === 'number' && Number.isFinite(entry.queueSeq)) {
+      return entry.queueSeq >= EPOCH_MS_FLOOR
+        ? [0, entry.queueSeq]
+        : [1, entry.queueSeq];
+    }
+    return [base >= EPOCH_MS_FLOOR ? 0 : 1, base];
+  };
+  const [groupA, keyA] = orderTuple(a);
+  const [groupB, keyB] = orderTuple(b);
+  if (groupA !== groupB) return groupA - groupB;
+  const keyDiff = keyA - keyB;
+  if (keyDiff !== 0) return keyDiff;
   const baseDiff = baseAt(a) - baseAt(b);
   if (baseDiff !== 0) return baseDiff;
   if (a.albumId && a.albumId === b.albumId) {
@@ -1512,7 +1528,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         lensSpec: cleanFaceLensSpec(entry.lensSpec) ?? undefined,
         lensOverlayUri: typeof entry.lensOverlayUri === 'string' ? entry.lensOverlayUri : undefined,
         steps: cleanStepsSnapshot(entry.steps) ?? undefined,
-        createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
+        createdAt: typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) ? entry.createdAt : Date.now(),
         attempts: typeof entry.attempts === 'number' ? entry.attempts : 0,
         queueSeq: typeof entry.queueSeq === 'number' && Number.isFinite(entry.queueSeq) ? entry.queueSeq : undefined,
       });

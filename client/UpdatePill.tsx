@@ -11,6 +11,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
 import { FeedbackPressable } from './Motion';
+import { useMotionAppState } from './motionEnvironment';
 import { useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 export default function UpdatePill() {
@@ -19,6 +20,7 @@ export default function UpdatePill() {
   const pathname = usePathname();
   const canPresent = useAppOverlayPresentation(pathname);
   const { isDark } = useAppTheme();
+  const appState = useMotionAppState();
   const onboarding = pathname === '/onboarding';
   const supported = getAppUpdateInfo().supported;
   const updates = Updates.useUpdates();
@@ -53,10 +55,10 @@ export default function UpdatePill() {
   }, [state]);
 
   useEffect(() => {
-    if (!supported || !canPresent || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
+    if (!supported || !canPresent || appState !== 'active' || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
     const timer = setInterval(() => setDots(value => (value % 3) + 1), 420);
     return () => clearInterval(timer);
-  }, [canPresent, dismissedKey, state, supported, updateKey]);
+  }, [appState, canPresent, dismissedKey, state, supported, updateKey]);
 
   // Background checks run every 2 minutes. Showing Checking each time
   // flashes the pill over the header for no reason.

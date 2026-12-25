@@ -205,7 +205,11 @@ export function validateEstimate(value: unknown, options: {
   };
   const optionalText = (field: 'brand' | 'product_variant' | 'quantity' | 'transcript' | 'source_name' | 'source_url') => {
     const value = data[field];
-    return typeof value === 'string' && value.trim() && value.length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200) ? { [field]: value.trim() } : {};
+    if (typeof value !== 'string') return {};
+    const trimmed = value.trim();
+    if (!trimmed || value.length > (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200)) return {};
+    if (field !== 'transcript' && badWord(trimmed)) return {};
+    return { [field]: trimmed };
   };
   const round1 = (n: number) => Math.round(n * 10) / 10;
   const rawBadges = Array.isArray(data.source_badges)
@@ -493,11 +497,16 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
     throw new Error('The meal scanner is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
+  let tooLarge = false;
   try {
     const text = await response.text();
-    if (text.length > 65536) throw new Error('Response too large');
+    if (text.length > 262144) {
+      tooLarge = true;
+      throw new Error('Response too large');
+    }
     payload = JSON.parse(text);
   } catch {
+    if (tooLarge) throw new Error('The scanner returned too much data. Try a clearer, simpler photo.');
     throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'The scanner returned an unreadable estimate. Try a clearer photo.');
   }
   const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];

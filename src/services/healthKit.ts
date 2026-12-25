@@ -412,34 +412,38 @@ export async function readStepsDetail(range: StepsRange, accountId?: string): Pr
     [module.WorkoutActivityType.running, 'Running'],
     [module.WorkoutActivityType.hiking, 'Hiking'],
   ]);
-  const workoutSessions: WalkingSession[] = (await Promise.all(
-    (workouts ?? []).filter(w => workoutLabels.has(w.workoutActivityType)).slice(0, 30).map(async (workout): Promise<WalkingSession | null> => {
-    const start = workout.startDate.getTime(); const end = workout.endDate.getTime();
-    if (!(end > start)) return null;
-    const source = workout.sourceRevision.source.name || null;
-    if (source) sources.add(source);
-    const durationMinutes = workout.duration.quantity > 0 ? workout.duration.quantity / 60 : (end - start) / 60000;
-    const stepsStat = await module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], {
-      unit: 'count',
-      filter: { date: { startDate: workout.startDate, endDate: workout.endDate, strictStartDate: true, strictEndDate: true } },
-    }).catch(() => null);
-    const distanceMeters = nonnegative(workout.totalDistance?.quantity)
-      ?? intervalValueForWindow(distanceInputs, start, end, source);
-    return {
-      id: `workout-${workout.uuid}`,
-      kind: 'workout',
-      label: workoutLabels.get(workout.workoutActivityType) ?? 'Workout',
-      start: workout.startDate.toISOString(), end: workout.endDate.toISOString(),
-      durationMinutes,
-      steps: nonnegative(stepsStat?.sumQuantity?.quantity),
-      distanceMeters,
-      activeCalories: nonnegative(workout.totalEnergyBurned?.quantity)
-        ?? intervalValueForWindow(energyInputs, start, end, source),
-      paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
-      source,
-    };
-    }),
-  )).filter((session): session is WalkingSession => session !== null);
+  const rawWorkouts = (workouts ?? []).filter(w => workoutLabels.has(w.workoutActivityType)).slice(0, 30);
+  const workoutSessions: WalkingSession[] = [];
+  for (let i = 0; i < rawWorkouts.length; i += 5) {
+    const batch = rawWorkouts.slice(i, i + 5);
+    const batchSessions = await Promise.all(batch.map(async (workout): Promise<WalkingSession | null> => {
+      const start = workout.startDate.getTime(); const end = workout.endDate.getTime();
+      if (!(end > start)) return null;
+      const source = workout.sourceRevision.source.name || null;
+      if (source) sources.add(source);
+      const durationMinutes = workout.duration.quantity > 0 ? workout.duration.quantity / 60 : (end - start) / 60000;
+      const stepsStat = await module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], {
+        unit: 'count',
+        filter: { date: { startDate: workout.startDate, endDate: workout.endDate, strictStartDate: true, strictEndDate: true } },
+      }).catch(() => null);
+      const distanceMeters = nonnegative(workout.totalDistance?.quantity)
+        ?? intervalValueForWindow(distanceInputs, start, end, source);
+      return {
+        id: `workout-${workout.uuid}`,
+        kind: 'workout',
+        label: workoutLabels.get(workout.workoutActivityType) ?? 'Workout',
+        start: workout.startDate.toISOString(), end: workout.endDate.toISOString(),
+        durationMinutes,
+        steps: nonnegative(stepsStat?.sumQuantity?.quantity),
+        distanceMeters,
+        activeCalories: nonnegative(workout.totalEnergyBurned?.quantity)
+          ?? intervalValueForWindow(energyInputs, start, end, source),
+        paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
+        source,
+      };
+    }));
+    for (const session of batchSessions) if (session !== null) workoutSessions.push(session);
+  }
 
   const derived = deriveWalkingSessions(stepInputs, {
     distanceRecords: distanceInputs, energyRecords: energyInputs,

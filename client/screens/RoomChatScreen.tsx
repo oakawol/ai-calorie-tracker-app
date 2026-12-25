@@ -3452,6 +3452,7 @@ export default function RoomChatScreen() {
   const revealedOpeningRef = useRef<number | null>(null);
   const openingFrameRef = useRef<number | null>(null);
   const openingRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unreadHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openingWatchRef = useRef<{ token: number; started: number; requested: string | null } | null>(null);
   const openingVisibleRef = useRef<{ token: number; keys: Set<string> } | null>(null);
   const openingLatestRef = useRef({ token: 0, ready: false, warmCache: false, loading: true, awaitingUnread: false, anchorId: null as string | null });
@@ -3460,8 +3461,10 @@ export default function RoomChatScreen() {
   const clearOpeningWork = useCallback(() => {
     if (openingFrameRef.current !== null) cancelAnimationFrame(openingFrameRef.current);
     if (openingRetryRef.current !== null) clearTimeout(openingRetryRef.current);
+    if (unreadHighlightTimerRef.current !== null) clearTimeout(unreadHighlightTimerRef.current);
     openingFrameRef.current = null;
     openingRetryRef.current = null;
+    unreadHighlightTimerRef.current = null;
   }, []);
   const revealOpeningPosition = useCallback((token: number) => {
     if (openRoomTokenRef.current !== token || revealedOpeningRef.current === token) return;
@@ -3513,6 +3516,12 @@ export default function RoomChatScreen() {
   const refreshRoomsSeqRef = useRef(0);
   const freshRoomListGenerationRef = useRef(-1);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (toastTimer.current) { clearTimeout(toastTimer.current); toastTimer.current = null; }
+    if (secretHideTimerRef.current) { clearTimeout(secretHideTimerRef.current); secretHideTimerRef.current = null; }
+    if (fullImageTapTimerRef.current) { clearTimeout(fullImageTapTimerRef.current); fullImageTapTimerRef.current = null; }
+    if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
+  }, []);
   const recordingNativeErrorRef = useRef<(() => void) | null>(null);
   const recorder = useAudioRecorder(ROOM_VOICE_RECORDING_OPTIONS, status => {
     if (status.hasError || status.mediaServicesDidReset) recordingNativeErrorRef.current?.();
@@ -4717,7 +4726,11 @@ export default function RoomChatScreen() {
           trulyAtEndRef.current = false;
         }
         setUnreadHighlight(new Set(freshUnreadIds));
-        setTimeout(() => { if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) setUnreadHighlight(new Set()); }, 3200);
+        if (unreadHighlightTimerRef.current !== null) clearTimeout(unreadHighlightTimerRef.current);
+        unreadHighlightTimerRef.current = setTimeout(() => {
+          unreadHighlightTimerRef.current = null;
+          if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) setUnreadHighlight(new Set());
+        }, 3200);
       }
     } catch (e) {
       // Offline with cache keeps the chat readable. No error wall.
@@ -5690,7 +5703,7 @@ export default function RoomChatScreen() {
   // the panel fetches once so the open panel is never stale.
   const musicStatus = music?.status ?? null;
   useEffect(() => {
-    if (!activeRoomId || (!screenFocused && musicStatus !== 'playing' && musicStatus !== 'paused')) return undefined;
+    if (!activeRoomId || (!screenFocused && musicStatus !== 'playing')) return undefined;
     const roomId = activeRoomId;
     const captured = captureAccount();
     const refreshMusic = () => {
@@ -5708,7 +5721,9 @@ export default function RoomChatScreen() {
       musicExpandFetchRef.current = '';
     }
     if (!musicExpanded && musicStatus !== 'playing' && musicStatus !== 'paused') return undefined;
-    const timer = setInterval(refreshMusic, 25000);
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') refreshMusic();
+    }, 25000);
     return () => clearInterval(timer);
   }, [activeRoomId, applyMusic, musicExpanded, musicStatus, captureAccount, isCapturedAccountCurrent, screenFocused]);
 
@@ -7066,7 +7081,9 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     if (!queue.length) return;
-    const timer = setInterval(() => void flushQueue(), 20000);
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void flushQueue();
+    }, 20000);
     return () => clearInterval(timer);
   }, [queue.length, flushQueue]);
 
@@ -8492,7 +8509,7 @@ export default function RoomChatScreen() {
     });
   };
 
-  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; caption: string }) => {
+  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; caption: string; width?: number; height?: number; fileSize?: number; fileName?: string }) => {
     const context = takeCameraContext();
     if (!context) return;
     void act(async () => {
@@ -8503,8 +8520,9 @@ export default function RoomChatScreen() {
         roomId: context.roomId,
         clientMessageId: newClientMessageId(),
         fileUri: result.uri,
+        fileSize: result.fileSize,
         mimeType: result.mimeType,
-        fileName: `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`,
+        fileName: result.fileName || `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`,
         caption: mediaCaption,
         replyTo: context.replyToId,
         durationMs: result.durationMs,
@@ -9220,6 +9238,10 @@ export default function RoomChatScreen() {
     () => JSON.stringify((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
     [activeRoom?.members],
   );
+  const namesByUserId = useMemo(
+    () => Object.fromEntries((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
+    [activeRoom?.members],
+  );
   const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
@@ -9703,7 +9725,7 @@ export default function RoomChatScreen() {
               game={message.game}
               me={me}
               busy={gameBusyIds.has(message.id)}
-              namesByUserId={Object.fromEntries(room.members.map(member => [member.userId, memberDisplayName(member)]))}
+              namesByUserId={namesByUserId}
               onReopen={() => void reopenChatGame(message)}
               onAction={action => void handleGameAction(message, action)}
             />
@@ -9752,7 +9774,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, replyTo, roomSearch]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
   const chatRowContextKey = [chatCalendarKey, activeRoomId ?? '', roomSearch.trim() ? 'search' : 'chat', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');

@@ -40,18 +40,19 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'saved-preview' | 'permission' | 
 type VideoModule = typeof import('expo-video');
 type VideoSource = { uri: string; headers: Record<string, string> };
 
-const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset, onRetrySource }: {
+const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset, scrubbingRef, onRetrySource }: {
   source: VideoSource;
   module: VideoModule;
   durationFallbackSeconds: number;
   bottomInset: number;
+  scrubbingRef: React.MutableRefObject<boolean>;
   onRetrySource: () => Promise<VideoSource>;
 }) {
   const { VideoView, useVideoPlayer } = module;
   const player = useVideoPlayer(source, instance => {
     instance.loop = false;
     instance.preservesPitch = true;
-    instance.timeUpdateEventInterval = 0.1;
+    instance.timeUpdateEventInterval = 0.25;
     instance.bufferOptions = {
       preferredForwardBufferDuration: 30,
       waitsToMinimizeStalling: true,
@@ -75,7 +76,6 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   const [scrubTime, setScrubTime] = useState(0);
   const playingRef = useRef(true);
   const speedRef = useRef<RoomVideoSpeed>(1);
-  const scrubbingRef = useRef(false);
   const scrubPositionRef = useRef(0);
   const trackWidthRef = useRef(1);
   const lastSeekAtRef = useRef(0);
@@ -88,8 +88,9 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     return () => {
       playerLifecycleRef.current += 1;
       retryingRef.current = false;
+      scrubbingRef.current = false;
     };
-  }, [player]);
+  }, [player, scrubbingRef]);
 
   const showFlash = useCallback((nextSpeed: RoomVideoSpeed | null, icon: 'play' | 'pause' | null) => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -117,7 +118,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       }),
       player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
         if (!scrubbingRef.current) setCurrentTime(nextTime);
-        setBufferedPosition(nextBuffered);
+        setBufferedPosition(prev => Math.abs(prev - nextBuffered) < 0.2 ? prev : nextBuffered);
         if (player.duration > 0) setDuration(player.duration);
       }),
       player.addListener('playToEnd', () => {
@@ -398,12 +399,14 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const keyRef = useRef(messageKey);
   keyRef.current = messageKey;
   const [session] = useState(createChatMediaSession);
+  const scrubbingRef = useRef(false);
   const viewGenerationRef = useRef(0);
   const dragY = useStableAnimatedValue(0);
 
   const invalidateViewer = useCallback(() => {
     // Invalidate before stopAnimation: RN also invokes interrupted animation callbacks.
     session.close();
+    scrubbingRef.current = false;
     modalShownRef.current = false;
     viewGenerationRef.current += 1;
     dragY.stopAnimation();
@@ -532,14 +535,18 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const dragGenerationRef = useRef(-1);
   const dismissPan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) =>
-      session.isOpen() && gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
+      session.isOpen() && !scrubbingRef.current && gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
     onPanResponderGrant: () => { dragGenerationRef.current = viewGenerationRef.current; },
     onPanResponderMove: (_event, gesture) => {
-      if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
+      if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen() || scrubbingRef.current) return;
       if (gesture.dy > 0) dragY.setValue(gesture.dy);
     },
     onPanResponderRelease: (_event, gesture) => {
       if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
+      if (scrubbingRef.current) {
+        Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+        return;
+      }
       if (gesture.dy > 110 || gesture.vy > 0.9) {
         const generation = viewGenerationRef.current;
         Animated.timing(dragY, { toValue: 420, duration: 180, useNativeDriver: true }).start(({ finished }) => {
@@ -583,6 +590,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             module={videoModule}
             durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
             bottomInset={insets.bottom}
+            scrubbingRef={scrubbingRef}
             onRetrySource={() => message.queued && message.localUri
               ? Promise.resolve({ uri: message.localUri, headers: {} })
               // A failed cached decoder should try the server, not

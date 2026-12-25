@@ -114,7 +114,7 @@ function clearPendingDelivered(
     const rooms = pending[scope];
     const current = rooms?.[roomId];
     if (!rooms || !current) return;
-    if (current.at <= at && (seq === undefined || (current.seq ?? 0) <= seq)) {
+    if (current.at <= at && (seq === undefined ? current.seq === undefined : (current.seq ?? 0) <= seq)) {
       delete rooms[roomId];
       if (!Object.keys(rooms).length) delete pending[scope];
       await writePendingDelivered(pending);
@@ -122,12 +122,14 @@ function clearPendingDelivered(
   });
 }
 
+type DeliveredAckResult = 'sent' | 'retry' | 'abort';
+
 async function sendDeliveredAck(
   roomId: string,
   at: number,
   seq: number | undefined,
   session: string,
-): Promise<boolean> {
+): Promise<DeliveredAckResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -137,11 +139,13 @@ async function sendDeliveredAck(
       body: JSON.stringify({ at: Math.floor(at), ...(seq ? { seq: Math.floor(seq) } : {}) }),
       signal: controller.signal,
     }).catch(() => null);
-    if (response?.ok || (response && [400, 403, 404].includes(response.status))) {
+    if (!response) return 'abort';
+    if (response.ok || [400, 403, 404].includes(response.status)) {
       await clearPendingDelivered(roomId, at, seq, session);
-      return true;
+      return 'sent';
     }
-    return false;
+    if (response.status === 401) return 'abort';
+    return 'retry';
   } finally {
     clearTimeout(timer);
   }
@@ -168,7 +172,9 @@ export function flushPendingDeliveredAcks(): Promise<void> {
       return { ...mine };
     });
     for (const [roomId, mark] of Object.entries(rooms)) {
-      await sendDeliveredAck(roomId, mark.at, mark.seq, session).catch(() => false);
+      if (await oracleSessionToken().catch(() => null) !== session) break;
+      const result = await sendDeliveredAck(roomId, mark.at, mark.seq, session).catch(() => 'abort' as DeliveredAckResult);
+      if (result === 'abort') break;
     }
   });
 }
@@ -195,9 +201,12 @@ export async function ackDeliveredPayload(payload: unknown): Promise<boolean> {
   // for the next account to flush by mistake.
   const session = await oracleSessionToken().catch(() => null);
   if (!session) return false;
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session)) return true;
-  await new Promise(resolve => setTimeout(resolve, 1200));
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session)) return true;
+  const first = await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session);
+  if (first === 'sent') return true;
+  if (first === 'retry') {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    if (await sendDeliveredAck(ack.roomId, ack.createdAt, ack.seq, session) === 'sent') return true;
+  }
   await queuePendingDelivered(ack.roomId, ack.createdAt, ack.seq, session);
   return false;
 }

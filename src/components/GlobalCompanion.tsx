@@ -35,6 +35,10 @@ export function GlobalCompanion() {
   const speechWidth = companionSpeechMaxWidth(width);
   const firstName = firstNameFrom(n.profile.displayName);
   const eligible = isCompanionEligibleRoute(pathname);
+  const logs = n.logs;
+  const ready = n.ready;
+  const waterCount = n.waterLogs.length;
+  const weightCount = n.weights.length;
   const syncStatus = n.syncStatus;
   const owner = n.user?.id ?? 'guest';
   const ownerRef = useRef(owner);
@@ -56,6 +60,9 @@ export function GlobalCompanion() {
   const lastSpokeAtRef = useRef<number | null>(null);
   const lastEventKeyRef = useRef<string | null>(null);
   const speechTokenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const eligibleRef = useRef(eligible);
+  eligibleRef.current = eligible;
   const reducedMotionRef = useRef(false);
   const speechWidthRef = useRef(speechWidth);
   speechWidthRef.current = speechWidth;
@@ -151,31 +158,33 @@ export function GlobalCompanion() {
     lastEventKeyRef.current = eventKey;
     const token = ++speechTokenRef.current;
 
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(beginLeave, COMPANION_SPEAK_MS);
-    setVisibility(current => nextCompanionVisibility(current, 'speak'));
-    moveRef.current?.stop();
-    if (reducedMotionRef.current) {
-      slide.setValue(VISIBLE_X);
-      fade.setValue(1);
-    } else {
-      const enter = Animated.parallel([
-        Animated.timing(slide, {
-          toValue: VISIBLE_X,
-          duration: COMPANION_ENTER_MS,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(fade, {
-          toValue: 1,
-          duration: COMPANION_ENTER_MS,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]);
-      moveRef.current = enter;
-      enter.start();
-    }
+    const showBubble = () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(beginLeave, COMPANION_SPEAK_MS);
+      setVisibility(current => nextCompanionVisibility(current, 'speak'));
+      moveRef.current?.stop();
+      if (reducedMotionRef.current) {
+        slide.setValue(VISIBLE_X);
+        fade.setValue(1);
+      } else {
+        const enter = Animated.parallel([
+          Animated.timing(slide, {
+            toValue: VISIBLE_X,
+            duration: COMPANION_ENTER_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(fade, {
+            toValue: 1,
+            duration: COMPANION_ENTER_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ]);
+        moveRef.current = enter;
+        enter.start();
+      }
+    };
 
     const speakOwner = owner;
     const seenKey = companionSeenKey(speakOwner);
@@ -192,6 +201,7 @@ export function GlobalCompanion() {
       }).catch(() => undefined);
     }
     void seenLoadedRef.current.then(() => {
+      if (!mountedRef.current || !eligibleRef.current) return;
       if (ownerRef.current !== speakOwner) return;
       if (token !== speechTokenRef.current) return;
       if (Date.now() - now >= COMPANION_SPEAK_MS) return;
@@ -199,13 +209,19 @@ export function GlobalCompanion() {
       seenRef.current = { ...seenRef.current, [category]: result.seen };
       void AsyncStorage.setItem(seenKey, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
+      showBubble();
     });
     return true;
   }, [beginLeave, eligible, fade, owner, slide]);
 
-  useEffect(() => () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    moveRef.current?.stop();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      speechTokenRef.current += 1;
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      moveRef.current?.stop();
+    };
   }, []);
 
   // Meaningful events only. Plain navigation never brings the companion back.
@@ -214,8 +230,8 @@ export function GlobalCompanion() {
   useEffect(() => {
     const previousSyncStatus = previousSyncRef.current;
     previousSyncRef.current = syncStatus;
-    if (!n.ready) return;
-    const counts = { logs: n.logs.length, water: n.waterLogs.length, weights: n.weights.length };
+    if (!ready) return;
+    const counts = { logs: logs.length, water: waterCount, weights: weightCount };
     const previous = countsRef.current;
     countsRef.current = counts;
     const decision = companionEventDecision({
@@ -226,20 +242,21 @@ export function GlobalCompanion() {
       syncStatus,
       previousSyncStatus,
     });
+    if (previousSyncStatus === 'syncing' && syncStatus === 'synced') return;
     if (decision.kind !== 'speak') return;
     if (decision.category === 'foodLogged') {
       // Linear max instead of copying and sorting every log. Strict
       // greater keeps the first log on a createdAt tie, matching the
       // stable descending sort this replaces.
-      let latest: (typeof n.logs)[number] | undefined;
-      for (const log of n.logs) {
+      let latest: (typeof logs)[number] | undefined;
+      for (const log of logs) {
         if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
       }
       speak('foodLogged', 'meaningful', decision.eventKey, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
     } else {
       speak(decision.category, 'meaningful', decision.eventKey);
     }
-  }, [n.logs, n.ready, n.waterLogs.length, n.weights.length, owner, speak, syncStatus]);
+  }, [logs, owner, ready, speak, syncStatus, waterCount, weightCount]);
 
   if (!eligible || !n.ready || visibility === 'hidden') return null;
 

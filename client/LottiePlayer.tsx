@@ -220,7 +220,7 @@ export default React.memo(function LottiePlayer({
         source={source}
         autoPlay={playing}
         loop={loop}
-        progress={progressValue ?? (playing ? 0 : stillProgress)}
+        progress={progressValue !== undefined ? progressValue : playing ? undefined : stillProgress}
         speed={speed}
         renderMode="AUTOMATIC"
         onLayout={event => {

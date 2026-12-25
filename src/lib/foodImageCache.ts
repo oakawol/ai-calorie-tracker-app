@@ -59,16 +59,52 @@ export function cachedFoodImageUri(key: string): string | null {
   return null;
 }
 
+function base64DecodedLength(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
+function normalizeBase64(raw: string): string | null {
+  const normalized = raw.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!normalized || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) return null;
+  if (normalized.length % 4 === 1) return null;
+  if (normalized.includes('=') && normalized.length % 4 !== 0) return null;
+  const padded = normalized.length % 4 === 0
+    ? normalized
+    : normalized + '='.repeat(4 - (normalized.length % 4));
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(padded)) {
+    return null;
+  }
+  return padded;
+}
+
 export function storeFoodImageDataUri(key: string, dataUri: string): string {
   const safe = safeKey(key);
-  const match = /^data:image\/(webp|png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUri);
+  const match = /^data:image\/(webp|png|jpeg|jpg);base64,([\s\S]+)$/.exec(dataUri);
   if (!safe || !match) return dataUri;
+  const base64 = normalizeBase64(match[2]!);
+  if (!base64) return dataUri;
   const directory = cacheDirectory();
   if (!directory) return dataUri;
   try {
     const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
-    const file = new File(directory, safe + '.' + extension);
-    if (!file.exists || (file.size ?? 0) === 0) file.write(match[2]!, { encoding: 'base64' });
+    const targetName = safe + '.' + extension;
+    const file = new File(directory, targetName);
+    if (!file.exists || (file.size ?? 0) === 0) {
+      const expectedLength = base64DecodedLength(base64);
+      const temp = new File(directory, `.tmp-${targetName}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      try {
+        temp.write(base64, { encoding: 'base64' });
+        if (expectedLength <= 0 || (temp.size ?? 0) !== expectedLength) {
+          throw new Error('Food image write was incomplete.');
+        }
+        if (file.exists) file.delete();
+        temp.rename(targetName);
+      } catch (error) {
+        try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
+        throw error;
+      }
+    }
     if (file.exists && (file.size ?? 0) > 0) {
       remember(safe, file.uri);
       return file.uri;

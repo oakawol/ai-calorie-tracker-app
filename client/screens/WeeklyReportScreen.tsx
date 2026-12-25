@@ -66,6 +66,7 @@ export default function WeeklyReportScreen() {
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
   const [reportOpen, setReportOpen] = useState(false);
+  const [shareError, setShareError] = useState('');
   const feedbackDraftRef = useRef({ rating, feedback });
   feedbackDraftRef.current = { rating, feedback };
 
@@ -103,13 +104,16 @@ export default function WeeklyReportScreen() {
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
-  const waterByDay = useMemo(() => {
-    const weekWaterLogs = n.waterLogs.filter((log) => log.date >= days[0]! && log.date <= today);
-    return Object.fromEntries(days.map((date) => [
+  const weekWaterLogs = useMemo(
+    () => n.waterLogs.filter((log) => log.date >= days[0]! && log.date <= today),
+    [n.waterLogs, days, today],
+  );
+  const waterByDay = useMemo(() => (
+    Object.fromEntries(days.map((date) => [
       date,
       waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date),
-    ])) as Record<string, number>;
-  }, [days, n.waterLogs, today, weekLogsByDate]);
+    ])) as Record<string, number>
+  ), [days, weekLogsByDate, weekWaterLogs]);
   const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
   const weekWaterFloor = weeklyWaterIsFloor({
     dates: days, today, waterLogs: n.waterLogs, entriesByDate: weekLogsByDate,
@@ -177,6 +181,7 @@ export default function WeeklyReportScreen() {
     previousOwnerRef.current = owner;
     setTab('Summary');
     setReportOpen(false);
+    setShareError('');
   }, [owner]);
 
   const stepsRequestRef = useRef(0);
@@ -256,12 +261,12 @@ export default function WeeklyReportScreen() {
     [days, weekLogsByDate],
   );
   const dayMacrosByDate = useMemo(() => new Map(dayMacros.map((item) => [item.date, item])), [dayMacros]);
-  const heatRows: { label: string; atLeast: boolean; ratio: (date: string) => number | null }[] = [
+  const heatRows = useMemo<{ label: string; atLeast: boolean; ratio: (date: string) => number | null }[]>(() => [
     { label: 'Calories', atLeast: false, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).calories; return day?.logged && goal > 0 ? day.macros.calories / goal : null; } },
     { label: 'Protein', atLeast: true, ratio: (date) => { const day = dayMacrosByDate.get(date); const goal = n.goalsForDate(date).protein; return day?.logged && goal > 0 ? day.macros.protein / goal : null; } },
     { label: 'Steps', atLeast: true, ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(n.waterLogs, weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
-  ];
+    { label: 'Water', atLeast: true, ratio: (date) => { const water = waterByDay[date] ?? 0; const known = water > 0 || (date <= today && waterDayIsKnown(weekWaterLogs, weekLogsByDate.get(date) ?? [], date)); return known && waterGoal > 0 ? water / waterGoal : null; } },
+  ], [dayMacrosByDate, n.goalsForDate, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterLogs]);
   const heatColor = (ratio: number | null, atLeast: boolean) => {
     const tone = weeklyTrendTone(ratio, atLeast);
     if (tone === null) return C.cardInner;
@@ -553,23 +558,29 @@ export default function WeeklyReportScreen() {
                 ? 'Your Monday PDF email carries this report. You can also view and share the full text summary now.'
                 : 'A shareable text summary is ready now. Sign in with your Oakawol email to receive the Monday PDF email.'}
             </Text>
-            <Button title="View PDF report" onPress={() => { void hapticTabSelect(); setReportOpen(true); }} />
+            <Button title="View PDF report" onPress={() => { void hapticTabSelect(); setShareError(''); setReportOpen(true); }} />
           </Card>
         </>
       )}
 
-      <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setReportOpen(false)}>
+      <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => { setShareError(''); setReportOpen(false); }}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end', padding: 14, paddingBottom: Math.max(14, insets.bottom + 10) }}>
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>
               <Text style={s.label}>Weekly report summary</Text>
-              <FeedbackPressable accessibilityLabel="Close report" onPress={() => setReportOpen(false)}><X color={C.muted} size={22} /></FeedbackPressable>
+              <FeedbackPressable accessibilityLabel="Close report" onPress={() => { setShareError(''); setReportOpen(false); }}><X color={C.muted} size={22} /></FeedbackPressable>
             </View>
             <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
               <Text style={[s.sub, { color: C.text, lineHeight: 23 }]}>{reportText}</Text>
               <Text style={s.sub}>This build has no in app PDF printer library, so sharing sends this exact text summary. The Monday email remains the PDF route for signed in accounts.</Text>
             </ScrollView>
-            <Button title="Share report summary" onPress={() => void Share.share({ message: reportText }).catch(() => undefined)} />
+            {!!shareError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{shareError}</Text>}
+            <Button title="Share report summary" onPress={() => {
+              setShareError('');
+              void Share.share({ message: reportText }).catch((error) => {
+                setShareError(error instanceof Error ? error.message : 'Could not share the report summary. Please try again.');
+              });
+            }} />
           </Card>
         </View>
       </Modal>

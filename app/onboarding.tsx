@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { sha256 } from '../shared/sha256';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Check from 'lucide-react-native/icons/check';
 import Flame from 'lucide-react-native/icons/flame';
@@ -14,7 +13,7 @@ import Sprout from 'lucide-react-native/icons/sprout';
 import TrendingUp from 'lucide-react-native/icons/trending-up';
 import Unplug from 'lucide-react-native/icons/unplug';
 import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../shared/types';
-import { bmrConstant } from '../shared/gender';
+import { bmrConstant, calorieFloor } from '../shared/gender';
 import GenderOptions from '../client/GenderOptions';
 import { calculateDailyTargets, calculateMinBurnToday, calculateTdee, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
@@ -32,7 +31,6 @@ import ThemeLogo from '../client/ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
 import { effectivePacePlan, paceMax, paceMin, paceNeedsAcknowledgement } from '../shared/pace';
-import { calorieFloor } from '../shared/gender';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
 import { EnterMotion, FeedbackBanner, MotionPressable, FeedbackPressable } from '../client/Motion';
@@ -155,6 +153,13 @@ export default function OnboardingScreen() {
   const mode = requestedMode === 'new' && modeOwner === owner ? 'new' : 'review';
   const initialized = useRef<string | null>(null);
   const draftLoadedFor = useRef<string | null>(null);
+  const inFlightDraftLoadFor = useRef<string | null>(null);
+  const draftLoadTokenRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const draftKey = onboardingDraftKey(owner);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDraft = useRef<{ key: string; json: string } | null>(null);
@@ -177,6 +182,8 @@ export default function OnboardingScreen() {
   useEffect(() => {
     if (!n.ready || initialized.current === owner) return;
     initialized.current = owner;
+    draftLoadTokenRef.current += 1;
+    inFlightDraftLoadFor.current = null;
     draftLoadedFor.current = null;
     // Reset every field first: switching account mid-onboarding must never
     // carry the previous person's name, body details or pace across.
@@ -205,6 +212,7 @@ export default function OnboardingScreen() {
     setHealthBusy(false);
     setHealthConnected(false);
     if (n.profile.onboardingCompleted) {
+      inFlightDraftLoadFor.current = null;
       const p = n.profile;
       const savedGoal = ['lose', 'maintain', 'gain'].includes(p.goal) ? p.goal : 'lose';
       setGoal(savedGoal);
@@ -224,9 +232,12 @@ export default function OnboardingScreen() {
     }
     // Restore this account's unfinished draft so killing the app mid-setup
     // does not lose the answers. Drafts are scoped per account.
-    let live = true;
+    if (inFlightDraftLoadFor.current === owner) return;
+    inFlightDraftLoadFor.current = owner;
+    const draftLoadToken = ++draftLoadTokenRef.current;
     void AsyncStorage.getItem(draftKey).then(raw => {
-      if (!live || initialized.current !== owner) return;
+      if (!mountedRef.current || draftLoadToken !== draftLoadTokenRef.current || initialized.current !== owner || ownerRef.current !== owner) return;
+      inFlightDraftLoadFor.current = null;
       draftLoadedFor.current = owner;
       if (!raw) return;
       try {
@@ -249,8 +260,11 @@ export default function OnboardingScreen() {
         setDailySteps(preserveNumber(d.dailySteps, 0, 30000, 8000));
         setStep(clampInt(d.step as number, 0, 4, 0));
       } catch { /* damaged draft: keep the fresh defaults */ }
-    }).catch(() => { if (live) draftLoadedFor.current = owner; });
-    return () => { live = false; };
+    }).catch(() => {
+      if (!mountedRef.current || draftLoadToken !== draftLoadTokenRef.current || initialized.current !== owner || ownerRef.current !== owner) return;
+      inFlightDraftLoadFor.current = null;
+      draftLoadedFor.current = owner;
+    });
   // appSettings only seeds the unit defaults for a fresh form.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.profile, n.ready, owner]);

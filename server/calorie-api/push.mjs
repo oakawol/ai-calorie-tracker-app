@@ -493,7 +493,13 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken, re
         authorization,
       });
     });
-    request.end(JSON.stringify(payload));
+    try {
+      request.end(JSON.stringify(payload));
+    } catch {
+      clearTimeout(timer);
+      pool.evict(config.host, client);
+      finish({ ok: false, status: 0, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
+    }
   });
 }
 
@@ -553,11 +559,12 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
       const payload = await readProviderJson(response, 1048576).catch(() => null);
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
       tickets.forEach((ticket, index) => {
+        if (index >= chunk.length) return;
         if (ticket?.status === 'ok') accepted += 1;
         if (ticket?.details?.error === 'DeviceNotRegistered') deleteToken(chunk[index].to);
       });
       if (onTickets) {
-        const rows = tickets.map((ticket, index) => ticket?.status === 'ok' && ticket.id
+        const rows = tickets.map((ticket, index) => index < chunk.length && ticket?.status === 'ok' && ticket.id
           ? { ticketId: String(ticket.id), token: chunk[index].to } : null).filter(Boolean);
         if (rows.length) { try { onTickets(rows); } catch {} }
       }

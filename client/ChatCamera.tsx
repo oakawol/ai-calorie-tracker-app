@@ -279,7 +279,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
 
   const [cameraPermission, requestCameraPermission, refreshCameraPermission] = useCameraPermissions();
   const appState = useMotionAppState();
-  const cameraActive = appState === 'active' || appState === 'unknown';
+  const cameraActive = appState !== 'background';
   const previousCameraActive = useRef(cameraActive);
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
 
@@ -294,6 +294,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const suppressVideoRef = useRef(false);
   const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef(0);
+  const zoomRafRef = useRef<number | null>(null);
+  const pendingZoomRef = useRef<number | null>(null);
+  const exposureRafRef = useRef<number | null>(null);
+  const pendingExposureRef = useRef<number | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shutterFlash = useStableAnimatedValue(0);
   const shutterScale = useStableAnimatedValue(1);
@@ -326,6 +330,8 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
 
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const selectedLensRef = useRef(selectedLens);
+  selectedLensRef.current = selectedLens;
 
   // Keep the actual recording camera through ref detachment on unmount.
   const stopRecordingForExit = useCallback(() => {
@@ -336,13 +342,27 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     try { camera?.stopRecording(); } catch { /* camera already stopped */ }
   }, []);
 
+  const cancelGestureRafs = useCallback(() => {
+    if (zoomRafRef.current !== null) {
+      cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    pendingZoomRef.current = null;
+    if (exposureRafRef.current !== null) {
+      cancelAnimationFrame(exposureRafRef.current);
+      exposureRafRef.current = null;
+    }
+    pendingExposureRef.current = null;
+  }, []);
+
   const resetCameraMotion = useCallback(() => {
     if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
     focusTimerRef.current = null;
+    cancelGestureRafs();
     shutterFlash.stopAnimation();
     shutterScale.stopAnimation();
     focusScale.stopAnimation();
-  }, [focusScale, shutterFlash, shutterScale]);
+  }, [cancelGestureRafs, focusScale, shutterFlash, shutterScale]);
 
   useLayoutEffect(() => {
     if (!visible) {
@@ -428,6 +448,20 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   useEffect(() => {
     const wasActive = previousCameraActive.current;
     previousCameraActive.current = cameraActive;
+    if (!cameraActive) {
+      cameraReadyRef.current = false;
+      setCameraReady(false);
+      pendingLongVideoRef.current = false;
+      if (visible && recordingRef.current) {
+        countdownCancelRef.current = true;
+        longVideoRef.current = false;
+        stopRecordingForExit();
+        setCountdown(null);
+        setRecording(false);
+        setBusy(false);
+      }
+      return;
+    }
     // SDK permission hooks read once on mount. Returning from Settings
     // must silently refresh, never prompt again or race a native picker.
     if (!visible || wasActive || !cameraActive || !session.isOpen() || session.busy()) return;
@@ -436,7 +470,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     void refreshCameraPermission().then(result => {
       if (session.isCurrent(token) && result.granted) setMessage(null);
     }).catch(() => undefined).finally(() => { session.finish(token); });
-  }, [cameraActive, refreshCameraPermission, session, visible]);
+  }, [cameraActive, refreshCameraPermission, session, stopRecordingForExit, visible]);
 
   const openCameraSettings = useCallback(async () => {
     if (!session.isOpen() || session.busy()) return;
@@ -506,13 +540,29 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           const second = touches[1];
           if (!first || !second) return;
           const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
-          const next = pinchStartZoomRef.current + (distance / pinchStartDistanceRef.current - 1) * 0.28;
-          setZoom(Math.min(0.72, Math.max(0, next)));
-          setSelectedLens(undefined);
+          const next = Math.min(0.72, Math.max(0, pinchStartZoomRef.current + (distance / pinchStartDistanceRef.current - 1) * 0.28));
+          zoomRef.current = next;
+          pendingZoomRef.current = next;
+          if (zoomRafRef.current === null) {
+            zoomRafRef.current = requestAnimationFrame(() => {
+              zoomRafRef.current = null;
+              const value = pendingZoomRef.current;
+              pendingZoomRef.current = null;
+              if (value !== null) setZoom(value);
+            });
+          }
+          if (selectedLensRef.current !== undefined) setSelectedLens(undefined);
         },
         onPanResponderRelease: (event: GestureResponderEvent, gesture) => {
           const wasPinching = pinchStartDistanceRef.current !== null;
           pinchStartDistanceRef.current = null;
+          if (zoomRafRef.current !== null) {
+            cancelAnimationFrame(zoomRafRef.current);
+            zoomRafRef.current = null;
+          }
+          const pendingZoom = pendingZoomRef.current;
+          pendingZoomRef.current = null;
+          if (pendingZoom !== null) setZoom(pendingZoom);
           if (wasPinching) return;
           if (Math.abs(gesture.dx) > 72 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4) {
             chooseMode(gesture.dx < 0 ? 'video' : 'photo');
@@ -524,6 +574,13 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         },
         onPanResponderTerminate: () => {
           pinchStartDistanceRef.current = null;
+          if (zoomRafRef.current !== null) {
+            cancelAnimationFrame(zoomRafRef.current);
+            zoomRafRef.current = null;
+          }
+          const pendingZoom = pendingZoomRef.current;
+          pendingZoomRef.current = null;
+          if (pendingZoom !== null) setZoom(pendingZoom);
         },
       }),
     [chooseMode, showFocus],
@@ -535,12 +592,39 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderMove: (_event, gesture) => {
-          setExposure(Math.min(1, Math.max(-1, -gesture.dy / 110)));
+          const next = Math.min(1, Math.max(-1, -gesture.dy / 110));
+          pendingExposureRef.current = next;
+          if (exposureRafRef.current === null) {
+            exposureRafRef.current = requestAnimationFrame(() => {
+              exposureRafRef.current = null;
+              const value = pendingExposureRef.current;
+              pendingExposureRef.current = null;
+              if (value !== null) setExposure(value);
+            });
+          }
           if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
           focusTimerRef.current = setTimeout(() => {
             setFocusPoint(null);
             setAutofocus('off');
           }, 2600);
+        },
+        onPanResponderRelease: () => {
+          if (exposureRafRef.current !== null) {
+            cancelAnimationFrame(exposureRafRef.current);
+            exposureRafRef.current = null;
+          }
+          const pendingExposure = pendingExposureRef.current;
+          pendingExposureRef.current = null;
+          if (pendingExposure !== null) setExposure(pendingExposure);
+        },
+        onPanResponderTerminate: () => {
+          if (exposureRafRef.current !== null) {
+            cancelAnimationFrame(exposureRafRef.current);
+            exposureRafRef.current = null;
+          }
+          const pendingExposure = pendingExposureRef.current;
+          pendingExposureRef.current = null;
+          if (pendingExposure !== null) setExposure(pendingExposure);
         },
       }),
     [],
@@ -987,7 +1071,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         ) : (
           <>
             <View style={[styles.viewfinder, { marginTop: insets.top + 8 }]}>
-              {visible && <CameraView
+              {visible && cameraActive && <CameraView
                 key={`${facing}:${mode}`}
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}

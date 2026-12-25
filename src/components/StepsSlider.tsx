@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, Text, View, type LayoutChangeEvent } from 'react-native';
 import { STEPS_MAX, STEPS_MIN, STEPS_STEP, snapSteps, stepsDifficulty } from '../../shared/steps';
 import { hapticDelete, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
@@ -25,37 +25,58 @@ export function StepsSlider({ value, onChange, colors }: {
   colors: { text: string; muted: string; cardInner: string; line: string; coral: string; green: string; yellow: string; danger: string };
 }) {
   const [width, setWidth] = useState(0);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const originRef = useRef(0);
   const [display, setDisplay] = useState(value);
   const valueRef = useRef(value);
   valueRef.current = value;
   const displayRef = useRef(value);
-  const animation = useRef<ReturnType<typeof setInterval> | null>(null);
-  const roll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const chipFrame = useRef<number | null>(null);
+  const rollFrame = useRef<number | null>(null);
+  const chipAnimating = useRef(false);
   const label = stepsDifficulty(value);
   const color = stepsColor(value);
   const fraction = Math.min(1, Math.max(0, (value - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)));
 
+  const cancelChip = () => {
+    if (chipFrame.current !== null) {
+      cancelAnimationFrame(chipFrame.current);
+      chipFrame.current = null;
+    }
+    chipAnimating.current = false;
+  };
+  const cancelRoll = () => {
+    if (rollFrame.current !== null) {
+      cancelAnimationFrame(rollFrame.current);
+      rollFrame.current = null;
+    }
+  };
+
   useEffect(() => {
-    if (roll.current) clearInterval(roll.current);
+    if (chipAnimating.current) return;
     const start = displayRef.current;
+    if (start === value) return;
+    cancelRoll();
     const startedAt = Date.now();
-    roll.current = setInterval(() => {
+    const tick = () => {
       const progress = Math.min(1, (Date.now() - startedAt) / 260);
       const next = Math.round(start + (value - start) * progress);
       displayRef.current = next;
       setDisplay(next);
-      if (progress >= 1 && roll.current) {
-        clearInterval(roll.current);
-        roll.current = null;
+      if (progress < 1) {
+        rollFrame.current = requestAnimationFrame(tick);
+      } else {
+        rollFrame.current = null;
       }
-    }, 16);
-    return () => {
-      if (roll.current) clearInterval(roll.current);
     };
+    rollFrame.current = requestAnimationFrame(tick);
+    return cancelRoll;
   }, [value]);
 
   useEffect(() => () => {
-    if (animation.current) clearInterval(animation.current);
+    cancelChip();
+    cancelRoll();
   }, []);
 
   const applyValue = (next: number) => {
@@ -69,40 +90,65 @@ export function StepsSlider({ value, onChange, colors }: {
     else if (crossedSection) void hapticStrongSelection();
     else void hapticStrongSnap();
   };
+  const applyRef = useRef(applyValue);
+  applyRef.current = applyValue;
 
-  const setFromX = (x: number) => {
-    if (!width) return;
-    if (animation.current) clearInterval(animation.current);
-    applyValue(STEPS_MIN + Math.min(1, Math.max(0, x / width)) * (STEPS_MAX - STEPS_MIN));
-  };
-
-  const setFromEvent = (event: GestureResponderEvent) => setFromX(event.nativeEvent.locationX);
-
-  const pan = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: setFromEvent,
-    onPanResponderMove: setFromEvent,
-    onPanResponderRelease: () => { void hapticStrongSelection(); },
-    onPanResponderTerminate: () => { void hapticTabSelect(); },
-    onPanResponderTerminationRequest: () => false,
-  });
+  const pan = useMemo(() => {
+    const setFromX = (x: number) => {
+      const w = widthRef.current;
+      if (!w || !Number.isFinite(x)) return;
+      cancelChip();
+      applyRef.current(STEPS_MIN + Math.min(1, Math.max(0, x / w)) * (STEPS_MAX - STEPS_MIN));
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: event => {
+        const { pageX, locationX } = event.nativeEvent;
+        if (Number.isFinite(pageX) && Number.isFinite(locationX)) {
+          originRef.current = pageX - locationX;
+        }
+        if (Number.isFinite(locationX)) setFromX(locationX);
+      },
+      onPanResponderMove: event => {
+        setFromX(event.nativeEvent.pageX - originRef.current);
+      },
+      onPanResponderRelease: () => { void hapticStrongSelection(); },
+      onPanResponderTerminate: () => { void hapticTabSelect(); },
+      onPanResponderTerminationRequest: () => false,
+    });
+  }, []);
 
   const animateTo = (target: number) => {
-    if (animation.current) clearInterval(animation.current);
+    cancelRoll();
+    cancelChip();
+    chipAnimating.current = true;
     void hapticStrongSelection();
     const start = valueRef.current;
     const startedAt = Date.now();
-    animation.current = setInterval(() => {
+    const tick = () => {
       const progress = Math.min(1, (Date.now() - startedAt) / 420);
       const eased = 1 - Math.pow(1 - progress, 3);
-      applyValue(start + (target - start) * eased);
-      if (progress >= 1 && animation.current) {
-        clearInterval(animation.current);
-        animation.current = null;
+      const current = start + (target - start) * eased;
+      const nextDisplay = Math.round(current);
+      if (nextDisplay !== displayRef.current) {
+        displayRef.current = nextDisplay;
+        setDisplay(nextDisplay);
+      }
+      applyRef.current(current);
+      if (progress < 1) {
+        chipFrame.current = requestAnimationFrame(tick);
+      } else {
+        chipFrame.current = null;
+        chipAnimating.current = false;
+        const snapped = snapSteps(target);
+        displayRef.current = snapped;
+        setDisplay(snapped);
+        applyRef.current(snapped);
         if (target >= 12500) void hapticDelete();
       }
-    }, 16);
+    };
+    chipFrame.current = requestAnimationFrame(tick);
   };
 
   const adjust = (direction: 1 | -1) => applyValue(valueRef.current + direction * STEPS_STEP);
