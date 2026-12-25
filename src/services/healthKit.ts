@@ -62,13 +62,20 @@ const optInInFlight = new Map<string, Promise<boolean>>();
 const primeReadsInFlight = new Map<string, object>();
 const statusInFlight = new Map<string, Promise<HealthStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthSummary>>();
+const summaryVersion = new Map<string, number>();
 // Short owner and date keyed summary cache. Tab switches and focus
 // returns inside the window reuse one native read. Android keeps its
 // own cache in healthConnect so background steps share it too.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
+const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+function bumpVersion(map: Map<string, number>, key: string): number {
+  const next = (map.get(key) ?? 0) + 1;
+  map.set(key, next);
+  return next;
+}
 // Authorized nutrition types stay cached for a short window.
 // A ninety day meal export then checks native permission once.
 // The fingerprint still carries the exact authorized type list.
@@ -196,14 +203,19 @@ function nonnegative(value: number | undefined): number | null { return value !=
 export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthSummary> {
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId, options);
   const key = `${scope(accountId)}:${date}`;
-  if (options?.fresh) summaryCache.delete(key);
+  if (options?.fresh) {
+    bumpVersion(summaryVersion, key);
+    summaryCache.delete(key);
+    summaryInFlight.delete(key);
+  }
   if (!options?.fresh) {
     const cached = summaryCache.get(key);
     if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
   }
+  const version = summaryVersion.get(key) ?? 0;
   return dedupeHealth(summaryInFlight, key, async current => {
     const value = await readHealthSummaryOnce(date, accountId);
-    if (!current()) throw new Error('Health summary read superseded');
+    if (!current() || (summaryVersion.get(key) ?? 0) !== version) throw new Error('Health summary read superseded');
     summaryCache.set(key, { value, at: Date.now() });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
@@ -246,9 +258,14 @@ export function readHealthStepsWindow(
 ): Promise<number | null> {
   if (Platform.OS === 'android') return readHealthConnectStepsWindow(start, end, accountId, options);
   const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
-  if (options?.fresh) stepsWindowCache.delete(key);
+  if (options?.fresh) {
+    bumpVersion(stepsWindowVersion, key);
+    stepsWindowCache.delete(key);
+    stepsWindowInFlight.delete(key);
+  }
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  const version = stepsWindowVersion.get(key) ?? 0;
   return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
@@ -257,7 +274,7 @@ export function readHealthStepsWindow(
       filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } },
     });
     const value = nonnegative(steps.sumQuantity?.quantity);
-    if (!current()) return null;
+    if (!current() || (stepsWindowVersion.get(key) ?? 0) !== version) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
@@ -809,6 +826,11 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
   }
 }
 
+/** Wait for any in-flight exported fingerprint write to settle. */
+export function flushHealthSyncPersists(): Promise<unknown> {
+  return exportedPersistQueue;
+}
+
 /** Account deletion: forget every in memory health cache for the owner. */
 export function clearHealthSyncCaches(accountId?: string): void {
   healthIntents.cancel(scope(accountId));
@@ -879,7 +901,10 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
   });
 }
 export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
-  summaryCache.delete(`${scope(accountId)}:${log.date}`);
+  const key = `${scope(accountId)}:${log.date}`;
+  bumpVersion(summaryVersion, key);
+  summaryCache.delete(key);
+  summaryInFlight.delete(key);
   return exportOrdered(() => writeWithFingerprint(
     'weight', log.date, weightExportFingerprint(log), accountId, options,
     () => writeWeightNow(log, accountId),
@@ -887,7 +912,10 @@ export function writeWeightToHealth(log: WeightLog, accountId?: string, options?
   ));
 }
 export function removeWeightFromHealth(date: string, weight: number | undefined, accountId?: string): Promise<void> {
-  summaryCache.delete(`${scope(accountId)}:${date}`);
+  const key = `${scope(accountId)}:${date}`;
+  bumpVersion(summaryVersion, key);
+  summaryCache.delete(key);
+  summaryInFlight.delete(key);
   return exportOrdered(async () => {
     await addWeightTombstone(date, weight, accountId);
     await forgetExported('weight', date, accountId);

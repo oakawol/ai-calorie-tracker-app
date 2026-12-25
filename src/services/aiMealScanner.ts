@@ -624,7 +624,9 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
       // A rejected key or empty quota is the same for every model.
       if (geminiStatusStopsRetry(response.status)) break;
       if (!response.ok) continue;
-      const payload: unknown = await response.json();
+      const text = await response.text();
+      if (text.length > 262144) continue;
+      const payload: unknown = JSON.parse(text);
       const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
       const candidate: unknown = candidates[0];
       const content = isRecord(candidate) && isRecord(candidate.content) ? candidate.content : null;

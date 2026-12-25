@@ -459,16 +459,19 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<'fast' | 'smart'>('fast');
   const [aiThemeId, setAiThemeId] = useState<string | null>(null);
+  const aiThemeSelectionVersionRef = useRef(0);
   const activeAiTheme = useMemo(() => findChatTheme(aiThemeId), [aiThemeId]);
   useEffect(() => {
     let alive = true;
+    const versionAtStart = aiThemeSelectionVersionRef.current;
     setAiThemeId(null);
     void AsyncStorage.getItem(`oakawol.aiChatTheme.${owner ?? 'guest'}`).then(saved => {
-      if (alive && saved && findChatTheme(saved)) setAiThemeId(saved);
+      if (alive && aiThemeSelectionVersionRef.current === versionAtStart && saved && findChatTheme(saved)) setAiThemeId(saved);
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [owner]);
   const selectAiTheme = useCallback((id: string | null) => {
+    aiThemeSelectionVersionRef.current += 1;
     setAiThemeId(id);
     const key = `oakawol.aiChatTheme.${owner ?? 'guest'}`;
     if (id) void AsyncStorage.setItem(key, id).catch(() => undefined);
@@ -2465,7 +2468,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           if (coachScrollResumeRef.current) clearTimeout(coachScrollResumeRef.current);
           setCoachScrolling(true);
         }}
-        onMomentumScrollEnd={() => setCoachScrolling(false)}
+        onMomentumScrollEnd={() => {
+          if (coachScrollResumeRef.current) {
+            clearTimeout(coachScrollResumeRef.current);
+            coachScrollResumeRef.current = null;
+          }
+          setCoachScrolling(false);
+        }}
         scrollEventThrottle={64}
         bounces
         initialNumToRender={Platform.OS === 'android' ? 6 : 12}

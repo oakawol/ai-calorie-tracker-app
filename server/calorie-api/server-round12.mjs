@@ -99,6 +99,16 @@ export function acquireFileLock(lockPath) {
       } catch {
         continue;
       }
+      // An empty lock file may be freshly created by another process between
+      // openSync('wx') and writeFileSync(token). Treat it as held during a
+      // brief grace window before considering it stale.
+      if (ownerToken === '') {
+        try {
+          if (Date.now() - fs.statSync(lockPath).mtimeMs < 1000) return null;
+        } catch {
+          continue;
+        }
+      }
       let alive = false;
       if (ownerPid > 0) {
         try {

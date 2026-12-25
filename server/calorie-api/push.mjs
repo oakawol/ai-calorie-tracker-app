@@ -382,7 +382,7 @@ export function apnsPayload(message) {
     aps: {
       alert: { title: visiblePushTitle(message), body: visiblePushBody(message) },
       sound: 'default',
-      badge: message.ackOnly ? undefined : cappedPushBadge(message.badge),
+      badge: message.ackOnly || message.badge === undefined ? undefined : cappedPushBadge(message.badge),
       category: isSecretPush(message) ? 'oakawol-health' : message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
       'content-available': 1,

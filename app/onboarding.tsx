@@ -137,6 +137,8 @@ export default function OnboardingScreen() {
   const [activityHint, setActivityHint] = useState('');
   const [healthMessage, setHealthMessage] = useState('');
   const [healthBusy, setHealthBusy] = useState(false);
+  const finishBusyRef = useRef(false);
+  const healthBusyRef = useRef(false);
   const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
   const ownerRef = useRef(owner);
@@ -383,13 +385,14 @@ export default function OnboardingScreen() {
   };
 
   const finish = async () => {
-    if (busy || !n.ready) return;
+    if (finishBusyRef.current || busy || !n.ready) return;
     const message = validate(1) || validate(2);
     if (message) { setError(message); return; }
     if (!targets) { setError('Your plan could not be calculated. Go back and check your details.'); return; }
     const finishOwner = owner;
     const finishAccountId = n.user?.id;
     const finishDraftKey = draftKey;
+    finishBusyRef.current = true;
     setBusy(true);
     setError('');
     try {
@@ -412,15 +415,17 @@ export default function OnboardingScreen() {
         setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.');
       }
     } finally {
+      finishBusyRef.current = false;
       if (ownerRef.current === finishOwner) setBusy(false);
     }
   };
 
   const connectHealth = async () => {
-    if (healthBusy) return;
+    if (healthBusyRef.current || healthBusy) return;
     const connectOwner = owner;
     const connectAccountId = n.user?.id;
     const onboardingDone = n.profile.onboardingCompleted;
+    healthBusyRef.current = true;
     setHealthBusy(true);
     try {
       const status = await requestHealthAccess(connectAccountId);
@@ -437,14 +442,16 @@ export default function OnboardingScreen() {
         setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
       }
     } finally {
+      healthBusyRef.current = false;
       if (ownerRef.current === connectOwner) setHealthBusy(false);
     }
   };
 
   const disconnectHealth = async () => {
-    if (healthBusy) return;
+    if (healthBusyRef.current || healthBusy) return;
     const disconnectOwner = owner;
     const disconnectAccountId = n.user?.id;
+    healthBusyRef.current = true;
     setHealthBusy(true);
     try {
       const status = await setHealthEnabled(false, disconnectAccountId);
@@ -458,6 +465,7 @@ export default function OnboardingScreen() {
         setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be disconnected here.`);
       }
     } finally {
+      healthBusyRef.current = false;
       if (ownerRef.current === disconnectOwner) setHealthBusy(false);
     }
   };

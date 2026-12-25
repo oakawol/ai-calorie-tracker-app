@@ -330,8 +330,8 @@ function mentionBoundaryAfter(source: string, endIndex: number): boolean {
 // and other unicode domains count beside punycode endings.
 // The server ping scan uses the same label and ending shapes.
 const BARE_DOMAIN_LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}\u200c\u200d-]{0,61}[\p{L}\p{N}\p{M}])?`;
-const BARE_DOMAIN_ENDING = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}\p{L}))`;
-const BARE_DOMAIN_SOURCE = String.raw`(?:${BARE_DOMAIN_LABEL}\.)+${BARE_DOMAIN_ENDING}(?::\d{1,5})?[/?#][^\s<>"']*`;
+const BARE_DOMAIN_ENDING = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}[\p{L}\p{M}]))`;
+const BARE_DOMAIN_SOURCE = String.raw`(?:${BARE_DOMAIN_LABEL}\.){1,20}${BARE_DOMAIN_ENDING}(?::\d{1,5})?[/?#][^\s<>"']*`;
 const BARE_DOMAIN_TAIL_PATTERN = new RegExp(`${BARE_DOMAIN_SOURCE}$`, 'iu');
 
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {

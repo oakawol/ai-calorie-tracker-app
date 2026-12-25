@@ -410,7 +410,8 @@ function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = fa
       let tail = '';
       stream.on('data', chunk => {
         total += chunk.length;
-        if (total <= maxBytes) chunks.push(chunk);
+        const keep = maxBytes - (total - chunk.length);
+        if (keep > 0) chunks.push(keep < chunk.length ? chunk.subarray(0, keep) : chunk);
         let headDone = false;
         if (stopAtHeadEnd) {
           const probe = tail + chunk.toString('latin1').toLowerCase();

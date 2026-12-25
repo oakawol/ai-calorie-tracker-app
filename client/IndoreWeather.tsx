@@ -134,7 +134,7 @@ export default React.memo(function IndoreWeather() {
     Animated.parallel([
       Animated.timing(scale, { toValue: 0.94, duration: 140, useNativeDriver: true }),
       Animated.timing(opacity, { toValue: 0, duration: 140, useNativeDriver: true }),
-    ]).start(() => setOpen(false));
+    ]).start(({ finished }) => { if (finished && mounted.current) setOpen(false); });
   };
 
   // Glass tokens and the updated clock are read several times below.

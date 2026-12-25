@@ -14,7 +14,7 @@ import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount, rescheduleReminders } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
-import { clearHealthSyncCaches, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthStepsWindow, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
+import { clearHealthSyncCaches, flushHealthSyncPersists, getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, primeHealthSyncReads, readHealthStepsWindow, readHealthWeights, writeMealToHealth, removeMealFromHealth, removeWeightFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { deviceCalendarTimeZone, localDate, parseLocalDate } from '../shared/dates';
 import { currentHealthExportRecords } from '../shared/healthExport';
@@ -348,6 +348,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, []);
   const withoutFailedMeals = useCallback((data: AccountData, owner: string | undefined, turn: number): AccountData => {
+    const currentOwner = userRef.current?.id;
+    const currentTurn = revision.current;
+    for (const [logId, info] of failedMealRollbacksRef.current) {
+      if (info.owner !== currentOwner || info.turn !== currentTurn) {
+        failedMealRollbacksRef.current.delete(logId);
+      }
+    }
     let next = data;
     for (const [logId, info] of failedMealRollbacksRef.current) {
       if (info.owner !== owner || info.turn !== turn || !next.logs.some(entry => entry.id === logId)) continue;
@@ -734,7 +741,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const preserveLocal = Boolean(options?.preserveLocal && userRef.current?.id === oracleUser.id && diaryLoadedRef.current);
     cancelOracleSync();
     if (!preserveLocal) {
-      setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
+      setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear(); failedMealRollbacksRef.current.clear();
       if (userRef.current && userRef.current.id !== oracleUser.id) {
         clearAvatarCache(userRef.current.id);
         clearChatMediaCache(userRef.current.id);
@@ -989,10 +996,20 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             scheduleOracleSyncRef.current(migrated.data, 1500, 0, true);
             return;
           }
-          if (migrated.data !== beforeMigration && dataRef.current === beforeMigration) {
-            await persist(migrated.data, accountKey(oracleUser.id));
-            if (!isCurrentLoad()) return;
-            if (dataRef.current === beforeMigration) apply(migrated.data);
+          if (migrated.data !== beforeMigration) {
+            if (dataRef.current === beforeMigration) {
+              await persist(migrated.data, accountKey(oracleUser.id));
+              if (!isCurrentLoad()) return;
+              if (dataRef.current === beforeMigration) apply(migrated.data);
+            } else {
+              const beforePersist = dataRef.current;
+              const merged = adoptMigratedDiaryPhotos(beforePersist, beforeMigration, migrated.data);
+              if (dataRef.current === beforePersist) {
+                await persist(merged, accountKey(oracleUser.id));
+                if (!isCurrentLoad()) return;
+                if (dataRef.current === beforePersist) apply(merged);
+              }
+            }
           }
         }
         scheduleOracleSyncRef.current(dataRef.current, 0);
@@ -1015,7 +1032,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   loadOracleAccountRef.current = loadOracleAccount;
   const loadGuestAccount = useCallback(async () => {
     cancelOracleSync();
-    setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
+    setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear(); failedMealRollbacksRef.current.clear();
     if (userRef.current) {
       clearAvatarCache(userRef.current.id);
       clearChatMediaCache(userRef.current.id);
@@ -1664,6 +1681,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // when a different account signed in during the confirmed deletion.
       clearAvatarCache(owner);
       clearHealthSyncCaches(owner);
+      await flushHealthSyncPersists().catch(() => undefined);
       clearChatMediaCache(owner);
       clearPrivatePhotoCache(owner);
       // The room cache holds secret rooms and their messages.
@@ -1714,7 +1732,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         ...dayKeys,
       ]).catch(() => undefined);
       if (guestBelongsToOwner && await stillSignedOutAccount()) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined);
-      if (await stillSignedOutAccount()) await loadGuestAccount();
+      if (await stillSignedOutAccount()) {
+        clearWidgetSnapshot();
+        await loadGuestAccount();
+      }
     },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {

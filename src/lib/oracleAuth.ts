@@ -561,7 +561,10 @@ async function coachList<T>(
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
   const key = sha256(token).slice(0, 24);
-  if (!force && state.cache?.key === key && Date.now() - state.cache.at < COACH_LIST_TTL_MS) {
+  if (force) {
+    state.generation += 1;
+    state.cache = null;
+  } else if (state.cache?.key === key && Date.now() - state.cache.at < COACH_LIST_TTL_MS) {
     return state.cache.value;
   }
   if (state.inFlight?.key === key && state.inFlight.generation === state.generation) {

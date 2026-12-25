@@ -179,7 +179,7 @@ function RoomMusicPartyInner({
       if (configuredAudioModeRef.current) {
         configuredAudioModeRef.current = false;
         const epoch = chatVoiceMode.epoch();
-        void chatVoiceMode.configurePlayback(epoch, () => setAudioModeAsync({ shouldPlayInBackground: false })).catch(() => undefined);
+        void chatVoiceMode.configurePlayback(epoch, () => setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false })).catch(() => undefined);
       }
     };
   }, []);
@@ -304,7 +304,16 @@ function RoomMusicPartyInner({
   }, [music, roomId]);
 
   useEffect(() => {
-    if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') return;
+    if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') {
+      if (!configuredAudioModeRef.current) return;
+      configuredAudioModeRef.current = false;
+      const epoch = chatVoiceMode.epoch();
+      void chatVoiceMode.configurePlayback(epoch, () => {
+        if (!mountedRef.current) return Promise.resolve();
+        return setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false });
+      }).catch(() => undefined);
+      return;
+    }
     configuredAudioModeRef.current = true;
     const epoch = chatVoiceMode.epoch();
     void chatVoiceMode.configurePlayback(epoch, () => {

@@ -976,6 +976,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   const desiredPlayingRef = useRef(false);
   const establishedPlaybackRef = useRef(false);
   const claimedVoiceIdRef = useRef<string | null>(null);
+  const toggleSeqRef = useRef(0);
   const bars = useMemo(() => {
     if (message.waveform?.length) return normalizeWaveform(message.waveform, 24);
     return Array.from({ length: 24 }, (_, i) => 0.25 + (((message.id.charCodeAt(i % message.id.length) * (i + 3)) % 16) / 22));
@@ -1087,6 +1088,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   };
 
   const toggle = async () => {
+    const seq = ++toggleSeqRef.current;
     const epoch = chatVoiceMode.epoch();
     if (!chatVoiceMode.canPlayback(epoch)) return;
     if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) { cleanup(); return; }
@@ -1111,6 +1113,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
     try {
       setError('');
       const player = await ensurePlayer(epoch);
+      if (toggleSeqRef.current !== seq) return;
       if (!chatVoiceMode.canPlayback(epoch) || !desiredPlayingRef.current || messageIdRef.current !== message.id) {
         try { player.pause(); } catch { void 0; }
         setPlaying(false);
@@ -1121,6 +1124,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
       applyVoicePlaybackRate(player, speedRef.current);
       setPlaying(true);
     } catch (e) {
+      if (toggleSeqRef.current !== seq || messageIdRef.current !== message.id) return;
       const wanted = desiredPlayingRef.current;
       cleanup();
       if (!wanted) return;
@@ -1408,10 +1412,10 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
     setError('');
     try {
       const uri = await downloadRoomDocument(roomId, message);
-      if (!current()) { discardIfGone(); return; }
+      if (!current()) { discardIfGone(); if (mountedRef.current) setState('idle'); return; }
       const sharing = await import('expo-sharing').catch(() => null);
       const available = sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false);
-      if (!current()) { discardIfGone(); return; }
+      if (!current()) { discardIfGone(); if (mountedRef.current) setState('idle'); return; }
       if (available && sharing) {
         await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Document' });
       } else if (Platform.OS === 'ios') {
@@ -1422,17 +1426,24 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
         return;
       }
       if (current()) setState('saved');
+      else if (mountedRef.current) setState('idle');
     } catch {
       if (current()) {
         setState('idle');
         setError('Could not download the document. Tap download to try again.');
+      } else if (mountedRef.current) {
+        setState('idle');
       }
     } finally {
       downloadBusyRef.current = false;
     }
   };
   const openPreview = async () => {
-    if (message.deleted || (isLiveMessage && !isLiveMessage(message.id))) return;
+    const owner = activeChatMediaCacheAccount();
+    const targetId = message.id;
+    const isCurrent = () => mountedRef.current && messageIdRef.current === targetId
+      && owner === activeChatMediaCacheAccount() && (!isLiveMessage || isLiveMessage(targetId));
+    if (message.deleted || (isLiveMessage && !isLiveMessage(targetId))) return;
     if (message.queued) { setError('This will send when you are back online.'); return; }
     setPreviewOpen(true);
     setError('');
@@ -1440,15 +1451,16 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress, isLiveMessa
     previewBusyRef.current = true;
     setPreviewBusy(true);
     try {
-      const loaded = await roomDocumentPreview(roomId, message.id);
-      if (isLiveMessage && !isLiveMessage(message.id)) { setPreviewOpen(false); return; }
+      const loaded = await roomDocumentPreview(roomId, targetId);
+      if (!isCurrent()) return;
       setPreview(loaded);
     } catch {
+      if (!isCurrent()) return;
       setError('Safe preview could not load. You can still download the original.');
       setPreviewOpen(false);
     } finally {
       previewBusyRef.current = false;
-      setPreviewBusy(false);
+      if (isCurrent()) setPreviewBusy(false);
     }
   };
   return (
@@ -5656,7 +5668,7 @@ export default function RoomChatScreen() {
             hasMoreBefore: result.hasMore, hasMoreAfter: false,
           });
           const merged = mergeFetchedMessages(messagesRef.current, incoming, atFetchStart, { freshComplete: !result.hasMore });
-          setMessages(current => withReceiptState(current, mergeFetchedMessages(current, incoming, atFetchStart, { freshComplete: !result.hasMore })));
+          setMessages(current => withReceiptState(current, current === messagesRef.current ? merged : mergeFetchedMessages(current, incoming, atFetchStart, { freshComplete: !result.hasMore })));
           setHasMore(result.hasMore);
           applyPinPage(pinPage, result.pinnedMessageIds ?? []);
           if (typeof result.lastReadAt === 'number') {
@@ -10947,7 +10959,7 @@ export default function RoomChatScreen() {
           <FeedbackPressable accessibilityLabel={historyGapCursor ? "Load missing messages" : "Load older messages"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
             const captured = captureAccount();
             const gap = historyGapCursor ? visibleHistoryGap : undefined;
-            const first = historyGapCursor || messages[0];
+            const first = historyGapCursor || messages.find(item => !item.queued);
             const roomId = activeRoom.id;
             const token = openRoomTokenRef.current;
             const pinPage = capturePinPage(roomId);

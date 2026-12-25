@@ -825,7 +825,7 @@ export default function SettingsScreen() {
           {openSection === 'Refer a Friend' && (
             <>
               <Text style={s.sub}>Invite a friend to grow their own cozy garden of habits with you.</Text>
-              <Button title="Share Oakawol with a friend" onPress={() => void Share.share({ message: 'Try Oakawol Calorie Tracker with me. Cozy pixel garden, honest nutrition targets, weekly reports and milestones we can cheer on together.' })} />
+              <Button title="Share Oakawol with a friend" onPress={() => void Share.share({ message: 'Try Oakawol Calorie Tracker with me. Cozy pixel garden, honest nutrition targets, weekly reports and milestones we can cheer on together.' }).catch(() => undefined)} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Share2 color={C.muted} size={16} />
                 <Text style={s.sub}>Sharing opens your device share sheet. Nothing is sent without your tap.</Text>
@@ -928,5 +928,5 @@ export default function SettingsScreen() {
 // picking logs here keeps a new meal from rerendering all of Settings.
 const SupportSummaryButton = React.memo(function SupportSummaryButton({ mode }: { mode: string }) {
   const d = useNutritionPick(['logs', 'user']);
-  return <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${d.user?.email ?? 'guest'}. Meals ${d.logs.length}. Theme ${mode}.` })} />;
+  return <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${d.user?.email ?? 'guest'}. Meals ${d.logs.length}. Theme ${mode}.` }).catch(() => undefined)} />;
 });

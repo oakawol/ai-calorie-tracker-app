@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { acquireFileLock } from './server-round12.mjs';
 
 export const FCM_PROJECT_ID = 'oakawol-calorie-tracker';
 export const FCM_UPLOAD_MAX_BYTES = 64 * 1024;
@@ -53,18 +54,30 @@ export function fcmUploadTokenValid(token, tokenFile, nowMs = Date.now()) {
 // the link is expired, exhausted or the token does not match.
 export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now()) {
   if (!token || typeof token !== 'string') return false;
-  const saved = readTokenState(tokenFile);
-  if (!saved || Number(saved.expiresAt || 0) < nowMs) return false;
-  const given = Buffer.from(sha(token));
-  const expected = Buffer.from(String(saved.hash || ''));
-  const matches = given.length === expected.length && crypto.timingSafeEqual(given, expected);
-  // A wrong token never burns an attempt. Only the real link holder
-  // can spend attempts, so guessing cannot kill a fresh link.
-  if (!matches) return false;
-  const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
-  if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
-  else writeTokenState(tokenFile, { ...saved, attemptsLeft });
-  return attemptsLeft >= 0;
+  let release;
+  try {
+    release = acquireFileLock(`${path.resolve(tokenFile)}.lock`);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
+  if (!release) return false;
+  try {
+    const saved = readTokenState(tokenFile);
+    if (!saved || Number(saved.expiresAt || 0) < nowMs) return false;
+    const given = Buffer.from(sha(token));
+    const expected = Buffer.from(String(saved.hash || ''));
+    const matches = given.length === expected.length && crypto.timingSafeEqual(given, expected);
+    // A wrong token never burns an attempt. Only the real link holder
+    // can spend attempts, so guessing cannot kill a fresh link.
+    if (!matches) return false;
+    const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
+    if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
+    else writeTokenState(tokenFile, { ...saved, attemptsLeft });
+    return attemptsLeft >= 0;
+  } finally {
+    release();
+  }
 }
 
 export function installFcmServiceAccount(raw, { targetFile, envFile }) {

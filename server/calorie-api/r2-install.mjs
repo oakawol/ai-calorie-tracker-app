@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { R2VideoStorage, makeR2VideoKey, r2ConfigFromEnv } from './video-storage.mjs';
+import { acquireFileLock } from './server-round12.mjs';
 
 // One time secure install for the private video bucket values. The token
 // file holds only a hash with an expiry and an attempt count. Values are
@@ -48,19 +49,31 @@ export function r2InstallTokenValid(token, tokenFile, nowMs = Date.now()) {
 // removed when the link expires or the attempts run out.
 export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
   if (!token || typeof token !== 'string') return false;
-  const saved = readTokenState(tokenFile);
-  if (!saved || Number(saved.expiresAt || 0) < nowMs) {
-    fs.rmSync(tokenFile, { force: true });
-    return false;
+  let release;
+  try {
+    release = acquireFileLock(`${path.resolve(tokenFile)}.lock`);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
   }
-  const matches = tokenMatches(token, saved);
-  // A wrong token never burns an attempt. Only the real link holder
-  // can spend attempts, so guessing cannot kill a fresh link.
-  if (!matches) return false;
-  const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
-  if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
-  else writeTokenState(tokenFile, { ...saved, attemptsLeft });
-  return attemptsLeft >= 0;
+  if (!release) return false;
+  try {
+    const saved = readTokenState(tokenFile);
+    if (!saved || Number(saved.expiresAt || 0) < nowMs) {
+      fs.rmSync(tokenFile, { force: true });
+      return false;
+    }
+    const matches = tokenMatches(token, saved);
+    // A wrong token never burns an attempt. Only the real link holder
+    // can spend attempts, so guessing cannot kill a fresh link.
+    if (!matches) return false;
+    const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
+    if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
+    else writeTokenState(tokenFile, { ...saved, attemptsLeft });
+    return attemptsLeft >= 0;
+  } finally {
+    release();
+  }
 }
 
 export function validateR2InstallInput({ bucket, accessKeyId, secretAccessKey } = {}) {

@@ -49,7 +49,10 @@ export function buildWidgetSnapshot(input: {
   // Same fiber goal source as Today, Nutrition and Profile, so a
   // custom profile goal wins over a stale saved goal on the widget too.
   let fiberGoal = resolveFiberGoalG(input.profile, input.goals);
-  const derivedFiberEaten = entries.reduce((sum, entry) => sum + Math.max(0, entry.fiber ?? entry.micronutrients?.fiber_g ?? 0), 0);
+  const derivedFiberEaten = entries.reduce((sum, entry) => {
+    const raw = entry.fiber ?? entry.micronutrients?.fiber_g;
+    return sum + (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0);
+  }, 0);
   const fiberEaten = round1(input.fiberEaten !== undefined && Number.isFinite(input.fiberEaten)
     ? Math.max(0, input.fiberEaten)
     : derivedFiberEaten);

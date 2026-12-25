@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 import { C } from './ui';
 import Svg, { Circle, Ellipse, Path, Polygon, Rect } from 'react-native-svg';
 
@@ -106,11 +106,19 @@ function CuteFace({ cy = 27 }: { cy?: number }) {
 
 export default React.memo(function FoodSprite({ name, category, brand, barcode, size = 36 }: FoodSpriteProps) {
   const scale = useSharedValue(0.86);
+  const reducedMotion = useReducedMotion();
   const kind = detectFoodSpriteKind(name, category, brand, barcode);
   const variant = hash(name.toLowerCase()) % 4;
   const fruitColors = ['#D93A2B', '#F59E0B', '#7C3AED', '#22A447'];
   const packColors = ['#D94F30', '#2563EB', '#16A34A', '#9333EA'];
-  useEffect(() => { scale.value = withSpring(1, { damping: 13, stiffness: 230 }); }, [scale]);
+  useEffect(() => {
+    if (reducedMotion) {
+      scale.value = 1;
+      return;
+    }
+    scale.value = withSpring(1, { damping: 13, stiffness: 230 });
+    return () => cancelAnimation(scale);
+  }, [reducedMotion, scale]);
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   return (

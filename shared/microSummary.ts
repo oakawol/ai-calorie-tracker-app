@@ -297,17 +297,29 @@ function clauseGrams(clause: IngredientClause, food: IndianFood): number | null 
   if (['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'].includes(unit)) return q;
   if (['kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(unit)) return q * 1000;
   if (['tablespoon', 'tablespoons', 'tbsp'].includes(unit)) {
-    const grams = TABLESPOON_GRAMS[food.id] ?? (/tablespoon|tbsp/i.test(food.serving_label) ? food.serving_grams : 15);
+    const tbspMatch = food.serving_label.match(/(?:(\d+(?:\.\d+)?)\s*)?(?:tablespoons?|tbsp)/i);
+    const count = Number(tbspMatch?.[1]);
+    const grams = TABLESPOON_GRAMS[food.id] ?? (tbspMatch && food.serving_grams > 0 ? food.serving_grams / (count > 0 ? count : 1) : 15);
     return q * grams;
   }
   if (['teaspoon', 'teaspoons', 'tsp'].includes(unit)) {
-    const grams = TABLESPOON_GRAMS[food.id] ?? (/tablespoon|tbsp/i.test(food.serving_label) ? food.serving_grams : 15);
+    if (TABLESPOON_GRAMS[food.id]) return q * TABLESPOON_GRAMS[food.id]! / 3;
+    const tspMatch = food.serving_label.match(/(?:(\d+(?:\.\d+)?)\s*)?(?:teaspoons?|tsp)/i);
+    if (tspMatch && food.serving_grams > 0) {
+      const tspCount = Number(tspMatch[1]);
+      return q * food.serving_grams / (tspCount > 0 ? tspCount : 1);
+    }
+    const tbspMatch = food.serving_label.match(/(?:(\d+(?:\.\d+)?)\s*)?(?:tablespoons?|tbsp)/i);
+    const tbspCount = Number(tbspMatch?.[1]);
+    const grams = tbspMatch && food.serving_grams > 0 ? food.serving_grams / (tbspCount > 0 ? tbspCount : 1) : 15;
     return q * grams / 3;
   }
   if (['cup', 'cups', 'glass', 'glasses', 'bowl', 'bowls', 'katori'].includes(unit)) {
     const label = food.serving_label.toLowerCase();
     const unitWord = unit.startsWith('glass') ? 'glass' : unit.startsWith('bowl') ? 'bowl' : unit.startsWith('cup') ? 'cup' : 'katori';
-    return q * (label.includes(unitWord) && food.serving_grams > 0 ? food.serving_grams : 240);
+    const unitMatch = label.match(new RegExp(`(?:(\\d+(?:\\.\\d+)?)\\s*)?${unitWord}(?:s|es)?\\b`, 'i'));
+    const count = Number(unitMatch?.[1]);
+    return q * (unitMatch && food.serving_grams > 0 ? food.serving_grams / (count > 0 ? count : 1) : 240);
   }
   if (['handful', 'handfuls'].includes(unit)) return q * (food.serving_grams > 0 ? food.serving_grams : 25);
   if (PIECE_GRAMS[food.id]) return q * PIECE_GRAMS[food.id]!;

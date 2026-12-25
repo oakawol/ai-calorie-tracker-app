@@ -179,7 +179,11 @@ export async function uploadRoomFile(
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           timedOut = true;
-          void task.cancelAsync().catch(() => undefined);
+          try {
+            void task.cancelAsync().catch(() => undefined);
+          } catch {
+            // Native cancellation can throw synchronously; still reject the timeout race.
+          }
           reject(uploadError(input.messages.timedOut));
         }, input.timeoutMs);
       }),

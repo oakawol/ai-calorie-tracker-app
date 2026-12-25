@@ -10108,15 +10108,15 @@ const ROOM_PREAUTH_IP_MAX = Math.max(2, finiteResourceLimit(process.env.ROOM_PRE
 function handleRoomSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
-  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
-  socket.setNoDelay(true);
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   if (roomPreAuthSockets.size >= ROOM_PREAUTH_GLOBAL_MAX
     || (roomPreAuthByIp.get(ip) || 0) >= ROOM_PREAUTH_IP_MAX) {
     socket.destroy();
     return;
   }
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+  socket.setNoDelay(true);
   roomPreAuthSockets.add(socket);
   roomPreAuthByIp.set(ip, (roomPreAuthByIp.get(ip) || 0) + 1);
   let preAuthHeld = true;
@@ -10152,6 +10152,7 @@ function handleRoomSocket(req, socket) {
     if (user && socket.oakawolSessionExpiresAt && socket.oakawolSessionExpiresAt < now()) { socket.destroy(); return; }
     try { socket.write(Buffer.from([0x89, 0])); } catch {}
   }, 30000);
+  pingTimer.unref?.();
   let closing = false;
   const cleanup = () => {
     closing = true;
@@ -10240,12 +10241,12 @@ function handleRoomSocket(req, socket) {
         }
         const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
         if (!row || row.expires_at < now()) { wsSend(socket, { type: 'auth_error' }); socket.end(); return; }
+        if ((roomSockets.get(row.id)?.size || 0) >= 12) { socket.destroy(); return; }
         user = { id: row.id, email: row.email };
         socket.oakawolSessionHash = sha(event.token);
         socket.oakawolSessionExpiresAt = row.expires_at;
         clearTimeout(authTimer);
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
-        if (roomSockets.get(user.id).size >= 12) { socket.destroy(); return; }
         releasePreAuth();
         roomSockets.get(user.id).add(socket);
         lastActivityAt = now();
@@ -11364,6 +11365,12 @@ const server = http.createServer(async (req, res) => {
       const directory = videoUploadDirectory(upload.id);
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const finalPartPath = videoUploadPartPath(upload.id, partNumber);
+      const safeFileSize = (filePath) => {
+        try { return fs.statSync(filePath).size; } catch (error) {
+          if (error?.code === 'ENOENT') return null;
+          throw error;
+        }
+      };
       // Different parts remain parallel. Serialize only the final hash
       // comparison and commit for a single part: two requests can both
       // finish receiving bytes before either notices the other's file.
@@ -11372,7 +11379,7 @@ const server = http.createServer(async (req, res) => {
         try {
           let freshUpload = currentUpload();
           if (!freshUpload) return stalePart();
-          const alreadyStored = fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes;
+          const alreadyStored = safeFileSize(finalPartPath) === expectedBytes;
           if (alreadyStored) {
             let storedHash;
             try { storedHash = await sha256File(finalPartPath); } catch { return stalePart(); }
@@ -11404,7 +11411,7 @@ const server = http.createServer(async (req, res) => {
           discardTemp();
         }
       });
-      if (fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes) {
+      if (safeFileSize(finalPartPath) === expectedBytes) {
         const incomingHash = crypto.createHash('sha256');
         try {
           await drainRequest(req, { hash: incomingHash, maxBytes: expectedBytes });
@@ -11951,12 +11958,19 @@ const server = http.createServer(async (req, res) => {
           row.media_height = imageProbe.height;
         }
         finalPath = roomOriginalMediaPath(row);
-        fs.renameSync(tempPath, finalPath);
-        row.bytes = received;
-        const [preview] = await Promise.all([
-          makeRoomImagePreview(row.id, finalPath, mimeType, cleanRoomFilter(url.searchParams.get('filter') || 'original'), cleanFilterIntensity(url.searchParams.get('filterIntensity'))),
-          makeRoomImageThumbnail(row.id, finalPath),
-        ]);
+        let preview;
+        try {
+          fs.renameSync(tempPath, finalPath);
+          row.bytes = received;
+          [preview] = await Promise.all([
+            makeRoomImagePreview(row.id, finalPath, mimeType, cleanRoomFilter(url.searchParams.get('filter') || 'original'), cleanFilterIntensity(url.searchParams.get('filterIntensity'))),
+            makeRoomImageThumbnail(row.id, finalPath),
+          ]);
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          deleteRoomMediaFiles(row);
+          throw error;
+        }
         if (preview) {
           row.media_preview_mime = preview.mimeType;
           row.media_preview_bytes = preview.bytes;
@@ -14878,7 +14892,15 @@ const server = http.createServer(async (req, res) => {
       const finalPath = photoPathFor(user.id, photo.id);
       const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       const handle = await fs.promises.open(tempPath, 'wx', 0o600);
-      try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
+      try {
+        await handle.writeFile(buffer);
+        await handle.sync();
+      } catch (error) {
+        try { fs.unlinkSync(tempPath); } catch {}
+        throw error;
+      } finally {
+        await handle.close();
+      }
       if (!sessionStillExists(user)) {
         try { fs.unlinkSync(tempPath); } catch {}
         return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });

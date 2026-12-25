@@ -691,6 +691,10 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         const code = String(payload.code || '');
         if (!manualCloseRef.current && code === 'reconnect' && scheduleReconnect()) return;
         fatalRef.current = true;
+        if (connectTimerRef.current) {
+          clearTimeout(connectTimerRef.current);
+          connectTimerRef.current = null;
+        }
         if (!manualCloseRef.current) {
           stopNative();
           setState('error');
@@ -706,6 +710,10 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     };
     socket.onclose = () => {
       if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect) return;
+      if (connectTimerRef.current) {
+        clearTimeout(connectTimerRef.current);
+        connectTimerRef.current = null;
+      }
       const wasReady = readyRef.current;
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;

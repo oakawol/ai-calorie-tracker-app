@@ -56,12 +56,19 @@ const optInCache = new Map<string, { value: boolean; at: number }>();
 const optInInFlight = new Map<string, Promise<boolean>>();
 const statusInFlight = new Map<string, Promise<HealthConnectStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthConnectSummary>>();
+const summaryVersion = new Map<string, number>();
 // Short owner and date keyed summary cache. Tab switches and focus
 // returns inside the window reuse one native read instead of five.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthConnectSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
+const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+function bumpVersion(map: Map<string, number>, key: string): number {
+  const next = (map.get(key) ?? 0) + 1;
+  map.set(key, next);
+  return next;
+}
 type GrantedPermissions = Awaited<ReturnType<HealthConnect['getGrantedPermissions']>>;
 let grantedCache: { value: GrantedPermissions; at: number } | null = null;
 let grantedInFlight: Promise<GrantedPermissions> | null = null;
@@ -287,12 +294,17 @@ export function knownAggregateValue(
 }
 export function readHealthConnectSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthConnectSummary> {
   const key = `${scope(accountId)}:${date}`;
-  if (options?.fresh) summaryCache.delete(key);
+  if (options?.fresh) {
+    bumpVersion(summaryVersion, key);
+    summaryCache.delete(key);
+    summaryInFlight.delete(key);
+  }
   const cached = summaryCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  const version = summaryVersion.get(key) ?? 0;
   return dedupeHealth(summaryInFlight, key, async current => {
     const value = await readHealthConnectSummaryOnce(date, accountId);
-    if (!current()) throw new Error('Health summary read superseded');
+    if (!current() || (summaryVersion.get(key) ?? 0) !== version) throw new Error('Health summary read superseded');
     summaryCache.set(key, { value, at: Date.now() });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
@@ -352,9 +364,14 @@ export function readHealthConnectStepsWindow(
   options?: { fresh?: boolean },
 ): Promise<number | null> {
   const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
-  if (options?.fresh) stepsWindowCache.delete(key);
+  if (options?.fresh) {
+    bumpVersion(stepsWindowVersion, key);
+    stepsWindowCache.delete(key);
+    stepsWindowInFlight.delete(key);
+  }
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  const version = stepsWindowVersion.get(key) ?? 0;
   return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
@@ -366,7 +383,7 @@ export function readHealthConnectStepsWindow(
     ]);
     const value = knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
       ?? (records?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null);
-    if (!current()) return null;
+    if (!current() || (stepsWindowVersion.get(key) ?? 0) !== version) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
@@ -711,7 +728,10 @@ export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
   });
 }
 export function removeWeightFromHealthConnect(date: string, accountId?: string): Promise<void> {
-  summaryCache.delete(`${scope(accountId)}:${date}`);
+  const key = `${scope(accountId)}:${date}`;
+  bumpVersion(summaryVersion, key);
+  summaryCache.delete(key);
+  summaryInFlight.delete(key);
   return ordered(async () => {
     const pendingId = `weight:${date}`;
     const pending = await readPendingDeletes(accountId);
@@ -726,7 +746,10 @@ export function removeWeightFromHealthConnect(date: string, accountId?: string):
   });
 }
 export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<boolean> {
-  summaryCache.delete(`${scope(accountId)}:${log.date}`);
+  const key = `${scope(accountId)}:${log.date}`;
+  bumpVersion(summaryVersion, key);
+  summaryCache.delete(key);
+  summaryInFlight.delete(key);
   return ordered(async () => {
     if (isImportedHealthWeight(log.note)) return true;
     const module = await connected(accountId); if (!module) return false;

@@ -69,6 +69,7 @@ export default function WeeklyReportScreen() {
   const [shareError, setShareError] = useState('');
   const feedbackDraftRef = useRef({ rating, feedback });
   feedbackDraftRef.current = { rating, feedback };
+  const feedbackEditVersionRef = useRef(0);
 
   const weekLogs = useMemo(() => n.logs.filter((log) => log.date >= days[0]! && log.date <= today), [n.logs, days, today]);
   const weekLogsByDate = useMemo(() => {
@@ -230,13 +231,14 @@ export default function WeeklyReportScreen() {
 
   useEffect(() => {
     let active = true;
+    const versionAtStart = feedbackEditVersionRef.current;
     setRating(0);
     setFeedback('');
     setFeedbackSaved(false);
     setFeedbackError('');
     void AsyncStorage.removeItem(OLD_FEEDBACK_KEY).catch(() => undefined);
     void AsyncStorage.getItem(feedbackKey(owner)).then((raw) => {
-      if (!active || !raw) return;
+      if (!active || feedbackEditVersionRef.current !== versionAtStart || !raw) return;
       try {
         const parsed = JSON.parse(raw) as { rating?: number; feedback?: string; weekEnd?: string };
         if (parsed.weekEnd === today) {
@@ -518,7 +520,7 @@ export default function WeeklyReportScreen() {
             <Text style={s.label}>Rate this report</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {[1, 2, 3, 4, 5].map((star) => (
-                <FeedbackPressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); setRating(star); setFeedbackSaved(false); setFeedbackError(''); }} style={{ padding: 6 }}>
+                <FeedbackPressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); feedbackEditVersionRef.current += 1; setRating(star); setFeedbackSaved(false); setFeedbackError(''); }} style={{ padding: 6 }}>
                   <Star color={star <= rating ? C.yellow : C.muted} fill={star <= rating ? C.yellow : 'transparent'} size={30} />
                 </FeedbackPressable>
               ))}
@@ -528,7 +530,7 @@ export default function WeeklyReportScreen() {
               placeholder="Optional feedback"
               placeholderTextColor={C.muted}
               value={feedback}
-              onChangeText={(value) => { setFeedback(value); setFeedbackSaved(false); setFeedbackError(''); }}
+              onChangeText={(value) => { feedbackEditVersionRef.current += 1; setFeedback(value); setFeedbackSaved(false); setFeedbackError(''); }}
               multiline
               style={[s.input, { minHeight: 76, textAlignVertical: 'top' }]}
             />

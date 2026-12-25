@@ -262,9 +262,9 @@ export function mentionIds(text, members, senderId) {
   // Unicode labels and punycode endings use the same shapes
   // as the client highlight and suggestion gate.
   const bareLabel = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}\u200c\u200d-]{0,61}[\p{L}\p{N}\p{M}])?`;
-  const bareEnding = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}\p{L}))`;
+  const bareEnding = String.raw`(?:xn--[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,57}[\p{L}\p{N}])?|\p{L}(?:[\p{L}\p{M}]{0,61}[\p{L}\p{M}]))`;
   const urlPattern = new RegExp(
-    String.raw`(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:${bareLabel}\.)+${bareEnding}(?::\d{1,5})?[/?#][^\s<>"']*)`,
+    String.raw`(?:https?:\/\/[^\s<>"']+|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?[/?#][^\s<>"']*|localhost(?::\d{1,5})?[/?#][^\s<>"']*|(?:${bareLabel}\.){1,20}${bareEnding}(?::\d{1,5})?[/?#][^\s<>"']*)`,
     'gu',
   );
   const urlSpans = [];

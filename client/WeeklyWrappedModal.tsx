@@ -51,12 +51,20 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: validWaterLitres !== null ? `${props.waterIsFloor ? '≥' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')}` : 'Unknown', unit: 'logged water and known food water', note: validWaterLitres !== null ? `Logged water plus known food water came to ${props.waterIsFloor ? 'at least ' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')} across the week.` : 'Water Unknown. Log water to see this part.', color: C.green },
     { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: partialLabel ?? 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
   ];
-  useEffect(() => { if (visible) setSlide(0); }, [visible]);
+  useEffect(() => {
+    if (visible) {
+      setSlide(0);
+      fade.setValue(1);
+    }
+    return () => fade.stopAnimation();
+  }, [visible, fade]);
   const go = (next: number) => {
     const target = Math.max(0, Math.min(slides.length - 1, next));
     if (target === slide) return;
     void hapticTabSelect();
-    Animated.timing(fade, { toValue: 0, duration: 120, useNativeDriver: true }).start(() => {
+    fade.stopAnimation();
+    Animated.timing(fade, { toValue: 0, duration: 120, useNativeDriver: true }).start(({ finished }) => {
+      if (!finished) return;
       setSlide(target);
       Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     });
@@ -66,7 +74,9 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     void hapticGoalCelebration();
     const proteinPart = avgProteinG === null ? '' : `, ${Math.round(avgProteinG)} g protein a day`;
     const partialPart = partialLabel ? ` ${partialLabel}.` : '';
-    await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals${proteinPart}, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.${partialPart}` });
+    try {
+      await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals${proteinPart}, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.${partialPart}` });
+    } catch { /* cancelled or unavailable */ }
   };
   return <Modal visible={visible} transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
     <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
