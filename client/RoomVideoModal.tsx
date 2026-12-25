@@ -36,7 +36,7 @@ import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
 import { createChatMediaSession } from './chatMediaSession';
 
-type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
+type SaveState = 'idle' | 'saving' | 'saved' | 'saved-preview' | 'permission' | 'error';
 type VideoModule = typeof import('expo-video');
 type VideoSource = { uri: string; headers: Record<string, string> };
 
@@ -76,6 +76,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   const playingRef = useRef(true);
   const speedRef = useRef<RoomVideoSpeed>(1);
   const scrubbingRef = useRef(false);
+  const scrubPositionRef = useRef(0);
   const trackWidthRef = useRef(1);
   const lastSeekAtRef = useRef(0);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -168,10 +169,13 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   }, [player, showFlash]);
 
   const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
+    if (!scrubbingRef.current) return false;
     const safeDuration = player.duration > 0 ? player.duration : duration;
-    if (safeDuration <= 0) return;
-    const fraction = event.nativeEvent.locationX / Math.max(1, trackWidthRef.current);
+    const x = event.nativeEvent.locationX;
+    if (!Number.isFinite(safeDuration) || safeDuration <= 0 || !Number.isFinite(x)) return false;
+    const fraction = x / Math.max(1, trackWidthRef.current);
     const nextTime = roomVideoSeekTime(fraction, safeDuration);
+    scrubPositionRef.current = nextTime;
     setScrubTime(nextTime);
     setCurrentTime(nextTime);
     const now = Date.now();
@@ -179,21 +183,39 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       lastSeekAtRef.current = now;
       player.currentTime = nextTime;
     }
+    return true;
   }, [duration, player]);
 
   const beginScrub = useCallback((event: GestureResponderEvent) => {
+    const safeDuration = player.duration > 0 ? player.duration : duration;
+    if (!Number.isFinite(safeDuration) || safeDuration <= 0
+      || !Number.isFinite(event.nativeEvent.locationX)) return;
     void hapticStrongSelection();
     scrubbingRef.current = true;
     setScrubbing(true);
     updateScrub(event, true);
-  }, [updateScrub]);
+  }, [duration, player, updateScrub]);
+
+  const cancelScrub = useCallback(() => {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    setScrubbing(false);
+    // Android/iOS can cancel a touch when a parent claims the
+    // gesture or the OS interrupts it. Its coordinates need not
+    // be on the track. Commit only the last visible valid seek.
+    player.currentTime = scrubPositionRef.current;
+  }, [player]);
 
   const finishScrub = useCallback((event: GestureResponderEvent) => {
-    updateScrub(event, true);
+    if (!scrubbingRef.current) return;
+    if (!updateScrub(event, true)) {
+      cancelScrub();
+      return;
+    }
     scrubbingRef.current = false;
     setScrubbing(false);
     void hapticStrongSelection();
-  }, [updateScrub]);
+  }, [cancelScrub, updateScrub]);
 
   const retryPlayback = useCallback(() => {
     if (retryingRef.current) return;
@@ -320,7 +342,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
             onTouchStart={beginScrub}
             onTouchMove={event => updateScrub(event, false)}
             onTouchEnd={finishScrub}
-            onTouchCancel={finishScrub}
+            onTouchCancel={cancelScrub}
             style={{ flex: 1, height: 38, justifyContent: 'center' }}
           >
             <View pointerEvents="none" style={{ height: 5, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.38)', overflow: 'hidden' }}>
@@ -370,6 +392,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const [progress, setProgress] = useState<RoomVideoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
   const saveTaskRef = useRef<RoomVideoSaveTask | null>(null);
   const autoSavedForRef = useRef('');
+  const modalShownRef = useRef(false);
   const messageRef = useRef<RoomMessage | null>(message);
   messageRef.current = message;
   const keyRef = useRef(messageKey);
@@ -381,6 +404,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const invalidateViewer = useCallback(() => {
     // Invalidate before stopAnimation: RN also invokes interrupted animation callbacks.
     session.close();
+    modalShownRef.current = false;
     viewGenerationRef.current += 1;
     dragY.stopAnimation();
     const task = saveTaskRef.current;
@@ -420,11 +444,10 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     try {
       const result = await task.promise;
       if (!isCurrent()) return;
-      if (result === 'saved') {
-        setProgress({ writtenBytes: current.bytes, totalBytes: current.bytes, fraction: 1 });
-        setSaveState('saved');
+      if (result === 'saved' || result === 'saved-preview') {
+        setSaveState(result);
         void hapticStrongSelection();
-        onSaved?.();
+        if (result === 'saved') onSaved?.();
       } else if (result === 'permission') {
         setSaveState('permission');
       } else {
@@ -478,14 +501,21 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     return () => { alive = false; };
   }, [message?.id, message?.localUri, roomId, sourceKey, session]);
 
-  useEffect(() => {
-    if (!message || !autoSave || autoSavedForRef.current === messageKey) return;
+  const maybeAutoSave = useCallback(() => {
+    if (!modalShownRef.current || !session.isOpen() || !messageKey || !autoSave
+      || keyRef.current !== messageKey || autoSavedForRef.current === messageKey) return;
     autoSavedForRef.current = messageKey;
     void startSave();
-  }, [autoSave, message, messageKey, startSave]);
+  }, [autoSave, messageKey, session, startSave]);
+  useEffect(() => { maybeAutoSave(); }, [maybeAutoSave]);
+  const onModalShow = useCallback(() => {
+    if (!messageKey || keyRef.current !== messageKey || !session.isOpen()) return;
+    modalShownRef.current = true;
+    maybeAutoSave();
+  }, [maybeAutoSave, messageKey, session]);
 
   useEffect(() => {
-    if (saveState !== 'saved') return;
+    if (saveState !== 'saved' && saveState !== 'saved-preview') return;
     const timer = setTimeout(() => setSaveState('idle'), 2600);
     return () => clearTimeout(timer);
   }, [saveState]);
@@ -536,7 +566,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const overlayBottom = insets.bottom + 116;
 
   return (
-    <Modal visible={!!message} animationType="fade" transparent statusBarTranslucent onRequestClose={close} presentationStyle="overFullScreen">
+    <Modal visible={!!message} animationType="fade" transparent statusBarTranslucent onRequestClose={close} onShow={onModalShow} presentationStyle="overFullScreen">
       <Animated.View
         {...dismissPan.panHandlers}
         style={{
@@ -606,10 +636,10 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           </View>
         )}
 
-        {shownSaveState === 'saved' && (
+        {(shownSaveState === 'saved' || shownSaveState === 'saved-preview') && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, bottom: overlayBottom, borderRadius: 999, backgroundColor: '#23B469', paddingHorizontal: 18, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Check size={21} color="#FFFFFF" strokeWidth={3} />
-            <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Saved to Gallery</Text>
+            <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>{shownSaveState === 'saved-preview' ? 'Playback copy saved to Gallery' : 'Saved to Gallery'}</Text>
           </View>
         )}
 

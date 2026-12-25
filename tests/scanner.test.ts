@@ -192,3 +192,17 @@ describe('two photo packet scan', () => {
     expect(result.source_badges).toEqual(['front', 'back_label', 'unknown']);
   });
 });
+it('does not contact scanner after caller abort and rejects a late success', async()=>{
+ const settings=await import('../src/lib/scannerSettings'); await settings.saveScannerSettings('proxy');
+ const scanner=await import('../src/services/aiMealScanner'); const cancelled=new AbortController(); cancelled.abort();
+ await expect(scanner.scanMealPhoto(image,'image/jpeg',undefined,cancelled.signal)).rejects.toThrow('timed out');
+ expect(await scanner.identifyMealPhoto(image,'image/jpeg',cancelled.signal)).toBeNull(); expect(state.oracle).not.toHaveBeenCalled();
+ let finish!:(value:unknown)=>void; state.oracle.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const active=new AbortController(); const result=scanner.scanMealPhoto(image,'image/jpeg',undefined,active.signal);
+ await vi.waitFor(()=>expect(state.oracle).toHaveBeenCalledTimes(1));active.abort();finish(estimate);
+ await expect(result).rejects.toThrow('timed out');
+});
+it('bounds a hung refinement response and aborts its transport', async()=>{
+ const scanner=await import('../src/services/aiMealScanner');state.oracle.mockImplementationOnce(()=>new Promise(()=>{}));vi.useFakeTimers();
+ try {const poll=scanner.pollMealPhotoRefinement('pending');await vi.advanceTimersByTimeAsync(5000);expect(await poll).toEqual({status:'none'});expect(state.oracle.mock.calls[0]?.[2].aborted).toBe(true);}finally{vi.useRealTimers();}
+});

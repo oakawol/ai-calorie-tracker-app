@@ -69,6 +69,18 @@ function orientedDimensions(width: number, height: number, orientation: number |
   return { width, height };
 }
 
+// Manipulator writes a new cache JPEG even when callers only request base64.
+// Only remove a distinct output we created, never the user's source or the
+// URI that is handed to a display component.
+async function discardManipulatedPhoto(uri: string, source: string, keep?: string) {
+  if (Platform.OS === 'web' || !uri.startsWith('file://') || uri === source || uri === keep) return;
+  try {
+    const { File } = await import('expo-file-system');
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch { /* clean up is best effort; a valid encoded result still wins */ }
+}
+
 export async function orientedPhotoDisplayUri(
   uri: string,
   options: { exif?: unknown; maxSide?: number; quality?: number; width?: number; height?: number } = {},
@@ -93,11 +105,17 @@ export async function orientedPhotoDisplayUri(
   if (!maxSide) return normalized.uri;
   const resize = mealPhotoResize(normalized.width, normalized.height, maxSide);
   if (!resize) return normalized.uri;
-  const resized = await manipulateAsync(normalized.uri, [{ resize }], {
-    compress,
-    format: SaveFormat.JPEG,
-  });
-  return resized.uri;
+  let keptUri: string | undefined;
+  try {
+    const resized = await manipulateAsync(normalized.uri, [{ resize }], {
+      compress,
+      format: SaveFormat.JPEG,
+    });
+    keptUri = resized.uri;
+    return keptUri;
+  } finally {
+    await discardManipulatedPhoto(normalized.uri, uri, keptUri);
+  }
 }
 
 /**
@@ -113,6 +131,7 @@ export async function preparePhotoBase64(
   maxSide?: number,
   exif?: unknown,
 ): Promise<string> {
+  const generatedUris = new Set<string>();
   try {
     const orientation = await readPhotoOrientation(uri, exif);
     const actions = orientationActions(orientation);
@@ -124,10 +143,12 @@ export async function preparePhotoBase64(
         format: SaveFormat.JPEG,
         base64: true,
       });
+      generatedUris.add(compressed.uri);
       if (!compressed.base64) throw new Error(PHOTO_FORMAT_ERROR);
       return stripJpegMetadataBase64(compressed.base64);
     }
     const normalized = await prepareOrientedPhoto(uri, { exif, quality: 1 });
+    generatedUris.add(normalized.uri);
     const resize = normalized.width > 0 && normalized.height > 0
       ? mealPhotoResize(normalized.width, normalized.height, maxSide)
       : { width: 1024 };
@@ -136,10 +157,13 @@ export async function preparePhotoBase64(
       format: SaveFormat.JPEG,
       base64: true,
     });
+    generatedUris.add(compressed.uri);
     if (!compressed.base64) throw new Error(PHOTO_FORMAT_ERROR);
     return stripJpegMetadataBase64(compressed.base64);
   } catch (error) {
     if (error instanceof Error && error.message === PHOTO_FORMAT_ERROR) throw error;
     throw new Error(PHOTO_FORMAT_ERROR);
+  } finally {
+    for (const generated of generatedUris) await discardManipulatedPhoto(generated, uri);
   }
 }

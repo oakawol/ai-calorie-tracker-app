@@ -98,14 +98,15 @@ describe('round 36 headless queue retry timer unsends', () => {
   it('headless flush timers parked work and failed unsends, token guarded', () => {
     expect(roomChatLib).toContain('const offlineFlushRetryTimers = new Map');
     expect(roomChatLib).toContain('function scheduleOfflineFlushRetry(ownerId: string, token: string, retryAt: number)');
-    expect(roomChatLib).toContain('if (await oracleSessionToken().catch(() => null) !== token) return;');
+    expect(roomChatLib).toContain('await oracleSessionToken().catch(() => null) !== token');
+    expect(roomChatLib).toContain('roomQueueAccountGeneration(ownerId) !== generation');
     // Failed pending unsend at flush start and a cancelled
     // landed unsend both note the retry beat.
     expect(roomChatLib.match(/noteRetry\(Date\.now\(\) \+ HEADLESS_QUEUE_RETRY_MS\)/g)?.length)
       .toBe(2);
     expect(roomChatLib).toContain('noteRetry(Number.isFinite(parkedUntil)');
     expect(roomChatLib).toContain('noteRetry(Date.now() + delay);');
-    expect(roomChatLib).toContain('if (retryAt && flushToken) scheduleOfflineFlushRetry(ownerId, flushToken, retryAt);');
+    expect(roomChatLib).toContain('if (retryAt && flushToken && queueCurrent()) scheduleOfflineFlushRetry(ownerId, flushToken, retryAt);');
   });
 });
 

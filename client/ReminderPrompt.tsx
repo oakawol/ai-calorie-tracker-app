@@ -50,6 +50,12 @@ export default function ReminderPrompt() {
   const scale = useStableAnimatedValue(0.86);
   const bellSwing = useStableAnimatedValue(0);
   const accountId = n.user?.id;
+  // Account identity changes synchronously with the rendered owner, before
+  // effects clean up old permission and storage callbacks.
+  const promptScopeRef = useRef({ accountId });
+  if (promptScopeRef.current.accountId !== accountId) promptScopeRef.current = { accountId };
+  const promptScope = promptScopeRef.current;
+  const busyScopeRef = useRef<typeof promptScope | null>(null);
   const checkKey = `${accountId ?? 'guest'}:${n.profile.onboardingCompleted ? 'ready' : 'onboarding'}`;
   const promptAccountRef = useRef(accountId);
   useEffect(() => {
@@ -81,12 +87,12 @@ export default function ReminderPrompt() {
           getReminderSettings(accountId, n.appSettings),
           getReminderPromptState(accountId),
         ]);
-        if (cancelled) return;
+        if (cancelled || promptScopeRef.current !== promptScope) return;
         setPromptState(state);
         if (!settings.supported) { markChecked(); return; }
         if (n.appSettings.automaticReminders !== settings.enabled) {
           await n.updateAppSettings({ automaticReminders: settings.enabled }).catch(() => undefined);
-          if (cancelled) return;
+          if (cancelled || promptScopeRef.current !== promptScope) return;
         }
         if (settings.enabled) {
           if (state?.status !== 'accepted') {
@@ -94,7 +100,7 @@ export default function ReminderPrompt() {
             setPromptState(accepted);
             await saveReminderPromptState(accepted, accountId).catch(() => undefined);
           }
-          if (!cancelled) markChecked();
+          if (!cancelled && promptScopeRef.current === promptScope) markChecked();
           return;
         }
         if (!shouldShowReminderPrompt(state, settings.enabled)) { markChecked(); return; }
@@ -109,7 +115,7 @@ export default function ReminderPrompt() {
         if (!safeRoute) return;
         if (!canPresentAppOverlay(pathnameRef.current)) return;
         timer = setTimeout(() => {
-          if (cancelled) return;
+          if (cancelled || promptScopeRef.current !== promptScope) return;
           if (!canPresentAppOverlay(pathnameRef.current) || !['/', '/log', '/chat', '/progress', '/profile'].includes(pathnameRef.current)) {
             if (checkingFor.current === checkKey) checkingFor.current = '';
             return;
@@ -133,7 +139,7 @@ export default function ReminderPrompt() {
       if (timer) clearTimeout(timer);
       if (checkingFor.current === checkKey) checkingFor.current = '';
     };
-  }, [accountId, checkKey, canPresent, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname]);
+  }, [accountId, checkKey, canPresent, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname, promptScope]);
 
   useEffect(() => {
     if (!visible || !canPresent) return;
@@ -158,35 +164,46 @@ export default function ReminderPrompt() {
   // A notification can navigate into a chat while the prompt is on
   // screen. Suspend presentation without recording an answer; the
   // same prompt resumes on the next eligible nonimmersive route.
+  if (promptAccountRef.current !== accountId) return null;
   if (!visible || !canPresent) return null;
 
   const close = async () => {
-    if (busy) return;
-    void hapticStrongSelection();
-    const next = declineReminderPrompt(promptState);
-    setPromptState(next);
-    setVisible(false);
-    await saveReminderPromptState(next, accountId).catch(() => undefined);
+    if (promptScopeRef.current !== promptScope || busyScopeRef.current === promptScope) return;
+    busyScopeRef.current = promptScope;
+    try {
+      void hapticStrongSelection();
+      const next = declineReminderPrompt(promptState);
+      setPromptState(next);
+      setVisible(false);
+      await saveReminderPromptState(next, accountId).catch(() => undefined);
+    } finally {
+      if (busyScopeRef.current === promptScope) busyScopeRef.current = null;
+    }
   };
 
   const accept = async () => {
-    if (busy) return;
+    if (promptScopeRef.current !== promptScope || busyScopeRef.current === promptScope) return;
+    busyScopeRef.current = promptScope;
+    const current = () => promptScopeRef.current === promptScope;
     void hapticStrongSelection();
     setBusy(true);
     setError('');
     try {
       const settings = await setRemindersEnabled(true, accountId, n.appSettings);
       if (!settings.enabled) throw new Error('Reminders could not be turned on. You can try again in Settings.');
-      await n.updateAppSettings({ automaticReminders: true });
       const next = acceptReminderPrompt(promptState);
-      setPromptState(next);
       await saveReminderPromptState(next, accountId).catch(() => undefined);
+      if (!current()) return;
+      await n.updateAppSettings({ automaticReminders: true });
+      if (!current()) return;
+      setPromptState(next);
       void hapticGoalCelebration();
       setVisible(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Reminders could not be turned on. You can try again in Settings.');
+      if (current()) setError(reason instanceof Error ? reason.message : 'Reminders could not be turned on. You can try again in Settings.');
     } finally {
-      setBusy(false);
+      if (busyScopeRef.current === promptScope) busyScopeRef.current = null;
+      if (current()) setBusy(false);
     }
   };
 

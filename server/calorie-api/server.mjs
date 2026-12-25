@@ -11197,6 +11197,15 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`room-video-part:${upload.user_id}`, 600, 3600000)) {
         return json(res, 429, { error: 'Too many video parts. Please wait a moment.' });
       }
+      // A signed part URL belongs to one upload generation. Recheck after any body or filesystem await.
+      const currentUpload = () => {
+        const fresh = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id);
+        return fresh && fresh.token_hash === upload.token_hash && fresh.room_id === upload.room_id && fresh.user_id === upload.user_id
+          && fresh.total_bytes === upload.total_bytes && fresh.part_bytes === upload.part_bytes && fresh.part_count === upload.part_count
+          && ['uploading', 'failed'].includes(fresh.state) && fresh.expires_at > now()
+          && userStillExists(upload.user_id) && roomMember(upload.room_id, upload.user_id) ? fresh : null;
+      };
+      const stalePart = () => json(res, 503, { error: 'This video upload session changed. Open the app to resume it.', retryable: true });
       const directory = videoUploadDirectory(upload.id);
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const finalPartPath = videoUploadPartPath(upload.id, partNumber);
@@ -11208,10 +11217,13 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: 'Video upload part did not finish. It will retry automatically.' });
         }
         const partHash = incomingHash.digest('hex');
-        const storedHash = await sha256File(finalPartPath);
+        if (!currentUpload()) return stalePart();
+        let storedHash;
+        try { storedHash = await sha256File(finalPartPath); } catch { return stalePart(); }
+        const freshUpload = currentUpload();
+        if (!freshUpload) return stalePart();
         if (partHash !== storedHash) {
           try { fs.unlinkSync(finalPartPath); } catch {}
-          const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
           const hashes = videoUploadPartHashes(freshUpload);
           delete hashes[String(partNumber)];
           const received = videoUploadReceived(freshUpload).filter(value => value !== partNumber);
@@ -11219,7 +11231,6 @@ const server = http.createServer(async (req, res) => {
             .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
           return json(res, 409, { error: 'That video part did not match. It will upload again automatically.', receivedParts: received });
         }
-        const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
         const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
         const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
         db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
@@ -11241,14 +11252,14 @@ const server = http.createServer(async (req, res) => {
         try { fs.unlinkSync(tempPartPath); } catch {}
         return json(res, 400, { error: 'Video upload part did not finish. It will retry automatically.' });
       }
-      if (!userStillExists(upload.user_id) || !roomMember(upload.room_id, upload.user_id)) {
+      const freshUpload = currentUpload();
+      if (!freshUpload) {
         try { fs.unlinkSync(tempPartPath); } catch {}
-        return json(res, 404, { error: 'Video upload not found.' });
+        return stalePart();
       }
       fs.renameSync(tempPartPath, finalPartPath);
       try { fs.chmodSync(finalPartPath, 0o600); } catch {}
       const partHash = incomingHash.digest('hex');
-      const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
       const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
       const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
       db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
@@ -11459,6 +11470,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms') {
         if (!rateLimit(`room-create:${user.id}`, 20, 86400000)) return json(res, 429, { error: 'Too many rooms created today.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const name = cleanRoomName(body.name);
         if (!name) return json(res, 400, { error: 'Enter a room name.' });
         const createDenied = roomJoinDenied({
@@ -11482,6 +11494,7 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`room-join:${user.id}`, 30, 3600000) || !rateLimit(`room-join-ip:${ip}`, 60, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
         if (rateLimitExceeded('room-join-failed-global', 300, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const code = String(body.code || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
         const room = db.prepare('SELECT * FROM rooms WHERE invite_code = ? AND COALESCE(invite_enabled, 1) = 1').get(code);
         if (!room) {
@@ -11523,6 +11536,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
         if (!rateLimit(`room-profile:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many profile changes. Wait a while.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const displayName = cleanDisplayName(body.displayName, user.email);
         const avatarId = cleanAvatarId(body.avatarId);
         const ownRows = db.prepare('SELECT room_id, display_name, avatar_id FROM room_members WHERE user_id = ?').all(user.id);
@@ -11567,6 +11581,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'DELETE' && url.pathname === '/rooms/push-token') {
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const token = typeof body.token === 'string' ? body.token.trim() : '';
         if (token) db.prepare('DELETE FROM push_tokens WHERE token = ? AND user_id = ?').run(token, user.id);
         return json(res, 200, { ok: true });
@@ -11654,6 +11669,7 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`room-lens:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many lens updates. Please wait a moment.' });
         if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_LENS_OVERLAY_MAX_BYTES * 1.4) + 262144);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const track = cleanLensTrack(body.track);
         const overlay = decodeLensOverlay(body.overlayBase64);
         if (!track || !overlay) return json(res, 400, { error: 'That lens data is not valid.' });
@@ -11929,6 +11945,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 429, { error: 'Too many videos. Please wait a moment.' });
         }
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const clientMessageId = cleanClientMessageId(body.clientMessageId);
         const totalBytes = safeDeclaredBytes(body.totalBytes);
         const durationMs = safeDurationMs(body.durationMs, ROOM_VIDEO_MAX_DURATION_MS);
@@ -11947,6 +11964,7 @@ const server = http.createServer(async (req, res) => {
         }
         let upload = db.prepare('SELECT * FROM room_video_uploads WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
+        if (upload?.state === 'processing') return json(res, 503, { error: 'Video upload is finishing. Wait a moment.', retryable: true });
         if (!upload || upload.state !== 'uploading') {
           const videoQuota = roomMediaQuotaDenied(roomId, user.id, totalBytes);
           if (videoQuota) return json(res, videoQuota.status, { error: videoQuota.error });
@@ -12630,6 +12648,7 @@ const server = http.createServer(async (req, res) => {
         const target = roomMember(roomId, messageId);
         if (!target) return json(res, 404, { error: 'Member not found.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (typeof body.nickname !== 'string') return json(res, 400, { error: 'That nickname is not valid.' });
         const nickname = body.nickname.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
         if (nickname.length > 40) return json(res, 400, { error: 'Nickname must be 40 characters or less.' });
@@ -12686,6 +12705,7 @@ const server = http.createServer(async (req, res) => {
       if (section === 'pin-room' && !messageId && !action && req.method === 'POST') {
         if (!rateLimit(`room-pin-room:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
         db.prepare('UPDATE room_members SET pinned = ? WHERE room_id = ? AND user_id = ?').run(body.pinned ? 1 : 0, roomId, user.id);
         return json(res, 200, { ok: true, pinned: body.pinned, room: roomSummary(room, user.id, foregroundUserIds()) });
@@ -12693,6 +12713,7 @@ const server = http.createServer(async (req, res) => {
       if (section === 'mute-room' && !messageId && !action && req.method === 'POST') {
         if (!rateLimit(`room-mute:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (typeof body.muted !== 'boolean') return json(res, 400, { error: 'That mute value is not valid.' });
         if (body.mentionNotifications !== undefined && typeof body.mentionNotifications !== 'boolean') return json(res, 400, { error: 'That mention value is not valid.' });
         const current = roomMember(roomId, user.id);
@@ -12703,6 +12724,7 @@ const server = http.createServer(async (req, res) => {
       if (section === 'silent-send' && !messageId && !action && req.method === 'POST') {
         if (!rateLimit(`room-silent-send:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (typeof body.silent !== 'boolean') return json(res, 400, { error: 'That silent value is not valid.' });
         db.prepare('UPDATE room_members SET send_silently = ? WHERE room_id = ? AND user_id = ?').run(body.silent ? 1 : 0, roomId, user.id);
         return json(res, 200, { ok: true, silent: body.silent, room: roomSummary(room, user.id, foregroundUserIds()) });
@@ -12710,6 +12732,7 @@ const server = http.createServer(async (req, res) => {
       if (section === 'secret-room' && !messageId && !action && req.method === 'POST') {
         if (!rateLimit(`room-secret:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         if (typeof body.secret !== 'boolean') return json(res, 400, { error: 'That secret value is not valid.' });
         // Any member can toggle the whole room. Membership is checked
         // again after the body read. No system message is written.
@@ -12759,6 +12782,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && section === 'delivered' && !messageId) {
         if (!memoryRateLimit(`room-delivered:${user.id}`, 600, 60000)) return json(res, 429, { error: 'Too many delivery updates. Please wait a moment.' });
         const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const delivered = markRoomDelivered(roomId, user.id, Number(body.at), Number(body.seq ?? body.deliveredSeq));
         if (!delivered) return json(res, 400, { error: 'That delivery time is not valid.' });
         return json(res, 200, { ok: true, at: delivered.at, seq: delivered.seq, receipts: roomReceipts(roomId) });
@@ -12769,7 +12793,8 @@ const server = http.createServer(async (req, res) => {
         // Older clients send body.at instead. Without either, the
         // whole room counts as read. It never moves backwards and
         // never passes the newest message in the room.
-        const body = await readBody(req).catch(() => ({}));
+        const body = await readBody(req);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const member = roomMember(roomId, user.id);
         const latestRow = latestRoomSeqAt(roomId);
         const latestSeq = latestRow?.seq || 0;
@@ -12940,6 +12965,7 @@ const server = http.createServer(async (req, res) => {
           uploadSlotHeld = true;
         }
         const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
+        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const kind = ['text', 'image', 'voice', 'steps'].includes(body.kind) ? body.kind : null;
         if (!kind) return json(res, 400, { error: 'That message type is not valid.' });
         const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
@@ -13115,6 +13141,7 @@ const server = http.createServer(async (req, res) => {
           if (!rateLimit(`room-game-move:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many game moves too quickly. Please wait a minute.' });
           const body = await readBody(req);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (messageHiddenForViewer(roomId, messageId, user.id)) return json(res, 404, { error: 'Message not found.' });
           const freshRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
           if (!freshRow || freshRow.deleted || freshRow.kind !== 'game') return json(res, 404, { error: 'Message not found.' });
           const before = parseJsonColumn(freshRow.game_json);
@@ -13418,6 +13445,12 @@ const server = http.createServer(async (req, res) => {
           }
           if (!rateLimit(`room-forward:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many forwards. Please wait a moment.' });
           const body = await readBody(req);
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (messageHiddenForViewer(roomId, messageId, user.id)) return json(res, 404, { error: 'Message not found.' });
+          const freshForwardRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+          if (!freshForwardRow || freshForwardRow.deleted) return json(res, 404, { error: 'Message not found.' });
+          Object.assign(row, freshForwardRow);
+          if (row.media_status === 'processing' || (['image', 'video', 'voice'].includes(row.kind) && !mediaDerivativeServable(row.media_metadata_version))) return json(res, 409, { error: 'That media is still being prepared. Forward it again shortly.' });
           const targetRoomId = typeof body.targetRoomId === 'string' ? body.targetRoomId : '';
           if (!/^[0-9a-f-]{36}$/i.test(targetRoomId) || targetRoomId === roomId) return json(res, 400, { error: 'Choose another room.' });
           const targetRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(targetRoomId);
@@ -13485,7 +13518,11 @@ const server = http.createServer(async (req, res) => {
               deleteRoomMediaFiles(copy);
               return { status: 401, body: { error: 'Sign in again.', code: 'session_gone' } };
             }
-            const freshSource = db.prepare('SELECT deleted, media_storage, media_r2_key, media_r2_image_json FROM room_messages WHERE id = ? AND room_id = ?').get(row.id, roomId);
+            const freshSource = db.prepare('SELECT deleted, text, edited_at, media_storage, media_r2_key, media_r2_image_json FROM room_messages WHERE id = ? AND room_id = ?').get(row.id, roomId);
+            if (messageHiddenForViewer(roomId, messageId, user.id)) {
+              deleteRoomMediaFiles(copy);
+              return { status: 404, body: { error: 'Message not found.' } };
+            }
             const sourceCloudGone = cloudVideo
               ? !freshSource || freshSource.deleted || freshSource.media_storage !== 'r2' || freshSource.media_r2_key !== row.media_r2_key
               : cloudImageObjects
@@ -13494,6 +13531,10 @@ const server = http.createServer(async (req, res) => {
             if (sourceCloudGone) {
               deleteRoomMediaFiles(copy);
               return { status: 404, body: { error: 'That media is no longer available.' } };
+            }
+            if (freshSource.text !== row.text || freshSource.edited_at !== row.edited_at) {
+              deleteRoomMediaFiles(copy);
+              return { status: 409, body: { error: 'That message was edited. Forward it again shortly.' } };
             }
             if (clientMessageId) {
               const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(targetRoomId, user.id, clientMessageId);
@@ -13545,6 +13586,7 @@ const server = http.createServer(async (req, res) => {
           if (!rateLimit(`room-pin-message:${user.id}`, 180, 3600000)) return json(res, 429, { error: 'Too many pin changes. Please wait a moment.' });
           const body = await readBody(req);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (messageHiddenForViewer(roomId, messageId, user.id)) return json(res, 404, { error: 'Message not found.' });
           const freshPinRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
           if (!freshPinRow || freshPinRow.deleted || freshPinRow.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
           if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
@@ -13569,6 +13611,7 @@ const server = http.createServer(async (req, res) => {
           if (!rateLimit(`room-react:${user.id}`, 180, 60000)) return json(res, 429, { error: 'Too many reactions too quickly. Please wait a moment.' });
           const body = await readBody(req);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (messageHiddenForViewer(roomId, messageId, user.id)) return json(res, 404, { error: 'Message not found.' });
           const freshReactRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
           if (!freshReactRow || freshReactRow.deleted || freshReactRow.kind === 'system') return json(res, 400, { error: 'This message cannot receive reactions.' });
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
@@ -13667,6 +13710,7 @@ const server = http.createServer(async (req, res) => {
           if (row.kind !== 'text' || row.deleted) return json(res, 400, { error: 'Only text messages can be edited.' });
           const body = await readBody(req);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+          if (messageHiddenForViewer(roomId, messageId, user.id)) return json(res, 404, { error: 'Message not found.' });
           const freshEditRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
           if (!freshEditRow || freshEditRow.user_id !== user.id || freshEditRow.kind !== 'text' || freshEditRow.deleted) return json(res, 400, { error: 'Only text messages can be edited.' });
           const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
@@ -13710,6 +13754,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { ok: true, deletedId: deleted.id, memory: deleted, memories, count: memories.length, max: COACH_MEMORY_MAX });
         }
         const body = await readBody(req, 32768);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           return json(res, 400, { error: 'Write one memory first.', code: 'coach_memory_bad_content' });
         }
@@ -13780,6 +13825,7 @@ const server = http.createServer(async (req, res) => {
           if (error?.message === 'too large') return json(res, 413, { error: 'That message is too long.', code: 'chat_too_large' });
           throw error;
         }
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const requestedTitle = cleanChatTitle(body?.title, 80);
         const created = createChatConversation(user.id, requestedTitle || CHAT_DEFAULT_TITLE, Boolean(requestedTitle));
         if (!created) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
@@ -13814,9 +13860,11 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         const body = await readBody(req, 32768);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const title = cleanChatTitle(body?.title, 80);
         if (!title) return json(res, 400, { error: 'Enter a name.', code: 'chat_bad_title' });
-        db.prepare('UPDATE chat_conversations SET title = ?, title_locked = 1 WHERE id = ? AND user_id = ?').run(title, conversation.id, user.id);
+        const renamed = db.prepare('UPDATE chat_conversations SET title = ?, title_locked = 1 WHERE id = ? AND user_id = ?').run(title, conversation.id, user.id);
+        if (!renamed.changes) return json(res, 404, { error: 'That chat was not found.', code: 'chat_conversation_not_found' });
         return json(res, 200, { conversation: chatConversationSummary(user.id, conversation.id) });
       } catch (error) {
         if (error?.message === 'too large') return json(res, 413, { error: 'That message is too long.', code: 'chat_too_large' });
@@ -14353,6 +14401,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       if (req.method === 'PUT') {
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const enabled = body.enabled === true ? 1 : body.enabled === false ? 0 : null;
         if (enabled === null) return json(res, 400, { error: 'Choose on or off.' });
         // Turning back on moves the version once, on the off to

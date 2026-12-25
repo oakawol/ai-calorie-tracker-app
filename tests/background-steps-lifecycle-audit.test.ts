@@ -118,3 +118,29 @@ it('iOS re-enable during a slow disable write ends registered and enabled', asyn
   expect((await service.getBackgroundStepsStatus('old'))).toMatchObject({enabled:true,registered:true});
   expect(JSON.parse(mocked.store.get(key)!)).toMatchObject({enabled:true,accountId:'old',goal:9000});
 });
+
+it('Android re-enable during a slow disable write does not let late teardown unregister the newly enabled task', async () => {
+  let registered=true;
+  mocked.taskRegistered.mockImplementation(async()=>registered);
+  mocked.register.mockImplementation(async()=>{registered=true;});
+  mocked.unregister.mockImplementation(async()=>{registered=false;});
+  const service=await import('../src/services/backgroundSteps');
+  service.setBackgroundStepsAccount('old');
+  let release!:()=>void;
+  mocked.setItem.mockImplementationOnce(async(key,value)=>{
+    await new Promise<void>(resolve=>{release=resolve;});
+    mocked.store.set(key,value);
+  });
+  const disabling=service.disableBackgroundSteps();
+  await vi.waitFor(()=>expect(release).toBeDefined());
+  const enabling=service.enableBackgroundSteps(9000,'old');
+  try {
+    await new Promise(resolve=>setTimeout(resolve,30));
+    expect(mocked.register).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.all([disabling,enabling]);
+  }
+  expect((await service.getBackgroundStepsStatus('old'))).toMatchObject({enabled:true,registered:true});
+  expect(JSON.parse(mocked.store.get(key)!)).toMatchObject({enabled:true,accountId:'old',goal:9000});
+});

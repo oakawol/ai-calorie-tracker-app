@@ -210,6 +210,9 @@ function AiSheet({
   const entrance = useStableAnimatedValue(0);
   const compact = width < 360;
   const blobSize = Math.min(compact ? 196 : 228, Math.max(168, height * 0.3));
+  // A ready result may have no macro preview (e.g. a barcode result).
+  // Error sheets must always close, even if their result originally had macros.
+  const canContinue = job.status === 'ready';
 
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
@@ -375,15 +378,15 @@ function AiSheet({
         ) : (
           <FeedbackPressable
             accessibilityRole="button"
-            accessibilityLabel={job.macroPreview ? 'Continue to confirm' : 'Close'}
-            onPress={job.macroPreview ? onContinue : onClose}
+            accessibilityLabel={canContinue ? 'Continue to confirm' : 'Close'}
+            onPress={canContinue ? onContinue : onClose}
             style={({ pressed }) => ({
               width: '100%', minHeight: 54, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
               paddingHorizontal: 20, backgroundColor: colors.coral, opacity: pressed ? 0.82 : 1,
             })}
           >
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>
-              {job.macroPreview ? 'Continue to confirm' : 'Close'}
+              {canContinue ? 'Continue to confirm' : 'Close'}
             </Text>
           </FeedbackPressable>
         )}
@@ -520,14 +523,17 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
         ...job,
         id: `${job.id}-open-error`,
         status: 'error',
-        foreground: true,
+        // A delayed failed result must not replace a newer foreground job.
+        foreground: ![...jobsRef.current.values()].some(item => item.foreground),
         error: message,
+        identity: undefined,
+        macroPreview: undefined,
+        result: undefined,
         controller: new AbortController(),
         cancelled: false,
         consumed: false,
         errorReported: true,
       };
-      jobsRef.current.forEach(item => { item.foreground = false; });
       jobsRef.current.set(failed.id, failed);
       sync();
     });

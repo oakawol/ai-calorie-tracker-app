@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 import { roomVideoExtension, roomVideoSaveProgress, type RoomVideoSaveProgress } from '../../shared/roomVideoSave';
-import { roomOriginalSource, type RoomMessage } from './roomChat';
+import { roomOriginalSource, roomVideoSource, type RoomMessage } from './roomChat';
 import { withSystemPicker } from '../../shared/systemPicker';
 
-export type RoomVideoSaveResult = 'saved' | 'cancelled' | 'permission';
+export type RoomVideoSaveResult = 'saved' | 'saved-preview' | 'cancelled' | 'permission';
 
 export interface RoomVideoSaveTask {
   promise: Promise<RoomVideoSaveResult>;
@@ -45,72 +45,100 @@ export function startRoomVideoSave(
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
 
-    let permission;
-    try {
-      permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['video']));
-    } catch {
-      return cancelled ? 'cancelled' : 'permission';
+    // Android 13+ saves an app-owned MediaStore item without read
+    // access to the user's videos. The installed binary intentionally
+    // requests photo access only. Older Android and iOS use write-only.
+    const needsPermission = Platform.OS !== 'android' || Number(Platform.Version) < 33;
+    if (needsPermission) {
+      let permission;
+      try {
+        permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['video']));
+      } catch {
+        return cancelled ? 'cancelled' : 'permission';
+      }
+      if (cancelled) return 'cancelled';
+      if (!permission.granted) return 'permission';
     }
-    if (cancelled) return 'cancelled';
-    if (!permission.granted) return 'permission';
 
-    let fileUri = message.localUri ?? '';
-    let cacheUri: string | null = null;
-    if (fileUri) {
-      const localBytes = message.originalBytes || message.bytes;
-      emitProgress(roomVideoSaveProgress(localBytes, localBytes, localBytes));
-    } else {
-      fileSystem = await import('expo-file-system/legacy').catch(() => null);
-      if (!fileSystem?.cacheDirectory || !fileSystem.createDownloadResumable) {
-        throw new Error('You need the latest app update to save videos to your gallery.');
-      }
-      const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
-      cacheUri = `${fileSystem.cacheDirectory}room-video-${message.id}.${extension}`;
-      fileUri = cacheUri;
-      const existing = await fileSystem.getInfoAsync(fileUri).catch(() => null);
-      const expectedBytes = message.originalBytes || message.bytes;
-      if (!existing?.exists || expectedBytes <= 0 || existing.size !== expectedBytes) {
-        // Never write/delete the shared completed cache path from a live
-        // save. An old cancelled modal and a newly reopened one can overlap.
-        temporaryUri = `${fileSystem.cacheDirectory}room-video-${message.id}-${Date.now()}-${++videoSaveSequence}.${extension}`;
-        fileUri = temporaryUri;
-        const source = await roomOriginalSource(roomId, message.id);
-        if (cancelled) return 'cancelled';
-        const download = fileSystem.createDownloadResumable(
-          source.uri,
-          fileUri,
-          { headers: source.headers },
-          data => {
-            emitProgress(roomVideoSaveProgress(
-              data.totalBytesWritten,
-              data.totalBytesExpectedToWrite,
-              expectedBytes,
-            ));
-          },
-        );
-        cancelDownload = async () => {
-          await download.cancelAsync().catch(() => undefined);
-        };
-        const result = await download.downloadAsync();
-        cancelDownload = null;
-        if (cancelled || !result) return 'cancelled';
-        if (result.status < 200 || result.status >= 300) {
-          throw new Error('Video could not be downloaded. Check your internet connection and try again.');
-        }
-        const downloaded = await fileSystem.getInfoAsync(fileUri).catch(() => null);
-        if (!downloaded?.exists || (expectedBytes > 0 && downloaded.size !== expectedBytes)) {
-          throw new Error('The downloaded video is incomplete. Please try again.');
-        }
-      }
-      emitProgress(roomVideoSaveProgress(expectedBytes, expectedBytes, expectedBytes));
+    fileSystem = await import('expo-file-system/legacy').catch(() => null);
+    if (!fileSystem?.getInfoAsync || !fileSystem.cacheDirectory || !fileSystem.createDownloadResumable) {
+      throw new Error('You need the latest app update to save videos to your gallery.');
     }
+    const fs = fileSystem;
+    if (cancelled) return 'cancelled';
+    const expectedBytes = message.originalBytes || message.bytes || 0;
+    const previewBytes = message.previewBytes || message.bytes || 0;
+    const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
+    let cacheUri: string | null = `${fs.cacheDirectory}room-video-${message.id}.${extension}`;
+    const verifiedSize = async (uri: string, expected: number): Promise<number> => {
+      if (!uri.startsWith('file://')) return 0;
+      const info = await fs.getInfoAsync(uri).catch(() => null);
+      const size = info?.exists && !info.isDirectory ? info.size || 0 : 0;
+      return size > 0 && (expected <= 0 || size === expected) ? size : 0;
+    };
+    let fileUri = message.localUri || '';
+    let actualBytes = fileUri ? await verifiedSize(fileUri, expectedBytes) : 0;
+    if (cancelled) return 'cancelled';
+    if (!actualBytes) {
+      fileUri = cacheUri;
+      actualBytes = await verifiedSize(fileUri, expectedBytes);
+    }
+    let playbackCopy = false;
+    const discardTemp = async () => {
+      const uri = temporaryUri;
+      temporaryUri = null;
+      if (uri) await fs.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+    };
+    const downloadFile = async (
+      source: { uri: string; headers: Record<string, string> },
+      suffix: string,
+      expected: number,
+    ) => {
+      temporaryUri = `${fs.cacheDirectory}room-video-${message.id}-${Date.now()}-${++videoSaveSequence}.${suffix}`;
+      fileUri = temporaryUri;
+      const download = fs.createDownloadResumable(source.uri, fileUri, { headers: source.headers }, data => {
+        emitProgress(roomVideoSaveProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite, expected));
+      });
+      cancelDownload = async () => { await download.cancelAsync().catch(() => undefined); };
+      const result = await download.downloadAsync();
+      cancelDownload = null;
+      if (cancelled) return { status: 0, size: 0 };
+      if (!result) throw new Error('Video download stopped. Please try again.');
+      const size = result.status === 200 ? await verifiedSize(fileUri, expected) : 0;
+      return { status: result.status, size };
+    };
+    if (!actualBytes) {
+      const source = await roomOriginalSource(roomId, message.id);
+      if (cancelled) return 'cancelled';
+      const original = await downloadFile(source, extension, expectedBytes);
+      if (cancelled) return 'cancelled';
+      actualBytes = original.size;
+      // Some migrated videos retain only a playable, metadata-safe
+      // server/cloud derivative. Save it only if the original no longer
+      // exists (or has stale size metadata), and label the result honestly.
+      if (!actualBytes && ([404, 410].includes(original.status) || original.status === 200)) {
+        await discardTemp();
+        if (cancelled) return 'cancelled';
+        const preview = await roomVideoSource(roomId, message.id);
+        if (cancelled) return 'cancelled';
+        const saved = await downloadFile(preview, 'mp4', previewBytes);
+        if (cancelled) return 'cancelled';
+        actualBytes = saved.size;
+        playbackCopy = true;
+        cacheUri = null;
+      }
+      if (!actualBytes) throw new Error('Video could not be downloaded completely. Please try again.');
+    }
+    emitProgress(roomVideoSaveProgress(actualBytes, actualBytes, actualBytes));
 
     if (cancelled) return 'cancelled';
     try {
       await mediaLibrary.saveToLibraryAsync(fileUri);
     } catch {
-      const current = await mediaLibrary.getPermissionsAsync(true, ['video']).catch(() => null);
-      if (current && !current.granted) return 'permission';
+      if (needsPermission) {
+        const current = await mediaLibrary.getPermissionsAsync(true, ['video']).catch(() => null);
+        if (current && !current.granted) return 'permission';
+      }
       throw new Error('Video could not be saved to your gallery. Please try again.');
     }
     if (cancelled) return 'cancelled';
@@ -125,7 +153,7 @@ export function startRoomVideoSave(
         } catch { /* another save may have populated the cache */ }
       }
     }
-    return cancelled ? 'cancelled' : 'saved';
+    return cancelled ? 'cancelled' : playbackCopy ? 'saved-preview' : 'saved';
   })().catch(error => {
     if (cancelled) return 'cancelled' as const;
     throw error;

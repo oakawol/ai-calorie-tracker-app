@@ -259,6 +259,8 @@ async function request(url: string, externalSignal?: AbortSignal): Promise<Recor
             lastError = new Error('Food lookup returned unreadable data. Please try again.');
             retryable = true;
           } else {
+            if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
+            if (controller.signal.aborted) throw new Error('Food lookup timed out. Check your connection and try again.');
             return data as Record<string, unknown>;
           }
         }
@@ -341,12 +343,13 @@ export function normalizeBarcodeForLookup(barcode: string, barcodeType?: string)
 }
 
 export async function searchFoods(query: string, signal?: AbortSignal, accountId?: string): Promise<Food[]> {
+  if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   const clean = query.trim();
   if (clean.length < 2) return [];
   const allCachedEntries = await getCachedBarcodeEntries(accountId);
+  if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   const cachedEntries = allCachedEntries.filter(entry =>
     `${entry.food.name} ${entry.food.brand ?? ''}`.toLowerCase().includes(clean.toLowerCase()));
-  const cached = cachedEntries.map(entry => entry.food);
   // Every corrected entry for this account is in the pool. It is shown
   // when the query matches it or when its barcode is in the OFF results,
   // even if the corrected name no longer matches the query words.
@@ -361,6 +364,8 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     for (const entry of cachedEntries) shown.set(entry.food, entry.food);
     return [...shown.values()];
   };
+  let india: Food[] = [];
+  const results = (offFoods: Food[]) => dedupeFoods([...shownCached(offFoods), ...offFoods], correctedFoods).slice(0, 30);
   try {
     const params = new URLSearchParams({
       q: `${clean} countries:"en:india"`,
@@ -369,8 +374,14 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     });
     const data = await request(`${SEARCH_BASE}/search?${params}`, signal);
     const hits = Array.isArray(data.hits) ? data.hits : [];
-    const india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
-    if (india.length >= 5) return dedupeFoods([...shownCached(india), ...india], correctedFoods).slice(0, 30);
+    india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
+    if (india.length >= 5) return results(india);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    // India is preferred, but an unavailable regional endpoint must not
+    // prevent the existing global search from finding the product.
+  }
+  try {
     const globalParams = new URLSearchParams({
       search_terms: clean, search_simple: '1', action: 'process', json: '1',
       page_size: '30', fields: FIELDS,
@@ -378,18 +389,23 @@ export async function searchFoods(query: string, signal?: AbortSignal, accountId
     const global = await request(`${BASE}/cgi/search.pl?${globalParams}`, signal);
     const products = (Array.isArray(global.products) ? global.products : [])
       .map(normalizeProduct).filter((food): food is Food => food !== null);
-    return dedupeFoods([...shownCached([...india, ...products]), ...india, ...products], correctedFoods).slice(0, 30);
+    return results([...india, ...products]);
   } catch (error) {
     if (signal?.aborted) throw error;
-    if (cached.length) return cached;
+    // A fallback outage must never discard already usable India results
+    // or account-scoped corrected/cached products.
+    const available = results(india);
+    if (available.length) return available;
     throw new Error('Packaged food search is temporarily unavailable. Your saved barcode foods still work offline.');
   }
 }
 
 export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, options: BarcodeLookupOptions = {}): Promise<Food> {
+  if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   const code = normalizeBarcodeForLookup(barcode, options.barcodeType);
   if (!validBarcodeChecksum(code)) throw new Error('Barcode check digit does not match. Scan again or type it carefully.');
   const cache = await readCache();
+  if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   const correctedHit = cache[correctedCacheKey(code, options.accountId)];
   if (cacheEntryFresh(correctedHit) && correctedHit.corrected && correctedHit.accountId === cacheScope(options.accountId)) {
     return correctedHit.food;
@@ -404,5 +420,6 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
   }
   const result = { ...food, barcode: code, source: 'barcode' as const };
   await cacheBarcodeFood(result);
+  if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   return result;
 }

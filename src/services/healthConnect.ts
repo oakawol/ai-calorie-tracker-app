@@ -339,7 +339,7 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     date,
     steps: knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
       ?? (stepRecords?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null),
-    activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL.inKilocalories, energy?.dataOrigins),
+    activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energy?.dataOrigins),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
     sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, unstagedIntervals, start.getTime(), end.getTime()),
   };
@@ -406,12 +406,17 @@ async function readAllRecords<T extends RecordTypeName>(
 ): Promise<{ records: RecordsOf<T>; truncated: boolean }> {
   const records: RecordsOf<T> = [];
   let pageToken: string | undefined;
+  const seenTokens = new Set<string>();
+  let pages = 0;
   do {
     const page = await module.readRecords(recordType, {
       timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1000, pageToken,
     });
     records.push(...page.records);
     pageToken = page.pageToken;
+    pages += 1;
+    if (pageToken && (seenTokens.has(pageToken) || pages >= 64)) break;
+    if (pageToken) seenTokens.add(pageToken);
   } while (pageToken && records.length < cap);
   const truncated = Boolean(pageToken) || records.length > cap;
   return { records: records.slice(0, cap).reverse(), truncated };
@@ -522,8 +527,9 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
   if (!canSteps) {
     stepBuckets = skeleton.map(() => null);
   } else if (stepRecords && stepRecords.records.length === 0) {
-    stepBuckets = skeleton.map(() => null);
-    notes.push('Health Connect returned no step records for this range so steps are unknown.');
+    // A successful aggregate is authoritative even when the raw read is empty.
+    stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.COUNT_TOTAL, g.result.dataOrigins) })));
+    notes.push(sumNullable(stepBuckets) === null ? 'Health Connect returned no step records for this range so steps are unknown.' : 'Health Connect returned aggregate steps but no raw step records; derived walking sessions are unavailable.');
   } else if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({

@@ -35,6 +35,7 @@ import OrbitCoachBot from './OrbitCoachBot';
 import { FeedbackPressable } from './Motion';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
+import { registerCoachVoiceListener } from '../shared/coachVoiceListeners';
 import { waitForRoomRecordingForeground } from '../shared/roomRecording';
 
 type NativeAudio = {
@@ -251,8 +252,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify(payload));
-    return true;
+    try {
+      socket.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
 
   const flushMic = useCallback(() => {
@@ -388,8 +393,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     if (!canRunVoice()) return;
     const generation = socketGenerationRef.current + 1;
     socketGenerationRef.current = generation;
+    const ownerAtConnect = accountRef.current;
     const token = await oracleSessionToken();
-    if (generation !== socketGenerationRef.current || !canRunVoice()) return;
+    if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || !canRunVoice()) return;
     if (!token) {
       stopNative();
       setState('error');
@@ -435,22 +441,25 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       setError('Voice chat could not connect. Check your internet and tap Retry.');
     }, 12000);
     socket.onopen = () => {
-      if (generation !== socketGenerationRef.current || socketRef.current !== socket) {
+      if (generation !== socketGenerationRef.current || socketRef.current !== socket || accountRef.current !== ownerAtConnect || !canRunVoice()) {
         try { socket.close(); } catch { /* gone */ }
         return;
       }
-      socket.send(JSON.stringify({
-        type: 'auth', token, context: contextRef.current,
-        conversationId: activeConversationRef.current,
-        voiceName: voiceRef.current, language: languageRef.current,
-      }));
+      try {
+        socket.send(JSON.stringify({
+          type: 'auth', token, context: contextRef.current,
+          conversationId: activeConversationRef.current,
+          voiceName: voiceRef.current, language: languageRef.current,
+        }));
+      } catch { try { socket.close(); } catch { /* gone */ } }
     };
     socket.onmessage = event => {
-      let payload: Record<string, unknown>;
-      try { payload = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || socketRef.current !== socket) return;
+      let decoded: unknown;
+      try { decoded = JSON.parse(String(event.data)); } catch { return; }
+      if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) return;
+      const payload = decoded as Record<string, unknown>;
       const type = String(payload.type || '');
-      const stale = generation !== socketGenerationRef.current;
-      if (stale) return;
       if (type === 'connecting' && typeof payload.conversationId === 'string') {
         activeConversationRef.current = payload.conversationId;
         return;
@@ -463,7 +472,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         if (typeof payload.conversationId === 'string') activeConversationRef.current = payload.conversationId;
         if (payload.conversation) {
           resultRef.current = {
-            accountId: accountRef.current,
+            accountId: ownerAtConnect,
             conversationId: activeConversationRef.current,
             conversation: payload.conversation as ChatConversation,
             messages: resultRef.current.messages,
@@ -479,7 +488,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         return;
       }
       if (type === 'audio' && typeof payload.data === 'string') {
-        const bytes = base64ToBytes(payload.data);
+        let bytes: Uint8Array;
+        try { bytes = base64ToBytes(payload.data); } catch { return; }
+        if (!bytes.length || bytes.length % 2 !== 0) return;
         if (suppressAssistantTurnRef.current && Date.now() >= suppressAssistantUntilRef.current) {
           suppressAssistantTurnRef.current = false;
           suppressAssistantAudioUntilRef.current = 0;
@@ -619,7 +630,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         const incoming = Array.isArray(payload.messages) ? payload.messages as ChatMessage[] : [];
         const known = new Set(resultRef.current.messages.map(message => message.id));
         resultRef.current = {
-          accountId: accountRef.current,
+          accountId: ownerAtConnect,
           conversationId: activeConversationRef.current,
           conversation: (payload.conversation as ChatConversation | null) ?? resultRef.current.conversation,
           messages: [...resultRef.current.messages, ...incoming.filter(message => !known.has(message.id))],
@@ -642,11 +653,11 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       }
     };
     socket.onerror = () => {
-      if (generation !== socketGenerationRef.current || manualCloseRef.current) return;
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || manualCloseRef.current) return;
       try { socket.close(); } catch { /* gone */ }
     };
     socket.onclose = () => {
-      if (generation !== socketGenerationRef.current) return;
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect) return;
       const wasReady = readyRef.current;
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
@@ -694,7 +705,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     setMuted(false);
     mutedRef.current = false;
     setState('connecting');
-    const current = () => generation === startGenerationRef.current && canRunVoice();
+    const ownerAtStart = accountRef.current;
+    const current = () => generation === startGenerationRef.current && accountRef.current === ownerAtStart && canRunVoice();
     await liveCleanupRef.current.catch(() => undefined);
     if (!current()) return;
     const nativeLoad = loadNativeAudio();
@@ -751,7 +763,14 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         setError(COACH_VOICE_START_FAILED_MESSAGE);
         return;
       }
-      const micSub = native.addExpoTwoWayAudioEventListener('onMicrophoneData', event => {
+      const ownsCapture = () => current() && liveCaptureRef.current === capture;
+      const listen = (name: string, handler: (event: { data: unknown }) => void) => registerCoachVoiceListener<{ data: unknown }>(
+        ownsCapture,
+        callback => native.addExpoTwoWayAudioEventListener(name, callback),
+        sub => subscriptionsRef.current.push(sub),
+        handler,
+      );
+      listen('onMicrophoneData', event => {
         const data = event.data;
         const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
         if (!bytes?.length || mutedRef.current) return;
@@ -816,16 +835,17 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         lastVolumeAtRef.current = nowMs;
         volume.setValue(Math.max(0, Math.min(1, Number(value) || 0)));
       };
-      const inputSub = native.addExpoTwoWayAudioEventListener('onInputVolumeLevelData', event => {
+      listen('onInputVolumeLevelData', event => {
         pushVolume(event.data);
       });
-      const outputSub = native.addExpoTwoWayAudioEventListener('onOutputVolumeLevelData', event => {
+      listen('onOutputVolumeLevelData', event => {
         pushVolume(event.data);
       });
-      const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
+      listen('onAudioInterruption', event => {
         if (event.data === 'began' || event.data === 'blocked') {
           // The OS took the audio session. Stop cleanly instead of leaving
           // a live socket and mic that may silently resume later.
+          startGenerationRef.current += 1;
           socketGenerationRef.current += 1;
           try { socketRef.current?.close(); } catch { /* gone */ }
           socketRef.current = null;
@@ -834,8 +854,10 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           setError('Voice chat was interrupted by another call or audio app. Tap Retry when you are free.');
         }
       });
-      subscriptionsRef.current = [micSub, inputSub, outputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
-      if (native.toggleRecording(true) !== true) {
+      if (!ownsCapture()) return;
+      const recordingStarted = native.toggleRecording(true);
+      if (!ownsCapture()) return;
+      if (recordingStarted !== true) {
         stopNative();
         setState('error');
         setError(COACH_VOICE_START_FAILED_MESSAGE);

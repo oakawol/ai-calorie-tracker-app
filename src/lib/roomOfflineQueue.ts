@@ -327,16 +327,22 @@ async function readQueueForMutation(key: string): Promise<QueuedRoomEntry[]> {
 
 export function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> {
   const key = queueKey(userId);
+  const generation = queueClearGenerations.get(key) ?? 0;
+  const current = () => (queueClearGenerations.get(key) ?? 0) === generation;
   // Loads join the same chain, so a load never reads storage
-  // from before a save that was already asked for.
+  // from before a save that was already asked for. Capture clear
+  // intent at invocation, not when the chain finally reaches it.
   return enqueueQueueOperation(async () => {
-    const generation = queueClearGenerations.get(key) ?? 0;
+    if (!current()) return [];
     const failed = failedQueueSaves.get(key);
-    if (!failed) return readStoredQueue(key).catch(() => []);
+    if (!failed) {
+      const stored = await readStoredQueue(key).catch(() => []);
+      return current() ? stored : [];
+    }
     let stored: QueuedRoomEntry[];
     try { stored = await readQueueForMutation(key); }
-    catch { return mergePendingQueue([], failed); }
-    if ((queueClearGenerations.get(key) ?? 0) !== generation) return [];
+    catch { return current() ? mergePendingQueue([], failed) : []; }
+    if (!current()) return [];
     const merged = mergePendingQueue(stored, failed);
     try {
       await AsyncStorage.setItem(key, JSON.stringify(merged));
@@ -363,6 +369,13 @@ const activeQueueSaves = new Set<string>();
 // The next save or load retries merging with the real stored rows.
 const failedQueueSaves = new Map<string, PendingQueueSave>();
 const queueClearGenerations = new Map<string, number>();
+
+// Flushers pin this generation at entry. An ordinary account switch
+// keeps the old account queue; deletion irrevocably invalidates its
+// in-flight work and must not be followed by another metadata write.
+export function roomQueueAccountGeneration(userId: string): number {
+  return queueClearGenerations.get(queueKey(userId)) ?? 0;
+}
 
 // A strict commit normally already merged all prior snapshots. Keep
 // the ordinary snapshot save if another save is pending/in flight or a

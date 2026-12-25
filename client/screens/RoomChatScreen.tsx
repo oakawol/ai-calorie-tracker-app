@@ -81,7 +81,7 @@ import OrbitCoachBot from '../OrbitCoachBot';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
-import { oracleChatConversations } from '../../src/lib/oracleAuth';
+import { oracleChatConversations, oracleSessionTokenForOwner } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
 import { saveRoomPhotoWithProgress, type RoomPhotoSaveProgress } from '../../src/lib/roomPhotoActions';
 import { chatImageBubbleSize, isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
@@ -122,7 +122,7 @@ import { silentChatCommand } from '../../shared/silentChat';
 import { chatToggleBlockedByQueue, chatToggleCommand } from '../../shared/chatCommands';
 import { chatSlideInClaimed, claimChatSlideIn } from '../../shared/chatSlideIn';
 import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
-import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { registerStrictRoomQueueDraftCleanup, commitRoomQueueEntries, hasUnsettledRoomQueueSave, roomQueueAccountGeneration, removeRoomQueueEntries, claimQueueEntryWithToken, clearPendingMessageUnsends, deferQueueFileCleanup, isQueueEntryClaimed, loadPendingMessageUnsends, recordPendingMessageUnsends, reserveQueueOrder, takeDeferredQueueFileCleanup, clearAllQueueEntryRetries, clearQueueEntryRetriesForAlbum, clearQueueEntryRetry, isPermanentPendingUnsendFailure, isQueueEntryCancelled, isQueueEntryDropped, isQueueEntryTerminal, pruneOrphanQueueClaims, releaseQueueEntryClaim, loadRoomQueue, pendingQueueOrderReservationRoomIds, markQueueAlbumCancelled, markQueueClientCancelled, markQueueEntryDone, markQueueEntryDropped, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queueEntryRetry, queueSendFailure, recordQueueClaimRacePark, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, recordQueueEntryFailure, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { createSwipeScrollLock } from '../../src/lib/messageSwipeAxis';
 import { cancelVideoUpload, isMissingVideoUploadSource, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -2581,7 +2581,7 @@ function VideoUploadCards({ accountId, roomId, heavyChat, customWallpaper, glass
       if (alive) setRecords(items.filter(record => record.accountId === accountId && record.roomId === roomId));
     };
     const unsubscribe = subscribeVideoUploads(receive);
-    if (accountId) void loadVideoUploads(accountId).then(receive);
+    if (accountId) void loadVideoUploads(accountId).then(receive).catch(() => undefined);
     else setRecords([]);
     return () => { alive = false; unsubscribe(); };
   }, [accountId, roomId, focused]);
@@ -3171,6 +3171,12 @@ export default function RoomChatScreen() {
       .then(result => applyPinPage(stamp, result.pinnedMessageIds ?? []))
       .catch(() => undefined);
   }, [capturePinPage, applyPinPage, isCapturedAccountCurrent]);
+  const videoSaveHandoffRef = useRef<(() => void) | null>(null);
+  const finishVideoSaveHandoff = useCallback(() => {
+    const pending = videoSaveHandoffRef.current;
+    videoSaveHandoffRef.current = null;
+    pending?.();
+  }, []);
   const profileHandoffRef = useRef<(() => void) | null>(null);
   const finishProfileHandoff = useCallback(() => {
     const action = profileHandoffRef.current;
@@ -3647,7 +3653,7 @@ export default function RoomChatScreen() {
         }).catch(() => undefined);
       }
     });
-    void loadVideoUploads(accountId).then(records => { if (alive && isCapturedAccountCurrent(effectAccount)) videoUploadsRef.current = records; });
+    void loadVideoUploads(accountId).then(records => { if (alive && isCapturedAccountCurrent(effectAccount)) videoUploadsRef.current = records; }).catch(() => undefined);
     void reconcileVideoUploads(accountId);
     return () => { alive = false; unsubscribe(); };
   }, [accountId, captureAccount, isCapturedAccountCurrent, recordHistoryGaps, safeHistoryPage]);
@@ -4532,6 +4538,7 @@ export default function RoomChatScreen() {
     // A notification can open another chat while contact details are
     // still open. Close the previous participant's photo and handoff.
     profileHandoffRef.current = null;
+    videoSaveHandoffRef.current = null;
     setShowMembers(false);
     setPfpView(null);
     setExpandedStacks(new Set());
@@ -6393,16 +6400,21 @@ export default function RoomChatScreen() {
     owner: string,
     items: { roomId: string; messageId: string }[],
   ) => {
-    if (!items.length) return;
+    if (!owner || !items.length) return;
+    const generation = roomQueueAccountGeneration(owner);
+    const current = () => roomQueueAccountGeneration(owner) === generation;
     await recordPendingMessageUnsends(owner, items);
+    if (!current()) return;
     // The record is scoped to its owner. After an account switch
     // the delete must not run under the new account session: it
     // stays persisted and retries when the owner returns.
     if (owner && queueOwnerRef.current && queueOwnerRef.current !== owner) return;
+    const token = await oracleSessionTokenForOwner(owner).catch(() => null);
+    if (!token || !current() || queueOwnerRef.current !== owner) return;
     const done: typeof items = [];
     await Promise.all(items.map(async item => {
       try {
-        await deleteRoomMessage(item.roomId, item.messageId);
+        await deleteRoomMessage(item.roomId, item.messageId, token);
         done.push(item);
       } catch (error) {
         // A permanent answer clears the record. Every other
@@ -6410,15 +6422,16 @@ export default function RoomChatScreen() {
         if (isPermanentPendingUnsendFailure(error)) done.push(item);
       }
     }));
-    if (done.length) await clearPendingMessageUnsends(owner, done);
+    if (done.length && current()) await clearPendingMessageUnsends(owner, done);
   }, []);
   const retryPendingUnsends = useCallback(async () => {
     const owner = queueOwnerRef.current;
     if (!owner || unsendRetryInFlightRef.current) return;
+    const generation = roomQueueAccountGeneration(owner);
     unsendRetryInFlightRef.current = true;
     try {
       const pending = await loadPendingMessageUnsends(owner);
-      if (pending.length && queueOwnerRef.current === owner) {
+      if (pending.length && queueOwnerRef.current === owner && roomQueueAccountGeneration(owner) === generation) {
         await unsendMessagesPersisted(owner, pending);
       }
     } finally {
@@ -6460,6 +6473,9 @@ export default function RoomChatScreen() {
     }
     if (!retryAlbumId && Date.now() < queueRetryAtRef.current) return;
     const owner = queueOwnerRef.current;
+    if (!owner) return;
+    const generation = roomQueueAccountGeneration(owner);
+    const queueCurrent = () => roomQueueAccountGeneration(owner) === generation;
     const captured = captureAccount();
     if (!queueLoadedOwnerRef.current) return;
     if (owner && queueLoadedOwnerRef.current !== owner) return;
@@ -6471,6 +6487,7 @@ export default function RoomChatScreen() {
     pruneOrphanQueueClaims();
     try {
       while (queueRef.current.length > 0) {
+        if (!queueCurrent() || queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
         if (claimedEntry) {
           releaseQueueEntryClaim(claimedEntry.clientId, claimedEntry.token);
           claimedEntry = null;
@@ -6547,26 +6564,30 @@ export default function RoomChatScreen() {
           continue;
         }
         claimedEntry = { clientId: entry.clientId, token: claimToken };
+        // A new OTP can replace the token before the UI/account refs
+        // update. Pin the verified owner token through all media awaits.
+        const token = await oracleSessionTokenForOwner(owner).catch(() => null);
+        if (!token || !queueCurrent() || queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
         if (isQueueEntryTerminal(entry)) continue;
         try {
           let message: RoomMessage;
           if (entry.kind === 'text') {
             message = await sendRoomMessage(entry.roomId, {
               kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
-            });
+            }, token);
           } else if (entry.kind === 'steps') {
             if (!entry.steps) throw new Error('Steps could not be read. Please try again.');
             message = await sendRoomMessage(entry.roomId, {
               kind: 'steps', text: entry.text, steps: entry.steps,
               replyTo: entry.replyTo, clientMessageId: entry.clientId,
-            });
+            }, token);
           } else if (entry.kind === 'document') {
             if (!entry.fileUri) throw new Error('Document file not found.');
             startUploadProgress(entry, 'Uploading document');
             try {
               message = await uploadRoomDocument(
                 entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
-                entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)),
+                entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)), token,
               );
             } finally { clearUploadProgress(entry.clientId); }
           } else if (entry.kind === 'image') {
@@ -6589,7 +6610,7 @@ export default function RoomChatScreen() {
                   albumIndex: entry.albumIndex,
                   albumCount: entry.albumCount,
                   fileName: entry.fileName,
-                },
+                }, token,
               );
             } finally { clearUploadProgress(entry.clientId); }
           } else if (entry.kind === 'voice' && entry.audioFile) {
@@ -6598,7 +6619,7 @@ export default function RoomChatScreen() {
             try {
               message = await uploadRoomAudio(
                 entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
-                entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)),
+                entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)), undefined, token,
               );
             } finally { clearUploadProgress(entry.clientId); }
           } else if (entry.kind === 'video') {
@@ -6608,7 +6629,7 @@ export default function RoomChatScreen() {
               message = await uploadRoomVideo(
                 entry.roomId, entry.fileUri, entry.mimeType || 'video/mp4',
                 entry.text, entry.durationMs || 0, entry.replyTo, reportUploadProgress(entry, uploadProgressLabelFor(entry)),
-                { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId },
+                { fileName: entry.fileName || 'video.mp4', clientMessageId: entry.clientId }, token,
               );
             } finally { clearUploadProgress(entry.clientId); }
           } else if (entry.kind === 'voice') {
@@ -6618,7 +6639,7 @@ export default function RoomChatScreen() {
               message = await uploadRoomAudio(
                 entry.roomId, entry.fileUri, entry.mimeType || 'audio/mp4',
                 entry.fileName || 'voice.m4a', entry.text, entry.replyTo, entry.clientId, reportUploadProgress(entry, uploadProgressLabelFor(entry)),
-                { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs },
+                { voiceNote: true, waveform: entry.waveform, durationMs: entry.durationMs }, token,
               );
             } finally { clearUploadProgress(entry.clientId); }
           } else {
@@ -6639,7 +6660,15 @@ export default function RoomChatScreen() {
               filterIntensity: entry.filterIntensity,
               clientMessageId: entry.clientId,
               fileName: entry.fileName,
-            });
+            }, token);
+          }
+          // A late acknowledgement after account deletion cannot bring
+          // back deleted queue metadata. A normal switch keeps unsends.
+          if (!queueCurrent()) {
+            void removeQueuedFile(entry.fileUri);
+            void removeQueuedFile(entry.lensOverlayUri);
+            takeDeferredQueueFileCleanup(entry.clientId).forEach(uri => void removeQueuedFile(uri));
+            break;
           }
           if (isQueueEntryCancelled(entry)) {
             // Cancelled while this message was already uploading. The
@@ -6698,7 +6727,7 @@ export default function RoomChatScreen() {
             return resortQueuedBubbles(next);
           });
         } catch (e) {
-          if (queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
+          if (!queueCurrent() || queueOwnerRef.current !== owner || !isCapturedAccountCurrent(captured)) break;
           if (isQueueEntryCancelled(entry)) {
             // Cancelled in flight and the upload then failed.
             // That is the cancel settling, not a send failure:
@@ -6753,7 +6782,7 @@ export default function RoomChatScreen() {
     } finally {
       if (claimedEntry) releaseQueueEntryClaim(claimedEntry.clientId, claimedEntry.token);
       flushingRef.current = false;
-      if (uploadedAny) void refreshRooms().catch(() => undefined);
+      if (uploadedAny && queueCurrent() && isCapturedAccountCurrent(captured)) void refreshRooms().catch(() => undefined);
       const again = flushAgainRef.current;
       flushAgainRef.current = null;
       if (again && queueRef.current.length) void flushQueueRef.current(again.retryAlbumId ?? undefined);
@@ -8497,6 +8526,27 @@ export default function RoomChatScreen() {
     void hapticButtonPress();
     setActionFor(null);
     setFullVideo({ message, autoSave });
+  };
+
+  const handoffSaveVideo = (input: RoomMessage) => {
+    const captured = captureAccount();
+    const roomId = activeRoomRef.current;
+    const token = openRoomTokenRef.current;
+    if (!roomId || videoSaveHandoffRef.current) return;
+    const pending = () => {
+      if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId
+        || openRoomTokenRef.current !== token || !screenFocusedRef.current) return;
+      const latest = latestLiveMessage(input.id);
+      if (latest) openFullVideo(latest, true);
+      else showToast('This video is no longer available.');
+    };
+    videoSaveHandoffRef.current = pending;
+    setActionFor(null);
+    // Wait for the native action sheet to dismiss on iOS. Android
+    // does not emit onDismiss, so hand off on the next frame.
+    if (Platform.OS !== 'ios') requestAnimationFrame(() => {
+      if (videoSaveHandoffRef.current === pending) finishVideoSaveHandoff();
+    });
   };
 
   const resetFullImageZoom = () => {
@@ -11394,6 +11444,7 @@ export default function RoomChatScreen() {
         own={actionFor?.userId === me}
         pinned={!!actionFor && pinnedIds.includes(actionFor.id)}
         onClose={() => setActionFor(null)}
+        onDismiss={finishVideoSaveHandoff}
         onReact={(emoji, options) => handleReaction(actionFor, emoji, Boolean(options?.burst), () => setActionFor(null))}
         onCancelSending={() => { if (actionFor) cancelQueuedSending(actionFor); }}
         onReply={() => {
@@ -11416,7 +11467,7 @@ export default function RoomChatScreen() {
           }
           setActionFor(null);
         }}
-        onSaveVideo={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) openFullVideo(latest, true); }}
+        onSaveVideo={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) handoffSaveVideo(latest); else showToast('This video is no longer available.'); }}
         onSavePhoto={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) runImageAction(latest, 'save'); }}
         onSharePhoto={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) runImageAction(latest, 'share'); }}
         onCopyPhoto={() => { const latest = actionFor ? latestLiveMessage(actionFor.id) : null; if (latest) runImageAction(latest, 'copy'); }}

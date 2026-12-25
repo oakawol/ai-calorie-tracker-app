@@ -62,7 +62,8 @@ describe('chat native media presentation ownership', () => {
     expect(save).toContain('fileSystem.deleteAsync(temporaryUri, { idempotent: true })');
     expect(save).not.toContain('fileSystem.deleteAsync(fileUri');
     expect(save).toContain("withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['video']))");
-    expect(save).toContain('downloaded.size !== expectedBytes');
+    expect(save).toContain('size > 0 && (expected <= 0 || size === expected)');
+    expect(save).toContain('actualBytes = original.size');
     expect(save).toContain('roomOriginalSource(roomId, message.id)');
   });
 });

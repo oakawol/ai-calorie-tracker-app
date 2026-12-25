@@ -1,4 +1,4 @@
-import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
+import { CALORIE_API_URL, oracleSessionToken, oracleSessionTokenForOwner } from './oracleAuth';
 import type { ChatThemeId } from '../../shared/chatThemes';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageUsesOrientedPreview } from '../../shared/roomImage';
@@ -35,6 +35,7 @@ import {
 import {
   claimQueueEntryWithToken, clearPendingMessageUnsends, clearQueueEntryRetry,
   isPermanentPendingUnsendFailure, isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
+  roomQueueAccountGeneration,
   recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
   nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   HEADLESS_QUEUE_RETRY_MS, headlessQueueRetryDelayMs,
@@ -2957,6 +2958,7 @@ const offlineFlushRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
 function scheduleOfflineFlushRetry(ownerId: string, token: string, retryAt: number): void {
   const existing = offlineFlushRetryTimers.get(ownerId);
   if (existing) clearTimeout(existing);
+  const generation = roomQueueAccountGeneration(ownerId);
   const timer = setTimeout(() => {
     if (offlineFlushRetryTimers.get(ownerId) === timer) {
       offlineFlushRetryTimers.delete(ownerId);
@@ -2966,7 +2968,9 @@ function scheduleOfflineFlushRetry(ownerId: string, token: string, retryAt: numb
       // work. After an account switch it must never flush
       // the old owner queue under the new account session:
       // the owner return flush from the bridge covers it.
-      if (await oracleSessionToken().catch(() => null) !== token) return;
+      if (roomQueueAccountGeneration(ownerId) !== generation
+        || await oracleSessionToken().catch(() => null) !== token
+        || roomQueueAccountGeneration(ownerId) !== generation) return;
       await flushRoomOfflineQueue(ownerId).catch(() => undefined);
     })();
   }, headlessQueueRetryDelayMs(retryAt, Date.now()));
@@ -3076,6 +3080,8 @@ function removeHeadlessQueueFiles(entry: QueuedRoomEntry): void {
 
 export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
   if (!ownerId) return Promise.resolve(0);
+  const queueGeneration = roomQueueAccountGeneration(ownerId);
+  const queueCurrent = () => roomQueueAccountGeneration(ownerId) === queueGeneration;
   const existing = offlineFlushInFlight.get(ownerId);
   // A hung send orphaned this claim and every later cold start,
   // socket live and foreground flush returned the dead job, so
@@ -3092,8 +3098,8 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     if (at > 0) retryAt = retryAt ? Math.min(retryAt, at) : at;
   };
   const job = (async (): Promise<number> => {
-    const token = await oracleSessionToken().catch(() => null);
-    if (!token) return 0;
+    const token = await oracleSessionTokenForOwner(ownerId).catch(() => null);
+    if (!token || !queueCurrent()) return 0;
     flushToken = token;
     // The owner token this flush started under. An account
     // switch mid send stops the flush before it drops or
@@ -3102,7 +3108,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     // The one record a switch must not stop is a cancelled
     // landed message pending unsend, scoped to the old owner.
     const ownerTokenCurrent = async () => (
-      await oracleSessionToken().catch(() => null) === token
+      queueCurrent() && await oracleSessionToken().catch(() => null) === token && queueCurrent()
     );
     // Persisted unsends from a cancelled landed album retry
     // here too, so a cold start finishes what an offline
@@ -3112,8 +3118,10 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       if (!await ownerTokenCurrent()) break;
       try {
         await deleteRoomMessage(pending.roomId, pending.messageId, token);
+        if (!queueCurrent()) break;
         await clearPendingMessageUnsends(ownerId, [pending]);
       } catch (error) {
+        if (!queueCurrent()) break;
         if (isPermanentPendingUnsendFailure(error)) {
           await clearPendingMessageUnsends(ownerId, [pending]);
         } else {
@@ -3128,7 +3136,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     for (;;) {
       if (!await ownerTokenCurrent()) break;
       const entries = await loadRoomQueue(ownerId);
-      if (!entries.length) break;
+      if (!queueCurrent() || !entries.length) break;
       // Shared park registry: an album the screen parked after
       // repeated failures keeps its retry time here too, so a
       // foreground or socket flush cannot hammer it early.
@@ -3179,6 +3187,13 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
       }
       try {
       if (!await ownerTokenCurrent()) break;
+      // Cancellation can land while the token check is awaiting native
+      // storage. A cancelled request not yet issued must not be sent.
+      if (isQueueEntryCancelled(entry)) {
+        await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+        removeHeadlessQueueFiles(entry);
+        continue;
+      }
       let landedId: string;
       try {
         landedId = await sendQueuedEntryHeadless(entry, token);
@@ -3220,6 +3235,13 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         }
         continue;
       }
+      // A server acknowledgement after account deletion must not
+      // recreate the queue or its pending unsends. This differs from
+      // an ordinary switch, which intentionally preserves unsends.
+      if (!queueCurrent()) {
+        removeHeadlessQueueFiles(entry);
+        break;
+      }
       clearQueueEntryRetry(entry.clientId);
       if (isQueueEntryCancelled(entry)) {
         // Cancelled while this upload was in flight. The upload
@@ -3233,11 +3255,19 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
         // owner session is still current.
         const unsend = { roomId: entry.roomId, messageId: landedId };
         await recordPendingMessageUnsends(ownerId, [unsend]);
+        if (!queueCurrent()) {
+          removeHeadlessQueueFiles(entry);
+          break;
+        }
         if (await ownerTokenCurrent()) {
           try {
             await deleteRoomMessage(entry.roomId, landedId, token);
-            await clearPendingMessageUnsends(ownerId, [unsend]);
+            if (queueCurrent()) await clearPendingMessageUnsends(ownerId, [unsend]);
           } catch (error) {
+            if (!queueCurrent()) {
+              removeHeadlessQueueFiles(entry);
+              break;
+            }
             if (isPermanentPendingUnsendFailure(error)) {
               await clearPendingMessageUnsends(ownerId, [unsend]);
             } else {
@@ -3247,7 +3277,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
             }
           }
         }
-        await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
+        if (queueCurrent()) await removeRoomQueueEntries(ownerId, [entry.clientId], 'cancelled');
         removeHeadlessQueueFiles(entry);
         if (!await ownerTokenCurrent()) break;
         continue;
@@ -3266,7 +3296,7 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
     return sent;
   })().finally(() => {
     if (offlineFlushInFlight.get(ownerId)?.job === job) offlineFlushInFlight.delete(ownerId);
-    if (retryAt && flushToken) scheduleOfflineFlushRetry(ownerId, flushToken, retryAt);
+    if (retryAt && flushToken && queueCurrent()) scheduleOfflineFlushRetry(ownerId, flushToken, retryAt);
   });
   offlineFlushInFlight.set(ownerId, { job, startedAt: Date.now() });
   return job;

@@ -8,7 +8,7 @@ const js=transpileModule(block,{compilerOptions:{target:ScriptTarget.ES2022}}).o
 function fixture(onResult:()=>unknown) {
   const owner={current:'a'};
   const generation={current:0};
-  const job={id:'j',ownerKey:'a',consumed:false,cancelled:false,onResult,result:1};
+  const job={id:'j',ownerKey:'a',consumed:false,cancelled:false,onResult,result:1,macroPreview:{foodName:'dal'},identity:{foodName:'dal'}};
   const jobs=new Map<string,unknown>([['j',job]]);
   const env={
     useCallback:(fn:unknown)=>fn, aiJobOwnerRef:owner, aiJobOwnerGenerationRef:generation,
@@ -34,5 +34,23 @@ describe('AI result callback lifecycle',()=>{
     reject(new Error('late failure'));
     await pending.catch(()=>undefined); await Promise.resolve();
     expect(jobs.size).toBe(0);
+  });
+  it('failed result opening removes stale macro previews and does not cover a newer job', async () => {
+    let reject!:(error:Error)=>void;
+    const pending=new Promise<void>((_,fail)=>{reject=fail;});
+    const {deliver,job,jobs}=fixture(()=>pending);
+    deliver(job);
+    const newer={id:'newer',status:'processing',foreground:true};
+    jobs.set(newer.id,newer);
+    reject(new Error('late failure'));
+    await vi.waitFor(()=>expect(jobs.get('j-open-error')).toMatchObject({
+      status:'error',foreground:false,error:'late failure',
+      macroPreview:undefined,identity:undefined,result:undefined,
+    }));
+    expect(newer.foreground).toBe(true);
+  });
+  it('offers Continue for every ready result and Close for errors, independently of macros', () => {
+    expect(source).toContain("const canContinue = job.status === 'ready';");
+    expect(source).toContain("onPress={canContinue ? onContinue : onClose}");
   });
 });

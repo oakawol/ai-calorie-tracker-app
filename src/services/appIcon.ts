@@ -21,6 +21,12 @@ function notifyAppIconState(): void {
   iconListeners.forEach(listener => { try { listener(); } catch { /* listener only */ } });
 }
 let valuesInFlight: Promise<IconValues> | null = null;
+let iconQueue: Promise<unknown> = Promise.resolve();
+function enqueueIcon<T>(run: () => Promise<T>): Promise<T> {
+  const job = iconQueue.catch(() => undefined).then(run);
+  iconQueue = job;
+  return job;
+}
 async function ensureWinterDefault() {
   winterDefaultPromise ??= (async () => {
     const applied = await AsyncStorage.getItem(APP_ICON_WINTER_DEFAULT_KEY);
@@ -69,7 +75,7 @@ export async function getSplashAppIconSlug(date = localDate()): Promise<AppIconS
   const { auto, base, current } = await loadIconValues();
   return resolveSplashAppIcon(auto !== '0', valid(base ?? current), date);
 }
-export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
+async function setNativeAppIconNow(slug: AppIconSlug): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   const native = requireOptionalNativeModule<NativeIconSwitcher>('AppIconSwitcher');
   if (!native) return false;
@@ -79,27 +85,40 @@ export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
   notifyAppIconState();
   return true;
 }
-export async function syncFestivalAppIcon(date = localDate()): Promise<AppIconSlug> {
+export function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
+  return enqueueIcon(() => setNativeAppIconNow(slug));
+}
+async function syncFestivalAppIconNow(date = localDate()): Promise<AppIconSlug> {
   const state = await getAppIconState(date);
   const [values, nativeCurrent] = await Promise.all([
     loadIconValues(), nativeCurrentIcon(),
   ]);
   const rawCurrent = values.current;
   const target = state.current;
-  if (appIconNeedsSync(target, rawCurrent, nativeCurrent, Platform.OS)) await setNativeAppIcon(target).catch(() => false);
+  if (appIconNeedsSync(target, rawCurrent, nativeCurrent, Platform.OS)) await setNativeAppIconNow(target).catch(() => false);
   return target;
 }
-export async function chooseManualAppIcon(slug: AppIconSlug) {
-  await AsyncStorage.multiSet([[APP_ICON_BASE_KEY, slug], [APP_ICON_AUTO_KEY, '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
-  if (valuesCache) { valuesCache.base = slug; valuesCache.auto = '0'; }
-  notifyAppIconState();
-  return setNativeAppIcon(slug);
+export function syncFestivalAppIcon(date = localDate()): Promise<AppIconSlug> {
+  return enqueueIcon(() => syncFestivalAppIconNow(date));
 }
-export async function setFestivalAppIconAuto(auto: boolean) {
-  await AsyncStorage.multiSet([[APP_ICON_AUTO_KEY, auto ? '1' : '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
-  if (valuesCache) valuesCache.auto = auto ? '1' : '0';
-  notifyAppIconState();
-  return syncFestivalAppIcon();
+export function chooseManualAppIcon(slug: AppIconSlug) {
+  return enqueueIcon(async () => {
+    // Let the first-run migration/read settle before the explicit choice.
+    await loadIconValues().catch(() => undefined);
+    await AsyncStorage.multiSet([[APP_ICON_BASE_KEY, slug], [APP_ICON_AUTO_KEY, '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
+    if (valuesCache) { valuesCache.base = slug; valuesCache.auto = '0'; }
+    notifyAppIconState();
+    return setNativeAppIconNow(slug);
+  });
+}
+export function setFestivalAppIconAuto(auto: boolean) {
+  return enqueueIcon(async () => {
+    await loadIconValues().catch(() => undefined);
+    await AsyncStorage.multiSet([[APP_ICON_AUTO_KEY, auto ? '1' : '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
+    if (valuesCache) valuesCache.auto = auto ? '1' : '0';
+    notifyAppIconState();
+    return syncFestivalAppIconNow();
+  });
 }
 const TASK = 'oakawol-festival-icon';
 let defined: Promise<boolean> | undefined;

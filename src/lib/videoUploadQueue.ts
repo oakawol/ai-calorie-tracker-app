@@ -113,7 +113,17 @@ export function subscribeVideoUploads(listener: Listener): () => void {
 
 async function hydrateVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
   if (!recordsByAccount.has(accountId)) {
-    const records = parseVideoUploadRecords(await AsyncStorage.getItem(storageKey(accountId)).catch(() => null))
+    // A bridge read failure is not an empty durable queue. Never
+    // install an empty cache from a failed read: the next enqueue
+    // could overwrite every previously saved upload.
+    const key = storageKey(accountId);
+    let raw: string | null;
+    try { raw = await AsyncStorage.getItem(key); }
+    catch {
+      try { raw = await AsyncStorage.getItem(key); }
+      catch { throw new Error('Saved video uploads could not be read. Please try again.'); }
+    }
+    const records = parseVideoUploadRecords(raw)
       .filter(record => record.accountId === accountId);
     // A concurrent hydration or enqueue may already have installed newer state.
     if (!recordsByAccount.has(accountId)) recordsByAccount.set(accountId, records);
@@ -822,6 +832,10 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
   if (available > 0 && available < needed) {
     throw new Error('Free some phone storage first. Large video upload needs safe working space.');
   }
+  // Prove prior records readable before copying this draft. A
+  // storage failure leaves both the previous queue and new draft alone.
+  await hydrateVideoUploads(input.accountId);
+  if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) throw new Error('Sign in again.');
   const durableUri = await persistQueuedFile(input.fileUri, input.clientMessageId, input.fileName);
   if (!isCurrentAccount(input.accountId)) {
     await removeQueuedFile(durableUri);
@@ -854,7 +868,6 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
-  await loadVideoUploads(input.accountId);
   if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) {
     await removeQueuedFile(durableUri);
     throw new Error('Sign in again.');
@@ -934,7 +947,11 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
   }
   reconcilingAccount = accountId;
   reconciling = (async () => {
-    const records = await hydrateVideoUploads(accountId);
+    // A failed hydration remains retryable on the next foreground
+    // or load. Do not launch or persist anything from an unknown queue.
+    let records: VideoUploadRecord[];
+    try { records = await hydrateVideoUploads(accountId); }
+    catch { return; }
     for (const record of records) {
       if (!isCurrentAccount(accountId)) return;
       if (record.state === 'cancelled') { await reconcileCancelledUpload(record); continue; }

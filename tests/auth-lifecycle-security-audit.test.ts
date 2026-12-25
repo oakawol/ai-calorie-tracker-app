@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   token: 'old-session' as string | null,
@@ -187,3 +188,49 @@ it('explicit deletion and logout never adopt a newer global credential', async()
   expect(network).not.toHaveBeenCalled();
   expect(await auth.oracleSessionToken()).toBeNull();
 });
+
+describe('weekly report privacy preference ownership', () => {
+  it('passes the rendered owner through the Profile action to a verified token', () => {
+    const profile=readFileSync('client/screens/ProfileScreen.tsx','utf8');
+    const store=readFileSync('src/store.tsx','utf8');
+    expect(profile).toContain('n.weeklyReportEmail(n.user.id)');
+    expect(profile).toContain('n.setWeeklyReportEmail(value, ownerAtTap)');
+    expect(store).toContain('currentMutation({ owner: expectedOwner, turn })');
+    expect(store).toContain('(await oracleCurrentUser(token))?.id !== expectedOwner');
+    expect(store).toContain('oracleSetWeeklyReportPreference(enabled, token)');
+  });
+  it('rejects an old account preference read or write without sending a newer credential', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    vi.stubGlobal('fetch',vi.fn(async()=>login()));
+    await auth.verifyEmailOtp('new@example.test','123456');
+    const network=vi.fn(async()=>success({weeklyReportEmail:true}));
+    vi.stubGlobal('fetch',network);
+    await expect(auth.oracleWeeklyReportPreference('old-session')).rejects.toThrow('account changed');
+    await expect(auth.oracleSetWeeklyReportPreference(false,'old-session')).rejects.toThrow('account changed');
+    expect(network).not.toHaveBeenCalled();
+  });
+  it('does not return a stale account preference when sign-in changes during the read', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    let reply!:(response:Response)=>void;
+    vi.stubGlobal('fetch',vi.fn(async()=>new Promise<Response>(resolve=>{reply=resolve;})));
+    const old=auth.oracleWeeklyReportPreference('old-session').catch(error=>error);
+    await vi.waitFor(()=>expect(reply).toBeDefined());
+    vi.stubGlobal('fetch',vi.fn(async()=>login()));
+    await auth.verifyEmailOtp('new@example.test','123456');
+    reply(success({weeklyReportEmail:false}));
+    expect(await old).toMatchObject({message:expect.stringContaining('account changed')});
+  });
+  it('rejects missing or invalid preference values instead of reporting opt-in', async () => {
+    const auth=await import('../src/lib/oracleAuth');
+    for (const value of [undefined,null,'false',0]) {
+      vi.stubGlobal('fetch',vi.fn(async()=>success({weeklyReportEmail:value})));
+      await expect(auth.oracleWeeklyReportPreference('old-session')).rejects.toThrow('invalid');
+      await expect(auth.oracleSetWeeklyReportPreference(false,'old-session')).rejects.toThrow('invalid');
+    }
+    vi.stubGlobal('fetch',vi.fn(async()=>success({weeklyReportEmail:false})));
+    await expect(auth.oracleWeeklyReportPreference('old-session')).resolves.toBe(false);
+  });
+});
+it('verified owner token rejects stale queue ownership after a direct OTP switch', async()=>{const auth=await import('../src/lib/oracleAuth');vi.stubGlobal('fetch',vi.fn(async()=>login()));await auth.verifyEmailOtp('new@example.test','123456');const network=vi.fn(async()=>success({}));vi.stubGlobal('fetch',network);await expect(auth.oracleSessionTokenForOwner('old')).rejects.toThrow('account changed');await expect(auth.oracleSessionTokenForOwner('new')).resolves.toBe('new-session');expect(network).not.toHaveBeenCalled();});
+it('unknown stored token verifies its owner once and refuses a mismatched owner',async()=>{const auth=await import('../src/lib/oracleAuth');const network=vi.fn(async()=>success({user:{id:'old',email:'old@example.test'}}));vi.stubGlobal('fetch',network);await expect(auth.oracleSessionTokenForOwner('new')).rejects.toThrow('account changed');await expect(auth.oracleSessionTokenForOwner('old')).resolves.toBe('old-session');expect(network).toHaveBeenCalledTimes(1);});
+it('aborted scanner request while session storage waits never dispatches fetch',async()=>{const auth=await import('../src/lib/oracleAuth');let finish!:(token:string)=>void;state.read.mockImplementationOnce(()=>new Promise<string>(resolve=>{finish=resolve;}));const controller=new AbortController();const network=vi.fn(async()=>success({ok:true}));vi.stubGlobal('fetch',network);const pending=auth.oracleScannerRequest('/scanner/photo',{},controller.signal).catch(error=>error);await vi.waitFor(()=>expect(finish).toBeDefined());controller.abort();finish('old-session');expect(await pending).toMatchObject({message:expect.stringContaining('timed out')});expect(network).not.toHaveBeenCalled();});

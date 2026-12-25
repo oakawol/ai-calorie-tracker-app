@@ -255,3 +255,11 @@ describe('diary sync safety wiring', () => {
     expect(server).not.toContain("typeof body.baseUpdatedAt === 'number' && body.baseUpdatedAt !== existing.updated_at");
   });
 });
+
+it('keeps latest food history metadata together with its timestamp', () => {
+ const base = {...log('h'), lastLoggedAt:'2026-12-20T08:00:00Z',logCount:2,ingredientsText:'Old'};
+ const local={...base,lastLoggedAt:'2026-12-21T08:00:00Z',logCount:3,ingredientsText:'Local label'};
+ const remote={...base,lastLoggedAt:'2026-12-22T08:00:00Z',logCount:3,ingredientsText:'New remote label'};
+ const merged=mergeDiaryData(diary({foodHistory:[local]}),diary({foodHistory:[remote]}),{ancestor:diary({foodHistory:[base]})});
+ expect(merged.foodHistory[0]).toMatchObject({ingredientsText:'New remote label',lastLoggedAt:remote.lastLoggedAt,logCount:3});
+});

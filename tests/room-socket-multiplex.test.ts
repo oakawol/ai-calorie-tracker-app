@@ -44,9 +44,12 @@ const hoisted = vi.hoisted(() => {
   }
   const state = {
     token: 'token-1' as string | null,
+    tokenOwner: 'owner-A',
     tokenFailures: 0,
     tokenReads: 0,
     switchTokenAt: 0,
+    holdTokenAt: 0,
+    heldToken: null as null | Promise<void>,
     storage: new Map<string,string>(),
     uploaded: {} as Record<string, unknown>,
     sockets: [] as FakeWebSocket[],
@@ -54,12 +57,20 @@ const hoisted = vi.hoisted(() => {
   return { state, FakeWebSocket };
 });
 
-vi.mock('../src/lib/oracleAuth', () => ({
-  CALORIE_API_URL: 'https://example.test/calorie-api',
-  oracleSessionToken: async () => { if (++hoisted.state.tokenReads === hoisted.state.switchTokenAt) hoisted.state.token = 'new-token'; if (hoisted.state.tokenFailures > 0) { hoisted.state.tokenFailures--; throw new Error('storage'); } return hoisted.state.token; },
-}));
+vi.mock('../src/lib/oracleAuth', () => {
+  const oracleSessionToken = async () => { if (++hoisted.state.tokenReads === hoisted.state.switchTokenAt) hoisted.state.token = 'new-token'; if (hoisted.state.tokenReads === hoisted.state.holdTokenAt) await hoisted.state.heldToken; if (hoisted.state.tokenFailures > 0) { hoisted.state.tokenFailures--; throw new Error('storage'); } return hoisted.state.token; };
+  return {
+    CALORIE_API_URL:'https://example.test/calorie-api',
+    oracleSessionToken,
+    oracleSessionTokenForOwner:async (owner:string)=>{
+      const token=await oracleSessionToken();
+      if (!token || owner!==hoisted.state.tokenOwner) throw new Error('account changed');
+      return token;
+    },
+  };
+});
 
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async (key: string) => hoisted.state.storage.get(key) ?? null, setItem: async (key: string, value: string) => { hoisted.state.storage.set(key,value); }, removeItem: async (key:string)=>{hoisted.state.storage.delete(key);} } }));
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async (key: string) => hoisted.state.storage.get(key) ?? null, setItem: async (key: string, value: string) => { hoisted.state.storage.set(key,value); }, removeItem: async (key:string)=>{hoisted.state.storage.delete(key);}, multiRemove: async (keys:string[])=>{keys.forEach(key=>hoisted.state.storage.delete(key));} } }));
 vi.mock('../src/lib/roomFileUpload', () => ({ uploadRoomFile: async () => hoisted.state.uploaded }));
 vi.mock('expo-file-system', () => ({ File: class { open() { throw new Error('no file'); } } }));
 
@@ -112,9 +123,12 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.resetModules();
   hoisted.state.token = 'token-1';
+  hoisted.state.tokenOwner = 'owner-A';
   hoisted.state.tokenFailures = 0;
   hoisted.state.tokenReads = 0;
   hoisted.state.switchTokenAt = 0;
+  hoisted.state.holdTokenAt = 0;
+  hoisted.state.heldToken = null;
   hoisted.state.storage.clear();
   hoisted.state.uploaded = {};
   hoisted.state.sockets = [];
@@ -421,9 +435,12 @@ describe('shared room socket', () => {
     expect(bridge.states).toEqual([]);
 
     hoisted.state.token = 'token-1';
+  hoisted.state.tokenOwner = 'owner-A';
   hoisted.state.tokenFailures = 0;
   hoisted.state.tokenReads = 0;
   hoisted.state.switchTokenAt = 0;
+  hoisted.state.holdTokenAt = 0;
+  hoisted.state.heldToken = null;
   hoisted.state.storage.clear();
   hoisted.state.uploaded = {};
     const screen = makeSubscriber();
@@ -563,4 +580,75 @@ it('shared delete API rejects an invalid acknowledgement before any unsend clear
   }
   fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({message:{id:'m',deleted:true}})});
   expect(await deleteRoomMessage('r','m')).toEqual({id:'m',deleted:true});
+});
+
+
+it('late headless send acknowledgement cannot recreate a deleted account queue or unsend metadata', async () => {
+  const queue=await import('../src/lib/roomOfflineQueue');
+  await queue.saveRoomQueue('owner-A',[{clientId:'delete-late',roomId:'shared',kind:'text',text:'secret',createdAt:1,attempts:0}]);
+  const {flushRoomOfflineQueue}=await loadRoomChat();
+  let resolveSend!: (response: unknown) => void;
+  fetchMock.mockImplementationOnce(()=>new Promise(resolve=>{resolveSend=resolve;}));
+  const flushing=flushRoomOfflineQueue('owner-A');
+  await flush();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  // The account was deleted and its session revoked while HTTP was in flight.
+  hoisted.state.token=null;
+  await queue.clearRoomQueueForAccount('owner-A');
+  expect(hoisted.state.storage.has('reshape.roomQueue.owner-A')).toBe(false);
+  expect(hoisted.state.storage.has('reshape.pendingUnsends.owner-A')).toBe(false);
+  resolveSend({ok:true,json:async()=>({message:{id:'landed-after-delete',roomId:'shared',userId:'owner-A'}})});
+  expect(await flushing).toBe(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(hoisted.state.storage.has('reshape.roomQueue.owner-A')).toBe(false);
+  expect(hoisted.state.storage.has('reshape.pendingUnsends.owner-A')).toBe(false);
+  expect(await queue.loadPendingMessageUnsends('owner-A')).toEqual([]);
+});
+
+it('late headless unsend acknowledgement cannot recreate deleted account storage', async () => {
+  const queue=await import('../src/lib/roomOfflineQueue');
+  await queue.recordPendingMessageUnsends('owner-A',[{roomId:'shared',messageId:'cancelled'}]);
+  const {flushRoomOfflineQueue}=await loadRoomChat();
+  let resolveDelete!: (response: unknown) => void;
+  fetchMock.mockImplementationOnce(()=>new Promise(resolve=>{resolveDelete=resolve;}));
+  const flushing=flushRoomOfflineQueue('owner-A');
+  await flush();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  hoisted.state.token=null;
+  await queue.clearRoomQueueForAccount('owner-A');
+  resolveDelete({ok:true,json:async()=>({message:{id:'cancelled',deleted:true}})});
+  expect(await flushing).toBe(0);
+  expect(hoisted.state.storage.has('reshape.pendingUnsends.owner-A')).toBe(false);
+});
+
+
+it('a headless queue entry cancelled during the last token check never issues its HTTP send', async () => {
+  const queue=await import('../src/lib/roomOfflineQueue');
+  await queue.saveRoomQueue('owner-A',[{clientId:'cancel-before-send',roomId:'shared',kind:'text',text:'secret',createdAt:1,attempts:0}]);
+  const {flushRoomOfflineQueue}=await loadRoomChat();
+  let release!: () => void;
+  hoisted.state.tokenReads=0;
+  hoisted.state.holdTokenAt=3;
+  hoisted.state.heldToken=new Promise<void>(resolve=>{release=resolve;});
+  const flushing=flushRoomOfflineQueue('owner-A');
+  await flush();
+  expect(hoisted.state.tokenReads).toBe(3);
+  expect(fetchMock).not.toHaveBeenCalled();
+  await queue.removeRoomQueueEntries('owner-A',['cancel-before-send'],'cancelled');
+  release();
+  expect(await flushing).toBe(0);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+
+it('stale headless flush cannot send queued A messages using B credentials during owner switch', async () => {
+  const queue=await import('../src/lib/roomOfflineQueue');
+  await queue.saveRoomQueue('owner-A',[{clientId:'old-private-text',roomId:'shared',kind:'text',text:'private A',createdAt:1,attempts:0}]);
+  const {flushRoomOfflineQueue}=await loadRoomChat();
+  hoisted.state.token='token-B';
+  hoisted.state.tokenOwner='owner-B';
+  fetchMock.mockResolvedValue({ok:true,json:async()=>({message:{id:'landed',roomId:'shared',userId:'owner-B'}})});
+  expect(await flushRoomOfflineQueue('owner-A')).toBe(0);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect((await queue.loadRoomQueue('owner-A')).map(row=>row.clientId)).toEqual(['old-private-text']);
 });

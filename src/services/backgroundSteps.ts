@@ -192,7 +192,7 @@ export function runBackgroundStepCheck(): Promise<string | null> {
     const health = await getHealthStatus(config.accountId).catch(() => null);
     if (!current() || !health) return null;
     if (!health.enabled || health.missing?.includes('steps reading')) {
-      await pauseBackgroundStepsMechanism();
+      await pauseBackgroundStepsMechanism(epoch);
       return null;
     }
     const summary = Platform.OS === 'android'
@@ -218,6 +218,16 @@ export function runBackgroundStepCheck(): Promise<string | null> {
 // ---------------------------------------------------------------- Android
 
 let androidTaskDefined: Promise<boolean> | undefined;
+let androidQueue: Promise<unknown> = Promise.resolve();
+
+// WorkManager has one device-wide task identifier. Serialize native
+// setup, teardown and their config writes so stale unregistration cannot
+// overtake a newer enable (including an account change).
+function enqueueAndroid<T>(work: () => Promise<T>): Promise<T> {
+  const run = androidQueue.catch(() => undefined).then(work);
+  androidQueue = run;
+  return run;
+}
 
 function ensureAndroidTaskDefined(): Promise<boolean> {
   if (Platform.OS !== 'android' || isRunningInExpoGo()) return Promise.resolve(false);
@@ -363,37 +373,31 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     if (!await requestHealthConnectBackgroundAccess()) {
       throw new Error('Allow background read in Health Connect, then try again.');
     }
-    const previous = await readConfig();
-    await registerAndroidTask();
-    if (!configStillCurrent(epoch)) {
-      // Off or delete landed while registering and already tried to
-      // unregister, so this late registration must undo itself.
-      try {
-        const BackgroundTask = await import('expo-background-task');
-        await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-      } catch { /* registration rollback is best effort */ }
-      return 'Background Steps is off.';
-    }
-    try {
-      const written = await writeConfig({ enabled: true, goal, accountId }, epoch);
-      if (!written.enabled) {
-        try {
-          const BackgroundTask = await import('expo-background-task');
-          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-        } catch { /* registration rollback is best effort */ }
+    const result = await enqueueAndroid(async () => {
+      if (!configStillCurrent(epoch)) return 'Background Steps is off.';
+      const previous = await readConfig();
+      if (!configStillCurrent(epoch)) return 'Background Steps is off.';
+      await registerAndroidTask();
+      if (!configStillCurrent(epoch)) {
+        // Off or delete landed while registering. Roll back here, before
+        // the newer operation reaches the same native task.
+        await unregisterAndroidTask();
         return 'Background Steps is off.';
       }
-    } catch (error) {
-      if (!previous.enabled) {
-        try {
-          const BackgroundTask = await import('expo-background-task');
-          await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-        } catch { /* registration rollback is best effort */ }
+      try {
+        const written = await writeConfig({ enabled: true, goal, accountId }, epoch);
+        if (!written.enabled || !configStillCurrent(epoch)) {
+          await unregisterAndroidTask();
+          return 'Background Steps is off.';
+        }
+      } catch (error) {
+        if (!previous.enabled) await unregisterAndroidTask();
+        throw error;
       }
-      throw error;
-    }
-    void runBackgroundStepCheck().catch(() => undefined);
-    return 'Background Steps is on.';
+      return 'Background Steps is on.';
+    });
+    if (result === 'Background Steps is on.') void runBackgroundStepCheck().catch(() => undefined);
+    return result;
   }
 
   // iOS
@@ -471,13 +475,13 @@ export async function disableBackgroundSteps(): Promise<string> {
     await module.clearBackgroundTypes().catch(() => false);
     await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
   }).catch(() => undefined) : null;
+  const androidDisable = Platform.OS === 'android' ? enqueueAndroid(async () => {
+    await configWrite;
+    if (!configStillCurrent(epoch)) return;
+    await unregisterAndroidTask();
+  }) : null;
   await configWrite;
-  if (Platform.OS === 'android') {
-    try {
-      const BackgroundTask = await import('expo-background-task');
-      await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-    } catch { /* already unregistered */ }
-  }
+  if (androidDisable) await androidDisable;
   if (iosDisable) await iosDisable;
   return 'Background Steps is off.';
 }
@@ -488,15 +492,23 @@ export async function disableBackgroundSteps(): Promise<string> {
  * and re-register the platform mechanism so it survives OS cleanup,
  * app updates and account switches.
  */
-async function pauseBackgroundStepsMechanism(): Promise<void> {
+async function unregisterAndroidTask(): Promise<void> {
+  try {
+    const BackgroundTask = await import('expo-background-task');
+    await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+  } catch { /* already unregistered */ }
+}
+
+async function pauseBackgroundStepsMechanism(epoch: number = configEpoch): Promise<void> {
   if (Platform.OS === 'android') {
-    try {
-      const BackgroundTask = await import('expo-background-task');
-      await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-    } catch { /* already unregistered */ }
+    await enqueueAndroid(async () => {
+      if (!configStillCurrent(epoch)) return;
+      await unregisterAndroidTask();
+    });
   }
   if (Platform.OS === 'ios') {
     await enqueueIos(async module => {
+      if (!configStillCurrent(epoch)) return;
       iosSubscription?.remove();
       iosSubscription = null;
       await module.clearBackgroundTypes().catch(() => false);
@@ -515,13 +527,13 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
     // Background steps belong to the account that turned them on. A logout
     // or account switch must not inherit the opt-in, goal or step history.
     if (config.accountId !== accountId) {
-      await pauseBackgroundStepsMechanism();
+      await pauseBackgroundStepsMechanism(epoch);
       return;
     }
     const health = await getHealthStatus(accountId).catch(() => null);
     if (!configStillCurrent(epoch)) return;
     if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
-      await pauseBackgroundStepsMechanism();
+      await pauseBackgroundStepsMechanism(epoch);
       return;
     }
     if (config.goal !== goal) {
@@ -529,20 +541,18 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
     }
     if (!configStillCurrent(epoch)) return;
     if (Platform.OS === 'android') {
-      if (!await androidTaskRegistered() && configStillCurrent(epoch)) {
+      await enqueueAndroid(async () => {
+        if (!configStillCurrent(epoch) || await androidTaskRegistered() || !configStillCurrent(epoch)) return;
         await registerAndroidTask().catch(() => undefined);
         if (!configStillCurrent(epoch)) {
           // A newer owner with an enabled config uses this same task and
           // interval. Do not unregister their freshly restored task.
           const latest = await readConfig();
           if (!latest.enabled || (foregroundOwnerKnown && foregroundOwner !== latest.accountId)) {
-            try {
-              const BackgroundTask = await import('expo-background-task');
-              await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
-            } catch { /* already unregistered */ }
+            await unregisterAndroidTask();
           }
         }
-      }
+      });
     } else if (Platform.OS === 'ios' && !iosSubscription) {
       // No live subscription (first enable happened in an older build,
       // or the module-load subscribe raced): re-configure natively,
@@ -606,7 +616,7 @@ export async function pauseBackgroundSteps(accountId?: string): Promise<void> {
   const epoch = ++configEpoch;
   const config = await readConfig();
   if (!configStillCurrent(epoch) || config.accountId !== accountId) return;
-  await pauseBackgroundStepsMechanism();
+  await pauseBackgroundStepsMechanism(epoch);
 }
 
 /**
@@ -620,7 +630,7 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
   const epoch = ++configEpoch;
   const config = await readConfig().catch(() => null);
   const ownConfig = !accountId || !config?.accountId || config.accountId === accountId;
-  if (ownConfig) await pauseBackgroundStepsMechanism().catch(() => undefined);
+  if (ownConfig) await pauseBackgroundStepsMechanism(epoch).catch(() => undefined);
   const keys = ownConfig ? [CONFIG_KEY, LEGACY_ANDROID_CONFIG_KEY] : [];
   if (accountId) {
     const prefix = `@oakawol/step-milestones/${accountId}/`;

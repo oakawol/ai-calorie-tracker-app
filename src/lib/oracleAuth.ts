@@ -20,6 +20,7 @@ let tokenWriteQueue: Promise<unknown> = Promise.resolve();
 // storage and a token changed outside this screen is picked up.
 // undefined means unknown. null means known signed out.
 let cachedToken: string | null | undefined;
+let verifiedTokenOwner: { token: string; owner: string } | null = null;
 let tokenGeneration = 0;
 let tokenWriteGeneration = 0;
 let tokenWritesPending = 0;
@@ -89,6 +90,7 @@ async function setToken(token: string | null): Promise<void> {
   tokenGeneration += 1;
   const generation = ++tokenWriteGeneration;
   cachedToken = token;
+  verifiedTokenOwner = null;
   await queueTokenWrite(async () => {
     try { await writeToken(token); }
     catch (error) {
@@ -252,6 +254,8 @@ export async function verifyEmailOtp(email: string, code: string): Promise<Oracl
   const user = body.user as OracleUser;
   if (typeof body.token !== 'string' || !body.token || typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) throw new Error('Sign in could not finish. Please try again.');
   await setToken(body.token);
+  await requireExpectedSession(body.token);
+  verifiedTokenOwner = { token: body.token, owner: user.id };
   return user;
 }
 export async function oracleCurrentUser(expectedToken?: string): Promise<OracleUser | null> {
@@ -264,6 +268,7 @@ export async function oracleCurrentUser(expectedToken?: string): Promise<OracleU
     if (typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) {
       throw new Error('The Oakawol server returned an invalid account response. Please try again.');
     }
+    if (await getToken() === usedToken) verifiedTokenOwner = { token: usedToken, owner: user.id };
     return user;
   } catch (error) {
     if ((error as { status?: number })?.status === 401) { await clearTokenIfSame(usedToken); return null; }
@@ -308,6 +313,14 @@ async function requireExpectedSession(expectedToken?: string): Promise<string> {
   if (expectedToken !== undefined && token !== expectedToken) throw new Error('Your account changed. Please try again.');
   if (!token) throw new Error('Sign in again.');
   return token;
+}
+export async function oracleSessionTokenForOwner(owner: string): Promise<string> {
+  const token = await requireExpectedSession();
+  if (verifiedTokenOwner?.token !== token) {
+    const user = await oracleCurrentUser(token);
+    if (user?.id !== owner) throw new Error('Your account changed. Please try again.');
+  } else if (verifiedTokenOwner.owner !== owner) throw new Error('Your account changed. Please try again.');
+  return requireExpectedSession(token);
 }
 export async function oracleUploadPhoto(rawBase64: string, expectedToken?: string): Promise<string> {
   const token = await requireExpectedSession(expectedToken);
@@ -394,13 +407,20 @@ export async function oracleDeleteAccount(expectedToken?: string): Promise<void>
   await clearTokenIfSame(usedToken);
 }
 
-export async function oracleWeeklyReportPreference(): Promise<boolean> {
-  const body = await call('/reports/weekly/preference', {}, true);
-  return body.weeklyReportEmail !== false;
+async function weeklyReportPreference(init: RequestInit, expectedToken: string): Promise<boolean> {
+  const token = await requireExpectedSession(expectedToken);
+  const body = await call('/reports/weekly/preference', init, true, 30000, undefined, token);
+  await requireExpectedSession(token);
+  if (typeof body.weeklyReportEmail !== 'boolean') {
+    throw new Error('The Oakawol server returned an invalid weekly report setting. Please try again.');
+  }
+  return body.weeklyReportEmail;
 }
-export async function oracleSetWeeklyReportPreference(enabled: boolean): Promise<boolean> {
-  const body = await call('/reports/weekly/preference', { method: 'PUT', body: JSON.stringify({ enabled }) }, true);
-  return body.weeklyReportEmail !== false;
+export function oracleWeeklyReportPreference(expectedToken: string): Promise<boolean> {
+  return weeklyReportPreference({}, expectedToken);
+}
+export function oracleSetWeeklyReportPreference(enabled: boolean, expectedToken: string): Promise<boolean> {
+  return weeklyReportPreference({ method: 'PUT', body: JSON.stringify({ enabled }) }, expectedToken);
 }
 
 export async function oracleGenerateFoodSprite(name: string, quantity = '1 serving'): Promise<string> {
@@ -437,7 +457,9 @@ export async function oracleScannerRequest(
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<unknown> {
+  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
   const token = await getToken();
+  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
   if (!token) {
     throw new Error('Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.');
   }
@@ -463,6 +485,7 @@ export async function oracleScannerRequest(
       validPayload = true;
     }
   } catch { /* handled below */ }
+  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
   if (!response.ok) {
     if (response.status === 401) await expireToken(token);
     const error = new Error(typeof payload.error === 'string' && payload.error

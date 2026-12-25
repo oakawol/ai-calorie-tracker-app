@@ -155,7 +155,7 @@ describe('round 27 finding 5 album landed unsend persist retry', () => {
       screen.indexOf('const retryPendingUnsends = useCallback'),
     );
     expect(helper.indexOf('await recordPendingMessageUnsends(owner, items);'))
-      .toBeLessThan(helper.indexOf('await deleteRoomMessage(item.roomId, item.messageId);'));
+      .toBeLessThan(helper.indexOf('await deleteRoomMessage(item.roomId, item.messageId, token);'));
     expect(screen).toContain('void retryPendingUnsends();');
     expect(roomChat).toContain('await loadPendingMessageUnsends(ownerId)');
   });

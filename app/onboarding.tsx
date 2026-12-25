@@ -355,7 +355,7 @@ export default function OnboardingScreen() {
     void hapticTabSelect();
     setCompanionFocus('none');
     setError('');
-    setStep(value => Math.min(4, value + 1));
+    setStep(value => value === step ? Math.min(4, step + 1) : value);
   };
 
   // One health sync starts for this owner in this setup visit.
@@ -843,7 +843,7 @@ export default function OnboardingScreen() {
             accessibilityRole="button"
             accessibilityLabel="Back"
             disabled={busy}
-            onPress={() => { void hapticTabSelect(); setCompanionFocus('none'); setError(''); setStep(value => value - 1); }}
+            onPress={() => { void hapticTabSelect(); setCompanionFocus('none'); setError(''); setStep(value => value === step ? Math.max(0, step - 1) : value); }}
             style={{
               alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 8, borderRadius: 9,
               backgroundColor: colors.card, borderWidth: 2, borderColor: colors.orange,

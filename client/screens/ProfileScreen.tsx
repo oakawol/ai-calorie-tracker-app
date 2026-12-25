@@ -149,7 +149,7 @@ export default function ProfileScreen() {
     setWeeklyReport(null);
     if (n.authKind !== 'oracle' || !n.user?.id) return;
     let active = true;
-    void n.weeklyReportEmail()
+    void n.weeklyReportEmail(n.user.id)
       .then((value) => { if (active) setWeeklyReport(value); })
       .catch(() => { if (active) setWeeklyReport(null); });
     return () => { active = false; };
@@ -735,7 +735,7 @@ export default function ProfileScreen() {
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
-                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value); if ((accountRef.current ?? 'guest') === ownerAtTap) setWeeklyReport(saved); }, 'Weekly report email setting saved.', ownerAtTap); }}
+                onValueChange={(value) => { void hapticStrongSelection(); const ownerAtTap = n.user?.id ?? 'guest'; void act(async () => { const saved = await n.setWeeklyReportEmail(value, ownerAtTap); if ((accountRef.current ?? 'guest') === ownerAtTap) setWeeklyReport(saved); }, 'Weekly report email setting saved.', ownerAtTap); }}
                 trackColor={{ true: C.green, false: C.line }} thumbColor="#FFFFFF" ios_backgroundColor={C.line} />
               <Text style={{ color: weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>

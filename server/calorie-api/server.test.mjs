@@ -4806,3 +4806,198 @@ test('round4 video admission cap rejects the twenty first upload', async t => {
   assert.equal(res.headers.get('retry-after'), '30');
   assert.equal((await res.json()).code, 'video_admission_busy');
 });
+
+// Hold part of the request body until the rate counter demonstrates that the
+// authenticated handler has started, then revoke the session before completion.
+function holdJsonRequest(base, pathname, token, body, method = 'POST') {
+  const raw = JSON.stringify(body);
+  let request;
+  const response = new Promise((resolve, reject) => {
+    request = http.request(base + pathname, {
+      method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw) },
+    }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }));
+      res.on('error', reject);
+    });
+    request.on('error', reject);
+    request.write(raw.slice(0, 1));
+  });
+  return { finish: () => request.end(raw.slice(1)), destroy: () => request.destroy(), response };
+}
+
+test('whole-app audit: delayed authenticated creates cannot write after logout', async t => {
+  const { base, dbPath } = await startServer(t);
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const otherHeaders = { Authorization: `Bearer ${TOKEN2}`, 'Content-Type': 'application/json' };
+  const peerRoom = (await (await fetch(base + '/rooms', { method: 'POST', headers: otherHeaders, body: JSON.stringify({ name: 'Peer' }) })).json()).room;
+  const pending = [
+    [holdJsonRequest(base, '/rooms', TOKEN, { name: 'Ghost' }), 'room-create:user-1'],
+    [holdJsonRequest(base, '/rooms/join', TOKEN, { code: peerRoom.inviteCode }), 'room-join:user-1'],
+    [holdJsonRequest(base, '/chat/memories', TOKEN, { content: 'I prefer tea' }), 'coach-memory-write:user-1'],
+    [holdJsonRequest(base, '/chat/conversations', TOKEN, { title: 'Late chat' }), 'chat-conversation-create:user-1'],
+  ];
+  const db = new DatabaseSync(dbPath);
+  try {
+    await waitForState(() => pending.every(([, key]) => db.prepare('SELECT count FROM rate WHERE key = ?').get(key)?.count), 'all authenticated handlers waiting for bodies');
+    assert.equal((await fetch(base + '/auth/logout', { method: 'POST', headers })).status, 200);
+    for (const [request] of pending) request.finish();
+    const results = await Promise.all(pending.map(([request]) => request.response));
+    assert.deepEqual(results.map(result => result.status), [401, 401, 401, 401]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rooms WHERE owner_id = ?').get('user-1').n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_members WHERE user_id = ?').get('user-1').n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM coach_memories WHERE user_id = ?').get('user-1').n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chat_conversations WHERE user_id = ?').get('user-1').n, 0);
+  } finally {
+    db.close();
+    for (const [request] of pending) request.destroy();
+  }
+});
+
+test('whole-app audit: delayed room requests cannot recreate deleted account memberships', async t => {
+  const { base, dbPath } = await startServer(t);
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const peerHeaders = { Authorization: `Bearer ${TOKEN2}`, 'Content-Type': 'application/json' };
+  const peerRoom = (await (await fetch(base + '/rooms', { method: 'POST', headers: peerHeaders, body: JSON.stringify({ name: 'Peer' }) })).json()).room;
+  const pending = [
+    [holdJsonRequest(base, '/rooms', TOKEN, { name: 'Deleted owner' }), 'room-create:user-1'],
+    [holdJsonRequest(base, '/rooms/join', TOKEN, { code: peerRoom.inviteCode }), 'room-join:user-1'],
+  ];
+  const db = new DatabaseSync(dbPath);
+  try {
+    await waitForState(() => pending.every(([, key]) => db.prepare('SELECT count FROM rate WHERE key = ?').get(key)?.count), 'delayed room handlers');
+    assert.equal((await fetch(base + '/account', { method: 'DELETE', headers })).status, 200);
+    for (const [request] of pending) request.finish();
+    assert.deepEqual((await Promise.all(pending.map(([request]) => request.response))).map(result => result.status), [401, 401]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rooms WHERE owner_id = ?').get('user-1').n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_members WHERE user_id = ?').get('user-1').n, 0);
+  } finally {
+    db.close();
+    for (const [request] of pending) request.destroy();
+  }
+});
+
+test('whole-app audit: delayed room setting and video session cannot proceed after leaving', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const h2 = { Authorization: `Bearer ${TOKEN2}`, 'Content-Type': 'application/json' };
+  const room = (await (await fetch(base + '/rooms', { method: 'POST', headers: h2, body: JSON.stringify({ name: 'Peer' }) })).json()).room;
+  assert.equal((await fetch(base + '/rooms/join', { method: 'POST', headers: h1, body: JSON.stringify({ code: room.inviteCode }) })).status, 200);
+  const pending = [
+    [holdJsonRequest(base, `/rooms/${room.id}/pin-room`, TOKEN, { pinned: true }), 'room-pin-room:user-1'],
+    [holdJsonRequest(base, `/rooms/${room.id}/mute-room`, TOKEN, { muted: true }), 'room-mute:user-1'],
+    [holdJsonRequest(base, `/rooms/${room.id}/silent-send`, TOKEN, { silent: true }), 'room-silent-send:user-1'],
+    [holdJsonRequest(base, `/rooms/${room.id}/messages/video-uploads`, TOKEN, { clientMessageId: 'stale-video-creation', totalBytes: 100000, durationMs: 5000, mimeType: 'video/mp4', fileName: 'clip.mp4' }), 'room-video-session:user-1'],
+  ];
+  const db = new DatabaseSync(dbPath);
+  try {
+    await waitForState(() => pending.every(([, key]) => db.prepare('SELECT count FROM rate WHERE key = ?').get(key)?.count), 'all departed room handlers');
+    assert.equal((await fetch(base + `/rooms/${room.id}/leave`, { method: 'POST', headers: h1 })).status, 200);
+    for (const [request] of pending) request.finish();
+    assert.deepEqual((await Promise.all(pending.map(([request]) => request.response))).map(result => result.status), [404, 404, 404, 404]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_video_uploads WHERE user_id = ?').get('user-1').n, 0);
+  } finally {
+    db.close();
+    for (const [request] of pending) request.destroy();
+  }
+});
+
+test('whole-app audit: delayed message actions respect a newer delete-for-me', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const h2 = { Authorization: `Bearer ${TOKEN2}`, 'Content-Type': 'application/json' };
+  const room = (await (await fetch(base + '/rooms', { method: 'POST', headers: h2, body: JSON.stringify({ name: 'Peer' }) })).json()).room;
+  const target = (await (await fetch(base + '/rooms', { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Target' }) })).json()).room;
+  assert.equal((await fetch(base + '/rooms/join', { method: 'POST', headers: h1, body: JSON.stringify({ code: room.inviteCode }) })).status, 200);
+  const msg = (await (await fetch(base + `/rooms/${room.id}/messages`, { method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'old private text' }) })).json()).message;
+  const source = `/rooms/${room.id}/messages/${msg.id}`;
+  const pending = [
+    [holdJsonRequest(base, source + '/pin', TOKEN, { pinned: true }), 'room-pin-message:user-1'],
+    [holdJsonRequest(base, source + '/react', TOKEN, { emoji: '👍' }), 'room-react:user-1'],
+    [holdJsonRequest(base, source + '/forward', TOKEN, { targetRoomId: target.id, clientMessageId: 'stale-forward' }), 'room-forward:user-1'],
+  ];
+  const db = new DatabaseSync(dbPath);
+  try {
+    await waitForState(() => pending.every(([, key]) => db.prepare('SELECT count FROM rate WHERE key = ?').get(key)?.count), 'all message actions waiting for bodies');
+    assert.equal((await fetch(base + source + '/delete-for-me', { method: 'POST', headers: h1 })).status, 200);
+    for (const [request] of pending) request.finish();
+    assert.deepEqual((await Promise.all(pending.map(([request]) => request.response))).map(result => result.status), [404, 404, 404]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_pins WHERE message_id = ?').get(msg.id).n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_reactions WHERE message_id = ?').get(msg.id).n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM room_messages WHERE room_id = ?').get(target.id).n, 0);
+  } finally {
+    db.close();
+    for (const [request] of pending) request.destroy();
+  }
+});
+
+function holdPartRequest(url, bytes) {
+  let request;
+  const response = new Promise((resolve, reject) => {
+    request = http.request(url, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length } }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }));
+      res.on('error', reject);
+    });
+    request.on('error', reject);
+    request.write(bytes.subarray(0, 1));
+  });
+  return { finish: () => request.end(bytes.subarray(1)), destroy: () => request.destroy(), response };
+}
+test('whole-app audit: stale signed video part cannot mutate resumed upload', async t => {
+  const { base, dbPath } = await startServer(t);
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'http' };
+  const room = (await (await fetch(base + '/rooms', { method: 'POST', headers, body: JSON.stringify({ name: 'Video race' }) })).json()).room;
+  const create = async () => {
+    const result = await fetch(base + `/rooms/${room.id}/messages/video-uploads`, { method: 'POST', headers, body: JSON.stringify({ clientMessageId: 'video-generation-race', totalBytes: 1024, durationMs: 5000, mimeType: 'video/mp4', fileName: 'clip.mp4' }) });
+    assert.equal(result.status, 201);
+    return result.json();
+  };
+  const db = new DatabaseSync(dbPath);
+  const pending = [];
+  try {
+    const first = await create();
+    const oldBytes = Buffer.alloc(1024, 1);
+    const goodBytes = Buffer.alloc(1024, 2);
+    const old = holdPartRequest(first.partUrls[0], oldBytes); pending.push(old);
+    await waitForState(() => db.prepare('SELECT count FROM rate WHERE key = ?').get('room-video-part:user-1')?.count === 1, 'first part handler');
+    const resumed = await create();
+    assert.equal(resumed.uploadId, first.uploadId);
+    old.finish();
+    assert.equal((await old.response).status, 503);
+    const statusUrl = base + `/rooms/${room.id}/video-uploads/${first.uploadId}`;
+    const status = async () => (await fetch(statusUrl, { headers })).json();
+    assert.deepEqual((await status()).receivedParts, []);
+    assert.equal((await fetch(resumed.partUrls[0], { method: 'PUT', body: goodBytes })).status, 200);
+    const retained = await status();
+    assert.deepEqual(retained.receivedParts, [1]);
+    const staleDuplicate = holdPartRequest(resumed.partUrls[0], oldBytes); pending.push(staleDuplicate);
+    await waitForState(() => db.prepare('SELECT count FROM rate WHERE key = ?').get('room-video-part:user-1')?.count === 3, 'duplicate part handler');
+    await create();
+    staleDuplicate.finish();
+    assert.equal((await staleDuplicate.response).status, 503);
+    const current = await status();
+    assert.deepEqual(current.receivedParts, [1]);
+    assert.deepEqual(current.partHashes, retained.partHashes);
+  } finally { db.close(); for (const request of pending) request.destroy(); }
+});
+test('whole-app audit: malformed read body cannot mark unread messages read', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const h2 = { Authorization: `Bearer ${TOKEN2}`, 'Content-Type': 'application/json' };
+  const room = (await (await fetch(base + '/rooms', { method: 'POST', headers: h2, body: JSON.stringify({ name: 'Read race' }) })).json()).room;
+  assert.equal((await fetch(base + '/rooms/join', { method: 'POST', headers: h1, body: JSON.stringify({ code: room.inviteCode }) })).status, 200);
+  assert.equal((await fetch(base + `/rooms/${room.id}/messages`, { method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'unread' }) })).status, 201);
+  const db = new DatabaseSync(dbPath);
+  try {
+    const cursor = () => db.prepare('SELECT last_read_seq FROM room_members WHERE room_id = ? AND user_id = ?').get(room.id, 'user-1').last_read_seq;
+    const before = cursor();
+    const url = base + `/rooms/${room.id}/read`;
+    assert.equal((await fetch(url, { method: 'POST', headers: h1, body: '{' })).status, 400);
+    assert.equal(cursor(), before);
+    assert.equal((await fetch(url, { method: 'POST', headers: h1, body: '{}' })).status, 200);
+    assert.ok(cursor() > before);
+  } finally { db.close(); }
+});

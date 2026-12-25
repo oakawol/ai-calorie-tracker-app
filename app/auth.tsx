@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +21,7 @@ export default function AuthScreen() {
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [message, setMessage] = useState('');
   const [messageKind, setMessageKind] = useState<'success' | 'error'>('success');
   useEffect(() => {
@@ -28,12 +29,13 @@ export default function AuthScreen() {
   }, [n.ready, n.user, n.profile.onboardingCompleted]);
 
   const run = async (action: () => Promise<void>, success?: string) => {
-    if (busy || !n.ready) return;
+    if (busyRef.current || !n.ready) return;
+    busyRef.current = true;
     void hapticButtonPress();
     setBusy(true); setMessage('');
     try { await action(); if (success) { setMessageKind('success'); setMessage(success); } void hapticGoalCelebration(); }
     catch (error) { void hapticDelete(); setMessageKind('error'); setMessage(error instanceof Error ? error.message : 'Sign in could not finish. Please try again.'); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><Page><View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: 22, paddingTop: 12 }}>

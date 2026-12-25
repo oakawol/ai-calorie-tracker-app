@@ -125,13 +125,15 @@ describe('reminder prompt does not interrupt an immersive conversation', () => {
   const effect = reminder.slice(start, end);
   function fixture() {
     const checkedFor = { current: '' }, checkingFor = { current: '' }, pathnameRef = { current: '/chat' };
+    const promptScope = { accountId: 'owner' };
+    const promptScopeRef = { current: promptScope };
     const timers: (() => void)[] = [];
     const setVisible = vi.fn();
     const getReminderSettings = vi.fn(async () => ({ supported: true, enabled: false }));
     let current = true, cleanup: (() => void) | undefined;
     const scope = {
       n: { ready: true, profile: { onboardingCompleted: true }, appSettings: { automaticReminders: false }, updateAppSettings: vi.fn() },
-      checkedFor, checkingFor, checkKey: 'owner:ready', accountId: 'owner',
+      checkedFor, checkingFor, checkKey: 'owner:ready', accountId: 'owner', promptScope, promptScopeRef,
       useEffect: (f: () => (() => void) | undefined) => { cleanup = f(); },
       getReminderSettings, getReminderPromptState: async () => null, setPromptState: vi.fn(),
       shouldShowReminderPrompt: () => true, reminderPlan: () => [{}],
@@ -140,7 +142,7 @@ describe('reminder prompt does not interrupt an immersive conversation', () => {
       setTimeout: (callback: () => void) => { timers.push(callback); return timers.length; },
       clearTimeout: vi.fn(), setVisible, Date: { now: () => 5000 },
     };
-    return { checkedFor, checkingFor, pathnameRef, timers, setVisible, getReminderSettings, setCurrent: (value: boolean) => { current = value; }, mount: (canPresent: boolean) => run(effect, { ...scope, canPresent }), cleanup: () => cleanup?.() };
+    return { checkedFor, checkingFor, pathnameRef, promptScopeRef, timers, setVisible, getReminderSettings, setCurrent: (value: boolean) => { current = value; }, mount: (canPresent: boolean) => run(effect, { ...scope, canPresent }), cleanup: () => cleanup?.() };
   }
 
   it('defers an eligible deep-link conversation without reading or marking the prompt checked, then schedules after leaving', async () => {
@@ -174,6 +176,18 @@ describe('reminder prompt does not interrupt an immersive conversation', () => {
     await settle();
     f.timers[1]!();
     expect(f.setVisible).toHaveBeenCalledExactlyOnceWith(true);
+    f.cleanup();
+  });
+
+  it('a pending reminder timer cannot display after switching owners before effect cleanup', async () => {
+    const f = fixture();
+    f.mount(true);
+    await settle();
+    expect(f.timers).toHaveLength(1);
+    f.promptScopeRef.current = { accountId: 'new-owner' };
+    f.timers[0]!();
+    expect(f.setVisible).not.toHaveBeenCalled();
+    expect(f.checkedFor.current).toBe('');
     f.cleanup();
   });
 

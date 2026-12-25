@@ -110,6 +110,8 @@ export function savedFoodNeedsUpdate(saved: Food, item: Food): boolean {
     || normalize(saved.sourceName ?? '') !== normalize(item.sourceName ?? '')
     || (saved.sourceUrl ?? '') !== (item.sourceUrl ?? '')
     || !sameList(saved.ingredients, item.ingredients)
+    || (saved.ingredientsText ?? '') !== (item.ingredientsText ?? '')
+    || !sameList(saved.packSizesG, item.packSizesG)
     || !sameList(saved.micronutrients, item.micronutrients)
     || !sameList(saved.missingNutrients, item.missingNutrients)
     || !sameList(saved.nutritionWarnings, item.nutritionWarnings)
@@ -178,7 +180,7 @@ function entryKey(entry: FoodHistoryEntry): string {
 }
 function snapshot(food: Food, key: string): Food {
   return { id: key, foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, generatedImagePending: food.generatedImagePending, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, transFat: food.transFat, addedSugar: food.addedSugar, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanFoodType: food.scanFoodType, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, generatedImagePending: food.generatedImagePending, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, transFat: food.transFat, addedSugar: food.addedSugar, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanFoodType: food.scanFoodType, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, ingredientsText: food.ingredientsText, packSizesG: food.packSizesG ? [...food.packSizesG] : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);
@@ -231,7 +233,7 @@ export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly Fo
   // The actual detached nutrition/ingredient copy is only needed once
   // for the final winner per identity.
   const validateSnapshotLists = (food: Food) => {
-    for (const list of [food.missingNutrients, food.nutritionWarnings, food.scanSourceBadges]) {
+    for (const list of [food.missingNutrients, food.nutritionWarnings, food.scanSourceBadges, food.packSizesG]) {
       if (list && typeof list[Symbol.iterator] !== 'function') throw new TypeError('Invalid food history list.');
     }
     if (food.ingredients && typeof food.ingredients.map !== 'function') throw new TypeError('Invalid food history ingredients.');
@@ -384,6 +386,7 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     ...(foods.length === 1 ? {
       image: foods[0]!.image, photoId: foods[0]!.photoId, brand: foods[0]!.brand, foodId: foods[0]!.foodId,
       category: foods[0]!.category, barcode: foods[0]!.barcode, quantity: foods[0]!.quantity,
+      ingredientsText: foods[0]!.ingredientsText, packSizesG: foods[0]!.packSizesG ? [...foods[0]!.packSizesG] : undefined,
       servingGrams: foods[0]!.servingGrams, generatedSpriteKey: foods[0]!.generatedSpriteKey,
       favorite: foods[0]!.favorite, sourceName: foods[0]!.sourceName, sourceUrl: foods[0]!.sourceUrl, completeness: foods[0]!.completeness, scanFoodType: foods[0]!.scanFoodType,
       scanSourceBadges: foods[0]!.scanSourceBadges ? [...foods[0]!.scanSourceBadges] : undefined,

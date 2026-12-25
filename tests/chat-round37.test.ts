@@ -70,9 +70,9 @@ describe('round 37 headless queue file leak sweep', () => {
     expect(flush).toContain('void removeQueuedFile(entry.lensOverlayUri);');
     expect(flush).toContain('takeDeferredQueueFileCleanup(entry.clientId)');
     // Pre send cancelled, cancelled in flight failed, poison
-    // dropped, cancelled landed and done: five sweeps, each
-    // after the queue removal lands.
-    expect(flush.match(/removeHeadlessQueueFiles\(entry\);/g)?.length).toBe(5);
+    // dropped, cancelled landed and done; additionally sweep
+    // pre-send cancellation and three account deletion exits.
+    expect(flush.match(/removeHeadlessQueueFiles\(entry\);/g)?.length).toBe(9);
     for (const kind of ["'cancelled'", "'dropped'", "'done'"]) {
       const removal = flush.indexOf(`removeRoomQueueEntries(ownerId, [entry.clientId], ${kind})`);
       expect(removal).toBeGreaterThanOrEqual(0);

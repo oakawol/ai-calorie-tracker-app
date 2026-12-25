@@ -445,11 +445,8 @@ function mergeRoutine(local: Routine, remote: Routine, ancestor?: Routine): Rout
 }
 
 function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): FoodHistoryEntry {
-  return {
-    ...local,
-    logCount: Math.max(local.logCount ?? 0, remote.logCount ?? 0),
-    lastLoggedAt: (local.lastLoggedAt ?? '') >= (remote.lastLoggedAt ?? '') ? local.lastLoggedAt : remote.lastLoggedAt,
-  };
+  const newer = (remote.lastLoggedAt ?? '') > (local.lastLoggedAt ?? '') ? remote : local;
+  return { ...newer, logCount: Math.max(local.logCount ?? 0, remote.logCount ?? 0) };
 }
 
 function mergeMilestone(local: Milestone, remote: Milestone, ancestor?: Milestone): Milestone {

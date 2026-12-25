@@ -731,15 +731,20 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
+    const checked = <T,>(value: T): T => {
+      if (controller.signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
+      return value;
+    };
+    checked(undefined);
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
-      return cleanPhotoEstimate(gateUnsearchedPacket(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo')), String(serverBody.kind ?? 'photo'));
+      return checked(cleanPhotoEstimate(gateUnsearchedPacket(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo')), String(serverBody.kind ?? 'photo')));
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
       const kind = String(serverBody.kind ?? 'photo');
-      const estimate = await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, kind === 'photo');
-      return cleanPhotoEstimate(await enrichEstimateWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind);
+      const estimate = checked(await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, kind === 'photo'));
+      return checked(cleanPhotoEstimate(await enrichEstimateWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind));
     }
     // Server scanner mode goes to the private calorie API. Provider keys stay
     // server side and the Oakawol email session is required.
@@ -756,7 +761,7 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
       } : {}),
       ...serverBody,
     }, controller.signal);
-    return cleanPhotoEstimate(validateEstimate(data, { requireIngredients: String(serverBody.kind ?? 'photo') === 'photo', stripIngredients: String(serverBody.kind ?? 'photo') !== 'photo', origin: 'server', kind: String(serverBody.kind ?? 'photo') }), String(serverBody.kind ?? 'photo'));
+    return checked(cleanPhotoEstimate(validateEstimate(data, { requireIngredients: String(serverBody.kind ?? 'photo') === 'photo', stripIngredients: String(serverBody.kind ?? 'photo') !== 'photo', origin: 'server', kind: String(serverBody.kind ?? 'photo') }), String(serverBody.kind ?? 'photo')));
   } finally {
     clearTimeout(timeout);
     externalSignal?.removeEventListener('abort', abortFromCaller);
@@ -789,8 +794,10 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
   if (signal?.aborted) controller.abort();
   else signal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
+    if (controller.signal.aborted) return null;
     if (mode === 'proxy') {
-      return cleanScannerIdentity(await oracleScannerRequest('/scanner/identity', { imageBase64, mimeType }, controller.signal));
+      const data = await oracleScannerRequest('/scanner/identity', { imageBase64, mimeType }, controller.signal);
+      return controller.signal.aborted ? null : cleanScannerIdentity(data);
     }
     if (mode === 'openai') {
       if (!openAiKey) return null;
@@ -807,7 +814,7 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
           ] }],
         },
       }).catch(() => null);
-      if (!response?.ok) return null;
+      if (!response?.ok || controller.signal.aborted) return null;
       let payload: unknown = null;
       try { payload = JSON.parse(response.text); } catch { payload = null; }
       const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
@@ -817,6 +824,7 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
     }
     if (!apiKey) return null;
     for (const model of GEMINI_MODELS) {
+      if (controller.signal.aborted) return null;
       let response: Response;
       try {
         response = await fetch(geminiEndpoint(model), {
@@ -838,6 +846,7 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
       try {
         if (!response.ok) continue;
         const payload: unknown = await response.json().catch(() => null);
+        if (controller.signal.aborted) return null;
         const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
         const content = isRecord(candidates[0]) && isRecord(candidates[0].content) ? candidates[0].content : null;
         const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
@@ -874,8 +883,13 @@ export type ScannerRefinementResult =
  * fast numbers, never an error on screen.
  */
 export async function pollMealPhotoRefinement(id: string): Promise<ScannerRefinementResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const data = await oracleScannerRequest('/scanner/photo/refinement', { id });
+    const timeout = new Promise<null>(resolve => {
+      timer = setTimeout(() => { controller.abort(); resolve(null); }, 5000);
+    });
+    const data = await Promise.race([oracleScannerRequest('/scanner/photo/refinement', { id }, controller.signal), timeout]);
     if (!isRecord(data)) return { status: 'none' };
     if (data.status === 'pending') return { status: 'pending' };
     if (data.status !== 'done' || !isRecord(data.estimate)) return { status: 'none' };
@@ -886,6 +900,8 @@ export async function pollMealPhotoRefinement(id: string): Promise<ScannerRefine
     return { status: 'done', estimate };
   } catch {
     return { status: 'none' };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

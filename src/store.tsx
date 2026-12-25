@@ -22,6 +22,7 @@ import { base64ToBytes, hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds,
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
+import { adoptMigratedDiaryPhotos } from '../shared/diaryPhotoMigration';
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
@@ -80,8 +81,8 @@ interface NutritionContext extends AccountData {
   addProgressPhoto(photo: Omit<ProgressPhoto, 'id'>): Promise<void>;
   updateAppSettings(patch: Partial<AppSettingsState>): Promise<void>;
   updateProfile(patch: Partial<Profile>): Promise<void>;
-  weeklyReportEmail(): Promise<boolean>;
-  setWeeklyReportEmail(enabled: boolean): Promise<boolean>;
+  weeklyReportEmail(expectedOwner: string): Promise<boolean>;
+  setWeeklyReportEmail(enabled: boolean, expectedOwner: string): Promise<boolean>;
 }
 const Context = createContext<NutritionContext | null>(null);
 /**
@@ -524,23 +525,6 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, [setAuthKind, setSyncStatus]);
   const oracleSyncRunning = useRef(false);
   const oracleSyncPending = useRef<{ owner: string; turn: number } | null>(null);
-  const mergeMigratedPhotos = (current: AccountData, migrated: AccountData): AccountData => {
-    const logPhotos = new Map(migrated.logs.filter(log => log.photoId).map(log => [log.id, log.photoId!]));
-    const historyPhotos = new Map(migrated.foodHistory.filter(entry => entry.photoId).map(entry => [entry.id, entry.photoId!]));
-    const routinePhotos = new Map<string, string>();
-    migrated.savedFoods.forEach(routine => routine.foods.forEach(food => { if (food.photoId) routinePhotos.set(food.id, food.photoId); }));
-    const progressPhotos = new Map(migrated.progressPhotos.filter(photo => photo.photoId).map(photo => [photo.id, photo.photoId!]));
-    return {
-      ...current,
-      profile: migrated.profile.profilePhotoUpdatedAt && migrated.profile.profilePhotoUpdatedAt !== current.profile.profilePhotoUpdatedAt
-        ? { ...current.profile, profilePhotoUpdatedAt: migrated.profile.profilePhotoUpdatedAt, profilePhotoDataUri: undefined }
-        : current.profile,
-      logs: current.logs.map(log => logPhotos.has(log.id) ? { ...log, image: undefined, photoId: logPhotos.get(log.id) } : log),
-      foodHistory: current.foodHistory.map(entry => historyPhotos.has(entry.id) ? { ...entry, image: undefined, photoId: historyPhotos.get(entry.id) } : entry),
-      savedFoods: current.savedFoods.map(routine => ({ ...routine, foods: routine.foods.map(food => routinePhotos.has(food.id) ? { ...food, image: undefined, photoId: routinePhotos.get(food.id) } : food) })),
-      progressPhotos: current.progressPhotos.map(photo => progressPhotos.has(photo.id) ? { ...photo, image: undefined, photoId: progressPhotos.get(photo.id) } : photo),
-    };
-  };
   const scheduleOracleSync = (_next: AccountData, delay = 800, attempt = 0, retry = false) => {
     if (authKind.current !== 'oracle' || !userRef.current) return;
     const owner = userRef.current.id;
@@ -592,7 +576,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             } else {
               if (!isCurrent()) return;
               const beforePersist = dataRef.current;
-              const merged = mergeMigratedPhotos(beforePersist, migrated.data);
+              const merged = adoptMigratedDiaryPhotos(beforePersist, source, migrated.data);
               // Persist race guard: only write the merged snapshot while it
               // is still the newest local diary, otherwise its write could
               // land after a newer edit's write and stale the cache.
@@ -1207,6 +1191,21 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   function currentMutation(result: { owner: string | undefined; turn: number }): boolean {
     return result.turn === revision.current && result.owner === userRef.current?.id;
   }
+  async function weeklyReportSession(expectedOwner: string): Promise<string> {
+    const turn = revision.current;
+    const current = () => currentMutation({ owner: expectedOwner, turn }) && authKind.current === 'oracle';
+    if (!current()) throw new Error('Your account changed. Please try again.');
+    const verified = accountSessionRef.current;
+    if (verified?.owner === expectedOwner) return verified.token;
+    // A cached diary can render before startup verifies its account.
+    // Verify this specific token against that displayed owner, rather
+    // than using whichever credential happens to be in secure storage.
+    const token = await oracleSessionToken();
+    if (!token || !current() || (await oracleCurrentUser(token))?.id !== expectedOwner || !current()) {
+      throw new Error('Your account could not be verified. Please try again.');
+    }
+    return token;
+  }
   function cleanupOrphanPhotos(before: AccountData, after: AccountData, owner: string | undefined, turn: number) {
     if (authKind.current !== 'oracle' || !owner || !currentMutation({ owner, turn })) return;
     void (async () => {
@@ -1596,8 +1595,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       } catch { /* The photo still downloads once on first open. */ }
       return photoId;
     },
-    async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
-    async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
+    async weeklyReportEmail(expectedOwner) {
+      const token = await weeklyReportSession(expectedOwner);
+      return oracleWeeklyReportPreference(token);
+    },
+    async setWeeklyReportEmail(enabled, expectedOwner) {
+      const token = await weeklyReportSession(expectedOwner);
+      return oracleSetWeeklyReportPreference(enabled, token);
+    },
     async deleteAccount() {
       if (authVerificationRef.current) throw new Error('Sign in is still finishing. Please try again.');
       if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.');

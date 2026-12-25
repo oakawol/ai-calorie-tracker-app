@@ -136,12 +136,13 @@ function HoldableReactionButton({
   );
 }
 
-export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onCancelSending, onSaveVideo, onSavePhoto, onSharePhoto, onCopyPhoto, onOpenLink, onCopyLink, onShareLink }: {
+export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onDismiss, onReact, onReply, onPin, onDeleteForMe, onUnsend, onCancelSending, onSaveVideo, onSavePhoto, onSharePhoto, onCopyPhoto, onOpenLink, onCopyLink, onShareLink }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
   reactionsOnly?: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   onReact: (emoji: string, options?: { burst?: boolean }) => void;
   onReply: () => void;
   onCancelSending?: () => void;
@@ -272,7 +273,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
       .catch(() => undefined);
   };
 
-  if (!visible || !message) return null;
+  // Keep the native modal mounted while dismissing so iOS can signal
+  // that presenting the next modal is safe.
+  if (!visible || !message) return <Modal visible={false} transparent animationType="fade" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} statusBarTranslucent />;
   // A queued message has no server id yet, so reactions, reply, pin
   // and unsend cannot target it. Its only action is Cancel sending.
   const queued = Boolean(message.queued);
@@ -294,7 +297,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} statusBarTranslucent>
       <View
         style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }, !pickerOpen && {
           paddingTop: Math.max(18, insets.top + 12),
