@@ -10357,7 +10357,11 @@ export default function RoomChatScreen() {
       && compareMessageOrder(item, { id: visibleHistoryGap.beforeId, roomId: activeRoom.id, userId: '', createdAt: visibleHistoryGap.beforeAt, seq: visibleHistoryGap.beforeSeq }) >= 0));
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
-  const headerBackground = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
+  // Keep the actual artwork visible behind the header once the chat is
+  // revealed. Heavy rooms may pause motion, but must not hide wallpaper.
+  const wallpaperLayerReady = chatListReady && !openingHidden;
+  const wallpaperBaseColor = showWallpaperPhoto ? '#181818' : activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg;
+  const headerBackground = wallpaperLayerReady && (showWallpaperPhoto || activeTheme) ? 'transparent' : wallpaperBaseColor;
   const headerPeer = chatRoomPeer(activeRoom, me);
   const viewHeaderPeer = () => { if (headerPeer) setPfpView({ name: memberDisplayName(headerPeer), userId: headerPeer.userId, avatarRef: headerPeer.avatarId }); };
   const headerCircleStyle = {
@@ -10524,7 +10528,7 @@ export default function RoomChatScreen() {
         unlike height avoidance, padding never feeds the previous bottom
         inset back into the frame-height calculation on a send/layout pass.
         iOS still uses the existing composer inset. */}
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: wallpaperBaseColor }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       <View style={{ flex: 1, minHeight: 0 }} onLayout={event => {
         if (openRoomTokenRef.current !== renderedOpeningToken) return;
         const { width, height } = event.nativeEvent.layout;
@@ -10532,8 +10536,8 @@ export default function RoomChatScreen() {
           setChatBodySize(current => Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1 ? current : { width, height });
         }
       }}>
-      {chatListReady && !openingHidden && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={roomWallpaperPreference?.animation === false} />}
-      {chatListReady && !openingHidden && !heavyChat && showWallpaperPhoto && <><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</>}
+      {wallpaperLayerReady && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={heavyChat || chatScrolling || showWallpaper || roomWallpaperPreference?.animation === false} dimness={roomWallpaperPreference?.dimness ?? 0} staticOnly={heavyChat || roomWallpaperPreference?.animation === false} />}
+      {wallpaperLayerReady && showWallpaperPhoto && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}><FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />{!!roomWallpaperPreference?.dimness && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: roomWallpaperPreference.dimness * 0.65 }]} />}</View>}
       {/* Keep the composer outside this bounded upper region so native
           keyboard resizing cannot push it below the IME. The same wrapper
           stays mounted on both sides of the compact threshold. */}

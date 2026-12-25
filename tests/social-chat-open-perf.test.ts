@@ -18,7 +18,9 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('return runAfterNextFrame(() => setChatListReadyRoomId(activeRoomId))');
     expect(roomChat).toContain('{!chatListReady ? <View style={{ flex: 1 }} /> : (');
     expect(roomChat).toContain('data={visibleDisplayItems}');
-    expect(roomChat).toContain('{chatListReady && !openingHidden && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper');
+    expect(roomChat).toContain('const wallpaperLayerReady = chatListReady && !openingHidden');
+    expect(roomChat).toContain('{wallpaperLayerReady && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper');
+    expect(roomChat).toContain('staticOnly={heavyChat || roomWallpaperPreference?.animation === false}');
     expect(roomChat).toContain('{chatListReady && (\n      <RoomMusicParty');
     // Header and composer are part of the first frame, never gated.
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
