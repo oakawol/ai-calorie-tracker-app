@@ -101,10 +101,16 @@ function enqueueConfig<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy: boolean }> {
-  try {
-    const raw = await AsyncStorage.getItem(CONFIG_KEY);
-    if (raw) {
+type ConfigRead = { config: BackgroundStepsConfig; legacy: boolean };
+const defaultConfig = (): ConfigRead => ({ legacy: false, config: { enabled: false, goal: 8000 } });
+
+async function readConfigRaw(): Promise<ConfigRead> {
+  // A bridge/storage failure is neither a missing key nor invalid JSON.
+  // It must reject: merging a goal or a completed step check into empty
+  // defaults here silently erased an existing user's enabled opt-in.
+  const raw = await AsyncStorage.getItem(CONFIG_KEY);
+  if (raw) {
+    try {
       const saved = JSON.parse(raw) as Partial<BackgroundStepsConfig>;
       return {
         legacy: false,
@@ -116,11 +122,13 @@ async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy:
           lastSteps: typeof saved.lastSteps === 'number' && Number.isFinite(saved.lastSteps) && saved.lastSteps >= 0 ? saved.lastSteps : null,
         },
       };
-    }
-    // Migrate the Android-only config written by earlier builds. It was
-    // only written on explicit enable, so it means enabled.
-    const legacy = await AsyncStorage.getItem(LEGACY_ANDROID_CONFIG_KEY);
-    if (legacy) {
+    } catch { return defaultConfig(); }
+  }
+  // Migrate the Android-only config written by earlier builds. It was
+  // only written on explicit enable, so it means enabled.
+  const legacy = await AsyncStorage.getItem(LEGACY_ANDROID_CONFIG_KEY);
+  if (legacy) {
+    try {
       const saved = JSON.parse(legacy) as { goal?: number; accountId?: string };
       return {
         legacy: true,
@@ -130,9 +138,9 @@ async function readConfigRaw(): Promise<{ config: BackgroundStepsConfig; legacy:
           accountId: typeof saved.accountId === 'string' && saved.accountId ? saved.accountId : undefined,
         },
       };
-    }
-  } catch { /* damaged config falls back to disabled defaults */ }
-  return { legacy: false, config: { enabled: false, goal: 8000 } };
+    } catch { return defaultConfig(); }
+  }
+  return defaultConfig();
 }
 
 async function readConfig(): Promise<BackgroundStepsConfig> {
@@ -157,7 +165,13 @@ async function writeConfig(
   epoch: number = configEpoch,
 ): Promise<BackgroundStepsConfig> {
   return enqueueConfig(async () => {
-    const { config } = await readConfigRaw();
+    // Turning off is intentionally device-wide and supplies a full disabled
+    // patch, even if the stored state cannot be read. Other operations merge
+    // and must never treat a failed read as an empty configuration.
+    const { config } = await readConfigRaw().catch(error => {
+      if (patch.enabled === false) return defaultConfig();
+      throw error;
+    });
     if (epoch !== configEpoch) return config;
     const next = { ...config, ...patch };
     if (next.accountId !== config.accountId) {
@@ -480,9 +494,9 @@ export async function disableBackgroundSteps(): Promise<string> {
     if (!configStillCurrent(epoch)) return;
     await unregisterAndroidTask();
   }) : null;
-  await configWrite;
-  if (androidDisable) await androidDisable;
-  if (iosDisable) await iosDisable;
+  // Attach all rejection handlers at once; on a failed storage write
+  // Android teardown also rejects and must not become unhandled.
+  await Promise.all([configWrite, androidDisable, iosDisable]);
   return 'Background Steps is off.';
 }
 
@@ -628,9 +642,13 @@ export async function deleteBackgroundStepsData(accountId?: string): Promise<voi
   // New epoch first, before any await, so an in flight enable, check
   // or sync can never recreate the config after the delete below.
   const epoch = ++configEpoch;
-  const config = await readConfig().catch(() => null);
-  const ownConfig = !accountId || !config?.accountId || config.accountId === accountId;
-  if (ownConfig) await pauseBackgroundStepsMechanism(epoch).catch(() => undefined);
+  // Retry once when storage is temporarily unavailable. An unverified
+  // configuration may belong to a different account, so never remove it
+  // as part of an account-specific delete. Stop wakes for the current
+  // deleting owner even when its stored configuration cannot be read.
+  const config = await readConfig().catch(() => readConfig().catch(() => null));
+  const ownConfig = !accountId || (config !== null && (!config.accountId || config.accountId === accountId));
+  if (ownConfig || (!config && foregroundOwnerKnown && foregroundOwner === accountId)) await pauseBackgroundStepsMechanism(epoch).catch(() => undefined);
   const keys = ownConfig ? [CONFIG_KEY, LEGACY_ANDROID_CONFIG_KEY] : [];
   if (accountId) {
     const prefix = `@oakawol/step-milestones/${accountId}/`;

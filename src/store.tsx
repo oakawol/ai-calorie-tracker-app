@@ -1095,7 +1095,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       setCalendarTimezoneId(current => current === zone ? current : zone);
       const next = diaryDateFor(now, dataRef.current.appSettings.dayCutoffHour);
       if (next !== todayRef.current) {
-        setSelectedDate(current => current === todayRef.current ? next : current);
+        // React may batch this updater until after todayRef is advanced.
+        // Capture the old diary day instead of reading the mutable ref
+        // when the updater eventually runs.
+        const previousToday = todayRef.current;
+        setSelectedDate(current => current === previousToday ? next : current);
         todayRef.current = next;
         setToday(next);
       }
@@ -1113,7 +1117,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const next = diaryDateFor(new Date(), data.appSettings.dayCutoffHour);
     if (next !== todayRef.current) {
-      setSelectedDate(current => current === todayRef.current ? next : current);
+      const previousToday = todayRef.current;
+      setSelectedDate(current => current === previousToday ? next : current);
       todayRef.current = next;
       setToday(next);
     }
@@ -1291,7 +1296,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, today, data]);
   async function refreshDataInternal(): Promise<void> {
-    const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour); todayRef.current = diaryToday; setToday(diaryToday);
+    const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
+    const previousToday = todayRef.current;
+    if (previousToday !== diaryToday) {
+      setSelectedDate(current => current === previousToday ? diaryToday : current);
+      todayRef.current = diaryToday;
+      setToday(diaryToday);
+    }
     const owner = userRef.current?.id;
     const turn = revision.current;
     if (authKind.current === 'oracle' && owner) {
@@ -1311,8 +1322,26 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
           if (turn !== revision.current || userRef.current?.id !== owner) return;
           setSyncStatus('syncing');
+          const baseAtRead = diaryUpdatedAtRef.current;
           const remoteResult = await oracleLoadDiary<AccountData>(sessionToken);
           if (turn !== revision.current || userRef.current?.id !== owner) return;
+          // An earlier GET may return after a concurrent save or a more
+          // recent refresh has already advanced our cloud base. Never
+          // merge that stale response against the newer ancestor: the
+          // merge would otherwise treat a saved local change as an
+          // untouched field and restore the old remote value.
+          const staleRemote = diaryUpdatedAtRef.current !== null
+            && ((remoteResult.updatedAt !== null && remoteResult.updatedAt < diaryUpdatedAtRef.current)
+              || (!remoteResult.data && baseAtRead !== diaryUpdatedAtRef.current));
+          if (staleRemote) {
+            // The current diary and its base stay intact. If this read
+            // observed local edits, let the existing serialized save
+            // path verify them against the newer base.
+            if (dirty || dataRef.current !== localAtStart) scheduleOracleSync(dataRef.current, 0);
+            else { setSyncStatus('synced'); setError(null); }
+            await syncHealthInternal(false).catch(() => undefined);
+            return;
+          }
           // Version check before normalize. A clean local diary whose
           // known cloud base is already this version (or newer) has
           // nothing to adopt, so the common foreground refresh must not

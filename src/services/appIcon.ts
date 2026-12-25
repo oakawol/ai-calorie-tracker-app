@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import * as TaskManager from 'expo-task-manager';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { APP_ICON_SLUGS, DEFAULT_APP_ICON_SLUG, appIconNeedsSync, festivalForDate, resolveSplashAppIcon, type AppIconSlug } from '../data/appIcons';
 import { localDate } from '../../shared/dates';
@@ -121,25 +122,37 @@ export function setFestivalAppIconAuto(auto: boolean) {
   });
 }
 const TASK = 'oakawol-festival-icon';
-let defined: Promise<boolean> | undefined;
-export async function registerFestivalIconBackgroundTask() {
-  if (Platform.OS === 'web') return false;
-  try {
-    const TaskManager = await import('expo-task-manager');
+// A terminated-app background wake evaluates this module before a
+// screen mounts. TaskManager must find the executor synchronously;
+// defining it in a foreground useEffect can lose that headless wake.
+if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TASK)) {
+  TaskManager.defineTask(TASK, async () => {
     const BackgroundTask = await import('expo-background-task');
-    defined ??= (async () => {
-      if (!TaskManager.isTaskDefined(TASK)) {
-        TaskManager.defineTask(TASK, async () => {
-          try { await syncFestivalAppIcon(); return BackgroundTask.BackgroundTaskResult.Success; }
-          catch { return BackgroundTask.BackgroundTaskResult.Failed; }
-        });
+    try {
+      await syncFestivalAppIcon();
+      return BackgroundTask.BackgroundTaskResult.Success;
+    } catch {
+      return BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+}
+
+let registration: Promise<boolean> | null = null;
+export function registerFestivalIconBackgroundTask(): Promise<boolean> {
+  if (Platform.OS === 'web') return Promise.resolve(false);
+  if (registration) return registration;
+  const job = (async () => {
+    try {
+      const BackgroundTask = await import('expo-background-task');
+      const status = await BackgroundTask.getStatusAsync();
+      if (status !== BackgroundTask.BackgroundTaskStatus.Available) return false;
+      if (!await TaskManager.isTaskRegisteredAsync(TASK)) {
+        await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 12 * 60 });
       }
       return true;
-    })();
-    if (!await defined) return false;
-    const status = await BackgroundTask.getStatusAsync();
-    if (status !== BackgroundTask.BackgroundTaskStatus.Available) return false;
-    await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 12 * 60 });
-    return true;
-  } catch { return false; }
+    } catch { return false; }
+  })();
+  registration = job;
+  void job.finally(() => { if (registration === job) registration = null; });
+  return job;
 }

@@ -9109,9 +9109,14 @@ export default function RoomChatScreen() {
     void act(async () => {
       if (!stillLive()) return;
       try {
+        // Copy uses the display-safe rendition. Save/share must work
+        // even when its preview or an acknowledged upload's local URI
+        // no longer exists: fetch the verified original directly.
         const info = message.queued && message.localUri
           ? await roomImageLocalInfo(message.localUri, message)
-          : await roomImageFileInfo(roomId, message);
+          : action === 'copy'
+            ? await roomImageFileInfo(roomId, message)
+            : await roomImageLocalInfo(await downloadRoomOriginal(roomId, message), message);
         if (!stillLive()) { if (openingCurrent()) void removeRoomDownloadsForMessage(roomId, message.id); return; }
         const mimeType = resolveRoomImageMimeType({
           mimeType: message.originalMimeType || message.mimeType,
@@ -9134,7 +9139,7 @@ export default function RoomChatScreen() {
           showToast('Photo copied 🐣');
           return;
         }
-        const fileUri = message.localUri || await downloadRoomOriginal(roomId, message);
+        const fileUri = info.uri;
         if (!stillLive()) { if (openingCurrent()) void removeRoomDownloadsForMessage(roomId, message.id); return; }
         if (action === 'share') {
           await shareRoomImage(fileUri, mimeType, stillLive);

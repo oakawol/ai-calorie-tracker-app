@@ -652,3 +652,29 @@ it('stale headless flush cannot send queued A messages using B credentials durin
   expect(fetchMock).not.toHaveBeenCalled();
   expect((await queue.loadRoomQueue('owner-A')).map(row=>row.clientId)).toEqual(['old-private-text']);
 });
+
+it('a token verification from a fully closed session cannot hold or restart the new socket', async () => {
+  const { connectRoomSocket } = await loadRoomChat();
+  const a = makeSubscriber(), b = makeSubscriber();
+  const h1 = connectRoomSocket(a.onEvent,a.onState);
+  await flush(); openReady(hoisted.state.sockets[0]!);
+  let release!:()=>void;
+  hoisted.state.heldToken = new Promise<void>(r=>{release=r});
+  hoisted.state.holdTokenAt = hoisted.state.tokenReads + 1;
+  const h2 = connectRoomSocket(b.onEvent,b.onState);
+  await flush(); h1.close();h2.close();
+  hoisted.state.token='token-2';
+  const fresh=makeSubscriber(),late=makeSubscriber();
+  const h3=connectRoomSocket(fresh.onEvent,fresh.onState);
+  await flush(); const socket=hoisted.state.sockets[1]!;openReady(socket,'user-2');
+  const h4=connectRoomSocket(late.onEvent,late.onState);
+  await flush();
+  expect(late.states).toEqual([true]);
+  // The old pending lookup can fail after the new session is live.
+  hoisted.state.tokenFailures=1;
+  release();await flush();
+  expect(socket.closed).toBe(false);
+  expect(hoisted.state.sockets).toHaveLength(2);
+  expect(fresh.states).toEqual([true]);
+  h3.close();h4.close();
+});

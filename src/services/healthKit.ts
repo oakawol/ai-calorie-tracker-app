@@ -587,7 +587,7 @@ async function writeWithFingerprint(
   fingerprint: string,
   accountId: string | undefined,
   options: HealthExportOptions | undefined,
-  write: () => Promise<void>,
+  write: () => Promise<boolean>,
   before?: () => Promise<void>,
 ): Promise<void> {
   if (before) await before();
@@ -607,7 +607,11 @@ async function writeWithFingerprint(
     map[key] = fingerprint;
     return;
   }
-  await write();
+  const handled = await write();
+  // Opt-in can be revoked while the fingerprint cache is loading or a
+  // native queue is blocked. A skipped native write is not an export.
+  // Do not suppress retry on reconnect with a false fingerprint.
+  if (!handled) return;
   // Refresh insertion order so trimming keeps recent records.
   delete map[key];
   map[key] = fingerprint;
@@ -623,16 +627,16 @@ async function forgetExported(kind: 'meal' | 'weight', id: string, accountId?: s
 }
 
 /** Immutable diary IDs + stable sync versions make retries idempotent in HealthKit. */
-function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
+function writeMealNow(log: FoodLog, accountId?: string): Promise<boolean> {
   if (Platform.OS === 'android') return writeMealToHealthConnect(log, accountId);
   return ordered(async () => {
-    const module = await connected(accountId); if (!module) return;
+    const module = await connected(accountId); if (!module) return false;
     if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
     // A stale export snapshot must never overwrite an outstanding delete.
     if ((await readPendingDeletes(accountId)).includes(log.id)) {
       await deleteMealSamples(module, log.id, accountId);
       await clearPendingDelete(log.id, accountId);
-      return;
+      return true;
     }
     const timestamp = healthExportTimestamp(log);
     const mainValues = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
@@ -662,6 +666,7 @@ function writeMealNow(log: FoodLog, accountId?: string): Promise<void> {
       const result = await module.saveQuantitySample(entry.type as typeof WRITE_TYPES[number], entry.unit, entry.value, timestamp, timestamp, { HKSyncIdentifier: syncId(entry.type, log.id, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
       if (!result) throw new Error('Apple Health could not save this meal. Your diary is saved; try syncing again.');
     }
+    return true;
   });
 }
 /** Deletes only samples exported for this account and diary ID. */
@@ -712,17 +717,25 @@ function removeWeightNow(date: string, accountId?: string): Promise<void> {
   });
 }
 /** Imported Health samples never get exported back into HealthKit. */
-function writeWeightNow(log: WeightLog, accountId?: string): Promise<void> {
+function writeWeightNow(log: WeightLog, accountId?: string): Promise<boolean> {
   if (Platform.OS === 'android') return writeWeightToHealthConnect(log, accountId);
   return ordered(async () => {
-    if (isImportedHealthWeight(log.note)) return;
-    const module = await connected(accountId); if (!module) return;
+    if (isImportedHealthWeight(log.note)) return true;
+    const module = await connected(accountId); if (!module) return false;
     if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
     const type = READ_TYPES[2]; ensureSharing(module, [type]);
+    // A later manual weigh-in for a previously deleted calendar date
+    // is a replacement, not the stale sample the outbox must remove.
+    const pendingId = `weight:${log.date}`;
+    if ((await readPendingDeletes(accountId)).includes(pendingId)) {
+      await deleteWeightSamples(module, log.date, accountId);
+      await clearPendingDelete(pendingId, accountId);
+    }
     const timestamp = parseLocalDate(log.date);
     // One sync identity per calendar day lets an edited weigh-in replace its export.
     const result = await module.saveQuantitySample(type, 'kg', log.weight, timestamp, timestamp, { HKSyncIdentifier: syncId('weight', log.date, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
     if (!result) throw new Error('Apple Health could not save this weight. Your weigh-in is saved in Oakawol Calorie Tracker.');
+    return true;
   });
 }
 

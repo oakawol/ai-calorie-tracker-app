@@ -32,6 +32,8 @@ export function startRoomVideoSave(
 ): RoomVideoSaveTask {
   let cancelled = false;
   let cancelDownload: (() => Promise<void>) | null = null;
+  let signalCancel!: () => void;
+  const cancellation = new Promise<null>(resolve => { signalCancel = () => resolve(null); });
   let temporaryUri: string | null = null;
   let fileSystem: typeof import('expo-file-system/legacy') | null = null;
   const emitProgress = (progress: RoomVideoSaveProgress) => { if (!cancelled) onProgress(progress); };
@@ -100,12 +102,37 @@ export function startRoomVideoSave(
         emitProgress(roomVideoSaveProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite, expected));
       });
       cancelDownload = async () => { await download.cancelAsync().catch(() => undefined); };
-      const result = await download.downloadAsync();
-      cancelDownload = null;
-      if (cancelled) return { status: 0, size: 0 };
-      if (!result) throw new Error('Video download stopped. Please try again.');
-      const size = result.status === 200 ? await verifiedSize(fileUri, expected) : 0;
-      return { status: result.status, size };
+      const ownedUri = fileUri;
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const nativeJob = download.downloadAsync();
+      void nativeJob.then(() => { settled = true; }, () => { settled = true; });
+      try {
+        const result = await Promise.race([
+          nativeJob,
+          cancellation,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              void cancelDownload?.().catch(() => undefined);
+              reject(new Error('Video download timed out. Please try again.'));
+            }, 600000);
+          }),
+        ]);
+        if (cancelled) return { status: 0, size: 0 };
+        if (!result) throw new Error('Video download stopped. Please try again.');
+        const size = result.status === 200 ? await verifiedSize(fileUri, expected) : 0;
+        return { status: result.status, size };
+      } finally {
+        if (timer) clearTimeout(timer);
+        cancelDownload = null;
+        // Some native tasks do not settle on cancel. A retry must
+        // be allowed immediately, and any abandoned late file must
+        // be removed after its actual native settlement as well.
+        if (!settled) {
+          const cleanup = () => fs.deleteAsync(ownedUri, { idempotent: true }).catch(() => undefined);
+          void nativeJob.then(cleanup, cleanup);
+        }
+      }
     };
     if (!actualBytes) {
       const source = await roomOriginalSource(roomId, message.id);
@@ -166,7 +193,8 @@ export function startRoomVideoSave(
     promise,
     cancel: async () => {
       cancelled = true;
-      await cancelDownload?.();
+      signalCancel();
+      void cancelDownload?.().catch(() => undefined);
     },
   };
 }

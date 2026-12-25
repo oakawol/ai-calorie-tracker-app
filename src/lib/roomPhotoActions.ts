@@ -52,7 +52,8 @@ export async function saveRoomPhotoWithProgress(
   if (!isCurrent()) return 'cancelled';
   const canSaveToGallery = Boolean(mediaLibrary?.requestPermissionsAsync && mediaLibrary.saveToLibraryAsync);
 
-  if (canSaveToGallery && mediaLibrary) {
+  const needsPermission = Platform.OS !== 'android' || !(Number(Platform.Version) >= 33);
+  if (canSaveToGallery && mediaLibrary && needsPermission) {
     let permission;
     try {
       permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['photo']));
@@ -134,9 +135,11 @@ export async function saveRoomPhotoWithProgress(
       await mediaLibrary.saveToLibraryAsync(fileUri);
     } catch {
       if (!isCurrent()) return 'cancelled';
-      const current = await mediaLibrary.getPermissionsAsync(true, ['photo']).catch(() => null);
-      if (!isCurrent()) return 'cancelled';
-      if (current && !current.granted) return 'permission';
+      if (needsPermission) {
+        const current = await mediaLibrary.getPermissionsAsync(true, ['photo']).catch(() => null);
+        if (!isCurrent()) return 'cancelled';
+        if (current && !current.granted) return 'permission';
+      }
       throw new Error('Photo could not be saved to your gallery. Please try again.');
     }
     return isCurrent() ? 'saved' : 'cancelled';

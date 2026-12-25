@@ -1692,29 +1692,29 @@ export default function LogScreen() {
     if (!refinementId) return;
     const record: PendingScannerRefinement = { owner, original: item, target, photo };
     scannerRefinementsRef.current.set(item.id, record);
+    const current = () => accountOwnerRef.current === owner && scannerRefinementsRef.current.get(item.id) === record;
     void (async () => {
       try {
         const deadline = Date.now() + 35000;
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 1500));
-          if (accountOwnerRef.current !== owner
-            || scannerRefinementsRef.current.get(item.id) !== record
+          if (!current() || Date.now() >= deadline
             || (!record.adding && previewStateRef.current?.food?.id !== item.id)) return;
           const result = await pollMealPhotoRefinement(refinementId);
+          if (!current() || Date.now() >= deadline) return;
           if (result.status === 'pending') continue;
           if (result.status !== 'done') return;
-          if (accountOwnerRef.current !== owner) return;
           const refinedBase = { ...foodFromEstimate(result.estimate, { dataUri: photo.dataUri }), name: item.name };
           if (record.adding) {
             if (record.adding.edited) return;
             let log: FoodLog;
             try { log = await record.adding.promise; } catch { return; }
-            if (accountOwnerRef.current !== owner) return;
-            const current = logsRef.current.find(entry => entry.id === log.id);
-            if (!current || !loggedMealUnchanged(record.adding.snapshot, current)) return;
+            if (!current()) return;
+            const logged = logsRef.current.find(entry => entry.id === log.id);
+            if (!logged || !loggedMealUnchanged(record.adding.snapshot, logged)) return;
             const mult = refinedMultiplier(item, refinedBase, record.adding.multiplier);
-            await updateFoodLogRef.current(log.id, scaledRefinedFood(current, refinedBase, mult));
-            if (accountOwnerRef.current === owner) {
+            await updateFoodLogRef.current(log.id, scaledRefinedFood(logged, refinedBase, mult));
+            if (current()) {
               setMessage('Meal numbers updated with the slower exact check.', 'info');
             }
             return;

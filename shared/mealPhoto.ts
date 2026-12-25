@@ -88,11 +88,13 @@ export function bytesToBase64(bytes: Uint8Array): string {
  */
 export function stripJpegMetadataBase64(base64: string): string {
   const bytes = base64ToBytes(base64);
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8
+    || bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
     throw new Error('not a jpeg');
   }
   const parts: Uint8Array[] = [bytes.subarray(0, 2)];
   let offset = 2;
+  let hasScan = false;
   while (offset + 4 <= bytes.length) {
     if (bytes[offset] !== 0xff) throw new Error('not a jpeg');
     let marker = bytes[offset + 1]!;
@@ -100,18 +102,21 @@ export function stripJpegMetadataBase64(base64: string): string {
       offset += 1;
       marker = bytes[offset + 1]!;
     }
+    if (marker === 0xd9) break;
+    const length = (bytes[offset + 2]! << 8) | bytes[offset + 3]!;
+    if (length < 2 || offset + 2 + length > bytes.length - 2) throw new Error('not a jpeg');
     if (marker === 0xda) {
+      hasScan = true;
       parts.push(bytes.subarray(offset));
-      offset = bytes.length;
       break;
     }
-    const length = (bytes[offset + 2]! << 8) | bytes[offset + 3]!;
-    if (length < 2 || offset + 2 + length > bytes.length) throw new Error('not a jpeg');
     const isMetadata = (marker >= 0xe1 && marker <= 0xef) || marker === 0xfe;
     if (!isMetadata) parts.push(bytes.subarray(offset, offset + 2 + length));
     offset += 2 + length;
-    if (marker === 0xd9) break;
   }
+  // A partial native encoder response must not become a tiny SOI-only
+  // 'image' that later fails to preview or upload.
+  if (!hasScan) throw new Error('not a jpeg');
   const total = parts.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(total);
   let pos = 0;

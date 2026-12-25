@@ -29,3 +29,14 @@ describe('OTA restart error feedback',()=>{
     expect(pill).toContain('Restart failed · tap to retry');
   });
 });
+
+it('a new download takes precedence over a previously pending OTA and its older manifest',async()=>{
+  const {appUpdatePillState,appVersionStatusLabel,updateTarget}=await import('../shared/appVersion');
+  const updates={isChecking:false,isDownloading:true,isUpdateAvailable:true,isUpdatePending:true,availableUpdate:{updateId:'new'},downloadedUpdate:{updateId:'old'}};
+  expect(appUpdateCardState('ready',updates)).toBe('downloading');
+  expect(appUpdatePillState(updates)).toBe('downloading');
+  expect(appVersionStatusLabel({...updates,supported:true,targetVersion:'1.6.201'})).toBe('Updating · 1.6.201');
+  expect(updateTarget(updates)?.updateId).toBe('new');
+  expect(updateTarget({...updates,isDownloading:false})?.updateId).toBe('old');
+  expect(updateTarget({...updates,isDownloading:false,isUpdatePending:false,availableUpdate:undefined})).toBeUndefined();
+});

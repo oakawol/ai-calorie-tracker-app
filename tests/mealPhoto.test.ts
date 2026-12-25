@@ -52,3 +52,17 @@ describe('jpeg metadata stripping', () => {
     expect(() => stripJpegMetadataBase64(bytesToBase64(new Uint8Array([1, 2, 3, 4])))).toThrow();
   });
 });
+
+describe('incomplete scanner and upload JPEG output', () => {
+  it('rejects missing scan, missing EOI and a truncated scan header instead of returning corrupt bytes', () => {
+    const cases = [
+      [0xff, 0xd8, 0xff, 0xd9],
+      [0xff, 0xd8, 0xff, 0xe1, 0, 2, 0xff, 0xd9],
+      [0xff, 0xd8, 0xff, 0xda, 0, 2, 0x11],
+      [0xff, 0xd8, 0xff, 0xda, 0, 50, 0x11, 0xff, 0xd9],
+    ];
+    for (const bytes of cases) {
+      expect(() => stripJpegMetadataBase64(bytesToBase64(new Uint8Array(bytes)))).toThrow('not a jpeg');
+    }
+  });
+});

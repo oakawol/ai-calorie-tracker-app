@@ -145,3 +145,30 @@ it('handoff opens only once, only after dismissal, and never after switching roo
   finish(); finish(); expect(open).toHaveBeenCalledExactlyOnceWith(msg,true);
   handoff(msg); room.current='other'; finish(); expect(open).toHaveBeenCalledOnce();
 });
+
+it('cancels a hung native save download immediately and removes any late partial file', async () => {
+  const files = new Map<string,number>(); let downloadUri=''; let resolveDownload!: (r:{status:number})=>void;
+  const nativeDownload = new Promise<{status:number}>(r=>{resolveDownload=r});
+  const nativeSave = vi.fn(); const cancelAsync=vi.fn(()=>new Promise<void>(()=>{}));
+  const remove = vi.fn(async(uri:string)=>{files.delete(uri)});
+  const deps: Record<string,unknown>={
+    'react-native':{Platform:{OS:'android',Version:35}},
+    '../../shared/roomVideoSave':saveLogic,
+    './roomChat':{roomOriginalSource:async()=>({uri:'https://test.invalid/original',headers:{}})},
+    'expo-modules-core':{requireOptionalNativeModule:()=>({})},
+    'expo-media-library':{requestPermissionsAsync:vi.fn(),saveToLibraryAsync:nativeSave},
+    'expo-file-system/legacy':{
+      cacheDirectory:'file:///cache/',getInfoAsync:async(uri:string)=>({exists:files.has(uri),size:files.get(uri),isDirectory:false}),
+      deleteAsync:remove,createDownloadResumable:(_url:string,uri:string)=>{downloadUri=uri;return {downloadAsync:()=>nativeDownload,cancelAsync}},
+    },
+  };
+  const exports: Record<string,any>={};
+  new Function('exports','require',compile(source('src/lib/roomVideoActions.ts')))(exports,(name:string)=>deps[name]);
+  const task=exports.startRoomVideoSave('r',{id:'m',bytes:100,mimeType:'video/mp4'},()=>{});
+  await vi.waitFor(()=>expect(downloadUri).not.toBe(''));
+  await task.cancel(); await expect(task.promise).resolves.toBe('cancelled');
+  expect(cancelAsync).toHaveBeenCalledOnce();expect(nativeSave).not.toHaveBeenCalled();
+  files.set(downloadUri,25);resolveDownload({status:200});
+  await vi.waitFor(()=>expect(files.has(downloadUri)).toBe(false));
+  expect(remove).toHaveBeenCalledTimes(2);
+});

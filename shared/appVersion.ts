@@ -124,8 +124,10 @@ export function appUpdatePillState(nativeState: {
   downloadError?: unknown;
   downloadProgress?: number;
 }): 'ready' | 'downloading' | 'checking' | 'available' | 'idle' {
-  if (nativeState.isUpdatePending) return 'ready';
+  // Expo preserves isUpdatePending/downloadedManifest while another
+  // download is running. Do not offer a restart over an active download.
   if (nativeState.isDownloading) return 'downloading';
+  if (nativeState.isUpdatePending) return 'ready';
   if (nativeState.isChecking) return 'checking';
   if (nativeState.downloadError || nativeState.downloadProgress === 1) return 'idle';
   return nativeState.isUpdateAvailable ? 'available' : 'idle';
@@ -153,8 +155,8 @@ export function appVersionStatusLabel(input: {
   downloadError?: unknown;
 }): string {
   if (!input.supported) return 'Built in version';
-  if (input.isUpdatePending) return input.targetVersion ? `Update ready · ${input.targetVersion}` : 'Update ready';
   if (input.isDownloading) return input.targetVersion ? `Updating · ${input.targetVersion}` : 'Updating';
+  if (input.isUpdatePending) return input.targetVersion ? `Update ready · ${input.targetVersion}` : 'Update ready';
   if (input.isChecking) return 'Checking';
   if (input.isUpdateAvailable && input.downloadError) return 'Update download failed';
   if (input.isUpdateAvailable) return input.targetVersion ? `Updating · ${input.targetVersion}` : 'Updating';
@@ -182,10 +184,26 @@ export function appUpdateCardState(
   },
 ): AppUpdateCardState {
   if (localState === 'unsupported' || localState === 'applying') return localState;
-  if (nativeState.isUpdatePending) return 'ready';
+  // Expo preserves isUpdatePending/downloadedManifest while another
+  // download is running. Do not offer a restart over an active download.
   if (nativeState.isDownloading) return 'downloading';
+  if (nativeState.isUpdatePending) return 'ready';
   if (nativeState.isChecking) return 'checking';
   if (nativeState.isUpdateAvailable) return 'available';
   if (localState === 'available' || localState === 'ready') return 'idle';
   return localState;
+}
+
+/** A downloaded manifest can belong to a prior pending OTA. During an
+ * active download report its available target, not the stale pending one.
+ * Only a genuinely ready update is described using downloadedUpdate. */
+export function updateTarget<T>(state: {
+  isDownloading: boolean;
+  isUpdatePending: boolean;
+  availableUpdate?: T;
+  downloadedUpdate?: T;
+}): T | undefined {
+  if (state.isDownloading) return state.availableUpdate;
+  if (state.isUpdatePending) return state.downloadedUpdate;
+  return state.availableUpdate;
 }

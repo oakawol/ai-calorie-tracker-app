@@ -48,6 +48,13 @@ export function mealAddFingerprint(food: Food, meal: MealType, date: string): st
     food.sugar ?? '',
     food.sodiumMg ?? '',
     food.saturatedFat ?? '',
+    // Optional nutrition is not cosmetic: two manual/scan adds can
+    // share the four core macros yet have different hydration,
+    // trans fat, added sugar or micronutrient totals.
+    food.transFat ?? '',
+    food.addedSugar ?? '',
+    food.waterMl ?? '',
+    Object.entries(food.micronutrients ?? {}).sort(([a], [b]) => a.localeCompare(b)),
     food.barcode ?? '',
     food.photoId ?? '',
     imageFingerprint(food.image),

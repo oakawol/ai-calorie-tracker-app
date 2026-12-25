@@ -508,6 +508,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [memoryDraft, setMemoryDraft] = useState('');
   const [editingMemory, setEditingMemory] = useState<CoachMemory | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
+  const memorySaveRef = useRef<symbol | null>(null);
+  const memoryDraftRevisionRef = useRef(0);
+  const memoryOwnerEpochRef = useRef(0);
   const [voiceActionMessageId, setVoiceActionMessageId] = useState<string | null>(null);
   const [weather, setWeather] = useState<IndoreWeather | null>(() => peekIndoreWeather());
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
@@ -756,6 +759,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     loadingMoreRef.current = false;
     setSteps(null);
     setHealthSleepHours(null);
+    memoryOwnerEpochRef.current += 1;
+    memoryDraftRevisionRef.current += 1;
+    memorySaveRef.current = null;
     setMemoryDraft('');
     setEditingMemory(null);
     setMemoryBusy(false);
@@ -1190,45 +1196,55 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }
   async function saveMemoryDraft() {
     const text = memoryDraft.trim();
-    if (!text || memoryBusy) return;
+    if (!text || memoryBusy || memorySaveRef.current) return;
     if (text.length > 1000) {
       setError('Keep the memory under 1,000 characters. Nothing was saved.');
       return;
     }
     const ownerAtStart = ownerRef.current;
+    const revision = memoryDraftRevisionRef.current;
+    const token = Symbol('memory-save');
+    memorySaveRef.current = token;
+    const currentRequest = () => ownerRef.current === ownerAtStart && memorySaveRef.current === token;
     setMemoryBusy(true);
     try {
       if (editingMemory) {
         const updated = await oracleUpdateCoachMemory(editingMemory.id, text);
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!currentRequest()) return;
         memoryListEpochRef.current += 1;
         setMemories(current => current.map(memory => memory.id === updated.id ? updated : memory));
       } else {
         const created = await oracleCreateCoachMemory(text);
-        if (ownerRef.current !== ownerAtStart) return;
+        if (!currentRequest()) return;
         memoryListEpochRef.current += 1;
         setMemories(current => [created, ...current.filter(memory => memory.id !== created.id)]);
       }
-      setMemoryDraft('');
-      setEditingMemory(null);
+      if (memoryDraftRevisionRef.current === revision) {
+        setMemoryDraft('');
+        setEditingMemory(null);
+      }
       void hapticStrongSelection();
     } catch (e) {
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!currentRequest()) return;
       setError(e instanceof Error ? e.message : 'That memory could not be saved.');
     } finally {
-      if (ownerRef.current === ownerAtStart) setMemoryBusy(false);
+      if (currentRequest()) {
+        memorySaveRef.current = null;
+        setMemoryBusy(false);
+      }
     }
   }
-  async function deleteMemory(memory: CoachMemory) {
-    const ownerAtStart = ownerRef.current;
+  async function deleteMemory(memory: CoachMemory, ownerAtStart = ownerRef.current, epoch = memoryOwnerEpochRef.current) {
+    const currentRequest = () => ownerRef.current === ownerAtStart && memoryOwnerEpochRef.current === epoch;
+    if (!currentRequest()) return;
     try {
       await oracleDeleteCoachMemory(memory.id);
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!currentRequest()) return;
       memoryListEpochRef.current += 1;
       setMemories(current => current.filter(item => item.id !== memory.id));
       void hapticDelete();
     } catch (e) {
-      if (ownerRef.current !== ownerAtStart) return;
+      if (!currentRequest()) return;
       setError(e instanceof Error ? e.message : 'That memory could not be deleted.');
     }
   }
@@ -2573,7 +2589,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               </View>
               <FeedbackPressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
-            <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={setMemoryDraft} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
+            <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={text => { memoryDraftRevisionRef.current += 1; setMemoryDraft(text); }} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: memoryDraft.trim().length > 1000 ? C.danger : C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15, minHeight: 54 }} />
             <Text style={{ color: memoryDraft.trim().length > 1000 ? C.danger : C.muted, fontSize: 11, textAlign: 'right' }}>
               {memoryDraft.trim().length} / 1000{memoryDraft.trim().length > 1000 ? ' Keep it under 1,000 characters. Nothing was cut.' : ''}
@@ -2582,7 +2598,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               style={{ backgroundColor: C.text, borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: memoryBusy || !memoryDraft.trim() || memoryDraft.trim().length > 1000 ? 0.5 : 1 }}>
               <Text style={{ color: C.bg, fontWeight: '700' }}>{editingMemory ? 'Save memory' : 'Add memory'}</Text>
             </FeedbackPressable>
-            {editingMemory ? <FeedbackPressable accessibilityLabel="Cancel memory edit" onPress={() => { setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></FeedbackPressable> : null}
+            {editingMemory ? <FeedbackPressable accessibilityLabel="Cancel memory edit" onPress={() => { memoryDraftRevisionRef.current += 1; setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></FeedbackPressable> : null}
             <FlatList
               data={memories}
               keyExtractor={memory => memory.id}
@@ -2592,11 +2608,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               renderItem={({ item: memory }) => (
                 <View style={{ backgroundColor: isDarkUi ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)', borderColor: isDarkUi ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
-                  <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
-                  <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Delete', style: 'destructive', onPress: () => void deleteMemory(memory) },
-                  ])} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></FeedbackPressable>
+                  <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { memoryDraftRevisionRef.current += 1; setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
+                  <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => {
+                    const ownerAtPrompt = ownerRef.current;
+                    const epochAtPrompt = memoryOwnerEpochRef.current;
+                    Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Delete', style: 'destructive', onPress: () => void deleteMemory(memory, ownerAtPrompt, epochAtPrompt) },
+                    ]);
+                  }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></FeedbackPressable>
                 </View>
               )}
             />

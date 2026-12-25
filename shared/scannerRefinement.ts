@@ -114,6 +114,7 @@ export function scaledRefinedFood(snapshot: Food, refined: Food, multiplier: num
     id: snapshot.id,
     name: snapshot.name,
     serving: snapshot.serving,
+    quantity: snapshot.quantity,
     image: snapshot.image,
     photoId: snapshot.photoId,
     generatedSpriteKey: snapshot.generatedSpriteKey,

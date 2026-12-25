@@ -60,3 +60,9 @@ describe('Photo manipulation cache ownership',()=>{
     expect(deleted).not.toHaveBeenCalled();
   });
 });
+
+it('fails cleanly and removes the temporary JPEG when native compression returns an incomplete image', async () => {
+  manipulate.mockResolvedValueOnce({...photo(first), base64:Buffer.from([255,216,255,217]).toString('base64')});
+  await expect(preparePhotoBase64(source,100,100)).rejects.toThrow(PHOTO_FORMAT_ERROR);
+  expect(deleted.mock.calls).toEqual([[first]]);
+});

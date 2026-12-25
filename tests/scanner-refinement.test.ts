@@ -131,3 +131,18 @@ describe('background Luna refinement', () => {
     expect(server).toContain("(fastType === 'home_meal' || fastType === 'mixed')");
   });
 });
+
+describe('refinement record ownership and logged portions', () => {
+  it('retains the portion label after a different estimate arrives', () => {
+    const saved = { ...fast, quantity: 'half' };
+    const refined = { ...luna, quantity: 'one plate' };
+    expect(scaledRefinedFood(saved, refined, 0.5).quantity).toBe('half');
+    expect(scaledRefinedFood(fast, refined, 0.5).quantity).toBeUndefined();
+  });
+  it('rechecks the current map record after asynchronous poll and meal write', () => {
+    const logScreen = fs.readFileSync(path.join(path.resolve(__dirname, '..'), 'client/screens/LogScreen.tsx'), 'utf8');
+    expect(logScreen).toContain('const current = () => accountOwnerRef.current === owner && scannerRefinementsRef.current.get(item.id) === record;');
+    expect(logScreen).toMatch(/const result = await pollMealPhotoRefinement\(refinementId\);\s+if \(!current\(\) \|\| Date.now\(\) >= deadline\) return;/);
+    expect(logScreen).toMatch(/log = await record.adding.promise;.*\n\s+if \(!current\(\)\) return;/);
+  });
+});

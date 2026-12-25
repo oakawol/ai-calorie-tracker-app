@@ -1,0 +1,20 @@
+import { readFileSync } from 'node:fs';
+import { expect,it,vi } from 'vitest';
+import ts from 'typescript';
+it('video retry bypasses the cached decoder input but normal playback remains cache-first', async () => {
+ const s=readFileSync('src/lib/roomChat.ts','utf8');
+ const code=s.slice(s.indexOf('export async function roomVideoSource('),s.indexOf('// Raw binary upload')).replace('export async function','async function');
+ const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const fetchRoomVideoSource=vi.fn(async()=>({uri:'https://test.invalid/fresh.mp4',headers:{}}));
+ const roomVideoFileUri=vi.fn();
+ const run=new Function('roomMediaCachedUriSync','roomVideoFileUri','fetchRoomVideoSource',js+';return roomVideoSource')(()=> 'file:///broken.mp4',roomVideoFileUri,fetchRoomVideoSource);
+ const message={id:'m',bytes:10};
+ await expect(run('r','m',message)).resolves.toEqual({uri:'file:///broken.mp4',headers:{}});
+ expect(fetchRoomVideoSource).not.toHaveBeenCalled();
+ await expect(run('r','m',message,{primeCache:false,skipCache:true})).resolves.toEqual({uri:'https://test.invalid/fresh.mp4',headers:{}});
+ expect(fetchRoomVideoSource).toHaveBeenCalledOnce();expect(roomVideoFileUri).not.toHaveBeenCalled();
+ const modal=readFileSync('client/RoomVideoModal.tsx','utf8');
+ expect(modal).toContain('message.queued ? message.localUri : undefined');
+ expect(modal).toContain('onRetrySource={() => message.queued && message.localUri');
+ expect(modal).toContain('primeCache: false, skipCache: true');
+});

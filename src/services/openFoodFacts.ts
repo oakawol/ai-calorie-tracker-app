@@ -69,11 +69,14 @@ function coreBarcodeFood(food: Food): string {
   ]);
 }
 
-async function readCache(): Promise<Cache> {
+async function readCache(strict = false): Promise<Cache> {
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (strict) throw new Error('Saved barcode foods could not be read. Try again.');
+      return {};
+    }
     // Legacy entries may key a 13 digit leading zero EAN. Read them under
     // the canonical 12 digit UPC so the next write stores one form only.
     const cache: Cache = {};
@@ -94,18 +97,22 @@ async function readCache(): Promise<Cache> {
       }
     }
     return cache;
-  } catch { return {}; }
+  } catch (error) {
+    // A lookup may fall back to the network, but a mutation must not
+    // treat a failed read as an authoritative empty cache: that would
+    // overwrite offline personal corrections for every account.
+    if (strict) throw error;
+    return {};
+  }
 }
 async function writeCache(cache: Cache): Promise<void> {
-  try {
-    const now = Date.now();
-    const entries = Object.entries(cache)
-      .filter(([key, entry]) => cacheEntryFresh(entry, now)
-        && (!entry.corrected || (entry.accountId && key === correctedCacheKey(entry.food.barcode!, entry.accountId))))
-      .sort((a, b) => b[1].savedAt - a[1].savedAt)
-      .slice(0, 300);
-    await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch { return; }
+  const now = Date.now();
+  const entries = Object.entries(cache)
+    .filter(([key, entry]) => cacheEntryFresh(entry, now)
+      && (!entry.corrected || (entry.accountId && key === correctedCacheKey(entry.food.barcode!, entry.accountId))))
+    .sort((a, b) => b[1].savedAt - a[1].savedAt)
+    .slice(0, 300);
+  await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
 }
 // Cache writes run one at a time. A correction save and an
 // account deletion clear used to read the same snapshot and
@@ -127,7 +134,7 @@ export function clearCorrectedBarcodeFoods(accountId: string): Promise<void> {
   if (!accountId) return Promise.resolve();
   const scope = cacheScope(accountId);
   return enqueueCacheWrite(async () => {
-    const cache = await readCache();
+    const cache = await readCache(true);
     let changed = false;
     for (const [key, entry] of Object.entries(cache)) {
       if (entry?.corrected && entry.accountId === scope) {
@@ -146,7 +153,7 @@ export function cacheBarcodeFood(food: Food, corrected = false, accountId?: stri
 async function cacheBarcodeFoodNow(food: Food, corrected = false, accountId?: string): Promise<void> {
   const barcode = canonicalBarcode(food.barcode);
   if (!barcode) return;
-  const cache = await readCache();
+  const cache = await readCache(true);
   const { image, ...rest } = food;
   const keepImage = image && !image.startsWith('data:') ? { image } : {};
   const stored: Food = { ...rest, ...keepImage, barcode, source: 'barcode' };
@@ -419,7 +426,9 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
     throw new BarcodeNotFoundError(code, 'Product found, but nutrition is incomplete on the label data. Add it from the packet label.');
   }
   const result = { ...food, barcode: code, source: 'barcode' as const };
-  await cacheBarcodeFood(result);
+  // A failed cache read/write cannot invalidate a product retrieved
+  // from the network. Do not discard personal corrections to cache it.
+  await cacheBarcodeFood(result).catch(() => undefined);
   if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   return result;
 }

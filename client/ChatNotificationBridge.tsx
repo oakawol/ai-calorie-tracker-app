@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
@@ -8,7 +8,7 @@ import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue,
 import { clearRoomTombstones, recordRoomTombstones } from '../src/lib/roomCache';
 import { setBackgroundStepsAccount, syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyGameMove, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyGameMove, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, setNtfyCompanionOwner, registerChatNotifications, setActiveChatRoom, peekPendingChatRoomEntry, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
 import { getSocialUnreadRevision, setSocialUnread, subscribeSocialUnreadBadgeSnapshot } from '../shared/socialUnread';
 import { secretUnreadCount, socialUnreadTotal } from '../shared/secretChat';
 import { createCoalescedLookup, createCoalescedSync } from '../shared/badgeSync';
@@ -66,6 +66,10 @@ export default function ChatNotificationBridge() {
   const readyRef = useRef(n.ready);
   readyRef.current = n.ready;
   const previousOwnerRef = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    setNtfyCompanionOwner(signedIn ? owner : undefined);
+    return () => setNtfyCompanionOwner(undefined);
+  }, [signedIn, owner]);
   useEffect(() => {
     const previous = previousOwnerRef.current;
     if (previous && previous !== owner) {
@@ -167,7 +171,7 @@ export default function ChatNotificationBridge() {
     if (!signedIn) return;
     const activation = createActivationTracker(AppState.currentState);
     const deliveryFlight = createActivationFlight(syncRoomDeliveryReceipts);
-    const ntfyFlight = createActivationFlight(refreshNtfyCompanionStatus);
+    const ntfyFlight = createActivationFlight(() => refreshNtfyCompanionStatus(owner));
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void ntfyFlight(activation.epoch()).catch(() => undefined);
     // Cold start and sign in flush the saved offline queue here in

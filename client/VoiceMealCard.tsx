@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
 import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { registerCoachVoiceListener } from '../shared/coachVoiceListeners';
 import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
 import { waitForRoomRecordingForeground } from '../shared/roomRecording';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -121,6 +122,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const rerecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const parseBusyRef = useRef(false);
+  const voiceRequestRef = useRef<AbortController | null>(null);
+  const cancelVoiceRequest = useCallback(() => {
+    voiceRequestRef.current?.abort();
+    voiceRequestRef.current = null;
+  }, []);
   const addedRef = useRef(false);
   const editedRef = useRef(false);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
@@ -176,8 +182,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }, []);
 
   const closeSocket = useCallback(() => {
-    try { socketRef.current?.close(); } catch { /* gone */ }
+    const socket = socketRef.current;
     socketRef.current = null;
+    try { socket?.close(); } catch { /* gone */ }
   }, []);
 
   const clearAudio = useCallback(() => {
@@ -204,6 +211,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   const reset = useCallback(() => {
     generationRef.current += 1;
+    cancelVoiceRequest();
     startRunRef.current = null;
     if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
     rerecordTimerRef.current = null;
@@ -233,7 +241,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setSeconds(0);
     setLevels(Array.from({ length: 28 }, () => 0.08));
     setRecordingState('starting');
-  }, [cancelRecorded, clearAudio, clearTimer, closeSocket, stopNative]);
+  }, [cancelRecorded, cancelVoiceRequest, clearAudio, clearTimer, closeSocket, stopNative]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -271,6 +279,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const transcribeRecorded = useCallback(async (generation: number) => {
     if (generation !== generationRef.current || fallbackStartedRef.current) return;
     fallbackStartedRef.current = true;
+    const request = new AbortController();
+    voiceRequestRef.current = request;
     pendingActionRef.current = 'transcribe';
     setStage('fallback');
     setBusy(true);
@@ -282,7 +292,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         recordedPayloadRef.current = payload;
       }
       if (!payload) throw new Error('No recording is available. Please record your meal again.');
-      const heard = await transcribeVoiceMeal(payload);
+      const heard = await transcribeVoiceMeal(payload, request.signal);
       if (generation !== generationRef.current || !focusedRef.current) return;
       finalRef.current = heard;
       interimRef.current = '';
@@ -297,8 +307,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setStage('offline');
       setError(caught instanceof Error ? caught.message : 'Voice transcription could not finish. Tap Retry.');
     } finally {
-      if (generation === generationRef.current) setBusy(false);
-      fallbackStartedRef.current = false;
+      if (voiceRequestRef.current === request) voiceRequestRef.current = null;
+      if (generation === generationRef.current) {
+        setBusy(false);
+        fallbackStartedRef.current = false;
+      }
     }
   }, [clearAudio]);
 
@@ -335,13 +348,14 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   useEffect(() => () => {
     generationRef.current += 1;
+    cancelVoiceRequest();
     if (rerecordTimerRef.current) { clearTimeout(rerecordTimerRef.current); rerecordTimerRef.current = null; }
     if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
     clearTimer();
     stopNative();
     closeSocket();
     cancelRecorded();
-  }, [cancelRecorded, clearTimer, closeSocket, stopNative]);
+  }, [cancelRecorded, cancelVoiceRequest, clearTimer, closeSocket, stopNative]);
 
   const flushMic = useCallback(() => {
     const socket = socketRef.current;
@@ -363,7 +377,12 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     for (const chunk of sendBufferRef.current) { joined.set(chunk, offset); offset += chunk.length; }
     sendBufferRef.current = [];
     sendBytesRef.current = 0;
-    socket.send(JSON.stringify({ type: 'audio', data: bytesToBase64(joined) }));
+    try { socket.send(JSON.stringify({ type: 'audio', data: bytesToBase64(joined) })); }
+    catch {
+      liveFailedRef.current = true;
+      readyRef.current = false;
+      closeSocket();
+    }
   }, [closeSocket]);
 
   const markLiveUnavailable = useCallback((generation: number) => {
@@ -421,61 +440,75 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       throw new Error('Microphone access was declined. Type your meal below instead.');
     }
     if (initialized !== 'ready') { stopNative(); return false; }
-    const micSub = native.addExpoTwoWayAudioEventListener('onMicrophoneData', event => {
-      if (generation !== generationRef.current || stoppingRef.current) return;
-      const data = event.data;
-      const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
-      if (!bytes?.length) return;
-      const copy = new Uint8Array(bytes);
-      if (pcmBytesRef.current < 16000 * 2 * 180) {
-        pcmChunksRef.current.push(copy);
-        pcmBytesRef.current += copy.length;
-      }
-      if (!liveFailedRef.current) {
-        const action = liveSendBufferAction({
-          bufferedBytes: sendBytesRef.current,
-          chunkBytes: copy.length,
-          socketBufferedBytes: socketRef.current?.bufferedAmount ?? 0,
-        });
-        if (action === 'fallback') {
-          // Never drop middle audio and resume later. Live words stop.
-          // The full PCM recording stays for recorded transcription.
-          markLiveUnavailable(generation);
-          sendBufferRef.current = [];
-          sendBytesRef.current = 0;
-        } else {
-          sendBufferRef.current.push(copy);
-          sendBytesRef.current += copy.length;
+    const captureCurrent = () => current() && liveCaptureRef.current === capture && capture.isCurrent();
+    const listen = (name: string, handler: (event: { data: unknown }) => void) =>
+      registerCoachVoiceListener<{ data: unknown }>(captureCurrent,
+        callback => native.addExpoTwoWayAudioEventListener(name, callback),
+        sub => subscriptionsRef.current.push(sub),
+        handler);
+    try {
+      listen('onMicrophoneData', event => {
+        if (generation !== generationRef.current || stoppingRef.current) return;
+        const data = event.data;
+        const bytes = data instanceof Uint8Array ? data : Array.isArray(data) &&
+          data.every(value => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255)
+          ? new Uint8Array(data as number[]) : null;
+        if (!bytes?.length) return;
+        const copy = new Uint8Array(bytes);
+        if (pcmBytesRef.current < 16000 * 2 * 180) {
+          pcmChunksRef.current.push(copy);
+          pcmBytesRef.current += copy.length;
         }
-      }
-      pushLevel(pcm16WaveformLevel(copy));
-      if (sendBytesRef.current >= 3200) flushMic();
-    });
-    const inputSub = native.addExpoTwoWayAudioEventListener('onInputVolumeLevelData', () => {
-      // Waveform level is already driven (throttled) from onMicrophoneData.
-    });
-    const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
-      if (generation === generationRef.current && (event.data === 'began' || event.data === 'blocked')) {
-        // The OS took the microphone. Keep the words already recorded and
-        // transcribe those instead of showing Recording with a dead mic.
-        liveFailedRef.current = true;
-        readyRef.current = false;
-        closeSocket();
-        clearTimer();
-        stopNative();
-        if (pcmChunksRef.current.length) {
-          stoppingRef.current = true;
-          setRecordingState('analyzing');
-          void transcribeRecorded(generation);
-        } else {
-          setStage('offline');
-          setBusy(false);
-          setError('Recording was interrupted by another call or audio app. Please record again.');
+        if (!liveFailedRef.current) {
+          const action = liveSendBufferAction({
+            bufferedBytes: sendBytesRef.current,
+            chunkBytes: copy.length,
+            socketBufferedBytes: socketRef.current?.bufferedAmount ?? 0,
+          });
+          if (action === 'fallback') {
+            // Never drop middle audio and resume later. Live words stop.
+            // The full PCM recording stays for recorded transcription.
+            markLiveUnavailable(generation);
+            sendBufferRef.current = [];
+            sendBytesRef.current = 0;
+          } else {
+            sendBufferRef.current.push(copy);
+            sendBytesRef.current += copy.length;
+          }
         }
-      }
-    });
-    subscriptionsRef.current = [micSub, inputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
-    if (native.toggleRecording(true) !== true) { stopNative(); return false; }
+        pushLevel(pcm16WaveformLevel(copy));
+        if (sendBytesRef.current >= 3200) flushMic();
+      });
+      listen('onInputVolumeLevelData', () => {
+        // Waveform level is already driven (throttled) from onMicrophoneData.
+      });
+      listen('onAudioInterruption', event => {
+        if (generation === generationRef.current && (event.data === 'began' || event.data === 'blocked')) {
+          // The OS took the microphone. Keep the words already recorded and
+          // transcribe those instead of showing Recording with a dead mic.
+          liveFailedRef.current = true;
+          readyRef.current = false;
+          closeSocket();
+          clearTimer();
+          stopNative();
+          if (pcmChunksRef.current.length) {
+            stoppingRef.current = true;
+            setRecordingState('analyzing');
+            void transcribeRecorded(generation);
+          } else {
+            setStage('offline');
+            setBusy(false);
+            setError('Recording was interrupted by another call or audio app. Please record again.');
+          }
+        }
+      });
+      if (!captureCurrent()) return true;
+      if (native.toggleRecording(true) !== true) { stopNative(); return false; }
+      if (!captureCurrent()) return true;
+    } catch (error) {
+      if (liveCaptureRef.current === capture) stopNative();
+      throw error;
+    }
     setRecordingState('recording');
     recordingStateRef.current = 'recording';
     setBusy(false);
@@ -493,9 +526,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       try { socket.send(JSON.stringify({ type: 'auth', token })); } catch { markLiveUnavailable(generation); }
     };
     socket.onmessage = event => {
-      if (generation !== generationRef.current) return;
+      if (generation !== generationRef.current || socketRef.current !== socket) return;
       let payload: Record<string, unknown>;
-      try { payload = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
+      try {
+        const parsed: unknown = JSON.parse(String(event.data));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        payload = parsed as Record<string, unknown>;
+      } catch { return; }
       const type = String(payload.type || '');
       if (type === 'ready') {
         readyRef.current = true;
@@ -524,8 +561,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       }
       if (type === 'error') markLiveUnavailable(generation);
     };
-    socket.onerror = () => markLiveUnavailable(generation);
-    socket.onclose = () => markLiveUnavailable(generation);
+    socket.onerror = () => { if (socketRef.current === socket) markLiveUnavailable(generation); };
+    socket.onclose = () => { if (socketRef.current === socket) markLiveUnavailable(generation); };
     return true;
   }, [clearTimer, closeSocket, finishLive, flushMic, markLiveUnavailable, pushLevel, stopNative, transcribeRecorded]);
 
@@ -563,6 +600,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     void hapticStrongSelection();
     const generation = generationRef.current + 1;
     generationRef.current = generation;
+    cancelVoiceRequest();
     startRunRef.current = generation;
     clearAudio();
     finalRef.current = '';
@@ -586,6 +624,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       await recordedOperationRef.current.catch(() => undefined);
       if (generation !== generationRef.current) return;
       const settings = await getScannerSettings().catch(() => null);
+      if (generation !== generationRef.current) return;
       // An OpenAI compatible provider has no transcription model here.
       // Stop before recording instead of sending the voice to the
       // server scanner in silence. Typed meals still use the provider.
@@ -615,7 +654,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       if (startRunRef.current === generation) startRunRef.current = null;
       if (generation === generationRef.current && (recordingStateRef.current as string) !== 'recording') setBusy(false);
     }
-  }, [clearAudio, clearTimer, closeSocket, startLive, startRecorded, startTimer, stopNative]);
+  }, [cancelVoiceRequest, clearAudio, clearTimer, closeSocket, startLive, startRecorded, startTimer, stopNative]);
 
   const stopListening = useCallback(async () => {
     if (stage !== 'listening' || stoppingRef.current) return;
@@ -632,6 +671,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     }
     if (liveMode) {
       flushMic();
+      if (liveFailedRef.current) {
+        stopNative();
+        await transcribeRecorded(generation);
+        return;
+      }
       let endSent = false;
       try {
         if (readyRef.current && socketRef.current?.readyState === WebSocket.OPEN) {
@@ -645,7 +689,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
         closeSocket();
         const heard = liveTranscriptText(finalRef.current, interimRef.current).trim();
-        if (heard) {
+        if (pcmChunksRef.current.length || recordedPayloadRef.current) {
+          await transcribeRecorded(generation);
+        } else if (heard) {
           finalRef.current = heard;
           interimRef.current = '';
           setTranscript(heard);
@@ -653,8 +699,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           setBusy(false);
           clearAudio();
           void hapticStrongSelection();
-        } else if (pcmChunksRef.current.length || recordedPayloadRef.current) {
-          await transcribeRecorded(generation);
         } else {
           setStage('offline');
           setBusy(false);
@@ -697,12 +741,14 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     if (!text || busy || parseBusyRef.current) return;
     parseBusyRef.current = true;
     const generation = generationRef.current;
+    const request = new AbortController();
+    voiceRequestRef.current = request;
     pendingActionRef.current = 'parse';
     setBusy(true);
     setError('');
     void hapticStrongSelection();
     try {
-      const result = await estimateVoiceMeal({ text, correction: editedRef.current });
+      const result = await estimateVoiceMeal({ text, correction: editedRef.current }, request.signal);
       if (generation !== generationRef.current || !focusedRef.current) return;
       setEstimate(result);
       setTranscript(result.transcript || text);
@@ -714,12 +760,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setStage('offline');
       setError(caught instanceof Error ? caught.message : 'Gemma could not check this meal. Tap Retry.');
     } finally {
-      parseBusyRef.current = false;
-      if (generation === generationRef.current) setBusy(false);
+      if (voiceRequestRef.current === request) voiceRequestRef.current = null;
+      if (generation === generationRef.current) {
+        parseBusyRef.current = false;
+        setBusy(false);
+      }
     }
   }, [busy, clearAudio, transcript]);
 
   const retry = useCallback(() => {
+    if (voiceRequestRef.current || parseBusyRef.current || fallbackStartedRef.current) return;
     void hapticStrongSelection();
     if (pendingActionRef.current === 'parse' && transcript.trim()) {
       setStage('check');

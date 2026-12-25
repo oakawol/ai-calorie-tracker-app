@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Switch, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Bell from 'lucide-react-native/icons/bell';
@@ -8,6 +8,7 @@ import LockKeyhole from 'lucide-react-native/icons/lock-keyhole';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import { oracleSessionTokenForOwner } from '../src/lib/oracleAuth';
 import { copyRoomText } from '../src/lib/roomImageActions';
 import {
   disconnectNtfyCompanion,
@@ -54,6 +55,12 @@ function StepChip({ number, label, color, dark }: { number: number; label: strin
 
 export default function NtfyAlertsCard({ accountId }: { accountId: string | null }) {
   const signedIn = Boolean(accountId);
+  const mounted = useRef(false);
+  const busyRef = useRef(false);
+  const ownerRef = useRef(accountId);
+  ownerRef.current = accountId;
+  const current = useCallback(() => mounted.current && ownerRef.current === accountId, [accountId]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const { colors, isDark } = useAppTheme();
   const [status, setStatus] = useState<NtfyCompanionStatus | null>(null);
   const [details, setDetails] = useState<NtfyCompanionDetails | null>(null);
@@ -66,8 +73,10 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
   const refresh = useCallback(async () => {
     if (Platform.OS !== 'ios' || !accountId) return;
     try {
-      setStatus(await getNtfyCompanionStatus());
+      const next = await getNtfyCompanionStatus(accountId);
+      if (current()) setStatus(next);
     } catch {
+      if (!current()) return;
       setStatus(current => current ?? {
         configured: false,
         connected: false,
@@ -76,7 +85,7 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
         lastTestAt: null,
       });
     }
-  }, [accountId]);
+  }, [accountId, current]);
 
   useEffect(() => {
     let active = true;
@@ -104,21 +113,25 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
   }, [accountId, refresh, signedIn]);
 
   async function run(key: string, task: () => Promise<void>) {
-    if (busy) return;
+    if (busyRef.current || !current() || !accountId) return;
+    busyRef.current = true;
     setBusy(key);
     setMessage('');
     try {
       await task();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Please try again.');
+      if (current()) setMessage(error instanceof Error ? error.message : 'Please try again.');
     } finally {
-      setBusy('');
+      busyRef.current = false;
+      if (current()) setBusy('');
     }
   }
 
   async function ensureDetails(): Promise<NtfyCompanionDetails> {
+    if (!current() || !accountId) throw new Error('Your account changed. Please try again.');
     if (details) return details;
-    const next = await setupNtfyCompanion();
+    const next = await setupNtfyCompanion(accountId);
+    if (!current()) throw new Error('Your account changed. Please try again.');
     setDetails(next);
     setStatus(next);
     return next;
@@ -129,7 +142,11 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
       const value = field === 'server'
         ? SERVER_URL
         : (await ensureDetails())[field];
-      if (!await copyRoomText(value)) throw new Error('Copy is not available in this build.');
+      if (!current() || !accountId) return;
+      if (field !== 'server') await oracleSessionTokenForOwner(accountId);
+      if (!current()) return;
+      if (!await copyRoomText(value, current)) throw new Error('Copy is not available in this build.');
+      if (!current()) return;
       setCopied(field);
       void hapticStrongSelection();
       setMessage(field === 'server' ? 'Server copied.' : 'Private detail copied.');
@@ -139,7 +156,9 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
   async function sendTest() {
     await run('test', async () => {
       await ensureDetails();
-      await sendNtfyTestAlert();
+      if (!current() || !accountId) return;
+      await sendNtfyTestAlert(accountId);
+      if (!current()) return;
       setTestSent(true);
       setStatus(current => current ? { ...current, connected: true, lastTestAt: Date.now() } : current);
       setMessage('Test notification sent. Check your screen.');
@@ -149,7 +168,9 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
 
   async function rotate() {
     await run('rotate', async () => {
-      const next = await rotateNtfyCompanion();
+      if (!accountId) return;
+      const next = await rotateNtfyCompanion(accountId);
+      if (!current()) return;
       setDetails(next);
       setStatus(next);
       setCopied(null);
@@ -160,7 +181,9 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
 
   async function disconnect() {
     await run('disconnect', async () => {
-      await disconnectNtfyCompanion();
+      if (!accountId) return;
+      await disconnectNtfyCompanion(accountId);
+      if (!current()) return;
       setDetails(null);
       setCopied(null);
       setTestSent(false);

@@ -57,3 +57,25 @@ it('cold stale session unregister preserves a newer persisted device registratio
   expect(calls).toEqual([]);
   expect(state.items.has(pushTokenPersistKey('new-session'))).toBe(true);
 });
+it('a push test started on account A never sends a test notification to B after registration', async()=>{
+  let resolve!: (r: Response) => void;
+  const calls:string[]=[];
+  vi.stubGlobal('fetch', vi.fn((url:string) => {
+    calls.push(url);
+    return new Promise<Response>(r=>{resolve=r;});
+  }));
+  const api=await import('../src/services/chatNotifications');
+  const pending=api.sendTestChatPush();
+  await vi.waitFor(()=>expect(calls).toHaveLength(1));
+  state.session='new-session';
+  resolve(new Response('{}',{status:200}));
+  expect(await pending).toEqual({attempted:0,accepted:0,reason:'no-session'});
+  expect(calls).toEqual(['https://example.test/rooms/push-token']);
+});
+it('push test rejects malformed success and impossible accepted count', async()=>{
+  const outputs:unknown[]=[null,{attempted:1,accepted:2},{attempted:"1",accepted:1},{attempted:2,accepted:1,failures:{unregistered:1,bad:"yes"}}];
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(url.endsWith('/push-test') ? outputs.shift() : {}),{status:200})));
+  const api=await import('../src/services/chatNotifications');
+  for(let i=0;i<3;i++) expect(await api.sendTestChatPush()).toEqual({attempted:0,accepted:0,reason:'server-error'});
+  expect(await api.sendTestChatPush()).toEqual({attempted:2,accepted:1,reason:'sent',failures:{unregistered:1}});
+});

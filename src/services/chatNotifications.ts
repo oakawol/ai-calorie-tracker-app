@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { boundedStepMilestoneSeen, crossedStepMilestoneSeenKeys, highestFreshStepMilestone, stepMilestoneSeenKey } from '../../shared/stepMilestones';
-import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken } from '../lib/oracleAuth';
+import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken, oracleSessionTokenForOwner } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
@@ -90,6 +90,16 @@ async function loadPersistedPushToken(session: string): Promise<PersistedPushTok
 }
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
+let ntfyOwner: string | undefined;
+let ntfyGeneration = 0;
+
+/** The bridge stamps the current UI account before starting status work. */
+export function setNtfyCompanionOwner(owner?: string): void {
+  if (ntfyOwner === owner) return;
+  ntfyOwner = owner;
+  ntfyGeneration += 1;
+  ntfyCompanionConnected = false;
+}
 
 // Push registration, ntfy and push test requests get a deadline
 // held through the body read. A hung register fetch used to hold
@@ -158,25 +168,22 @@ export function subscribePendingChatRoom(
   return pendingChatRoomStore.subscribe(listener);
 }
 
-export async function refreshNtfyCompanionStatus(): Promise<boolean> {
-  if (Platform.OS !== 'ios') {
-    ntfyCompanionConnected = false;
-    return false;
-  }
+export async function refreshNtfyCompanionStatus(owner?: string): Promise<boolean> {
+  if (Platform.OS !== 'ios' || !owner || ntfyOwner !== owner) return false;
+  const generation = ntfyGeneration;
+  const current = () => ntfyOwner === owner && ntfyGeneration === generation;
   try {
-    const session = await oracleSessionToken().catch(() => null);
-    if (!session) {
-      ntfyCompanionConnected = false;
-      return false;
-    }
+    const session = await oracleSessionTokenForOwner(owner);
+    if (!current()) return false;
     const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/ntfy/status`, {
       headers: { Authorization: `Bearer ${session}` },
     }).catch(() => null);
+    if (!current() || await oracleSessionTokenForOwner(owner) !== session || !current()) return false;
     if (!response?.ok) return ntfyCompanionConnected;
     ntfyCompanionConnected = response.body.connected === true;
     return ntfyCompanionConnected;
   } catch {
-    return ntfyCompanionConnected;
+    return current() && ntfyCompanionConnected;
   }
 }
 
@@ -198,9 +205,11 @@ export type NtfyCompanionDetails = NtfyCompanionStatus & {
   password: string;
 };
 
-async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE'): Promise<Record<string, unknown>> {
-  const session = await oracleSessionToken().catch(() => null);
-  if (!session) throw new Error('Sign in first so your private alerts can connect.');
+async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE', owner: string): Promise<Record<string, unknown>> {
+  const session = await oracleSessionTokenForOwner(owner);
+  const generation = ntfyGeneration;
+  const current = () => ntfyOwner === owner && ntfyGeneration === generation;
+  if (!current()) throw new Error('Your account changed. Please try again.');
   const response = await notificationApiFetch(`${CALORIE_API_URL}${path}`, {
     method,
     headers: {
@@ -209,6 +218,7 @@ async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE'): Promise
     },
     ...(method === 'GET' ? {} : { body: '{}' }),
   }).catch(() => null);
+  if (!current() || await oracleSessionTokenForOwner(owner) !== session || !current()) throw new Error('Your account changed. Please try again.');
   if (!response) throw new Error('Check your internet and try again.');
   if (!response.ok) {
     throw new Error(typeof response.body.error === 'string' ? response.body.error : 'Companion alerts could not update. Try again.');
@@ -226,14 +236,14 @@ function ntfyStatusFromBody(body: Record<string, unknown>): NtfyCompanionStatus 
   };
 }
 
-export async function getNtfyCompanionStatus(): Promise<NtfyCompanionStatus> {
-  const status = ntfyStatusFromBody(await ntfyApi('/rooms/ntfy/status', 'GET'));
-  ntfyCompanionConnected = Platform.OS === 'ios' && status.connected;
+export async function getNtfyCompanionStatus(owner: string): Promise<NtfyCompanionStatus> {
+  const status = ntfyStatusFromBody(await ntfyApi('/rooms/ntfy/status', 'GET', owner));
+  if (ntfyOwner === owner) ntfyCompanionConnected = Platform.OS === 'ios' && status.connected;
   return status;
 }
 
-async function ntfyDetails(path: string): Promise<NtfyCompanionDetails> {
-  const body = await ntfyApi(path, 'POST');
+async function ntfyDetails(path: string, owner: string): Promise<NtfyCompanionDetails> {
+  const body = await ntfyApi(path, 'POST', owner);
   const details = {
     ...ntfyStatusFromBody(body),
     topic: typeof body.topic === 'string' ? body.topic : '',
@@ -243,25 +253,25 @@ async function ntfyDetails(path: string): Promise<NtfyCompanionDetails> {
   if (!details.topic || !details.username || !details.password) {
     throw new Error('Private details could not load. Try again.');
   }
-  ntfyCompanionConnected = Platform.OS === 'ios';
+  if (ntfyOwner === owner) ntfyCompanionConnected = Platform.OS === 'ios';
   return details;
 }
 
-export function setupNtfyCompanion(): Promise<NtfyCompanionDetails> {
-  return ntfyDetails('/rooms/ntfy/setup');
+export function setupNtfyCompanion(owner: string): Promise<NtfyCompanionDetails> {
+  return ntfyDetails('/rooms/ntfy/setup', owner);
 }
 
-export function rotateNtfyCompanion(): Promise<NtfyCompanionDetails> {
-  return ntfyDetails('/rooms/ntfy/rotate');
+export function rotateNtfyCompanion(owner: string): Promise<NtfyCompanionDetails> {
+  return ntfyDetails('/rooms/ntfy/rotate', owner);
 }
 
-export async function sendNtfyTestAlert(): Promise<void> {
-  await ntfyApi('/rooms/ntfy/test', 'POST');
+export async function sendNtfyTestAlert(owner: string): Promise<void> {
+  await ntfyApi('/rooms/ntfy/test', 'POST', owner);
 }
 
-export async function disconnectNtfyCompanion(): Promise<void> {
-  await ntfyApi('/rooms/ntfy', 'DELETE');
-  ntfyCompanionConnected = false;
+export async function disconnectNtfyCompanion(owner: string): Promise<void> {
+  await ntfyApi('/rooms/ntfy', 'DELETE', owner);
+  if (ntfyOwner === owner) ntfyCompanionConnected = false;
 }
 
 // Both reminders and chat share one notification handler. In particular
@@ -582,18 +592,30 @@ onOracleSessionExpired(async token => {
 
 /** Sends a real server push to this account devices. Honest result only. */
 export async function sendTestChatPush(): Promise<{ attempted: number; accepted: number; reason: string; failures?: Record<string, number> }> {
-  const registration = await registerChatNotifications();
-  if (!registration.push) return { attempted: 0, accepted: 0, reason: registration.reason };
+  // The permission sheet and registration retries can outlive this
+  // account. Pin the test to the bearer the user had when tapping.
   const session = await oracleSessionToken().catch(() => null);
   if (!session) return { attempted: 0, accepted: 0, reason: 'no-session' };
+  const registration = await registerChatNotifications();
+  if (await oracleSessionToken().catch(() => null) !== session) return { attempted: 0, accepted: 0, reason: 'no-session' };
+  if (!registration.push) return { attempted: 0, accepted: 0, reason: registration.reason };
   const response = await notificationApiFetch(`${CALORIE_API_URL}/rooms/push-test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
     body: '{}',
   }, PUSH_TEST_TIMEOUT_MS).catch(() => null);
-  if (!response?.ok) return { attempted: 0, accepted: 0, reason: 'server-error' };
-  const body = response.body as { attempted?: number; accepted?: number; failures?: Record<string, number> };
-  return { attempted: body.attempted ?? 0, accepted: body.accepted ?? 0, reason: 'sent', failures: body.failures };
+  if (await oracleSessionToken().catch(() => null) !== session) return { attempted: 0, accepted: 0, reason: 'no-session' };
+  const body = response?.body;
+  if (!response?.ok || !body || typeof body !== 'object' || Array.isArray(body)) return { attempted: 0, accepted: 0, reason: 'server-error' };
+  const attempted = body.attempted, accepted = body.accepted;
+  if (typeof attempted !== 'number' || !Number.isSafeInteger(attempted) || attempted < 0 ||
+      typeof accepted !== 'number' || !Number.isSafeInteger(accepted) || accepted < 0 || accepted > attempted) {
+    return { attempted: 0, accepted: 0, reason: 'server-error' };
+  }
+  const failures = body.failures && typeof body.failures === 'object' && !Array.isArray(body.failures)
+    ? Object.fromEntries(Object.entries(body.failures).filter(([, count]) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) as Record<string, number>
+    : undefined;
+  return { attempted, accepted, reason: 'sent', failures };
 }
 
 export async function clearChatBadge(): Promise<void> {

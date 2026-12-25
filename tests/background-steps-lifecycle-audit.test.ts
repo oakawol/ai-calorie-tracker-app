@@ -3,7 +3,7 @@ const mocked=vi.hoisted(()=>({
   os:'android',store:new Map<string,string>(), summary:vi.fn<()=>Promise<{steps:number|null}>>(),
   milestone:vi.fn<(steps:number|null,goal:number,accountId?:string,current?:()=>boolean)=>Promise<string|null>>(async()=> 'goal'), register:vi.fn(async()=>undefined), unregister:vi.fn(async()=>undefined),
   taskDefined:vi.fn(()=>true),taskRegistered:vi.fn(async()=>true),
-  setItem:vi.fn<(key:string,value:string)=>Promise<void>>(),
+  setItem:vi.fn<(key:string,value:string)=>Promise<void>>(),getItem:vi.fn<(key:string)=>Promise<string|null>>(),
   configure:vi.fn(async()=>true), subscribe:vi.fn(()=>({remove:()=>undefined})), clear:vi.fn(async()=>true), disable:vi.fn(async()=>true),
 }));
 vi.mock('react-native',()=>({Platform:{get OS(){return mocked.os;}}}));
@@ -14,7 +14,7 @@ vi.mock('@kingstinct/react-native-healthkit',()=>({
 }));
 vi.mock('expo',()=>({isRunningInExpoGo:()=>false}));
 vi.mock('@react-native-async-storage/async-storage',()=>({default:{
-  getItem:async(k:string)=>mocked.store.get(k)??null,setItem:mocked.setItem,
+  getItem:mocked.getItem,setItem:mocked.setItem,
   getAllKeys:async()=>[...mocked.store.keys()],multiRemove:async(keys:string[])=>{keys.forEach(k=>mocked.store.delete(k));},
 }}));
 vi.mock('../src/services/healthConnect',()=>({getHealthConnectBackgroundStatus:async()=>({granted:true,featureAvailable:true}),readHealthConnectSummary:mocked.summary,requestHealthConnectBackgroundAccess:async()=>true}));
@@ -28,6 +28,7 @@ beforeEach(()=>{
   mocked.store.set(key,JSON.stringify({enabled:true,goal:8000,accountId:'old'}));
   mocked.summary.mockReset().mockResolvedValue({steps:9000});
   mocked.setItem.mockReset().mockImplementation(async(key,value)=>{mocked.store.set(key,value);});
+  mocked.getItem.mockReset().mockImplementation(async key=>mocked.store.get(key)??null);
 });
 describe('background steps owner and resource lifecycle',()=>{
   it('a wake in flight cannot post a milestone after the active account changes',async()=>{
@@ -143,4 +144,26 @@ it('Android re-enable during a slow disable write does not let late teardown unr
   }
   expect((await service.getBackgroundStepsStatus('old'))).toMatchObject({enabled:true,registered:true});
   expect(JSON.parse(mocked.store.get(key)!)).toMatchObject({enabled:true,accountId:'old',goal:9000});
+});
+
+it('a transient config read failure during a milestone write never replaces the durable enabled config',async()=>{
+  const service=await import('../src/services/backgroundSteps');
+  const previous=mocked.store.get(key);
+  mocked.milestone.mockImplementationOnce(async()=>{
+    mocked.getItem.mockRejectedValueOnce(new Error('storage temporarily unavailable'));
+    return 'goal';
+  });
+  expect(await service.runBackgroundStepCheck()).toBe('goal');
+  expect(mocked.store.get(key)).toBe(previous);
+  expect(mocked.setItem).not.toHaveBeenCalled();
+  expect(await service.runBackgroundStepCheck()).toBe('goal');
+  expect(JSON.parse(mocked.store.get(key)!)).toMatchObject({enabled:true,goal:8000,accountId:'old',lastSteps:9000});
+});
+it('account deletion on unreadable config does not remove another account’s opted-in setting',async()=>{
+  const service=await import('../src/services/backgroundSteps');
+  const previous=mocked.store.get(key);
+  mocked.getItem.mockRejectedValueOnce(new Error('storage unavailable')).mockRejectedValueOnce(new Error('storage still unavailable'));
+  await service.deleteBackgroundStepsData('other');
+  expect(mocked.store.get(key)).toBe(previous);
+  expect(mocked.unregister).not.toHaveBeenCalled();
 });

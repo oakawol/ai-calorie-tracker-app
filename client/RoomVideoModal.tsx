@@ -474,7 +474,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
       return;
     }
     let alive = true;
-    const savedUri = message.localUri ?? roomMediaCachedUriSync(roomId, message);
+    const savedUri = (message.queued ? message.localUri : undefined) ?? roomMediaCachedUriSync(roomId, message);
     setLoadedSourceKey(sourceKey);
     setSource(savedUri ? { uri: savedUri, headers: {} } : null);
     setLoadError('');
@@ -583,7 +583,11 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             module={videoModule}
             durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
             bottomInset={insets.bottom}
-            onRetrySource={() => roomVideoSource(roomId, message.id, message, { primeCache: false })}
+            onRetrySource={() => message.queued && message.localUri
+              ? Promise.resolve({ uri: message.localUri, headers: {} })
+              // A failed cached decoder should try the server, not
+              // hand the exact same invalid cache URI back to Expo.
+              : roomVideoSource(roomId, message.id, message, { primeCache: false, skipCache: true })}
           />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>

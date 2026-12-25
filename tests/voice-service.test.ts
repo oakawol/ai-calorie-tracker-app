@@ -75,3 +75,40 @@ describe('voice meal service with mocked transports', () => {
     await vi.advanceTimersByTimeAsync(150000); await pending;
   });
 });
+
+describe('cancelled voice requests', () => {
+  it('does not read credentials or start a request when already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(estimateVoiceMeal({ text: 'dal' }, controller.signal)).rejects.toThrow('timed out');
+    await expect(transcribeVoiceMeal({ audioBase64: audio, mimeType: 'audio/wav' }, controller.signal)).rejects.toThrow('timed out');
+    expect(state.credentials).not.toHaveBeenCalled();
+    expect(state.oracle).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('does not start request if cancelled while reading settings', async () => {
+    const controller = new AbortController();
+    state.credentials.mockImplementationOnce(async () => {
+      controller.abort();
+      return { mode: 'proxy' };
+    });
+    await expect(estimateVoiceMeal({ text: 'dal' }, controller.signal)).rejects.toThrow('timed out');
+    expect(state.oracle).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('rejects a late successful transport after abort for estimate and transcription', async () => {
+    state.credentials.mockResolvedValue({ mode: 'proxy' });
+    const first = new AbortController();
+    state.oracle.mockImplementationOnce(async () => {
+      first.abort();
+      return estimate;
+    });
+    await expect(estimateVoiceMeal({ text: 'dal' }, first.signal)).rejects.toThrow('timed out');
+    const second = new AbortController();
+    state.oracle.mockImplementationOnce(async () => {
+      second.abort();
+      return { transcript: 'dal' };
+    });
+    await expect(transcribeVoiceMeal({ audioBase64: audio, mimeType: 'audio/wav' }, second.signal)).rejects.toThrow('timed out');
+  });
+});

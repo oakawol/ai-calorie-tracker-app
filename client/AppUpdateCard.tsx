@@ -10,7 +10,7 @@ import {
   type AppUpdateState,
 } from '../src/services/appUpdates';
 import { getInstalledAppVersion, getUpdateTargetVersion } from '../src/services/appVersion';
-import { appUpdateCardState } from '../shared/appVersion';
+import { appUpdateCardState, updateTarget } from '../shared/appVersion';
 import { Button, Card, s } from './ui';
 
 const STATE_TEXT: Record<AppUpdateState, string> = {
@@ -29,7 +29,7 @@ export function AppUpdateCard() {
   const info = getAppUpdateInfo();
   const version = getInstalledAppVersion();
   const updates = Updates.useUpdates();
-  const targetVersion = getUpdateTargetVersion(updates.downloadedUpdate) ?? getUpdateTargetVersion(updates.availableUpdate);
+  const targetVersion = getUpdateTargetVersion(updateTarget(updates));
   const [localState, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
   const [message, setMessage] = useState('');
   const runningRef = useRef(false);

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import * as Updates from 'expo-updates';
-import { appVersionStatusLabel } from '../shared/appVersion';
+import { appVersionStatusLabel, updateTarget } from '../shared/appVersion';
 import { getAppUpdateInfo } from '../src/services/appUpdates';
 import { getInstalledAppVersion, getUpdateTargetVersion } from '../src/services/appVersion';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -13,7 +13,7 @@ export function AppVersionCard() {
   const version = getInstalledAppVersion();
   const supported = getAppUpdateInfo().supported;
   const updates = Updates.useUpdates();
-  const targetVersion = getUpdateTargetVersion(updates.downloadedUpdate) ?? getUpdateTargetVersion(updates.availableUpdate);
+  const targetVersion = getUpdateTargetVersion(updateTarget(updates));
   const status = appVersionStatusLabel({
     supported,
     isChecking: updates.isChecking,

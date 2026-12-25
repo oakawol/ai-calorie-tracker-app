@@ -32,18 +32,24 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string, 
     await shareRoomImage(fileUri, mimeType, isCurrent);
     return isCurrent() ? 'shared' : 'cancelled';
   }
-  let granted = false;
-  try {
-    const permission = await mediaLibrary.requestPermissionsAsync(true, ['photo']);
-    granted = permission.granted;
-  } catch {
-    granted = false;
+  // On Android 13+ adding an app-owned MediaStore item needs no
+  // photo read permission. A rejected read request must not block save.
+  const needsPermission = Platform.OS !== 'android' || !(Number(Platform.Version) >= 33);
+  let granted = !needsPermission;
+  if (needsPermission) {
+    try {
+      const permission = await mediaLibrary.requestPermissionsAsync(true, ['photo']);
+      granted = permission.granted;
+    } catch {
+      granted = false;
+    }
   }
   if (!isCurrent()) return 'cancelled';
   try {
     await mediaLibrary.saveToLibraryAsync(fileUri);
-    return 'saved';
+    return isCurrent() ? 'saved' : 'cancelled';
   } catch {
+    if (!isCurrent()) return 'cancelled';
     if (!granted) {
       throw new Error('Gallery permission was not granted. Turn on Photos permission in Settings and try again.');
     }
@@ -91,10 +97,11 @@ export async function copyRoomImage(base64: string, isCurrent: () => boolean = (
   return true;
 }
 
-export async function copyRoomText(text: string): Promise<boolean> {
+export async function copyRoomText(text: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isCurrent()) return false;
   if (!hasNativeModule('ExpoClipboard')) return false;
   const clipboard = await import('expo-clipboard').catch(() => null);
-  if (!clipboard?.setStringAsync) return false;
+  if (!isCurrent() || !clipboard?.setStringAsync) return false;
   await clipboard.setStringAsync(text);
   return true;
 }

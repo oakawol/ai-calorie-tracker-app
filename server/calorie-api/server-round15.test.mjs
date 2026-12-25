@@ -28,12 +28,13 @@ test('round15 source wiring stays in place', () => {
   // Profile sweeps run at startup and hourly.
   assert.match(serverSource, /sweepStaleTempFiles\(PHOTO_DIR\)/);
   assert.match(serverSource, /setInterval\(\(\) => \{ void sweepOrphanProfilePhotos\(\)\.catch\(\(\) => \{\}\); \}, 3600000\)/);
-  // Post rename session failure clears row, avatar and file together.
+  // Session/generation checked before synchronous replacement, and
+  // publication has no asynchronous gap that can delete an old avatar.
   const renameAt = serverSource.indexOf('const profileOutcome = await profilePhotoLock.run');
-  const cleanup = serverSource.slice(renameAt, renameAt + 1600);
-  assert.match(cleanup, /DELETE FROM profile_photos WHERE user_id = \?/);
-  assert.match(cleanup, /UPDATE room_members SET avatar_id = NULL WHERE user_id = \?/);
-  assert.match(cleanup, /fs\.unlinkSync\(finalPath\)/);
+  const commit = serverSource.slice(renameAt, renameAt + 2000);
+  assert.match(commit, /!sessionStillExists\(user\) \|\| !mutation.current\(\)/);
+  assert.match(commit, /fs\.renameSync\(tempPath, finalPath\)/);
+  assert.doesNotMatch(commit, /await fs\.promises\.rename/);
 });
 
 async function startServer(t) {

@@ -649,11 +649,11 @@ async function clearPendingDelete(id: string, accountId?: string): Promise<void>
   if (!pending.includes(id)) return;
   await storePendingDeletes(accountId, pending.filter(item => item !== id));
 }
-export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Promise<void> {
+export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Promise<boolean> {
   return ordered(async () => {
-    const module = await connected(accountId); if (!module) return;
+    const module = await connected(accountId); if (!module) return false;
     if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
-    if ((await readPendingDeletes(accountId)).includes(log.id)) { await deleteMeal(module, log.id, accountId); await clearPendingDelete(log.id, accountId); return; }
+    if ((await readPendingDeletes(accountId)).includes(log.id)) { await deleteMeal(module, log.id, accountId); await clearPendingDelete(log.id, accountId); return true; }
     await ensureWrite(module, 'Nutrition');
     const start = healthExportTimestamp(log); const end = new Date(start.getTime() + 60000);
     await module.insertRecords([{
@@ -666,6 +666,7 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
       ...healthConnectMealExtras(log),
       metadata: { clientRecordId: clientId('meal', log.id, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
+    return true;
   });
 }
 export function removeMealFromHealthConnect(id: string, accountId?: string): Promise<void> {
@@ -713,17 +714,28 @@ export function removeWeightFromHealthConnect(date: string, accountId?: string):
     await clearPendingDelete(pendingId, accountId);
   });
 }
-export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<void> {
+export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<boolean> {
   summaryCache.delete(`${scope(accountId)}:${log.date}`);
   return ordered(async () => {
-    if (isImportedHealthWeight(log.note)) return;
-    const module = await connected(accountId); if (!module) return;
+    if (isImportedHealthWeight(log.note)) return true;
+    const module = await connected(accountId); if (!module) return false;
     if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
     await ensureWrite(module, 'Weight');
+    // The same calendar date is intentionally reused when the user
+    // logs a new weigh-in after deleting the old one offline. Retire
+    // the outstanding native deletion before saving the replacement;
+    // otherwise the next automatic sync deletes the replacement and
+    // its unchanged export fingerprint prevents it being restored.
+    const pendingId = `weight:${log.date}`;
+    if ((await readPendingDeletes(accountId)).includes(pendingId)) {
+      await deleteWeightRecord(module, log.date, accountId);
+      await clearPendingDelete(pendingId, accountId);
+    }
     await module.insertRecords([{
       recordType: 'Weight', time: parseLocalDate(log.date).toISOString(),
       weight: { value: log.weight, unit: 'kilograms' },
       metadata: { clientRecordId: clientId('weight', log.date, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
+    return true;
   });
 }

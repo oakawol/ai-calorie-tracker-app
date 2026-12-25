@@ -1282,7 +1282,8 @@ export function shouldFollowAppendedMessage(
   if (dragging) return false;
   const last = current[current.length - 1];
   const previousLast = previous[previous.length - 1];
-  if (!last || !previousLast) return false;
+  if (!last) return false;
+  if (!previousLast) return trulyAtEnd || last.userId === me;
   const identity = (message: FollowMessageLike) => (message.clientMessageId
     ? `${message.userId}|client|${message.clientMessageId}`
     : `${message.userId}|id|${message.id}`);
@@ -1291,6 +1292,10 @@ export function shouldFollowAppendedMessage(
     && previous.some(message => message.queued && message.userId === me
       && message.clientMessageId === last.clientMessageId);
   if (confirmation) return trulyAtEnd;
+  // A deletion of the newest row can expose an older own message
+  // as the last one. Do not classify that removal (or an existing
+  // row moving in a reconciliation) as an outgoing append.
+  if (previous.some(message => identity(message) === identity(last))) return false;
   return trulyAtEnd || last.userId === me;
 }
 

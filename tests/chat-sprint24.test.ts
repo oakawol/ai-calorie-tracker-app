@@ -64,7 +64,7 @@ describe('Coach surface read and mutation epochs',()=>{
  it('accepted local memory CRUD invalidates older fetch using the actual handlers',async()=>{
    const f=fixture(),old=f.refreshMemories();
    const actions=run(between(coach,'async function saveMemoryDraft()','async function handleChatAction'),'({saveMemoryDraft,deleteMemory})',{
-     ...f.state,memoryDraft:'new',memoryBusy:false,editingMemory:null,setMemoryBusy:vi.fn(),setMemoryDraft:vi.fn(),setEditingMemory:vi.fn(),setError:vi.fn(),hapticStrongSelection:vi.fn(),hapticDelete:vi.fn(),
+     ...f.state,memoryDraft:'new',memoryBusy:false,editingMemory:null,memorySaveRef:{current:null},memoryDraftRevisionRef:{current:0},memoryOwnerEpochRef:{current:0},setMemoryBusy:vi.fn(),setMemoryDraft:vi.fn(),setEditingMemory:vi.fn(),setError:vi.fn(),hapticStrongSelection:vi.fn(),hapticDelete:vi.fn(),
      oracleCreateCoachMemory:async()=>({id:'new',text:'new'}),oracleDeleteCoachMemory:async()=>{}});
    await actions.saveMemoryDraft();f.memoryJobs[0]!.resolve([{id:'m',text:'old'}]);await old;
    expect(f.memories().map((m:{id:string})=>m.id)).toEqual(['new','m']);
@@ -107,4 +107,51 @@ describe('Coach delete selected pending history',()=>{
  it('nonactive delete cannot clear a different conversation history spinner',async()=>{
    const f=fixture('b');await f.finish();expect(f.activeIdRef.current).toBe('b');expect(f.loading()).toBe(true);expect(f.loadingMore()).toBe(true);expect(f.cancelCoachScroll).not.toHaveBeenCalled();expect(f.conversationListEpochRef.current).toBe(1);
  });
+});
+
+describe('Coach memory save ownership regressions', () => {
+  function fixture() {
+    const ownerRef = { current: 'A' };
+    const memorySaveRef = { current: null as symbol | null };
+    const memoryDraftRevisionRef = { current: 0 };
+    const memoryOwnerEpochRef = { current: 0 };
+    const setMemoryDraft = vi.fn(), setMemoryBusy = vi.fn(), setMemories = vi.fn(), setEditingMemory = vi.fn();
+    const resolve: ((v: unknown) => void)[] = [];
+    const oracleCreateCoachMemory = vi.fn(() => new Promise(r => resolve.push(r)));
+    const oracleDeleteCoachMemory = vi.fn(async () => {});
+    const actions = run(between(coach,'async function saveMemoryDraft()','async function handleChatAction'),'({saveMemoryDraft,deleteMemory})',{
+      ownerRef,memorySaveRef,memoryDraftRevisionRef,memoryOwnerEpochRef,memoryListEpochRef:{current:0},
+      memoryDraft:'draft',memoryBusy:false,editingMemory:null,
+      setMemoryDraft,setMemoryBusy,setMemories,setEditingMemory,setError:vi.fn(),hapticStrongSelection:vi.fn(),hapticDelete:vi.fn(),
+      oracleCreateCoachMemory,oracleDeleteCoachMemory,
+    });
+    return {...actions,ownerRef,memorySaveRef,memoryDraftRevisionRef,memoryOwnerEpochRef,resolve,setMemoryDraft,setMemoryBusy,setMemories,setEditingMemory,oracleCreateCoachMemory,oracleDeleteCoachMemory};
+  }
+  it('blocks rapid duplicate saves and keeps text typed while save is pending',async()=>{
+    const f=fixture();const pending=f.saveMemoryDraft();await f.saveMemoryDraft();
+    expect(f.oracleCreateCoachMemory).toHaveBeenCalledOnce();
+    f.memoryDraftRevisionRef.current++;
+    f.resolve[0]!({id:'m',text:'draft'});await pending;
+    expect(f.setMemories).toHaveBeenCalledOnce();
+    expect(f.setMemoryDraft).not.toHaveBeenCalled();
+    expect(f.setEditingMemory).not.toHaveBeenCalled();
+    expect(f.memorySaveRef.current).toBeNull();
+  });
+  it('old save cannot clear a newer owner flight even after A→B→A',async()=>{
+    const f=fixture();const old=f.saveMemoryDraft();
+    f.memoryOwnerEpochRef.current+=2;
+    f.memorySaveRef.current=null;
+    const fresh=f.saveMemoryDraft();const token=f.memorySaveRef.current;
+    f.resolve[0]!({id:'old',text:'draft'});await old;
+    expect(f.memorySaveRef.current).toBe(token);
+    expect(f.setMemories).not.toHaveBeenCalled();
+    expect(f.setMemoryBusy).not.toHaveBeenCalledWith(false);
+    f.resolve[1]!({id:'new',text:'draft'});await fresh;
+    expect(f.memorySaveRef.current).toBeNull();
+  });
+  it('stale delete confirmation does not call the service after account switch',async()=>{
+    const f=fixture();f.memoryOwnerEpochRef.current++;
+    await f.deleteMemory({id:'m'},'A',0);
+    expect(f.oracleDeleteCoachMemory).not.toHaveBeenCalled();
+  });
 });

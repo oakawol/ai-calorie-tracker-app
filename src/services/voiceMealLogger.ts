@@ -699,8 +699,14 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please record again.');
 }
 
+function checkVoiceRequest<T>(signal: AbortSignal | undefined, value: T): T {
+  if (signal?.aborted) throw new Error('Voice meal estimation timed out. Please try again.');
+  return value;
+}
+
 /** Estimates only: the caller must preview and explicitly confirm before logging food. */
 export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
+  checkVoiceRequest(externalSignal, undefined);
   const normalized = normalizeInput(input);
   if (normalized.text !== undefined && !normalized.correction) {
     const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
@@ -713,22 +719,24 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
+    checkVoiceRequest(controller.signal, undefined);
     if (mode === 'openai') {
       if (normalized.audioBase64 !== undefined) throw new Error(OPENAI_VOICE_RECORDING_ERROR);
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to estimate a typed meal.');
-      return await estimateWithOpenAiCompatible(
+      return checkVoiceRequest(controller.signal, await estimateWithOpenAiCompatible(
         normalized,
         { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel },
         controller.signal,
-      );
+      ));
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to estimate a voice meal.');
-      return await estimateWithOwnKey(normalized, apiKey, controller.signal);
+      return checkVoiceRequest(controller.signal, await estimateWithOwnKey(normalized, apiKey, controller.signal));
     }
     // Server scanner mode goes to the Oracle calorie API, which holds the
     // Gemini key server side and requires the Oakawol email session.
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
+    checkVoiceRequest(controller.signal, undefined);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
     const estimate = validateEstimate(data, { requireIngredients: true, origin: 'server', kind: 'voice' });
     assertFiberSugarKnownOrHonestlyUnknown(estimate);
@@ -739,6 +747,7 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
 
 /** Transcribes only so the user can check and edit the words before parsing. */
 export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<string> {
+  checkVoiceRequest(externalSignal, undefined);
   const normalized = normalizeInput(input);
   if (normalized.audioBase64 === undefined) throw new Error('Record a meal first.');
   const { mode, apiKey } = await getScannerCredentials();
@@ -749,11 +758,13 @@ export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?
   if (externalSignal?.aborted) controller.abort();
   else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
+    checkVoiceRequest(controller.signal, undefined);
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to transcribe a voice meal.');
-      return await transcribeWithOwnKey(normalized, apiKey, controller.signal);
+      return checkVoiceRequest(controller.signal, await transcribeWithOwnKey(normalized, apiKey, controller.signal));
     }
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, controller.signal);
+    checkVoiceRequest(controller.signal, undefined);
     if (!isRecord(data)) throw new Error('No words were understood. Please record again.');
     return cleanTranscript(data.transcript);
   } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }

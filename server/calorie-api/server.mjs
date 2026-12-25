@@ -1217,6 +1217,7 @@ function throwIfScannerDeadline() {
   }
 }
 function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
+  if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
   const release = scannerSemaphore.tryAcquire(user.id, lane);
   if (!release) {
     const error = new ScannerError(429, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_busy');
@@ -1253,8 +1254,13 @@ function runScannerWork(req, res, user, timeoutMs, work, lane = 'long') {
       const result = await work(context);
       if (result && typeof result === 'object' && result.background) {
         background = result.background;
+        if (!sessionStillExists(user)) {
+          scannerRefinements.delete(result.estimate?.refinement_id);
+          throw new ScannerError(401, 'Sign in again.', 'session_gone');
+        }
         return result.estimate;
       }
+      if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
       return result;
     } finally {
       const cleanup = () => { deadline.dispose(); release(); };
@@ -5855,6 +5861,20 @@ function profilePhotoPath(userId) {
   return path.join(PHOTO_DIR, 'profile', `${sha(userId)}.jpg`);
 }
 const profilePhotoLock = new KeyedLock();
+// Only active mutations retain state. A later delete or upload
+// supersedes an earlier request still receiving or preparing bytes.
+const profilePhotoMutations = new Map();
+function beginProfilePhotoMutation(userId) {
+  const state = profilePhotoMutations.get(userId) || { active: 0, latest: null };
+  const token = Symbol('profilePhotoMutation');
+  state.active++;
+  state.latest = token;
+  profilePhotoMutations.set(userId, state);
+  return {
+    current: () => state.latest === token,
+    finish: () => { if (--state.active === 0) profilePhotoMutations.delete(userId); },
+  };
+}
 const roomAssetLock = new KeyedLock();
 // A profile file with no database row is an orphan left by a crash or a
 // session that ended after the rename. Only files untouched for a day
@@ -6516,6 +6536,20 @@ function hiddenViewerIdsByMessage(roomId, messageIds) {
     byMessage.get(row.message_id)?.add(row.user_id);
   }
   return byMessage;
+}
+// Async media preparation must not carry earlier authorization across a
+// room leave, logout, unsend or delete-for-me. Recheck immediately
+// before emitting a file, redirect or cached preview.
+function roomMediaStillVisible(roomId, messageId, user) {
+  if (!user?.tokenHash) return false;
+  return Boolean(db.prepare(`SELECT 1 FROM room_messages m
+    JOIN room_members r ON r.room_id = m.room_id AND r.user_id = ?
+    JOIN sessions s ON s.user_id = r.user_id AND s.token_hash = ? AND s.expires_at >= ?
+    JOIN users u ON u.id = s.user_id
+    WHERE m.id = ? AND m.room_id = ? AND m.deleted = 0
+      AND NOT EXISTS (SELECT 1 FROM room_message_hidden h
+        WHERE h.room_id = m.room_id AND h.message_id = m.id AND h.user_id = r.user_id)`)
+    .get(user.id, user.tokenHash, now(), messageId, roomId));
 }
 function messageHiddenForViewer(roomId, messageId, userId) {
   return Boolean(db.prepare('SELECT 1 FROM room_message_hidden WHERE room_id = ? AND message_id = ? AND user_id = ?')
@@ -7315,18 +7349,31 @@ function ntfyCompanionStatus(userId) {
     lastTestAt: row?.last_test_at || null,
   };
 }
-async function ensureNtfyCompanion(userId) {
+async function ensureNtfyCompanion(user) {
+  const userId = user.id;
   if (!NTFY_CONFIG.configured) return null;
   return withNtfyCompanionLock(userId, async () => {
+    if (!sessionStillExists(user)) return null;
     const existingRow = ntfyCompanionRow(userId);
     const existing = ntfyCredentialsForRow(existingRow);
     if (existing) {
       await repairNtfyUser(NTFY_CONFIG, existing).catch(() => false);
+      // Account deletion can race an external repair, which may have
+      // recreated the remote account after the deletion cleanup.
+      if (!userStillExists(userId)) {
+        await deleteNtfyUserWithRetry(existing.username);
+        return null;
+      }
+      if (!sessionStillExists(user)) return null;
       db.prepare('UPDATE ntfy_companions SET enabled = 1, updated_at = ? WHERE user_id = ?').run(now(), userId);
       return existing;
     }
     const credentials = createNtfyCredentials();
     if (!await provisionNtfyUser(NTFY_CONFIG, credentials)) return null;
+    if (!sessionStillExists(user)) {
+      await deleteNtfyUserWithRetry(credentials.username);
+      return null;
+    }
     try {
       const at = now();
       db.prepare(`INSERT INTO ntfy_companions (user_id, credentials_encrypted, enabled, created_at, updated_at)
@@ -7340,12 +7387,18 @@ async function ensureNtfyCompanion(userId) {
     }
   });
 }
-async function rotateNtfyCompanion(userId) {
+async function rotateNtfyCompanion(user) {
+  const userId = user.id;
   if (!NTFY_CONFIG.configured) return null;
   return withNtfyCompanionLock(userId, async () => {
+    if (!sessionStillExists(user)) return null;
     const old = ntfyCredentialsForRow(ntfyCompanionRow(userId));
     const credentials = createNtfyCredentials();
     if (!await provisionNtfyUser(NTFY_CONFIG, credentials)) return null;
+    if (!sessionStillExists(user)) {
+      await deleteNtfyUserWithRetry(credentials.username);
+      return null;
+    }
     try {
       const at = now();
       db.prepare(`INSERT INTO ntfy_companions (user_id, credentials_encrypted, enabled, created_at, updated_at, last_test_at)
@@ -7360,8 +7413,10 @@ async function rotateNtfyCompanion(userId) {
     return credentials;
   });
 }
-async function disconnectNtfyCompanion(userId) {
+async function disconnectNtfyCompanion(user) {
+  const userId = user.id;
   return withNtfyCompanionLock(userId, async () => {
+    if (!sessionStillExists(user)) return false;
     const row = ntfyCompanionRow(userId);
     if (!row) return true;
     const credentials = ntfyCredentialsForRow(row);
@@ -10802,6 +10857,7 @@ function reserveDirectVideoUpload(req, res, userId, totalBytes) {
   req.once('aborted', release);
   return { id, release };
 }
+const videoPartCommitLock = new KeyedLock();
 function videoUploadDirectory(uploadId) {
   return path.join(CHAT_MEDIA_DIR, 'video-uploads', uploadId);
 }
@@ -11209,6 +11265,46 @@ const server = http.createServer(async (req, res) => {
       const directory = videoUploadDirectory(upload.id);
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const finalPartPath = videoUploadPartPath(upload.id, partNumber);
+      // Different parts remain parallel. Serialize only the final hash
+      // comparison and commit for a single part: two requests can both
+      // finish receiving bytes before either notices the other's file.
+      const commitPart = (partHash, tempPartPath) => videoPartCommitLock.run(`${upload.id}:${partNumber}`, async () => {
+        const discardTemp = () => { if (tempPartPath) { try { fs.unlinkSync(tempPartPath); } catch {} } };
+        try {
+          let freshUpload = currentUpload();
+          if (!freshUpload) return stalePart();
+          const alreadyStored = fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes;
+          if (alreadyStored) {
+            let storedHash;
+            try { storedHash = await sha256File(finalPartPath); } catch { return stalePart(); }
+            freshUpload = currentUpload();
+            if (!freshUpload) return stalePart();
+            if (partHash !== storedHash) {
+              try { fs.unlinkSync(finalPartPath); } catch {}
+              const hashes = videoUploadPartHashes(freshUpload);
+              delete hashes[String(partNumber)];
+              const received = videoUploadReceived(freshUpload).filter(value => value !== partNumber);
+              db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+                .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
+              return json(res, 409, { error: 'That video part did not match. It will upload again automatically.', receivedParts: received });
+            }
+          } else {
+            // A duplicate drained without a temp file cannot recommit if
+            // another request invalidated the existing copy while it read.
+            if (!tempPartPath) return stalePart();
+            fs.renameSync(tempPartPath, finalPartPath);
+            try { fs.chmodSync(finalPartPath, 0o600); } catch {}
+          }
+          const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
+          const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
+          db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+            .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
+          res.setHeader('ETag', `"${partHash}"`);
+          return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash, ...(alreadyStored ? { deduped: true } : {}) });
+        } finally {
+          discardTemp();
+        }
+      });
       if (fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes) {
         const incomingHash = crypto.createHash('sha256');
         try {
@@ -11216,27 +11312,7 @@ const server = http.createServer(async (req, res) => {
         } catch {
           return json(res, 400, { error: 'Video upload part did not finish. It will retry automatically.' });
         }
-        const partHash = incomingHash.digest('hex');
-        if (!currentUpload()) return stalePart();
-        let storedHash;
-        try { storedHash = await sha256File(finalPartPath); } catch { return stalePart(); }
-        const freshUpload = currentUpload();
-        if (!freshUpload) return stalePart();
-        if (partHash !== storedHash) {
-          try { fs.unlinkSync(finalPartPath); } catch {}
-          const hashes = videoUploadPartHashes(freshUpload);
-          delete hashes[String(partNumber)];
-          const received = videoUploadReceived(freshUpload).filter(value => value !== partNumber);
-          db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-            .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
-          return json(res, 409, { error: 'That video part did not match. It will upload again automatically.', receivedParts: received });
-        }
-        const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
-        const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
-        db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-          .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
-        res.setHeader('ETag', `"${partHash}"`);
-        return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash, deduped: true });
+        return await commitPart(incomingHash.digest('hex'), null);
       }
       const tempPartPath = `${finalPartPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       let receivedBytes = 0;
@@ -11252,21 +11328,7 @@ const server = http.createServer(async (req, res) => {
         try { fs.unlinkSync(tempPartPath); } catch {}
         return json(res, 400, { error: 'Video upload part did not finish. It will retry automatically.' });
       }
-      const freshUpload = currentUpload();
-      if (!freshUpload) {
-        try { fs.unlinkSync(tempPartPath); } catch {}
-        return stalePart();
-      }
-      fs.renameSync(tempPartPath, finalPartPath);
-      try { fs.chmodSync(finalPartPath, 0o600); } catch {}
-      const partHash = incomingHash.digest('hex');
-      const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
-      const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
-      db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-        .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
-      res.setHeader('ETag', `"${partHash}"`);
-      console.log(`video upload part received upload=${upload.id} part=${partNumber}/${upload.part_count} bytes=${receivedBytes}`);
-      return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash });
+      return await commitPart(incomingHash.digest('hex'), tempPartPath);
     }
     if (req.method === 'POST' && url.pathname === '/auth/otp/request') {
       if (!/^application\/json(?:\s*;.*)?$/i.test(String(req.headers['content-type'] || ''))) {
@@ -11612,7 +11674,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms/ntfy/setup') {
         if (!rateLimit(`ntfy-setup:${user.id}`, 20, 3600000)) return json(res, 429, { error: 'Too many setup tries. Wait a while.' });
         if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
-        const credentials = await ensureNtfyCompanion(user.id);
+        const credentials = await ensureNtfyCompanion(user);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!credentials) return json(res, 502, { error: 'Companion alerts could not be set up. Try again shortly.' });
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         return json(res, 200, {
@@ -11628,7 +11691,8 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms/ntfy/rotate') {
         if (!rateLimit(`ntfy-rotate:${user.id}`, 5, 3600000)) return json(res, 429, { error: 'Too many new private links. Wait a while.' });
         if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
-        const credentials = await rotateNtfyCompanion(user.id);
+        const credentials = await rotateNtfyCompanion(user);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!credentials) return json(res, 502, { error: 'A new private link could not be made. Try again shortly.' });
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         return json(res, 200, {
@@ -11645,6 +11709,7 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`ntfy-test:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many test alerts. Wait a while.' });
         if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const roomId = typeof body.roomId === 'string' && body.roomId ? body.roomId : null;
         if (roomId && !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const accepted = await sendNtfyCompanion(user.id, {
@@ -11652,13 +11717,16 @@ const server = http.createServer(async (req, res) => {
           body: 'Tap this alert to open your chat.',
           click: ntfyChatClickUrl(roomId),
         }, { force: true });
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!accepted) return json(res, 502, { error: 'The test alert could not be sent. Check the ntfy subscription and try again.' });
         db.prepare('UPDATE ntfy_companions SET last_test_at = ?, updated_at = ? WHERE user_id = ?').run(now(), now(), user.id);
         return json(res, 200, { ok: true, accepted: true });
       }
       if (req.method === 'DELETE' && url.pathname === '/rooms/ntfy') {
         if (!rateLimit(`ntfy-disconnect:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many disconnect tries. Wait a while.' });
-        if (!await disconnectNtfyCompanion(user.id)) return json(res, 502, { error: 'Companion alerts could not be disconnected. Try again shortly.' });
+        const disconnected = await disconnectNtfyCompanion(user);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        if (!disconnected) return json(res, 502, { error: 'Companion alerts could not be disconnected. Try again shortly.' });
         return json(res, 200, { ok: true, connected: false });
       }
       const lensStashMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/lens-stash$/i);
@@ -12567,7 +12635,7 @@ const server = http.createServer(async (req, res) => {
         if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
         return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
-          if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.wallpaper_kind !== 'photo' || !freshRoom.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
+          if (!sessionStillExists(user) || !freshRoom || !roomMember(roomId, user.id) || freshRoom.wallpaper_kind !== 'photo' || !freshRoom.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
           let buffer;
           let contentType = freshRoom.wallpaper_mime;
           try {
@@ -12575,6 +12643,7 @@ const server = http.createServer(async (req, res) => {
             buffer = await fs.promises.readFile(oriented.filePath);
             contentType = oriented.mimeType;
           } catch { return json(res, 404, { error: 'Background photo not found.' }); }
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Background photo not found.' });
           res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         });
@@ -12631,7 +12700,7 @@ const server = http.createServer(async (req, res) => {
         if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
         return roomAssetLock.run(`icon:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
-          if (!freshRoom || !roomMember(roomId, user.id) || freshRoom.icon_kind !== 'photo' || !freshRoom.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
+          if (!sessionStillExists(user) || !freshRoom || !roomMember(roomId, user.id) || freshRoom.icon_kind !== 'photo' || !freshRoom.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
           let buffer;
           let contentType = freshRoom.icon_mime;
           try {
@@ -12639,6 +12708,7 @@ const server = http.createServer(async (req, res) => {
             buffer = await fs.promises.readFile(oriented.filePath);
             contentType = oriented.mimeType;
           } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
+          if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Group icon photo not found.' });
           res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         });
@@ -13189,6 +13259,8 @@ const server = http.createServer(async (req, res) => {
           let stat;
           try { stat = await fs.promises.stat(filePath); }
           catch { return json(res, 404, { error: 'Link preview image not found.' }); }
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
+          if (db.prepare('SELECT link_preview_url_hash FROM room_messages WHERE id = ?').get(messageId)?.link_preview_url_hash !== row.link_preview_url_hash) return json(res, 404, { error: 'Link preview image not found.' });
           const extension = path.extname(filePath).slice(1).toLowerCase();
           const contentType = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', ico: 'image/x-icon' }[extension] || 'application/octet-stream';
           const etag = `"link-${action}-${path.basename(filePath)}-${stat.size}"`;
@@ -13197,6 +13269,8 @@ const server = http.createServer(async (req, res) => {
             return res.end();
           }
           const buffer = await fs.promises.readFile(filePath);
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
+          if (db.prepare('SELECT link_preview_url_hash FROM room_messages WHERE id = ?').get(messageId)?.link_preview_url_hash !== row.link_preview_url_hash) return json(res, 404, { error: 'Link preview image not found.' });
           res.writeHead(200, {
             'Content-Type': contentType, 'Content-Length': buffer.length, ETag: etag,
             'Cache-Control': 'private, max-age=604800, immutable',
@@ -13209,6 +13283,7 @@ const server = http.createServer(async (req, res) => {
           if (!memoryRateLimit(`room-thumb:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo previews.' });
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           Object.assign(row, await ensureMediaMetadata(row));
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
           if (['image', 'video'].includes(row.kind) && !mediaDerivativeServable(row.media_metadata_version)) {
             return json(res, 404, { error: 'Thumbnail not found.', code: 'media_metadata_blocked' });
           }
@@ -13228,6 +13303,7 @@ const server = http.createServer(async (req, res) => {
               : row.kind === 'video' && row.mime_type
                 ? await makeVideoThumbnail(row.id, fs.existsSync(roomPreviewMediaPath(row)) ? roomPreviewMediaPath(row) : roomOriginalMediaPath(row))
                 : null;
+            if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
             if (!made) {
               const oldSignedThumb = signedImageUrl(row, 'thumb');
               if (oldSignedThumb) {
@@ -13240,6 +13316,7 @@ const server = http.createServer(async (req, res) => {
             try { stat = await fs.promises.stat(thumbPath); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           }
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
           const etag = `"thumb-q95-v4-${row.id}-${stat.size}"`;
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
@@ -13248,6 +13325,7 @@ const server = http.createServer(async (req, res) => {
           let buffer;
           try { buffer = await fs.promises.readFile(thumbPath); }
           catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         }
@@ -13255,6 +13333,7 @@ const server = http.createServer(async (req, res) => {
           if (row.kind !== 'video' || row.deleted || row.media_status !== 'ready') return json(res, 404, { error: 'Video not found.' });
           if (!rateLimit(`room-video-url:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many video requests.' });
           Object.assign(row, await ensureMediaMetadata(row));
+          if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
           if (!mediaDerivativeServable(row.media_metadata_version)) {
             return json(res, 404, { error: 'Video not found.', code: 'media_metadata_blocked' });
           }
@@ -13289,6 +13368,7 @@ const server = http.createServer(async (req, res) => {
             // Preview serves once it was remade through a stripping
             // path, even when the original itself stays blocked.
             Object.assign(row, await ensureMediaMetadata(row));
+            if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
             const servingOriginal = action === 'original' || (action === 'media' && row.kind === 'image');
             if (servingOriginal && !mediaOriginalServable(row.media_metadata_version)) {
               return json(res, 404, { error: 'The original file is not available. The preview still works.', code: 'media_metadata_blocked' });
@@ -13317,6 +13397,7 @@ const server = http.createServer(async (req, res) => {
                 documentPreviewCache.set(hashKey, preview);
                 documentPreviewCache.set(messageKey, preview);
               }
+              if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
               res.setHeader('Cache-Control', 'private, no-store, max-age=0');
               res.setHeader('X-Content-Type-Options', 'nosniff');
               return json(res, 200, { preview });
@@ -13366,6 +13447,7 @@ const server = http.createServer(async (req, res) => {
             const oldPreviewPath = roomOldPreviewMediaPath(row);
             const previousPreviewPath = roomPreviousPreviewMediaPath(row);
             const sharpPreview = await ensureSharpRoomImageVariant(row, 'preview');
+            if (!roomMediaStillVisible(roomId, messageId, user)) return json(res, 404, { error: 'Media not found.' });
             if (sharpPreview) {
               filePath = sharpPreview.filePath;
               contentType = sharpPreview.mimeType;
@@ -13782,6 +13864,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
       try {
         const body = await readBody(req, Math.ceil(CHAT_AUDIO_MAX_BYTES * 1.4) + 65536);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           return json(res, 400, { error: 'That recording was not sent correctly. Please speak again.', code: 'chat_transcribe_bad_audio' });
         }
@@ -13803,6 +13886,7 @@ const server = http.createServer(async (req, res) => {
         }
         try {
           const transcript = await geminiChatTranscript(audio.mimeType, audio.audioBase64);
+          if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
           return json(res, 200, { transcript });
         } catch (error) {
           refundRateBuckets(transcribeKeys);
@@ -13898,6 +13982,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
       try {
         const body = await readBody(req, Math.ceil(CHAT_IMAGE_MAX_BYTES * 1.4) + 65536);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           return json(res, 400, { error: 'Write a message first.', code: 'chat_empty_message' });
         }
@@ -13934,6 +14019,7 @@ const server = http.createServer(async (req, res) => {
         const flightKey = clientMessageId ? `${user.id}:${clientMessageId}` : '';
         if (flightKey && chatInFlight.has(flightKey)) {
           const shared = await chatInFlight.get(flightKey);
+          if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
           return json(res, shared.status, shared.body);
         }
         const enqueuedAt = now();
@@ -14023,7 +14109,7 @@ const server = http.createServer(async (req, res) => {
                 ? (message ? `${message}\n[Photo sent]` : '[Photo sent]')
                 : message;
             recordChatUsage(day, '', estimate * attempts);
-            recordChatUsage(day, user.id, estimate * attempts);
+            if (userStillExists(user.id)) recordChatUsage(day, user.id, estimate * attempts);
             // A missing or foreign conversation id starts a fresh
             // conversation, created only once a reply really exists so a
             // failed send never leaves an empty chat in the list.
@@ -14087,6 +14173,7 @@ const server = http.createServer(async (req, res) => {
         if (flightKey) chatInFlight.set(flightKey, work);
         try {
           const result = await work;
+          if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
           return json(res, result.status, result.body);
         } finally {
           if (flightKey) chatInFlight.delete(flightKey);
@@ -14114,6 +14201,7 @@ const server = http.createServer(async (req, res) => {
       let providerStarted = false;
       try {
         const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
+        if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           refundRateBuckets(identityKeys);
           return json(res, 400, { error: 'Send a JSON meal scan request.' });
@@ -14138,6 +14226,7 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         const body = await readBody(req, 16384);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const id = typeof body?.id === 'string' ? body.id.trim() : '';
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
           return json(res, 400, { error: 'Send a valid refinement id.', code: 'scanner_bad_refinement' });
@@ -14180,6 +14269,7 @@ const server = http.createServer(async (req, res) => {
       };
       try {
         const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
+        if (!sessionStillExists(user)) return failEarly(401, { error: 'Sign in again.', code: 'session_gone' });
         if (!body || typeof body !== 'object' || Array.isArray(body)) return failEarly(400, { error: 'Send a JSON meal scan request.' });
         if (url.pathname === '/scanner/photo') {
           const kind = body.kind === 'packet' ? 'packet' : body.kind === 'label' ? 'label' : 'photo';
@@ -14263,6 +14353,7 @@ const server = http.createServer(async (req, res) => {
           transcript = await runScannerWork(req, res, user, SCANNER_PHOTO_DEADLINE_MS,
             () => geminiTranscribeRecorded(media.mimeType, media.base64));
           transcriptDone = true;
+          if (!sessionStillExists(user)) return failEarly(401, { error: 'Sign in again.', code: 'session_gone' });
           if (body.transcriptOnly === true) {
             refundScannerBucketsOnce();
             return json(res, 200, { transcript });
@@ -14282,7 +14373,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, estimate);
         } catch (error) {
           if (error?.scannerBusy) refundScannerBucketsOnce();
-          if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code, transcript });
+          if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code, ...(error.code === 'session_gone' ? {} : { transcript }) });
           throw error;
         }
       } catch (error) {
@@ -14298,6 +14389,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in to generate a food image.', code: 'food_sprite_sign_in_required' });
       try {
         const body = await readBody(req);
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         const displayName = typeof body.name === 'string' ? body.name.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
         const quantity = typeof body.quantity === 'string' ? body.quantity.replace(/\s+/g, ' ').trim().slice(0, 160) : '1 serving';
         const normalizedName = normalizeFoodSpriteName(displayName);
@@ -14362,6 +14454,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const key = await job;
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         return json(res, 201, { key, cached: false, model: FOOD_IMAGE_MODEL, styleVersion: FOOD_IMAGE_STYLE_VERSION });
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
@@ -14499,71 +14592,81 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/profile-photo' && (req.method === 'POST' || req.method === 'DELETE')) {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
-      if (req.method === 'DELETE') {
-        await profilePhotoLock.run(user.id, async () => {
-          db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
-          db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
-          try { fs.unlinkSync(profilePhotoPath(user.id)); } catch {}
-        });
-        broadcastPresenceAllRooms(user.id);
-        return json(res, 200, { ok: true });
-      }
-      if (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000)) {
+      if (req.method === 'POST' && (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000))) {
         return json(res, 429, { error: 'Too many profile photo uploads. Wait a few minutes.' });
       }
-      const body = await readBody(req, 12 * 1024 * 1024);
-      if (typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Choose a photo and try again.' });
-      const rawBase64 = body.imageBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s/g, '');
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(rawBase64) || rawBase64.length % 4 !== 0) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
-      const source = Buffer.from(rawBase64, 'base64');
-      if (source.length < 100 || source.length > 8 * 1024 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
-      const claimedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(body.mimeType) ? body.mimeType : null;
-      const mimeType = sniffImageMime(source) || claimedMime;
-      if (!mimeType) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
-      let buffer = null;
-      for (const [side, quality] of [[1024, 3], [1024, 5], [768, 7], [512, 9]]) {
-        buffer = await normalizeProfilePhotoBuffer(source, mimeType, side, quality);
-        if (!buffer || buffer.length <= 512 * 1024) break;
-      }
-      if (!buffer || buffer.length < 100) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
-      if (buffer.length > 512 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
-      const info = jpegInfo(buffer);
-      if (!info) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
-      const finalPath = profilePhotoPath(user.id);
-      await fs.promises.mkdir(path.dirname(finalPath), { recursive: true, mode: 0o700 });
-      const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-      const handle = await fs.promises.open(tempPath, 'wx', 0o600);
-      try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
-      const profileOutcome = await profilePhotoLock.run(user.id, async () => {
-        if (!sessionStillExists(user)) {
-          try { fs.unlinkSync(tempPath); } catch {}
-          return { status: 401, body: { error: 'Sign in again.', code: 'session_gone' } };
+      const mutation = beginProfilePhotoMutation(user.id);
+      const sessionGone = { status: 401, body: { error: 'Sign in again.', code: 'session_gone' } };
+      const superseded = { status: 409, body: { error: 'A newer profile photo change already started.', code: 'profile_photo_superseded' } };
+      try {
+        if (req.method === 'DELETE') {
+          const result = await profilePhotoLock.run(user.id, () => {
+            if (!sessionStillExists(user)) return sessionGone;
+            if (!mutation.current()) return superseded;
+            db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
+            db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
+            try { fs.unlinkSync(profilePhotoPath(user.id)); } catch {}
+            return { status: 200, body: { ok: true } };
+          });
+          if (result.status === 200) broadcastPresenceAllRooms(user.id);
+          return json(res, result.status, result.body);
         }
-        const updatedAt = now();
+        const body = await readBody(req, 12 * 1024 * 1024);
+        if (!sessionStillExists(user)) return json(res, sessionGone.status, sessionGone.body);
+        if (!mutation.current()) return json(res, superseded.status, superseded.body);
+        if (typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Choose a photo and try again.' });
+        const rawBase64 = body.imageBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s/g, '');
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(rawBase64) || rawBase64.length % 4 !== 0) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+        const source = Buffer.from(rawBase64, 'base64');
+        if (source.length < 100 || source.length > 8 * 1024 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
+        const claimedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(body.mimeType) ? body.mimeType : null;
+        const mimeType = sniffImageMime(source) || claimedMime;
+        if (!mimeType) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+        let buffer = null;
+        for (const [side, quality] of [[1024, 3], [1024, 5], [768, 7], [512, 9]]) {
+          buffer = await normalizeProfilePhotoBuffer(source, mimeType, side, quality);
+          if (!buffer || buffer.length <= 512 * 1024) break;
+        }
+        if (!buffer || buffer.length < 100) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+        if (buffer.length > 512 * 1024) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
+        const info = jpegInfo(buffer);
+        if (!info) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
+        if (!sessionStillExists(user)) return json(res, sessionGone.status, sessionGone.body);
+        if (!mutation.current()) return json(res, superseded.status, superseded.body);
+        const finalPath = profilePhotoPath(user.id);
+        await fs.promises.mkdir(path.dirname(finalPath), { recursive: true, mode: 0o700 });
+        const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        const handle = await fs.promises.open(tempPath, 'wx', 0o600);
         try {
-          await fs.promises.rename(tempPath, finalPath);
-          await fs.promises.chmod(finalPath, 0o600);
+          try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
         } catch (error) {
           try { fs.unlinkSync(tempPath); } catch {}
           throw error;
         }
-        if (!sessionStillExists(user)) {
-          // The rename already replaced the old file, so leaving the
-          // old row or avatar behind would point at a photo this
-          // session never finished saving. Clear all three together,
-          // still inside the per user lock.
-          db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
-          db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
-          try { fs.unlinkSync(finalPath); } catch {}
-          return { status: 401, body: { error: 'Sign in again.', code: 'session_gone' } };
-        }
-        db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
-          .run(user.id, buffer.length, info.width, info.height, updatedAt);
-        db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
-        return { status: 201, body: { ok: true, updatedAt } };
-      });
-      if (profileOutcome.status === 201) broadcastPresenceAllRooms(user.id);
-      return json(res, profileOutcome.status, profileOutcome.body);
+        const profileOutcome = await profilePhotoLock.run(user.id, () => {
+          if (!sessionStillExists(user) || !mutation.current()) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            return sessionStillExists(user) ? superseded : sessionGone;
+          }
+          const prior = db.prepare('SELECT updated_at FROM profile_photos WHERE user_id = ?').get(user.id);
+          const updatedAt = Math.max(now(), (prior?.updated_at || 0) + 1);
+          // Temp bytes are already synced and private. Rename and metadata
+          // publication are synchronous in this single server process so
+          // logout cannot interleave after replacing the old avatar.
+          try {
+            fs.renameSync(tempPath, finalPath);
+          } catch (error) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            throw error;
+          }
+          db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
+            .run(user.id, buffer.length, info.width, info.height, updatedAt);
+          db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
+          return { status: 201, body: { ok: true, updatedAt } };
+        });
+        if (profileOutcome.status === 201) broadcastPresenceAllRooms(user.id);
+        return json(res, profileOutcome.status, profileOutcome.body);
+      } finally { mutation.finish(); }
     }
     const profilePhotoMatch = url.pathname.match(/^\/profile-photo\/([^/]+)$/);
     if (profilePhotoMatch && req.method === 'GET') {
@@ -14571,14 +14674,15 @@ const server = http.createServer(async (req, res) => {
       let targetUserId = '';
       try { targetUserId = decodeURIComponent(profilePhotoMatch[1]); }
       catch { return json(res, 404, { error: 'Profile photo not found.' }); }
-      const sharedRoom = targetUserId === user.id || db.prepare(`SELECT 1 AS ok FROM room_members mine JOIN room_members theirs ON theirs.room_id = mine.room_id WHERE mine.user_id = ? AND theirs.user_id = ? LIMIT 1`).get(user.id, targetUserId);
-      if (!sharedRoom) return json(res, 404, { error: 'Profile photo not found.' });
+      const canReadProfile = () => sessionStillExists(user) && (targetUserId === user.id || db.prepare(`SELECT 1 AS ok FROM room_members mine JOIN room_members theirs ON theirs.room_id = mine.room_id WHERE mine.user_id = ? AND theirs.user_id = ? LIMIT 1`).get(user.id, targetUserId));
+      if (!canReadProfile()) return json(res, 404, { error: 'Profile photo not found.' });
       const row = db.prepare('SELECT bytes, updated_at FROM profile_photos WHERE user_id = ?').get(targetUserId);
       if (!row) return json(res, 404, { error: 'Profile photo not found.' });
       if (!memoryRateLimit(`profile-photo-download:${user.id}`, 900, 3600000)) return json(res, 429, { error: 'Too many profile photo downloads. Wait a few minutes.' });
       let buffer;
       try { buffer = await fs.promises.readFile(profilePhotoPath(targetUserId)); }
       catch { return json(res, 404, { error: 'Profile photo not found.' }); }
+      if (!canReadProfile() || db.prepare('SELECT updated_at FROM profile_photos WHERE user_id = ?').get(targetUserId)?.updated_at !== row.updated_at) return json(res, 404, { error: 'Profile photo not found.' });
       res.writeHead(200, {
         'Content-Type': 'image/jpeg',
         'Content-Length': buffer.length,
@@ -14680,6 +14784,7 @@ const server = http.createServer(async (req, res) => {
       let buffer;
       try { buffer = await fs.promises.readFile(photoPathFor(user.id, row.id)); }
       catch { return json(res, 404, { error: 'Photo not found.' }); }
+      if (!sessionStillExists(user) || !db.prepare('SELECT 1 FROM photos WHERE id = ? AND user_id = ?').get(row.id, user.id)) return json(res, 404, { error: 'Photo not found.' });
       res.writeHead(200, {
         'Content-Type': row.mime_type,
         'Content-Length': buffer.length,
@@ -14789,6 +14894,7 @@ const server = http.createServer(async (req, res) => {
         coachSavingDisabledUsers.delete(user.id);
         throw error;
       }
+      for (const [id, record] of scannerRefinements) if (record.userId === user.id) scannerRefinements.delete(id);
       setTimeout(() => coachSavingDisabledUsers.delete(user.id), 10 * 60 * 1000).unref?.();
       for (const { room, cleanup } of exitCleanups) {
         const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(room.id);
