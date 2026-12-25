@@ -47,6 +47,7 @@ describe('chat profile room/account lifecycle', () => {
     const nickname = source.slice(source.indexOf('const saveNickname ='), source.indexOf('const openDocument ='));
     expect(nickname).toContain('activeChatMediaCacheAccount() === targetAccount');
     expect(nickname.indexOf('if (!accountCurrent()) return;')).toBeLessThan(nickname.indexOf('onNicknameSaved(result.room'));
-    expect(nickname).toContain('if (mountedRef.current && roomIdRef.current === targetRoomId)');
+    expect(nickname).toContain('if (uiCurrent())');
+    expect(nickname).toContain('nicknameSaveOperationRef.current === operation');
   });
 });

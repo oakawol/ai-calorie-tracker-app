@@ -86,8 +86,8 @@ describe('Android coach dictation recorder lifecycle', () => {
     expect(card).toContain('recordedOperationRef.current = stop');
     expect(card).toContain('await recordedOperationRef.current.catch');
     expect(card).toContain('startCoachDictation(recorder,');
-    expect(card).toContain('stopCoachDictation(recorderRef.current,');
-    expect(card).toMatch(/const payload = await audioUriToPayload\(recorder.uri\);\s*if \(generation !== generationRef.current\) return;\s*recordedPayloadRef.current = payload/);
+    expect(card).toContain('stopCoachDictation(take.recorder,');
+    expect(card).toMatch(/const payload = await stop;\s*if \(!payload \|\| generation !== generationRef.current\) return;\s*recordedPayloadRef.current = payload/);
   });
 });
 
@@ -131,4 +131,16 @@ it('keeps the owned URI if a released native recorder throws when read',async()=
   const recorder={get uri():string{throw new Error('NativeSharedObjectNotFoundException');}};
   expect(readCoachDictationUri(recorder,'file:///owned.m4a')).toBe('file:///owned.m4a');
   expect(readCoachDictationUri(recorder)).toBeNull();
+});
+
+describe('voice meal recorded file ownership', () => {
+  it('serializes file conversion and deletion with future recorder start and cleans cancelled takes only', () => {
+    const card=readFileSync('client/VoiceMealCard.tsx','utf8');
+    expect(card).toContain('activeRecordedTakeRef.current = take');
+    expect(card).toMatch(/if \(uri && uri !== take.priorUri\) await discardRecordedUri\(uri\)/);
+    expect(card).toMatch(/return await audioUriToPayload\(uri\);\s*\} finally \{/);
+    expect(card).toContain('if (recordedUri && recordedUri !== take.priorUri) await discardRecordedUri(recordedUri)');
+    expect(card).toMatch(/recordedOperationRef.current = stop;\s*const payload = await stop;/);
+    expect(card).toContain("URL.revokeObjectURL(uri)");
+  });
 });

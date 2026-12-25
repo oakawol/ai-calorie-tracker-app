@@ -91,7 +91,7 @@ test('room asset variant cleanup does not scan the media folder synchronously', 
   assert.match(serverSource, /async function removeRoomImageVariants/);
   assert.match(serverSource, /await fs\.promises\.readdir\(CHAT_MEDIA_DIR\)/);
   assert.doesNotMatch(serverSource, /for \(const name of fs\.readdirSync\(CHAT_MEDIA_DIR\)\) \{\s*if \(name\.startsWith\(`\$\{prefix\}-\$\{roomId\}\.oriented`\)/);
-  assert.match(serverSource, /await removeRoomImageVariants\('wallpaper', roomId, finalPath\)/);
+  assert.match(serverSource, /await removeRoomImageVariants\('wallpaper', roomId, keepPath\)/);
   assert.match(serverSource, /void removeRoomImageVariants\('wallpaper', roomId\)\.catch/);
 });
 

@@ -381,9 +381,15 @@ export async function readHealthConnectWeights(days = 90, accountId?: string): P
   const granted = await grantedPermissions(module, true, 10000).catch(() => []);
   if (!hasPermission(granted, 'read', 'Weight')) return [];
   const end = range(localDate()).end; const start = range(shiftDate(localDate(), 1 - days)).start;
-  const result = await module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1000 });
+  // Health Connect can return a continuation even for a short page.
+  // Use the bounded paginator so older dates are not silently skipped
+  // when many samples were recorded by a connected scale or phone.
+  const result = await readAllRecords(module, 'Weight', start, end, 10000);
   const dates = new Map<string, WeightLog>();
-  for (const record of result.records) {
+  // The shared paginator returns ascending time; walk backwards to
+  // keep the newest external sample for each date.
+  for (let index = result.records.length - 1; index >= 0; index--) {
+    const record = result.records[index]!;
     if (record.metadata?.dataOrigin === 'app.reshape.nutrition' || record.metadata?.clientRecordId?.startsWith('reshape:')) continue;
     const weight = record.weight.inKilograms;
     if (!Number.isFinite(weight) || weight < 30 || weight > 400) continue;

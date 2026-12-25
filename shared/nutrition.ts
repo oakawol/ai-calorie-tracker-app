@@ -590,7 +590,18 @@ export function checkedFoodNutrition<T extends Food>(food: T): T {
   const optionalFields = new Set(['fiber', 'sugar', 'saturatedFat', 'sodiumMg']);
   const core = issues.find(issue => !optionalFields.has(issue.field));
   if (core) throw new Error(core.message);
-  const dropped = new Set(issues.map(issue => issue.field));
+  const dropped = new Set<string>(issues.map(issue => issue.field));
+  // These newer label fields must also be checked at the last diary
+  // boundary, not only inside the barcode/preview UI. A voice card,
+  // saved routine or direct edit can bypass that UI entirely.
+  const transFat = food.transFat ?? food.micronutrients?.trans_fat_g;
+  const addedSugar = food.addedSugar ?? food.micronutrients?.added_sugar_g;
+  const sugarLimit = !dropped.has('sugar') && optional.sugar !== undefined
+    ? optional.sugar : food.macros.carbs;
+  if (transFat !== undefined && (!Number.isFinite(transFat) || transFat < 0
+    || transFat > food.macros.fat + 0.2)) dropped.add('transFat');
+  if (addedSugar !== undefined && (!Number.isFinite(addedSugar) || addedSugar < 0
+    || addedSugar > sugarLimit + CARB_PART_TOLERANCE_G)) dropped.add('addedSugar');
   const ingredients = food.ingredients?.map(item => {
     const dropFiber = item.fiber_g !== undefined
       && (!Number.isFinite(item.fiber_g) || item.fiber_g < 0 || item.fiber_g > item.carbs_g + CARB_PART_TOLERANCE_G);
@@ -610,7 +621,7 @@ export function checkedFoodNutrition<T extends Food>(food: T): T {
   const per100 = food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined;
   const missing = new Set(food.missingNutrients ?? []);
   const clear = (field: string, microKey: string, per100Key: string, missingName: string) => {
-    if (!dropped.has(field as PhysicalNutritionField)) return;
+    if (!dropped.has(field)) return;
     delete (micronutrients as Record<string, number | undefined>)[microKey];
     if (per100) delete (per100 as Record<string, number | undefined>)[per100Key];
     missing.add(missingName);
@@ -619,6 +630,8 @@ export function checkedFoodNutrition<T extends Food>(food: T): T {
   clear('sugar', 'sugar_g', 'sugar', 'sugar');
   clear('saturatedFat', 'saturated_fat_g', 'saturatedFat', 'saturated fat');
   clear('sodiumMg', 'sodium_mg', 'sodiumMg', 'sodium');
+  clear('transFat', 'trans_fat_g', 'transFat', 'trans fat');
+  clear('addedSugar', 'added_sugar_g', 'addedSugar', 'added sugar');
   return {
     ...food,
     ...(servingGrams === undefined ? { servingGrams: undefined } : {}),
@@ -626,6 +639,8 @@ export function checkedFoodNutrition<T extends Food>(food: T): T {
     ...(dropped.has('sugar') ? { sugar: undefined } : {}),
     ...(dropped.has('saturatedFat') ? { saturatedFat: undefined } : {}),
     ...(dropped.has('sodiumMg') ? { sodiumMg: undefined } : {}),
+    ...(dropped.has('transFat') ? { transFat: undefined } : {}),
+    ...(dropped.has('addedSugar') ? { addedSugar: undefined } : {}),
     ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
     ...(per100 ? { nutritionPer100g: per100 } : {}),
     ...(missing.size ? { missingNutrients: [...missing] } : {}),

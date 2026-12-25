@@ -27,7 +27,7 @@ describe('honest native file handoff, no real media',()=>{
       const scope={
         roomId:'r',message,room:{id:'r'},me:'owner',ownerRef:ref('owner'),roomIdRef:ref('r'),
         visibleRef:{get current(){return live}},mountedRef:ref(true),documentOpenSeqRef:ref(0),openingDocumentRef,setOpeningDocument:vi.fn(),
-        messageIdRef:ref('m'),activeChatMediaCacheAccount:()=> 'owner',isLiveMessage:()=>live,downloadBusyRef:ref(false),
+        messageIdRef:ref('m'),activeChatMediaCacheAccount:()=> 'owner',isLiveMessage:()=>live,messageAvailable:(item:typeof message)=>!item.deleted && live,downloadBusyRef:ref(false),
         setState,setError,onToast,removeRoomDownloadsForMessage:vi.fn(),downloadRoomOriginal:async()=> 'file:///synthetic-original',
         downloadRoomDocument:async()=> 'file:///synthetic-document',sharingModule:module,Share:{share},
         Platform:{OS:scenario==='ios-fallback'?'ios':'android'}

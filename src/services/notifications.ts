@@ -24,6 +24,16 @@ const promptKey = (accountId?: string) => `@oakawol/reminder-prompt/${scope(acco
 const accountPrefix = (accountId?: string) => `${PREFIX}${scope(accountId)}.`;
 let queue: Promise<unknown> = Promise.resolve();
 let loaded: Promise<Notifications> | undefined;
+let activeReminderOwner: string | undefined;
+let reminderOwnerKnown = false;
+let ownerGeneration = 0;
+function ownerGuard(accountId?: string): () => boolean {
+  const generation = ownerGeneration;
+  return () => generation === ownerGeneration && (!reminderOwnerKnown || activeReminderOwner === accountId);
+}
+function assertReminderOwner(current: () => boolean): void {
+  if (!current()) throw new Error('Your account changed. Please try again.');
+}
 function inOrder<T>(operation: () => Promise<T>): Promise<T> {
   const next = queue.catch(() => undefined).then(operation);
   queue = next; return next;
@@ -49,7 +59,8 @@ function supersedePendingReschedule(result: Promise<ReminderSettings>): void {
   clearTimeout(pendingReschedule.timer);
   const pending = pendingReschedule;
   pendingReschedule = null;
-  pending.resolve(result);
+  if (reminderOwnerKnown && pending.accountId !== activeReminderOwner) pending.reject(new Error('Your account changed. Please try again.'));
+  else pending.resolve(result);
 }
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Local reminders are available in the iOS or Android app.');
@@ -108,8 +119,20 @@ async function readSettings(accountId?: string, settings?: ReminderScheduleSetti
 export async function getReminderSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
   // A coalesced reschedule is real pending work: reading before it
   // lands would report the old schedule against the new plan.
-  while (pendingReschedule) await pendingReschedule.promise.catch(() => undefined);
-  await queue.catch(() => undefined); return readSettings(accountId, settings);
+  const current = ownerGuard(accountId);
+  for (;;) {
+    while (pendingReschedule) await pendingReschedule.promise.catch(() => undefined);
+    const observedQueue = queue;
+    await observedQueue.catch(() => undefined);
+    assertReminderOwner(current);
+    if (observedQueue !== queue || pendingReschedule) continue;
+    const snapshot = await readSettings(accountId, settings);
+    assertReminderOwner(current);
+    // A toggle can finish while a native read still holds the earlier
+    // list/opt-in. Re-read after that write instead of syncing a stale
+    // enabled flag back into the profile from Settings.
+    if (observedQueue === queue && !pendingReschedule) return snapshot;
+  }
 }
 export async function getReminderPromptState(accountId?: string): Promise<ReminderPromptState | null> {
   return parseReminderPromptState(await AsyncStorage.getItem(promptKey(accountId)));
@@ -123,35 +146,48 @@ async function cancelOwned(module: Notifications, accountId?: string, allAccount
     if (item.identifier.startsWith(allAccounts ? PREFIX : accountPrefix(accountId))) await module.cancelScheduledNotificationAsync(item.identifier);
   }
 }
-async function schedule(module: Notifications, accountId?: string, settings?: ReminderScheduleSettings): Promise<void> {
+async function schedule(module: Notifications, accountId: string | undefined, settings: ReminderScheduleSettings | undefined, current: () => boolean): Promise<void> {
+  assertReminderOwner(current);
   if (Platform.OS === 'android') await module.setNotificationChannelAsync(CHANNEL, {
     name: 'Meals and hydration', importance: module.AndroidImportance.DEFAULT, sound: null,
   });
   for (const reminder of planFor(settings)) {
+    assertReminderOwner(current);
     await module.scheduleNotificationAsync({
       identifier: `${accountPrefix(accountId)}${reminder.key}`,
       content: { title: reminder.title, body: reminder.body, sound: false, categoryIdentifier: 'oakawol-health', data: { url: reminder.url, reshapeReminder: true } },
       trigger: { type: module.SchedulableTriggerInputTypes.DAILY, hour: reminder.hour, minute: reminder.minute, ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}) },
     });
+    assertReminderOwner(current);
   }
 }
 /** Reconcile on launch without cancelling an already correct schedule. */
-async function reconcileSchedule(module: Notifications, accountId?: string, settings?: ReminderScheduleSettings): Promise<void> {
+async function reconcileSchedule(module: Notifications, accountId: string | undefined, settings: ReminderScheduleSettings | undefined, current: () => boolean): Promise<void> {
+  assertReminderOwner(current);
   const pending = await module.getAllScheduledNotificationsAsync();
+  assertReminderOwner(current);
   const prefix = accountPrefix(accountId);
   const own = pending.filter(item => item.identifier.startsWith(prefix));
   for (const item of pending) {
+    assertReminderOwner(current);
     if (item.identifier.startsWith(PREFIX) && !item.identifier.startsWith(prefix)) {
       await module.cancelScheduledNotificationAsync(item.identifier);
     }
   }
+  assertReminderOwner(current);
   if (matchesPlan(own, planFor(settings), accountId)) return;
-  for (const item of own) await module.cancelScheduledNotificationAsync(item.identifier);
-  await schedule(module, accountId, settings);
+  for (const item of own) {
+    assertReminderOwner(current);
+    await module.cancelScheduledNotificationAsync(item.identifier);
+  }
+  await schedule(module, accountId, settings, current);
 }
 /** Called only from the explicit reminders toggle. Permission is requested here. */
 export function setRemindersEnabled(enabled: boolean, accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+  const current = ownerGuard(accountId);
+  if (!current()) return Promise.reject(new Error('Your account changed. Please try again.'));
   const result = inOrder(async () => {
+    if (enabled) assertReminderOwner(current);
     if (Platform.OS === 'web') {
       if (enabled) throw new Error('Enable reminders in the iOS or Android app.');
       return readSettings(accountId, settings);
@@ -168,15 +204,20 @@ export function setRemindersEnabled(enabled: boolean, accountId?: string, settin
       throw new Error('No reminder time fits in your day. Change your waking time first.');
     }
     if (Platform.OS === 'android') await module.setNotificationChannelAsync(CHANNEL, { name: 'Meals and hydration', importance: module.AndroidImportance.DEFAULT, sound: null });
+    assertReminderOwner(current);
     let permission = await module.getPermissionsAsync();
+    assertReminderOwner(current);
     if (permissionState(module, permission) !== 'granted') permission = await module.requestPermissionsAsync({ ios: { allowAlert: true, allowBadge: false, allowSound: false } });
+    assertReminderOwner(current);
     if (permissionState(module, permission) !== 'granted') throw new Error('Allow notifications in device Settings to receive meal and water reminders.');
     try {
       // A shared device only schedules reminders for the currently selected account.
-      await reconcileSchedule(module, accountId, settings);
+      await reconcileSchedule(module, accountId, settings, current);
+      assertReminderOwner(current);
       await AsyncStorage.setItem(settingsKey(accountId), 'true');
     } catch {
       await cancelOwned(module, accountId).catch(() => undefined);
+      assertReminderOwner(current);
       await AsyncStorage.setItem(settingsKey(accountId), 'false').catch(() => undefined);
       throw new Error('Could not schedule all reminders. Please try enabling reminders again.');
     }
@@ -187,6 +228,7 @@ export function setRemindersEnabled(enabled: boolean, accountId?: string, settin
 }
 /** Reschedule an existing opt in after waking time or frequency changes. */
 export function rescheduleReminders(accountId: string | undefined, settings: ReminderScheduleSettings): Promise<ReminderSettings> {
+  if (!ownerGuard(accountId)()) return Promise.reject(new Error('Your account changed. Please try again.'));
   const flush = () => {
     const pending = pendingReschedule;
     if (!pending) return;
@@ -219,14 +261,18 @@ export function rescheduleReminders(accountId: string | undefined, settings: Rem
   return promise;
 }
 function activateReminderAccountNow(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+  const current = ownerGuard(accountId);
   return inOrder(async () => {
+    assertReminderOwner(current);
     if (Platform.OS === 'web') return readSettings(accountId, settings);
     const module = await notifications();
     const optedIn = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
     const permission = permissionState(module, await module.getPermissionsAsync());
+    assertReminderOwner(current);
     if (optedIn && permission === 'granted') {
-      try { await reconcileSchedule(module, accountId, settings); } catch {
+      try { await reconcileSchedule(module, accountId, settings, current); } catch {
         await cancelOwned(module, accountId).catch(() => undefined);
+        assertReminderOwner(current);
         throw new Error('Your reminders could not be restored. Toggle reminders on again in Profile.');
       }
     } else {
@@ -237,6 +283,13 @@ function activateReminderAccountNow(accountId?: string, settings?: ReminderSched
 }
 /** Restore an existing opt-in on account switch or launch, without prompting. */
 export function activateReminderAccount(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
+  // Stamp the switch at call time, not when its native work can finally
+  // get past an older account's system permission request.
+  if (!reminderOwnerKnown || activeReminderOwner !== accountId) {
+    reminderOwnerKnown = true;
+    activeReminderOwner = accountId;
+    ownerGeneration += 1;
+  }
   const result = activateReminderAccountNow(accountId, settings);
   supersedePendingReschedule(result);
   return result;

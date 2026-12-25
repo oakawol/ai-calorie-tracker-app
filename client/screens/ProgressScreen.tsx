@@ -296,7 +296,6 @@ export default function ProgressScreen() {
   // itself changes, not on every Progress render.
   const handleAddPhotoPress = useCallback(() => { if (photoBusyRef.current) return; setError(''); setCameraOpen(true); }, []);
   const bodyError = useCallback((owner: string | undefined, message: string) => { if (userRef.current === owner) setError(message); }, []);
-  const isCurrentOwner = useCallback((owner: string | undefined) => userRef.current === owner, []);
 
   const progressPhotoDate = (createdAt?: string): string => {
     if (!createdAt) return today;
@@ -507,7 +506,7 @@ export default function ProgressScreen() {
         {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
       </Card>
 
-      <BodyMeasurementsCard key={n.user?.id ?? 'guest'} userId={n.user?.id} unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={bodyError} isCurrentOwner={isCurrentOwner} />
+      <BodyMeasurementsCard key={n.user?.id ?? 'guest'} userId={n.user?.id} unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={bodyError} />
 
       {!!error && <FeedbackBanner kind="error" message={error} />}
       <ProgressPhotosCard userId={n.user?.id} onAddPhoto={handleAddPhotoPress} busy={photoBusy} />
@@ -595,11 +594,11 @@ export default function ProgressScreen() {
 // Granular cards: each picks only the slice it renders, so saving a body
 // measurement or a progress photo no longer rerenders the whole Progress
 // screen (chart, badges, garden) while this tab stays mounted.
-const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, unitSystem, today, profileBodyFatPct, onError, isCurrentOwner }: {
-  userId?: string; unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (owner: string | undefined, message: string) => void; isCurrentOwner: (owner: string | undefined) => boolean;
+const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, unitSystem, today, profileBodyFatPct, onError }: {
+  userId?: string; unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (owner: string | undefined, message: string) => void;
 }) {
   useAppTheme();
-  const d = useNutritionPick(['addBodyLog', 'bodyLogs', 'updateProfile']);
+  const d = useNutritionPick(['addBodyLog', 'bodyLogs']);
   const [bodyFat, setBodyFat] = useState('');
   const [waist, setWaist] = useState('');
   const [chest, setChest] = useState('');
@@ -653,12 +652,8 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ userId, 
       if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError(userId, 'Body fat should be between 5 and 60 percent.'); return; }
       savingBodyRef.current = true;
       setSavingBody(true);
-      void d.addBodyLog(entry).then(async () => {
+      void d.addBodyLog(entry).then(() => {
         setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError(userId, '');
-        if (entry.bodyFatPct !== undefined && isCurrentOwner(userId)) {
-          try { await d.updateProfile({ bodyFatPct: entry.bodyFatPct }); }
-          catch { onError(userId, 'Measurements saved. Body fat goal profile could not update.'); }
-        }
       }).catch((saveError) => onError(userId, saveError instanceof Error ? saveError.message : 'Could not save body log.'))
         .finally(() => { savingBodyRef.current = false; setSavingBody(false); });
     }} />

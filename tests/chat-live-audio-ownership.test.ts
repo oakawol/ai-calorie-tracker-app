@@ -113,6 +113,7 @@ it('modal background cancels socket and native work, inactive/foreground do not 
     visibleRef: ref(true), focusedRef: ref(true), interruptedRef, manualCloseRef: ref(false), closeTimerRef: ref(null),
     fatalRef: ref(false), startGenerationRef, socketGenerationRef, socketRef, stopNative, setState, setError,
     finishClose: vi.fn(), AppState, lifecycleBusyRef: ref(false), startRunRef: ref(null), runStart, transcriptRef: ref(transcript),
+    photoOpeningRef: ref(1), accountRef: ref('owner'),
   };
   const js = ts.transpileModule(interruption + retry + '\nreturn {interruptVoice,retry};', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const actual = new Function(...Object.keys(deps), js)(...Object.values(deps));

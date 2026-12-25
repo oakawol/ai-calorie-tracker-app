@@ -1,3 +1,4 @@
+import { readableDiaryContainers } from '../shared/diaryReadShape';
 import { createActivationTracker } from '../shared/resumeWork';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -176,7 +177,7 @@ const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(
 function normalizeDiaryData(input: unknown): AccountData | null {
   try {
     const value = input as AccountData & Record<string, unknown> & { workouts?: unknown; savedSessions?: unknown; workoutPlan?: unknown };
-    if (value && typeof value === 'object' && Array.isArray(value.logs) && Array.isArray(value.weights) && value.goals && value.profile) {
+    if (readableDiaryContainers(input)) {
       const completedDayData = normalizeCompletedDayData(value.completedDays, value.completedDayStates);
       value.completedDays = completedDayData.completedDays;
       value.completedDayStates = completedDayData.completedDayStates;
@@ -1575,7 +1576,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (log.chestCm !== undefined) merged.chestCm = log.chestCm;
         if (log.armCm !== undefined) merged.armCm = log.armCm;
         if (log.thighCm !== undefined) merged.thighCm = log.thighCm;
-        if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) return current;
+        // A new body-fat reading also updates the active calculation
+        // profile. Persist both in the same optimistic mutation; a
+        // delayed second update from Progress used to overwrite a newer
+        // setting after the first body log save finally completed.
+        const profile = log.bodyFatPct !== undefined && log.bodyFatPct !== current.profile.bodyFatPct
+          ? { ...current.profile, bodyFatPct: log.bodyFatPct } : current.profile;
+        const goals = profile === current.profile
+          ? current.goals : goalsForProfilePatch(current, profile, { bodyFatPct: log.bodyFatPct });
+        if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) {
+          return profile === current.profile ? current : { ...current, profile, goals };
+        }
         let placed = false;
         const bodyLogs = current.bodyLogs.flatMap(entry => {
           if (entry.date !== log.date) return [entry];
@@ -1583,7 +1594,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           placed = true;
           return [merged];
         });
-        return { ...current, bodyLogs: placed ? bodyLogs : [...bodyLogs, merged] };
+        return { ...current, bodyLogs: placed ? bodyLogs : [...bodyLogs, merged], profile, goals };
       });
     },
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
@@ -1949,11 +1960,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           || merged.fiber !== existing.fiber || merged.sugar !== existing.sugar
           || merged.saturatedFat !== existing.saturatedFat
           || merged.sodiumMg !== existing.sodiumMg
+          || merged.transFat !== existing.transFat || merged.addedSugar !== existing.addedSugar
           || merged.servingGrams !== existing.servingGrams
           || merged.micronutrients?.fiber_g !== existing.micronutrients?.fiber_g
           || merged.micronutrients?.sugar_g !== existing.micronutrients?.sugar_g
           || merged.micronutrients?.saturated_fat_g !== existing.micronutrients?.saturated_fat_g
-          || merged.micronutrients?.sodium_mg !== existing.micronutrients?.sodium_mg;
+          || merged.micronutrients?.sodium_mg !== existing.micronutrients?.sodium_mg
+          || merged.micronutrients?.trans_fat_g !== existing.micronutrients?.trans_fat_g
+          || merged.micronutrients?.added_sugar_g !== existing.micronutrients?.added_sugar_g;
         updated = nutritionChanged ? checkedFoodNutrition(merged) : merged;
         // A no change edit is not a diary change, so a completed day
         // stays completed. Only a real edit reopens the day below.

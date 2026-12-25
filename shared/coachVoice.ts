@@ -25,6 +25,43 @@ export function base64ToBytes(value: string): Uint8Array {
 
 export type CoachVoiceState = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'reconnecting' | 'error' | 'permission';
 
+function voiceRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function isCoachVoiceState(value: unknown): value is CoachVoiceState {
+  return typeof value === 'string' && ['connecting', 'listening', 'thinking', 'speaking', 'reconnecting', 'error', 'permission'].includes(value);
+}
+
+export function cleanCoachVoiceConversation(value: unknown, expectedId?: string | null) {
+  if (!voiceRecord(value) || typeof value.id !== 'string' || !value.id
+    || (expectedId && value.id !== expectedId)
+    || typeof value.title !== 'string'
+    || typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt)
+    || typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt)
+    || typeof value.messageCount !== 'number' || !Number.isInteger(value.messageCount) || value.messageCount < 0
+    || (value.lastMessage !== null && typeof value.lastMessage !== 'string')) return null;
+  return { id: value.id, title: value.title, createdAt: value.createdAt, updatedAt: value.updatedAt,
+    messageCount: value.messageCount, lastMessage: value.lastMessage };
+}
+
+export function cleanCoachVoiceMessages(value: unknown, knownIds: readonly string[], expectedId?: string | null) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set(knownIds);
+  return value.flatMap(message => {
+    if (!voiceRecord(message) || typeof message.id !== 'string' || !message.id || seen.has(message.id)
+      || (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string'
+      || typeof message.createdAt !== 'number' || !Number.isFinite(message.createdAt)
+      || (message.conversationId !== undefined && (typeof message.conversationId !== 'string'
+        || (expectedId && message.conversationId !== expectedId)))) return [];
+    seen.add(message.id);
+    return [{ id: message.id, role: message.role as 'user' | 'assistant', content: message.content,
+      createdAt: message.createdAt,
+      ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
+      ...(typeof message.conversationId === 'string' ? { conversationId: message.conversationId } : {}) }];
+  });
+}
+
 export function coachVoiceStatus(state: CoachVoiceState, muted: boolean): string {
   if (muted && state === 'listening') return 'Muted';
   switch (state) {

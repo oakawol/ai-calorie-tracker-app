@@ -662,6 +662,16 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     try { job.onCancel?.(); } catch { /* Cancellation is already complete. */ }
   }, [removeJob]);
 
+  const closeJob = useCallback((id: string) => {
+    const job = jobsRef.current.get(id);
+    if (!job) return;
+    // Dismissing an undelivered successful result is cancellation, not
+    // consumption. The caller may need to restore its hidden draft (e.g.
+    // replacing a packet photo). An error already notified onError.
+    if (job.status === 'ready') cancelJob(id);
+    else removeJob(id);
+  }, [cancelJob, removeJob]);
+
   useEffect(() => () => {
     aiJobOwnerGenerationRef.current += 1;
     jobsRef.current.forEach(job => {
@@ -703,7 +713,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
           job={foreground}
           onBackground={() => backgroundJob(foreground.id)}
           onCancel={() => cancelJob(foreground.id)}
-          onClose={() => removeJob(foreground.id)}
+          onClose={() => closeJob(foreground.id)}
           onContinue={() => openJob(foreground.id)}
         />
       )}

@@ -857,6 +857,7 @@ function deleteLegacyMessageDownloads(fs: FileSystemModule, messageId: string): 
     deleteFilesMatching(fs, new fs.Directory(fs.Paths.document, kind), name => name.startsWith(`${messageId}-`));
   }
   deleteEntry(new fs.File(fs.Paths.cache, `room-voice-${messageId}.m4a`));
+  deleteFilesMatching(fs, new fs.Directory(fs.Paths.cache), name => name.startsWith(`room-video-${messageId}.`));
 }
 
 export async function removeRoomDownloadsForMessage(
@@ -897,7 +898,7 @@ export async function clearRoomDownloadsForAccount(accountId: string | null | un
     deleteFilesMatching(fs, new fs.Directory(fs.Paths.document, kind), () => true);
   }
   deleteEntry(new fs.Directory(fs.Paths.cache, 'room-voice', chatMediaCacheAccountFolder(accountId)));
-  deleteFilesMatching(fs, new fs.Directory(fs.Paths.cache), name => name.startsWith('room-voice-') && name.endsWith('.m4a'));
+  deleteFilesMatching(fs, new fs.Directory(fs.Paths.cache), name => (name.startsWith('room-voice-') && name.endsWith('.m4a')) || (name.startsWith('room-video-') && !/-\d+-\d+\.[^.]+$/.test(name)));
 }
 
 
@@ -1429,8 +1430,13 @@ export async function roomMediaDownload(
 async function fetchRoomVideoSource(
   roomId: string,
   messageId: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<{ uri: string; headers: Record<string, string>; storage: 'cloud' | 'server'; expiresAt: number | null }> {
+  const account = activeChatMediaCacheAccount();
+  const current = () => isCurrent() && activeChatMediaCacheAccount() === account;
+  if (!current()) throw new Error('Chat account changed.');
   const token = await oracleSessionToken();
+  if (!current()) throw new Error('Chat account changed.');
   if (!token) throw new Error('Sign in again.');
   const fallback = {
     uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`,
@@ -1451,11 +1457,13 @@ async function fetchRoomVideoSource(
         headers: { Authorization: `Bearer ${token}` },
         signal: controller.signal,
       });
+      if (!current()) throw new Error('Chat account changed.');
       if (!response.ok) return fallback;
       // The deadline stays armed through the body read: headers
       // arriving used to disarm it, so a stalled body hung video
       // playback instead of falling back to the media route.
       body = await response.json() as typeof body;
+      if (!current()) throw new Error('Chat account changed.');
       if (controller.signal.aborted) return fallback;
     } finally {
       clearTimeout(timer);
@@ -1475,6 +1483,7 @@ async function fetchRoomVideoSource(
     }
     return fallback;
   } catch {
+    if (!current()) throw new Error('Chat account changed.');
     return fallback;
   }
 }
@@ -2779,7 +2788,7 @@ export async function roomVideoSource(
   roomId: string,
   messageId: string,
   message?: RoomMessage,
-  options?: { primeCache?: boolean; skipCache?: boolean },
+  options?: { primeCache?: boolean; skipCache?: boolean; isCurrent?: () => boolean },
 ): Promise<{ uri: string; headers: Record<string, string> }> {
   if (message && !options?.skipCache) {
     const saved = roomMediaCachedUriSync(roomId, message);
@@ -2790,7 +2799,7 @@ export async function roomVideoSource(
       void roomVideoFileUri(roomId, message).catch(() => undefined);
     }
   }
-  const source = await fetchRoomVideoSource(roomId, messageId);
+  const source = await fetchRoomVideoSource(roomId, messageId, options?.isCurrent);
   return { uri: source.uri, headers: source.headers };
 }
 

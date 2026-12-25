@@ -109,9 +109,31 @@ export async function saveRoomPhotoWithProgress(
           ));
         },
       );
-      const result = await download.downloadAsync();
+      const ownedUri = temporaryUri;
+      const nativeJob = download.downloadAsync();
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      void nativeJob.then(() => { settled = true; }, () => { settled = true; });
+      const result = await Promise.race([
+        nativeJob,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            try { void download.cancelAsync().catch(() => undefined); } catch { /* native task may have stopped */ }
+            reject(new Error('Photo download timed out. Please try again.'));
+          }, 600000);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+        if (!settled) {
+          // Native cancellation can finish long after the UI has
+          // offered Retry. Remove only this attempt's partial file
+          // again when that old task really settles.
+          const cleanup = async () => { try { await fileSystem.deleteAsync(ownedUri, { idempotent: true }); } catch { /* cleanup only */ } };
+          void nativeJob.then(cleanup, cleanup);
+        }
+      });
       if (!isCurrent()) return 'cancelled';
-      if (!result || result.status < 200 || result.status >= 300) {
+      if (!result || result.status !== 200) {
         throw new Error('Photo could not be downloaded. Check your internet connection and try again.');
       }
       size = await complete(fileUri);

@@ -13,7 +13,7 @@ import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
 import { ageFromDateOfBirth, formatWaterMl, HOME_NUTRIENT_PICKS, isValidClockTime, settingsSearchMatches } from '../../shared/appSettingsLogic';
-import { formatHeightDraft, heightDraftCm, mergeLateLoadedField } from '../../shared/profileDrafts';
+import { formatHeightDraft, heightDraftCm, mergeLateLoadedField, parseLocalPersonalInfo } from '../../shared/profileDrafts';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -202,6 +202,12 @@ export default function SettingsScreen() {
   const phoneDirtyRef = useRef(false);
   const dobDirtyRef = useRef(false);
   const localLoadedOwnerRef = useRef<string | null>(null);
+  const [localLoadedOwner, setLocalLoadedOwner] = useState<string | null>(null);
+  const localDraftOwnerRef = useRef<string | null>(null);
+  const [localReadAttempt, setLocalReadAttempt] = useState(0);
+  const [localReadFailed, setLocalReadFailed] = useState(false);
+  const phoneEditVersion = useRef(0);
+  const dobEditVersion = useRef(0);
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [savingPersonal, setSavingPersonal] = useState(false);
@@ -213,30 +219,36 @@ export default function SettingsScreen() {
   useEffect(() => {
     let active = true;
     const ownerKey = n.user?.id ?? 'guest';
-    dobOwnerRef.current = null;
-    phoneDirtyRef.current = false;
-    dobDirtyRef.current = false;
+    // A retry within the same account keeps typed drafts, but a switch
+    // must never carry another person's phone/date into the form.
+    if (localDraftOwnerRef.current !== ownerKey) {
+      localDraftOwnerRef.current = ownerKey;
+      dobOwnerRef.current = null;
+      phoneDirtyRef.current = false;
+      dobDirtyRef.current = false;
+      phoneEditVersion.current += 1;
+      dobEditVersion.current += 1;
+      setPhone('');
+      setDob('');
+    }
     localLoadedOwnerRef.current = null;
-    setPhone('');
-    setDob('');
+    setLocalLoadedOwner(null);
+    setLocalReadFailed(false);
     void AsyncStorage.removeItem(OLD_LOCAL_KEY).catch(() => undefined);
     void AsyncStorage.getItem(localKey(n.user?.id)).then((raw) => {
-      if (!active) return;
+      if (!active || latestAccountRef.current !== n.user?.id) return;
+      const parsed = parseLocalPersonalInfo(raw);
+      // A late load must not erase fields typed while storage was reading.
+      setPhone(current => mergeLateLoadedField(current, parsed.phone, phoneDirtyRef.current));
+      setDob(current => mergeLateLoadedField(current, parsed.dob, dobDirtyRef.current));
       dobOwnerRef.current = ownerKey;
       localLoadedOwnerRef.current = ownerKey;
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw) as { phone?: string; dob?: string };
-        // A late load must not erase a phone or date typed while
-        // storage was still reading. The typed draft wins.
-        setPhone(current => mergeLateLoadedField(current, parsed.phone ?? '', phoneDirtyRef.current));
-        setDob(current => mergeLateLoadedField(current, parsed.dob ?? '', dobDirtyRef.current));
-      } catch {
-        return;
-      }
-    }).catch(() => { if (active) { dobOwnerRef.current = ownerKey; localLoadedOwnerRef.current = ownerKey; } });
+      // The same render must contain loaded field values and permission to
+      // save. A tap from a pre-hydration render cannot overwrite the record.
+      setLocalLoadedOwner(ownerKey);
+    }).catch(() => { if (active && latestAccountRef.current === n.user?.id) setLocalReadFailed(true); });
     return () => { active = false; };
-  }, [n.user?.id]);
+  }, [n.user?.id, localReadAttempt]);
 
   // Age from date of birth changes only when Save is pressed below.
   // Typing a date must never mutate the saved profile.
@@ -341,7 +353,7 @@ export default function SettingsScreen() {
   useEffect(() => {
     let active = true;
     void getReminderSettings(n.user?.id, settings).then(reminder => {
-      if (active && settings.automaticReminders !== reminder.enabled) {
+      if (active && latestAccountRef.current === n.user?.id && settings.automaticReminders !== reminder.enabled) {
         void n.updateAppSettings({ automaticReminders: reminder.enabled }).catch(() => undefined);
       }
     }).catch(() => undefined);
@@ -440,9 +452,9 @@ export default function SettingsScreen() {
               <Field label="Full name" value={name} onChange={setName} autoCapitalize="words" />
               <Field label="Email" value={n.user?.email ?? 'Not signed in'} onChange={() => undefined} readOnly />
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
-              <Field label="Phone with country code" value={phone} onChange={(value) => { phoneDirtyRef.current = true; setPhone(value); }} keyboardType="phone-pad" />
+              <Field label="Phone with country code" value={phone} onChange={(value) => { phoneDirtyRef.current = true; phoneEditVersion.current++; setPhone(value); }} keyboardType="phone-pad" />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth year month day" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; dobDirtyRef.current = true; setDob(value); }} keyboardType="numbers-and-punctuation" />
+              <Field label="Date of birth year month day" value={dob} onChange={(value) => { dobOwnerRef.current = n.user?.id ?? 'guest'; dobDirtyRef.current = true; setDob(value); dobEditVersion.current++; }} keyboardType="numbers-and-punctuation" />
               <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
@@ -463,8 +475,11 @@ export default function SettingsScreen() {
               <Field label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'} value={heightInput} onChange={setHeightInput} keyboardType="decimal-pad" />
               <Button title="Save personal info" disabled={savingPersonal} onPress={() => {
                 if (savingPersonalRef.current) return;
-                if (localLoadedOwnerRef.current !== (n.user?.id ?? 'guest')) {
-                  setMessage('Phone and date of birth are still loading on this device. Try Save again in a moment.');
+                if (localLoadedOwnerRef.current !== (n.user?.id ?? 'guest') || localLoadedOwner !== (n.user?.id ?? 'guest')) {
+                  if (localReadFailed) {
+                    setLocalReadAttempt(attempt => attempt + 1);
+                    setMessage('Phone and date of birth could not be read. Retrying safely; tap Save again after they load.');
+                  } else setMessage('Phone and date of birth are still loading on this device. Try Save again in a moment.');
                   return;
                 }
                 const heightCm = Math.round(heightDraftCm(heightInput, heightUnit) * 10) / 10;
@@ -485,6 +500,8 @@ export default function SettingsScreen() {
                   setMessage('Date of birth should give an age between 18 and 100 years.'); return;
                 }
                 const ownerAtTap = n.user?.id;
+                const phoneVersionAtTap = phoneEditVersion.current;
+                const dobVersionAtTap = dobEditVersion.current;
                 savingPersonalRef.current = true;
                 setSavingPersonal(true);
                 void (async () => {
@@ -498,12 +515,19 @@ export default function SettingsScreen() {
                     if (dobAge !== null && dobAge !== n.profile.age) patch.age = dobAge;
                     if (Object.keys(patch).length) await n.updateProfile(patch);
                     profileSaved = true;
+                    if (latestAccountRef.current !== ownerAtTap) return;
                     await saveLocal(cleanPhone, cleanDob, ownerAtTap);
                     if (latestAccountRef.current !== ownerAtTap) return;
-                    phoneDirtyRef.current = false;
-                    dobDirtyRef.current = false;
-                    setPhone(cleanPhone);
-                    setDob(cleanDob);
+                    // Newer keystrokes during an in-flight save belong to
+                    // the next save, not the older normalized payload.
+                    if (phoneEditVersion.current === phoneVersionAtTap) {
+                      phoneDirtyRef.current = false;
+                      setPhone(cleanPhone);
+                    }
+                    if (dobEditVersion.current === dobVersionAtTap) {
+                      dobDirtyRef.current = false;
+                      setDob(cleanDob);
+                    }
                     setMessage('Personal info saved. Phone and date of birth stay on this device.', 'success');
                   } catch (error) {
                     if (latestAccountRef.current !== ownerAtTap) return;

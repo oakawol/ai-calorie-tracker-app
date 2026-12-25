@@ -48,7 +48,7 @@ describe('Round11 account and viewport ownership',()=>{
       activeRoom:{id:'r'},fullImage:{message:{id:'p',deleted:false,queued:false}},composerRoomCurrent:()=>true,
       captureAccount:()=>({}),isCapturedAccountCurrent:()=>true,activeRoomRef:{current:'r'},
       renderedFullImageRequest:4,fullImageRequestRef:{current:4},fullImageRef:{current:{message:{id:'p'}}},
-      latestLiveMessage:()=>({id:'p'}),setFullImageReply:clear,setFullImageReplySent:sent,setFullImageReplySending:sending,
+      latestLiveMessage:()=>({id:'p'}),resolveViewerMessage:()=>({id:'p'}),setFullImageReply:clear,setFullImageReplySent:sent,setFullImageReplySending:sending,
       runChatToggleCommand:async()=>false,newClientMessageId:()=> 'c',enqueueMessage,hapticStrongSelection:vi.fn(),setError:vi.fn(),
     });
     callback();callback();await vi.waitFor(()=>expect(enqueueMessage).toHaveBeenCalledTimes(1));

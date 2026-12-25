@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { pipeline } from 'node:stream/promises';
 import { weeklyReportPdf } from './report.mjs';
 import { loginCodeEmailHtml } from './email-template.mjs';
 import {
@@ -10882,6 +10883,31 @@ async function sha256File(filePath) {
   for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
   return hash.digest('hex');
 }
+// A crash, disk cleanup or truncated write can leave the SQLite
+// receipt ahead of the real part file. Never tell the client to skip
+// bytes that no longer exist when it resumes or tries to finish.
+function reconcileVideoUploadParts(row, allowProcessing = false) {
+  if (!row || !(['uploading', 'failed'].includes(row.state) || (allowProcessing && row.state === 'processing'))) return row;
+  const old = videoUploadReceived(row);
+  const received = old.filter(part => {
+    const filePath = videoUploadPartPath(row.id, part);
+    const expected = Math.min(row.part_bytes, row.total_bytes - (part - 1) * row.part_bytes);
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile() && stat.size === expected) return true;
+      if (stat.isFile()) fs.unlinkSync(filePath);
+    } catch {}
+    return false;
+  });
+  if (received.length === old.length) return row;
+  const hashes = videoUploadPartHashes(row);
+  for (const part of old) if (!received.includes(part)) delete hashes[String(part)];
+  const receivedJson = JSON.stringify(received);
+  const hashesJson = JSON.stringify(hashes);
+  db.prepare('UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ? WHERE id = ?')
+    .run(receivedJson, hashesJson, row.id);
+  return { ...row, received_json: receivedJson, part_hashes_json: hashesJson };
+}
 function videoUploadStatus(row) {
   const receivedParts = videoUploadReceived(row);
   return {
@@ -10916,6 +10942,7 @@ function cleanupExpiredVideoUploads() {
     WHERE state = 'processing' AND updated_at <= ? AND expires_at > ?
     ORDER BY updated_at ASC LIMIT 50`).all(at - 2 * 60 * 60 * 1000, at);
   for (const row of staleProcessing) {
+    if (videoUploadCompleteLocks.has(row.id)) continue;
     db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ? WHERE id = ? AND state = 'processing'").run(at, row.id);
   }
   const rows = db.prepare(`
@@ -10923,6 +10950,7 @@ function cleanupExpiredVideoUploads() {
     WHERE state IN ('uploading', 'failed', 'processing') AND expires_at <= ?
     ORDER BY expires_at ASC LIMIT 50`).all(at);
   for (const row of rows) {
+    if (videoUploadCompleteLocks.has(row.id)) continue;
     deleteVideoUploadFiles(row.id);
     db.prepare("UPDATE room_video_uploads SET state = 'expired', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ?").run(at, row.id);
   }
@@ -10936,14 +10964,20 @@ function cleanupExpiredVideoUploads() {
   }
 }
 const videoUploadCompleteLocks = new Map();
-async function completeVideoUpload(row) {
+async function completeVideoUpload(row, user) {
   const existing = videoUploadCompleteLocks.get(row.id);
   if (existing) return existing;
-  const promise = completeVideoUploadInternal(row).finally(() => videoUploadCompleteLocks.delete(row.id));
+  const promise = completeVideoUploadInternal(row, user).finally(() => videoUploadCompleteLocks.delete(row.id));
   videoUploadCompleteLocks.set(row.id, promise);
   return promise;
 }
-async function completeVideoUploadInternal(row) {
+async function completeVideoUploadInternal(row, user) {
+  if (!sessionStillExists(user) || user.id !== row.user_id) {
+    const error = new Error('Sign in again.'); error.code = 'session_gone'; throw error;
+  }
+  if (['cancelled', 'expired'].includes(row.state) || (row.state !== 'complete' && row.expires_at <= now())) {
+    const error = new Error('Video upload expired. Open the app to resume it.'); error.code = 'upload_expired'; throw error;
+  }
   const existingMessage = row.message_id
     ? db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.message_id)
     : db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
@@ -10954,8 +10988,10 @@ async function completeVideoUploadInternal(row) {
     deleteVideoUploadFiles(row.id);
     return existingMessage;
   }
+  row = reconcileVideoUploadParts(row, true);
   const received = new Set(videoUploadReceived(row));
   if (received.size !== row.part_count) {
+    if (row.state === 'processing') db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ? WHERE id = ?").run(now(), row.id);
     const error = new Error('Video upload is not complete yet.');
     error.code = 'upload_incomplete';
     error.receivedParts = [...received];
@@ -10979,49 +11015,49 @@ async function completeVideoUploadInternal(row) {
     media_source_temporary: 1,
   };
   const assembledPath = path.join(CHAT_MEDIA_DIR, `${messageRow.id}.assembled-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
-  let out = null;
   try {
     fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
-    out = fs.createWriteStream(assembledPath, { mode: 0o600 });
-    let writeError = null;
-    out.on('error', err => { writeError = err; });
     let assembledBytes = 0;
-    for (let part = 1; part <= row.part_count; part += 1) {
-      if (writeError) throw writeError;
-      const partPath = videoUploadPartPath(row.id, part);
-      const expected = Math.min(row.part_bytes, row.total_bytes - (part - 1) * row.part_bytes);
-      const stat = fs.statSync(partPath);
-      if (!stat.isFile() || stat.size !== expected) throw new Error('Video upload part is missing.');
-      assembledBytes += stat.size;
-      const partHash = crypto.createHash('sha256');
-      await new Promise((resolve, reject) => {
-        const input = fs.createReadStream(partPath);
-        input.on('data', chunk => partHash.update(chunk));
-        input.on('error', reject);
-        input.on('end', resolve);
-        input.pipe(out, { end: false });
-      });
-      if (writeError) throw writeError;
-      const expectedHash = videoUploadPartHashes(row)[String(part)];
-      if (expectedHash && partHash.digest('hex') !== expectedHash) {
-        try { fs.unlinkSync(partPath); } catch {}
-        const hashes = videoUploadPartHashes(row);
-        delete hashes[String(part)];
-        const receivedParts = videoUploadReceived(row).filter(value => value !== part);
-        db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-          .run(JSON.stringify(receivedParts), JSON.stringify(hashes), now(), row.id);
-        const error = new Error('One video part failed its safety check. It will upload again automatically.');
-        error.code = 'upload_incomplete';
-        error.receivedParts = receivedParts;
-        throw error;
+    // A writable error (disk full, permission, I/O) must reject the
+    // entire assembly even while a source stream is paused for backpressure.
+    // The pipeline destroys both sides and closes their file descriptors.
+    await pipeline(async function* ({ signal }) {
+      for (let part = 1; part <= row.part_count; part += 1) {
+        const partPath = videoUploadPartPath(row.id, part);
+        const expected = Math.min(row.part_bytes, row.total_bytes - (part - 1) * row.part_bytes);
+        const stat = fs.statSync(partPath, { throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.size !== expected) {
+          const fresh = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(row.id);
+          const reconciled = reconcileVideoUploadParts(fresh, true);
+          const error = new Error('Video upload part is missing. It will upload again automatically.');
+          error.code = 'upload_incomplete';
+          error.receivedParts = videoUploadReceived(reconciled);
+          throw error;
+        }
+        const partHash = crypto.createHash('sha256');
+        let partBytes = 0;
+        for await (const chunk of fs.createReadStream(partPath, { signal })) {
+          partHash.update(chunk);
+          partBytes += chunk.length;
+          if (partBytes > expected) break;
+          yield chunk;
+        }
+        const expectedHash = videoUploadPartHashes(row)[String(part)];
+        if (partBytes !== expected || (expectedHash && partHash.digest('hex') !== expectedHash)) {
+          try { fs.unlinkSync(partPath); } catch {}
+          const hashes = videoUploadPartHashes(row);
+          delete hashes[String(part)];
+          const receivedParts = videoUploadReceived(row).filter(value => value !== part);
+          db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ? AND token_hash = ? AND state = 'processing'")
+            .run(JSON.stringify(receivedParts), JSON.stringify(hashes), now(), row.id, row.token_hash);
+          const error = new Error('One video part failed its safety check. It will upload again automatically.');
+          error.code = 'upload_incomplete';
+          error.receivedParts = receivedParts;
+          throw error;
+        }
+        assembledBytes += partBytes;
       }
-    }
-    await new Promise((resolve, reject) => {
-      if (writeError) { reject(writeError); return; }
-      out.once('error', reject);
-      out.end(resolve);
-    });
-    out = null;
+    }, fs.createWriteStream(assembledPath, { mode: 0o600 }));
     if (assembledBytes !== row.total_bytes) throw new Error('Video upload size does not match.');
     const head = readRoomMediaHead(assembledPath);
     const detected = detectRoomMediaFormat(head, null, null, 'video')
@@ -11039,9 +11075,15 @@ async function completeVideoUploadInternal(row) {
     messageRow.media_height = probe.height || null;
     messageRow.media_original_mime = detected.mimeType;
     messageRow.media_format = detected.label;
-    if (!userStillExists(row.user_id) || !roomMember(row.room_id, row.user_id)) {
+    if (!sessionStillExists(user) || !roomMember(row.room_id, row.user_id)) {
       const error = new Error('Sign in again.');
       error.code = 'session_gone';
+      throw error;
+    }
+    const fresh = db.prepare('SELECT token_hash, state FROM room_video_uploads WHERE id = ?').get(row.id);
+    if (!fresh || fresh.token_hash !== row.token_hash || fresh.state !== 'processing') {
+      const error = new Error('Video upload expired. Open the app to resume it.');
+      error.code = 'upload_expired';
       throw error;
     }
     const completeQuota = roomMediaQuotaDenied(row.room_id, row.user_id, row.total_bytes);
@@ -11089,17 +11131,17 @@ async function completeVideoUploadInternal(row) {
     });
     return messageRow;
   } catch (error) {
-    if (out) try { out.destroy(); } catch {}
     try { fs.unlinkSync(assembledPath); } catch {}
     if (videoCompleteRetryable(error)) {
       error.retryable = true;
-      if (!error.receivedParts) error.receivedParts = videoUploadReceived(row);
-      db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND state != 'complete'")
-        .run(now(), now() + 86400000, row.id);
+      const fresh = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(row.id);
+      if (!error.receivedParts) error.receivedParts = videoUploadReceived(fresh);
+      db.prepare("UPDATE room_video_uploads SET state = 'uploading', updated_at = ?, expires_at = MAX(expires_at, ?) WHERE id = ? AND token_hash = ? AND state IN ('uploading', 'processing')")
+        .run(now(), now() + 86400000, row.id, row.token_hash);
     } else {
-      deleteVideoUploadFiles(row.id);
-      db.prepare("UPDATE room_video_uploads SET state = 'failed', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ? AND state != 'complete'")
-        .run(now(), row.id);
+      const failed = db.prepare("UPDATE room_video_uploads SET state = 'failed', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ? AND token_hash = ? AND state IN ('uploading', 'processing')")
+        .run(now(), row.id, row.token_hash);
+      if (failed.changes) deleteVideoUploadFiles(row.id);
     }
     throw error;
   }
@@ -12033,6 +12075,7 @@ const server = http.createServer(async (req, res) => {
         let upload = db.prepare('SELECT * FROM room_video_uploads WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
         if (upload?.state === 'processing') return json(res, 503, { error: 'Video upload is finishing. Wait a moment.', retryable: true });
+        upload = reconcileVideoUploadParts(upload);
         if (!upload || upload.state !== 'uploading') {
           const videoQuota = roomMediaQuotaDenied(roomId, user.id, totalBytes);
           if (videoQuota) return json(res, videoQuota.status, { error: videoQuota.error });
@@ -12086,10 +12129,11 @@ const server = http.createServer(async (req, res) => {
       const videoSessionMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/video-uploads\/([0-9a-f-]{36})(?:\/(complete))?$/i);
       if (videoSessionMatch && (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE')) {
         const roomId = videoSessionMatch[1];
-        const upload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ? AND room_id = ? AND user_id = ?')
+        let upload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ? AND room_id = ? AND user_id = ?')
           .get(videoSessionMatch[2], roomId, user.id);
         if (!upload || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Video upload not found.' });
         if (req.method === 'GET') {
+          upload = reconcileVideoUploadParts(upload);
           const message = upload.message_id ? db.prepare('SELECT * FROM room_messages WHERE id = ?').get(upload.message_id) : null;
           return json(res, 200, {
             ok: true,
@@ -12099,20 +12143,29 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'DELETE') {
           if (upload.state === 'processing') return json(res, 409, { error: 'Video upload is finishing and cannot be cancelled now.' });
+          // Cancellation reconciles a landed message by its identity.
+          // Never change a complete marker back into an upload state.
+          if (upload.state === 'complete') return json(res, 200, { ok: true, state: 'complete', messageId: upload.message_id });
           deleteVideoUploadFiles(upload.id);
-          db.prepare("UPDATE room_video_uploads SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now(), upload.id);
+          db.prepare("UPDATE room_video_uploads SET state = 'cancelled', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ?").run(now(), upload.id);
           return json(res, 200, { ok: true, state: 'cancelled' });
         }
         if (req.method === 'POST' && videoSessionMatch[3] === 'complete') {
           try {
-            const messageRow = await completeVideoUpload(upload);
-            const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
+            const messageRow = await completeVideoUpload(upload, user);
+            if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+            if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Video upload not found.' });
+            const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id);
+            const freshMessage = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageRow.id, roomId);
+            if (!freshUpload || !freshMessage) return json(res, 404, { error: 'Video upload not found.' });
             return json(res, 200, {
               ok: true,
               ...videoUploadStatus(freshUpload),
-              message: existingMessageBody(roomId, messageRow, user.id).message,
+              message: existingMessageBody(roomId, freshMessage, user.id).message,
             });
           } catch (error) {
+            if (error?.code === 'session_gone') return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+            if (error?.code === 'upload_expired') return json(res, 410, { error: error.message, code: 'upload_expired' });
             if (error?.code === 'upload_incomplete' || videoCompleteRetryable(error)) {
               return json(res, 409, { error: error.message, receivedParts: error.receivedParts || videoUploadReceived(upload), retryable: true });
             }
@@ -12595,45 +12648,56 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`room-wallpaper:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many background changes. Please wait a moment.' });
         if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
-        return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
-        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
-        const updatedAt = now();
-        if (body.kind === 'preset') {
-          if (!ROOM_WALLPAPER_PRESETS.has(body.id)) return json(res, 400, { error: 'That background preset is not valid.' });
-          db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = ?, wallpaper_mime = NULL, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
-            .run('preset', body.id, memberName(member), updatedAt, roomId);
-          await removeRoomImageVariants('wallpaper', roomId);
-        } else if (body.kind === 'photo') {
-          const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
-          const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
-          if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
-          const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600);
-          if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
+        return await roomAssetLock.run(`wallpaper:${roomId}`, async () => {
+          let currentMember = roomMember(roomId, user.id);
+          if (!sessionStillExists(user) || !currentMember) return json(res, 404, { error: 'Room not found.' });
+          const updatedAt = Math.max(now(), (db.prepare('SELECT wallpaper_updated_at AS updated_at FROM rooms WHERE id = ?').get(roomId)?.updated_at || 0) + 1);
+          let keepPath = null;
+          if (body.kind === 'preset') {
+            if (!ROOM_WALLPAPER_PRESETS.has(body.id)) return json(res, 400, { error: 'That background preset is not valid.' });
+            db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = ?, wallpaper_mime = NULL, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
+              .run('preset', body.id, memberName(currentMember), updatedAt, roomId);
+          } else if (body.kind === 'photo') {
+            const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
+            const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
+            if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
+            const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600);
+            if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
+            currentMember = roomMember(roomId, user.id);
+            if (!sessionStillExists(user) || !currentMember) return json(res, 404, { error: 'Room not found.' });
+            const finalPath = roomWallpaperPath(roomId, normalized.mimeType);
+            const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+            try {
+              fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
+              fs.renameSync(tempPath, finalPath);
+            } catch (error) {
+              try { fs.unlinkSync(tempPath); } catch {}
+              throw error;
+            }
+            keepPath = finalPath;
+            db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = NULL, wallpaper_mime = ?, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
+              .run('photo', normalized.mimeType, memberName(currentMember), updatedAt, roomId);
+          } else {
+            return json(res, 400, { error: 'That background type is not valid.' });
+          }
+          const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+          const wallpaper = serializeWallpaper(updatedRoom);
+          const wallpaperLabel = body.kind === 'preset' && typeof body.id === 'string'
+            ? ` to ${body.id.replace(/^oled-/, 'OLED ').replace(/-/g, ' ')}`
+            : '';
+          const message = insertSystemMessage(roomId, currentMember, `${memberName(currentMember)} changed the chat wallpaper${wallpaperLabel}`);
+          broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
+          broadcastToRoom(roomId, { type: 'message', roomId, message });
+          // No await between metadata and its history row. Room/account deletion
+          // during variant cleanup cannot recreate an orphan history row.
+          await removeRoomImageVariants('wallpaper', roomId, keepPath);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
-          const finalPath = roomWallpaperPath(roomId, normalized.mimeType);
-          const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-          fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
-          fs.renameSync(tempPath, finalPath);
-          await removeRoomImageVariants('wallpaper', roomId, finalPath);
-          db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = NULL, wallpaper_mime = ?, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
-            .run('photo', normalized.mimeType, memberName(member), updatedAt, roomId);
-        } else {
-          return json(res, 400, { error: 'That background type is not valid.' });
-        }
-        const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
-        const wallpaper = serializeWallpaper(updatedRoom);
-        const wallpaperLabel = body.kind === 'preset' && typeof body.id === 'string'
-          ? ` to ${body.id.replace(/^oled-/, 'OLED ').replace(/-/g, ' ')}`
-          : '';
-        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the chat wallpaper${wallpaperLabel}`);
-        broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
-        broadcastToRoom(roomId, { type: 'message', roomId, message });
-        return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
+          return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId), user.id, foregroundUserIds()) });
         });
       }
       if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
         if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
-        return roomAssetLock.run(`wallpaper:${roomId}`, async () => {
+        return await roomAssetLock.run(`wallpaper:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
           if (!sessionStillExists(user) || !freshRoom || !roomMember(roomId, user.id) || freshRoom.wallpaper_kind !== 'photo' || !freshRoom.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
           let buffer;
@@ -12652,53 +12716,62 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`room-icon:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many icon changes. Please wait a moment.' });
         if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
-        return roomAssetLock.run(`icon:${roomId}`, async () => {
-        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
-        const updatedAt = now();
-        if (body.kind === 'none') {
-          db.prepare('UPDATE rooms SET icon_kind = NULL, icon_value = NULL, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run(memberName(member), updatedAt, roomId);
-          await removeRoomImageVariants('icon', roomId);
-        } else if (body.kind === 'emoji') {
-          const value = typeof body.value === 'string' ? body.value.trim() : '';
-          if (!isSingleEmoji(value)) return json(res, 400, { error: 'Choose one emoji.' });
-          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('emoji', value, memberName(member), updatedAt, roomId);
-          await removeRoomImageVariants('icon', roomId);
-        } else if (body.kind === 'preset') {
-          const value = typeof body.value === 'string' ? body.value : '';
-          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(value)) return json(res, 400, { error: 'That icon preset is not valid.' });
-          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('preset', value, memberName(member), updatedAt, roomId);
-          await removeRoomImageVariants('icon', roomId);
-        } else if (body.kind === 'photo') {
-          const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
-          const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
-          if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
-          const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 512);
-          if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
+        return await roomAssetLock.run(`icon:${roomId}`, async () => {
+          let currentMember = roomMember(roomId, user.id);
+          if (!sessionStillExists(user) || !currentMember) return json(res, 404, { error: 'Room not found.' });
+          const updatedAt = Math.max(now(), (db.prepare('SELECT icon_updated_at AS updated_at FROM rooms WHERE id = ?').get(roomId)?.updated_at || 0) + 1);
+          let keepPath = null;
+          if (body.kind === 'none') {
+            db.prepare('UPDATE rooms SET icon_kind = NULL, icon_value = NULL, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+              .run(memberName(currentMember), updatedAt, roomId);
+          } else if (body.kind === 'emoji') {
+            const value = typeof body.value === 'string' ? body.value.trim() : '';
+            if (!isSingleEmoji(value)) return json(res, 400, { error: 'Choose one emoji.' });
+            db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+              .run('emoji', value, memberName(currentMember), updatedAt, roomId);
+          } else if (body.kind === 'preset') {
+            const value = typeof body.value === 'string' ? body.value : '';
+            if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(value)) return json(res, 400, { error: 'That icon preset is not valid.' });
+            db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+              .run('preset', value, memberName(currentMember), updatedAt, roomId);
+          } else if (body.kind === 'photo') {
+            const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
+            const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
+            if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
+            const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 512);
+            if (normalized.metadataReject) return json(res, 422, { error: 'That photo carries private metadata that could not be removed safely.', code: 'image_metadata_unstripped' });
+            currentMember = roomMember(roomId, user.id);
+            if (!sessionStillExists(user) || !currentMember) return json(res, 404, { error: 'Room not found.' });
+            const finalPath = roomIconPath(roomId, normalized.mimeType);
+            const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+            try {
+              fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
+              fs.renameSync(tempPath, finalPath);
+            } catch (error) {
+              try { fs.unlinkSync(tempPath); } catch {}
+              throw error;
+            }
+            keepPath = finalPath;
+            db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = NULL, icon_mime = ?, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+              .run('photo', normalized.mimeType, memberName(currentMember), updatedAt, roomId);
+          } else {
+            return json(res, 400, { error: 'That icon type is not valid.' });
+          }
+          const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+          const icon = serializeRoomIcon(updatedRoom);
+          const message = insertSystemMessage(roomId, currentMember, `${memberName(currentMember)} changed the group icon`);
+          broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
+          broadcastToRoom(roomId, { type: 'message', roomId, message });
+          // No await between metadata and its history row. Room/account deletion
+          // during variant cleanup cannot recreate an orphan history row.
+          await removeRoomImageVariants('icon', roomId, keepPath);
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
-          const finalPath = roomIconPath(roomId, normalized.mimeType);
-          const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-          fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
-          fs.renameSync(tempPath, finalPath);
-          await removeRoomImageVariants('icon', roomId, finalPath);
-          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = NULL, icon_mime = ?, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('photo', normalized.mimeType, memberName(member), updatedAt, roomId);
-        } else {
-          return json(res, 400, { error: 'That icon type is not valid.' });
-        }
-        const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
-        const icon = serializeRoomIcon(updatedRoom);
-        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the group icon`);
-        broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
-        broadcastToRoom(roomId, { type: 'message', roomId, message });
-        return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
+          return json(res, 200, { ok: true, icon, message, room: roomSummary(db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId), user.id, foregroundUserIds()) });
         });
       }
       if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
         if (!memoryRateLimit(`room-asset-media:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo requests. Please wait a moment.' });
-        return roomAssetLock.run(`icon:${roomId}`, async () => {
+        return await roomAssetLock.run(`icon:${roomId}`, async () => {
           const freshRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
           if (!sessionStillExists(user) || !freshRoom || !roomMember(roomId, user.id) || freshRoom.icon_kind !== 'photo' || !freshRoom.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
           let buffer;
@@ -14115,8 +14188,16 @@ const server = http.createServer(async (req, res) => {
             // failed send never leaves an empty chat in the list.
             if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
             if (conversationDeleted()) throw new ScannerError(404, deletedChatBody.error, deletedChatBody.code);
-            const conversation = existingConversation || createChatConversation(user.id);
-            if (!conversation) throw new ScannerError(401, 'Sign in again.', 'session_gone');
+            // The user may rename this chat, or start a voice turn, while
+            // the text provider is working. Use the committed conversation
+            // metadata rather than the captured pre-provider title.
+            const conversation = existingConversation
+              ? getChatConversation(user.id, existingConversation.id)
+              : createChatConversation(user.id);
+            if (!conversation) {
+              if (existingConversation) throw new ScannerError(404, deletedChatBody.error, deletedChatBody.code);
+              throw new ScannerError(401, 'Sign in again.', 'session_gone');
+            }
             const priorUserTurns = db.prepare(
               "SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'",
             ).get(user.id, conversation.id).count;

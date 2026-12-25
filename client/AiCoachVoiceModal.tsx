@@ -24,7 +24,7 @@ import {
   nextAssistantPlaybackWindow, normalizeCaptionSpacing,
   pcm16Level, shouldLocalBargeIn, subtractEchoReference,
   loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
-  COACH_VOICE_START_FAILED_MESSAGE,
+  COACH_VOICE_START_FAILED_MESSAGE, cleanCoachVoiceConversation, cleanCoachVoiceMessages, isCoachVoiceState,
   type CoachVoiceAudioMode, type CoachVoiceState,
 } from '../shared/coachVoice';
 import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
@@ -394,7 +394,16 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     const generation = socketGenerationRef.current + 1;
     socketGenerationRef.current = generation;
     const ownerAtConnect = accountRef.current;
-    const token = await oracleSessionToken();
+    let token: string | null;
+    try { token = await oracleSessionToken(); }
+    catch {
+      if (generation === socketGenerationRef.current && accountRef.current === ownerAtConnect && canRunVoice()) {
+        stopNative();
+        setState('error');
+        setError('Voice chat could not access your session. Tap Retry to talk again.');
+      }
+      return;
+    }
     if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || !canRunVoice()) return;
     if (!token) {
       stopNative();
@@ -429,9 +438,20 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     socketRef.current = null;
     readyRef.current = false;
     try { previousSocket?.close(); } catch { /* gone */ }
-    const socket = new WebSocket(url);
-    socketRef.current = socket;
     if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
+    connectTimerRef.current = null;
+    let socket: WebSocket;
+    try { socket = new WebSocket(url); }
+    catch {
+      // Native WebSocket construction can throw before handlers exist.
+      // A reconnect timer calls connect without an awaiting startup.
+      if (scheduleReconnect()) return;
+      stopNative();
+      setState('error');
+      setError('Voice chat could not connect. Check your internet and tap Retry.');
+      return;
+    }
+    socketRef.current = socket;
     connectTimerRef.current = setTimeout(() => {
       if (generation !== socketGenerationRef.current || readyRef.current || manualCloseRef.current) return;
       try { socket.close(); } catch { /* gone */ }
@@ -470,11 +490,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
         connectTimerRef.current = null;
         if (typeof payload.conversationId === 'string') activeConversationRef.current = payload.conversationId;
-        if (payload.conversation) {
+        const conversation = cleanCoachVoiceConversation(payload.conversation, activeConversationRef.current);
+        if (conversation) {
           resultRef.current = {
             accountId: ownerAtConnect,
             conversationId: activeConversationRef.current,
-            conversation: payload.conversation as ChatConversation,
+            conversation,
             messages: resultRef.current.messages,
           };
           onConversation(resultRef.current);
@@ -483,8 +504,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         void hapticStrongSelection();
         return;
       }
-      if (type === 'state' && typeof payload.state === 'string') {
-        setState(payload.state as CoachVoiceState);
+      if (type === 'state' && isCoachVoiceState(payload.state)) {
+        setState(payload.state);
         return;
       }
       if (type === 'audio' && typeof payload.data === 'string') {
@@ -627,13 +648,14 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       if (type === 'ended' || type === 'error') {
         readyRef.current = false;
         if (typeof payload.conversationId === 'string') activeConversationRef.current = payload.conversationId;
-        const incoming = Array.isArray(payload.messages) ? payload.messages as ChatMessage[] : [];
-        const known = new Set(resultRef.current.messages.map(message => message.id));
+        const incoming = cleanCoachVoiceMessages(payload.messages,
+          resultRef.current.messages.map(message => message.id), activeConversationRef.current);
+        const conversation = cleanCoachVoiceConversation(payload.conversation, activeConversationRef.current);
         resultRef.current = {
           accountId: ownerAtConnect,
           conversationId: activeConversationRef.current,
-          conversation: (payload.conversation as ChatConversation | null) ?? resultRef.current.conversation,
-          messages: [...resultRef.current.messages, ...incoming.filter(message => !known.has(message.id))],
+          conversation: conversation ?? resultRef.current.conversation,
+          messages: [...resultRef.current.messages, ...incoming],
         };
         onConversation(resultRef.current);
         if (manualCloseRef.current) {
@@ -1150,11 +1172,14 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const retry = async () => {
     if (lifecycleBusyRef.current || !visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
     lifecycleBusyRef.current = true;
+    const openingAtTap = photoOpeningRef.current;
+    const ownerAtTap = accountRef.current;
     try {
       // Queue behind a startup still running instead of tearing its
       // native engine down mid initialize and starting a second one.
       await startRunRef.current?.promise.catch(() => undefined);
-      if (!visibleRef.current || !focusedRef.current || AppState.currentState !== 'active') return;
+      if (!visibleRef.current || !focusedRef.current || AppState.currentState !== 'active'
+        || photoOpeningRef.current !== openingAtTap || accountRef.current !== ownerAtTap) return;
       interruptedRef.current = false;
       startGenerationRef.current += 1;
       socketGenerationRef.current += 1;
@@ -1170,11 +1195,14 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const applySettingsOnce = async () => {
     setSettingsOpen(false);
     const accountAtStart = accountRef.current;
+    const openingAtStart = photoOpeningRef.current;
+    const currentOpening = () => canRunVoice() && !manualCloseRef.current
+      && accountRef.current === accountAtStart && photoOpeningRef.current === openingAtStart;
     await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
-    // Queue behind startup: applying mid initialize used to connect a
-    // second socket that the finishing startup then overwrote.
+    // Queue only behind this opening's startup, not a reopened call.
+    if (!currentOpening()) return;
     await startRunRef.current?.promise.catch(() => undefined);
-    if (!canRunVoice() || manualCloseRef.current || accountRef.current !== accountAtStart) return;
+    if (!currentOpening()) return;
     manualCloseRef.current = false;
     fatalRef.current = false;
     reconnectsRef.current = 0;

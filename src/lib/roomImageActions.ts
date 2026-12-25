@@ -1,4 +1,5 @@
 import { Platform, Share } from 'react-native';
+import { withSystemPicker } from '../../shared/systemPicker';
 
 // Save share and copy for one original chat photo file.
 // Older binaries may not carry these native modules yet.
@@ -38,7 +39,7 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string, 
   let granted = !needsPermission;
   if (needsPermission) {
     try {
-      const permission = await mediaLibrary.requestPermissionsAsync(true, ['photo']);
+      const permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['photo']));
       granted = permission.granted;
     } catch {
       granted = false;

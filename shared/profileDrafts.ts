@@ -62,3 +62,16 @@ export function mergeLateLoadedField(
 ): string {
   return dirty ? current : loaded;
 }
+
+/** Distinguish a missing record from a malformed or unreadable local record.
+ * A failed read must never authorize saving empty fields over stored PII. */
+export function parseLocalPersonalInfo(raw: string | null): { phone: string; dob: string } {
+  if (raw === null) return { phone: '', dob: '' };
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Personal info could not be read.');
+  const record = parsed as Record<string, unknown>;
+  if (record.phone != null && typeof record.phone !== 'string' || record.dob != null && typeof record.dob !== 'string') {
+    throw new Error('Personal info could not be read.');
+  }
+  return { phone: typeof record.phone === 'string' ? record.phone : '', dob: typeof record.dob === 'string' ? record.dob : '' };
+}

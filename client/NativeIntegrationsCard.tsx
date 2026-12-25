@@ -110,7 +110,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     let active = true;
     void getReminderSettings(account, { wakingTime, sleepingTime, reminderFrequency })
       .then(r => {
-        if (!active) return;
+        if (!active || accountRef.current !== account) return;
         setReminders(r);
         if (automaticReminders !== r.enabled) void n.updateAppSettings({ automaticReminders: r.enabled }).catch(() => undefined);
       })

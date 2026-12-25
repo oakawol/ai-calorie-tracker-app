@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
+import { readCoachDictationUri, startCoachDictation, stopCoachDictation } from '../shared/coachDictation';
 import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { registerCoachVoiceListener } from '../shared/coachVoiceListeners';
@@ -154,8 +154,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const recordedOperationRef = useRef<Promise<unknown>>(Promise.resolve());
-  const recorderRef = useRef(recorder);
-  recorderRef.current = recorder;
+  const activeRecordedTakeRef = useRef<{ recorder: typeof recorder; priorUri: string | null; uri: string | null } | null>(null);
   const lastLevelAtRef = useRef(0);
   const pushLevel = useCallback((level: number) => {
     const now = Date.now();
@@ -195,19 +194,37 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     recordedPayloadRef.current = null;
   }, []);
 
+  const discardRecordedUri = useCallback(async (uri: string) => {
+    try {
+      if (Platform.OS === 'web' && uri.startsWith('blob:')) { URL.revokeObjectURL(uri); return; }
+      if (!uri.startsWith('file://')) return;
+      const { File } = await import('expo-file-system');
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch { /* best effort; only our private recording */ }
+  }, []);
+
   // A focus cleanup and unmount can both fire; do not release twice.
   const recordedCleanupRef = useRef<Promise<unknown> | null>(null);
   const cancelRecorded = useCallback(() => {
     if (recordedCleanupRef.current) return;
-    const cleanup = recordedOperationRef.current.catch(() => undefined).then(() =>
-      stopCoachDictation(recorderRef.current, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })),
-    ).catch(() => undefined);
+    const cleanup = recordedOperationRef.current.catch(() => undefined).then(async () => {
+      const take = activeRecordedTakeRef.current;
+      activeRecordedTakeRef.current = null;
+      if (!take) return;
+      try {
+        await stopCoachDictation(take.recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }));
+      } finally {
+        const uri = readCoachDictationUri(take.recorder, take.uri);
+        if (uri && uri !== take.priorUri) await discardRecordedUri(uri);
+      }
+    }).catch(() => undefined);
     recordedOperationRef.current = cleanup;
     recordedCleanupRef.current = cleanup;
     void cleanup.finally(() => {
       if (recordedCleanupRef.current === cleanup) recordedCleanupRef.current = null;
     });
-  }, []);
+  }, [discardRecordedUri]);
 
   const reset = useCallback(() => {
     generationRef.current += 1;
@@ -579,21 +596,34 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     }
     // Reset may run while Android prepares MediaRecorder. Serialize release
     // before the next start, and release even when record() was never called.
-    const start = recordedOperationRef.current.catch(() => undefined).then(() =>
-      generation === generationRef.current
-        ? startCoachDictation(recorder,
-          () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
-          () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
-          () => current() && AppState.currentState === 'active')
-        : false,
-    );
+    const start = recordedOperationRef.current.catch(() => undefined).then(async () => {
+      if (!current()) return false;
+      const take = { recorder, priorUri: readCoachDictationUri(recorder), uri: null as string | null };
+      const started = await startCoachDictation(recorder,
+        () => setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }),
+        () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }),
+        () => current() && AppState.currentState === 'active',
+        {
+          prepare: async () => {
+            await recorder.prepareToRecordAsync(Platform.OS === 'ios'
+              ? { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true } : undefined);
+            take.uri = readCoachDictationUri(recorder);
+          },
+          discardPrepared: async () => {
+            const uri = readCoachDictationUri(recorder, take.uri);
+            if (uri && uri !== take.priorUri) await discardRecordedUri(uri);
+          },
+        });
+      if (started) activeRecordedTakeRef.current = take;
+      return started;
+    });
     recordedOperationRef.current = start;
     if (!await start || generation !== generationRef.current) return;
     setRecordingState('recording');
     recordingStateRef.current = 'recording';
     setBusy(false);
     void hapticStrongSelection();
-  }, [recorder]);
+  }, [discardRecordedUri, recorder]);
 
   const startListening = useCallback(async () => {
     if (!focusedRef.current || AppState.currentState !== 'active' || startRunRef.current !== null) return;
@@ -715,15 +745,26 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       return;
     }
     try {
-      const stop = recordedOperationRef.current.catch(() => undefined).then(() =>
-        stopCoachDictation(recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })),
-      );
+      const stop = recordedOperationRef.current.catch(() => undefined).then(async () => {
+        const take = activeRecordedTakeRef.current;
+        activeRecordedTakeRef.current = null;
+        if (!take) throw new Error('No recording is available. Please record your meal again.');
+        let uri: string | null = null;
+        try {
+          await stopCoachDictation(take.recorder, () => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }));
+          uri = readCoachDictationUri(take.recorder, take.uri);
+          if (!uri || uri === take.priorUri) throw new Error('No recording is available. Please record your meal again.');
+          if (generation !== generationRef.current) return null;
+          return await audioUriToPayload(uri);
+        } finally {
+          const recordedUri = uri ?? readCoachDictationUri(take.recorder, take.uri);
+          if (recordedUri && recordedUri !== take.priorUri) await discardRecordedUri(recordedUri);
+        }
+      });
+      // Keep the conversion and deletion serialized with the next recorder start.
       recordedOperationRef.current = stop;
-      await stop;
-      if (generation !== generationRef.current) return;
-      if (!recorder.uri) throw new Error('No recording is available. Please record your meal again.');
-      const payload = await audioUriToPayload(recorder.uri);
-      if (generation !== generationRef.current) return;
+      const payload = await stop;
+      if (!payload || generation !== generationRef.current) return;
       recordedPayloadRef.current = payload;
       await transcribeRecorded(generation);
     } catch (caught) {
@@ -732,7 +773,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setStage('offline');
       setError(caught instanceof Error ? caught.message : 'The recording could not be read. Tap Retry.');
     }
-  }, [clearTimer, finishLive, flushMic, liveMode, recorder, stage, stopNative, transcribeRecorded]);
+  }, [clearTimer, discardRecordedUri, finishLive, flushMic, liveMode, stage, stopNative, transcribeRecorded]);
   const stopListeningRef = useRef(stopListening);
   stopListeningRef.current = stopListening;
 

@@ -54,3 +54,21 @@ describe('AI result callback lifecycle',()=>{
     expect(source).toContain("onPress={canContinue ? onContinue : onClose}");
   });
 });
+
+describe('closing an undelivered AI result',()=>{
+  it('restores a cancelled ready caller draft, but never sends a second error callback',()=>{
+    const code=source.slice(source.indexOf('  const cancelJob ='),source.indexOf('  useEffect(() => () => {\n    aiJobOwnerGenerationRef.current'));
+    const compiled=transpileModule(code,{compilerOptions:{target:ScriptTarget.ES2022}}).outputText;
+    const onCancel=vi.fn(), errorCancel=vi.fn();
+    const ready={id:'ready',status:'ready',controller:new AbortController(),onCancel};
+    const error={id:'error',status:'error',controller:new AbortController(),onCancel:errorCancel};
+    const jobs=new Map<string,unknown>([[ready.id,ready],[error.id,error]]);
+    const env={useCallback:(fn:unknown)=>fn,jobsRef:{current:jobs},hapticDelete:vi.fn(),removeJob:(id:string)=>jobs.delete(id)};
+    const close=new Function(...Object.keys(env),compiled+'; return closeJob;')(...Object.values(env));
+    close('ready');close('ready');close('error');
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(ready.controller.signal.aborted).toBe(true);
+    expect(errorCancel).not.toHaveBeenCalled();
+    expect(jobs.size).toBe(0);
+  });
+});

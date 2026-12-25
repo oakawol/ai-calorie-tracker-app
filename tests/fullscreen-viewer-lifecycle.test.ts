@@ -19,6 +19,7 @@ function deferred<T>() {
 const message = { id: 'photo-a', originalBytes: 100, bytes: 80, deleted: false, queued: false };
 const fullImage = { message };
 function fixture() {
+  const latestLiveMessage = vi.fn(() => message);
   return {
     activeRoom: { id: 'room-a' }, fullImage, fullImageRef: { current: fullImage },
     activeRoomRef: { current: 'room-a' }, screenFocusedRef: { current: true }, fullImageRequestRef: { current: 1 },
@@ -26,7 +27,7 @@ function fixture() {
     fullImageReply: 'hello', fullImageReplySending: false, fullImageReplyRef: { current: 'hello' }, fullImageReplyRevisionRef: { current: 0 },
     fullImageReplySendRef: { current: null }, renderedFullImageRequest: 1, composerRoomCurrent: () => true,
     captureAccount: () => ({ owner: 'a' }), isCapturedAccountCurrent: () => true,
-    latestLiveMessage: vi.fn(() => message), handleDeletedMessage: vi.fn(),
+    latestLiveMessage, resolveViewerMessage: latestLiveMessage, handleDeletedMessage: vi.fn(),
     hapticStrongSelection: vi.fn(), setFullImageControls: vi.fn(),
     setFullImageSaveState: vi.fn(), setFullImageSaveError: vi.fn(), setFullImageSaveProgress: vi.fn(),
     showToast: vi.fn(), setFullImageReplySending: vi.fn(), setFullImageReplySent: vi.fn(), setFullImageReply: vi.fn(),
@@ -98,4 +99,27 @@ describe('fullscreen viewer asynchronous ownership', () => {
     expect(env.setFullImageReply).not.toHaveBeenCalled();
     expect(env.setFullImageReplySent).not.toHaveBeenCalledWith(true);
   });
+});
+
+it('a photo opened from older shared-library history can be saved and replies queued without a loaded chat row',async()=>{
+ const env=fixture();
+ const older={...message,roomId:'room-a'};
+ const available=new Set<string>();
+ const loaded={current:[] as typeof older[]};
+ const start=source.indexOf('  const resolveViewerMessage ='),end=source.indexOf('  const liveOpeningToken',start);
+ const code=transpileModule(source.slice(start,end),{compilerOptions:{target:ScriptTarget.ES2022}}).outputText;
+ const resolveViewerMessage=new Function('useCallback','activeRoomRef','messagesRef','searchDeletedIds',code+';return resolveViewerMessage')((f:unknown)=>f,env.activeRoomRef,loaded,()=>available);
+ const job=deferred<string>();let guard=()=>false;
+ const saveRoomPhotoWithProgress=vi.fn((_room:string,_photo:unknown,_progress:unknown,current:()=>boolean)=>{guard=current;return job.promise});
+ const updated={...env,fullImage:{message:older},fullImageRef:{current:{message:older}},resolveViewerMessage,saveRoomPhotoWithProgress};
+ const save=callback('saveFullImage','navigateFullImageRef',updated);
+ save();expect(saveRoomPhotoWithProgress).toHaveBeenCalledOnce();expect(guard()).toBe(true);
+ available.add(older.id);expect(guard()).toBe(false);job.resolve('cancelled');await job.promise;
+ available.clear();
+ const enqueueMessage=vi.fn(async (_payload: unknown)=>true);
+ const reply=callback('sendFullImageReply','saveFullImage',{...updated,enqueueMessage});
+ reply();await vi.waitFor(()=>expect(enqueueMessage).toHaveBeenCalledOnce());
+ expect(enqueueMessage.mock.calls[0]?.[0]).toMatchObject({replyTo:older.id});
+ available.add(older.id);expect(resolveViewerMessage(older)).toBeNull();
+ loaded.current=[{...older,deleted:true}];available.clear();expect(resolveViewerMessage(older)).toBeNull();
 });

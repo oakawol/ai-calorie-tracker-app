@@ -43,6 +43,7 @@ export function startRoomVideoSave(
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
     const mediaLibrary = await import('expo-media-library').catch(() => null) as typeof import('expo-media-library') | null;
+    if (cancelled) return 'cancelled';
     if (!mediaLibrary?.requestPermissionsAsync || !mediaLibrary.saveToLibraryAsync) {
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
@@ -71,7 +72,6 @@ export function startRoomVideoSave(
     const expectedBytes = message.originalBytes || message.bytes || 0;
     const previewBytes = message.previewBytes || message.bytes || 0;
     const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
-    let cacheUri: string | null = `${fs.cacheDirectory}room-video-${message.id}.${extension}`;
     const verifiedSize = async (uri: string, expected: number): Promise<number> => {
       if (!uri.startsWith('file://')) return 0;
       const info = await fs.getInfoAsync(uri).catch(() => null);
@@ -81,10 +81,6 @@ export function startRoomVideoSave(
     let fileUri = message.localUri || '';
     let actualBytes = fileUri ? await verifiedSize(fileUri, expectedBytes) : 0;
     if (cancelled) return 'cancelled';
-    if (!actualBytes) {
-      fileUri = cacheUri;
-      actualBytes = await verifiedSize(fileUri, expectedBytes);
-    }
     let playbackCopy = false;
     const discardTemp = async () => {
       const uri = temporaryUri;
@@ -146,13 +142,12 @@ export function startRoomVideoSave(
       if (!actualBytes && ([404, 410].includes(original.status) || original.status === 200)) {
         await discardTemp();
         if (cancelled) return 'cancelled';
-        const preview = await roomVideoSource(roomId, message.id);
+        const preview = await roomVideoSource(roomId, message.id, undefined, { isCurrent: () => !cancelled });
         if (cancelled) return 'cancelled';
         const saved = await downloadFile(preview, 'mp4', previewBytes);
         if (cancelled) return 'cancelled';
         actualBytes = saved.size;
         playbackCopy = true;
-        cacheUri = null;
       }
       if (!actualBytes) throw new Error('Video could not be downloaded completely. Please try again.');
     }
@@ -169,17 +164,9 @@ export function startRoomVideoSave(
       throw new Error('Video could not be saved to your gallery. Please try again.');
     }
     if (cancelled) return 'cancelled';
-    // Retain a verified completed copy when no other attempt already owns
-    // the canonical cache. A cancelled/failed attempt only deletes its own file.
-    if (temporaryUri && cacheUri && fileSystem) {
-      const target = await fileSystem.getInfoAsync(cacheUri).catch(() => null);
-      if (!target?.exists && !cancelled) {
-        try {
-          await fileSystem.moveAsync({ from: temporaryUri, to: cacheUri });
-          temporaryUri = null;
-        } catch { /* another save may have populated the cache */ }
-      }
-    }
+    // The Gallery already owns its saved copy. Do not retain an
+    // additional private original in an unscoped, unbounded cache.
+    // Normal playback still uses the account/room-scoped media cache.
     return cancelled ? 'cancelled' : playbackCopy ? 'saved-preview' : 'saved';
   })().catch(error => {
     if (cancelled) return 'cancelled' as const;

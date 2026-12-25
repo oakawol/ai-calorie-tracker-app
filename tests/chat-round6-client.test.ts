@@ -93,8 +93,18 @@ describe('deleted media and downloads cleanup', () => {
 
   it('save share and reply check the latest message', () => {
     expect(screen).toContain('const latestLiveMessage = useCallback');
-    expect(screen).toContain('const message = latestLiveMessage(fullImage.message.id);');
-    expect(screen).toContain('if (!currentViewer() || !latestLiveMessage(messageId)) return;');
+    // A profile-library photo may be older than the loaded chat
+    // page. The viewer resolver still checks the authoritative loaded
+    // message and deletion fence, without treating missing history
+    // as proof of deletion.
+    const resolver = screen.slice(screen.indexOf('const resolveViewerMessage ='), screen.indexOf('const liveOpeningToken'));
+    expect(resolver).toContain('input.roomId !== roomId || input.deleted || searchDeletedIds(roomId)?.has(input.id)');
+    expect(resolver).toContain('const latest = messagesRef.current.find(item => item.id === input.id);');
+    expect(resolver).toContain('if (latest) return !latest.deleted && latest.roomId === roomId ? latest : null;');
+    expect(screen).toContain('const message = resolveViewerMessage(fullImage.message);');
+    expect(screen).toContain('&& !!resolveViewerMessage(fullImage.message);');
+    expect(screen).toContain('&& !!resolveViewerMessage(message);');
+    expect(screen).toContain('if (!currentViewer()) return;');
     expect(screen).not.toContain('if (!latestLiveMessage(messageId)) { handleDeletedMessage(roomId, messageId, fullImage.message); return; }');
     expect(screen).toContain('isLiveMessage={isLiveMessage}');
   });

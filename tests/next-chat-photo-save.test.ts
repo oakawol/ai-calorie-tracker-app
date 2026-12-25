@@ -25,6 +25,7 @@ describe('chat photo original actions', () => {
     const deps:Record<string,unknown>={
       'react-native':{Platform:{OS:os,Version:35}},
       'expo-modules-core':{requireOptionalNativeModule:()=>({})},
+      '../../shared/systemPicker':{withSystemPicker:(fn:()=>unknown)=>fn()},
       'expo-media-library':{requestPermissionsAsync,saveToLibraryAsync},
     };
     const exports:Record<string,any>={};

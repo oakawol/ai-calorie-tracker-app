@@ -52,7 +52,8 @@ function fixture({ os = 'ios', version = 18, localSize = 0, originalStatus = 200
   });
   const progress = vi.fn();
   const save = exports.startRoomVideoSave as (r: string, m: object, p: unknown) => { promise: Promise<string>; cancel: () => Promise<void> };
-  return { files, original, preview, nativeSave, permission, progress, remove, run: () => save('room', { id: 'm', localUri, originalMimeType: 'video/quicktime', originalBytes: 100, bytes: 40, previewBytes: 40 }, progress).promise };
+  const start = () => save('room', { id: 'm', localUri, originalMimeType: 'video/quicktime', originalBytes: 100, bytes: 40, previewBytes: 40 }, progress);
+  return { files, original, preview, nativeSave, permission, progress, remove, start, run: () => start().promise };
 }
 
 describe('video gallery Save actual entry point', () => {
@@ -171,4 +172,21 @@ it('cancels a hung native save download immediately and removes any late partial
   files.set(downloadUri,25);resolveDownload({status:200});
   await vi.waitFor(()=>expect(files.has(downloadUri)).toBe(false));
   expect(remove).toHaveBeenCalledTimes(2);
+});
+
+it('new Gallery save does not trust or retain a legacy globally scoped original cache', async () => {
+ const f=fixture();
+ f.files.set('file:///cache/room-video-m.mov',100);
+ await expect(f.run()).resolves.toBe('saved');
+ expect(f.original).toHaveBeenCalledOnce();
+ expect(f.nativeSave).toHaveBeenCalledWith(expect.stringMatching(/room-video-m-.*\.mov$/));
+ // The legacy file remains only until account/message cleanup. No new
+ // duplicate private file persists after handing the original to Gallery.
+ expect([...f.files.keys()]).toEqual(['file:///cache/room-video-m.mov']);
+});
+
+it('closing a video save before lazy native media library resolves never prompts for permissions', async () => {
+ const f=fixture(); const task=f.start();
+ await task.cancel(); await expect(task.promise).resolves.toBe('cancelled');
+ expect(f.permission).not.toHaveBeenCalled();expect(f.original).not.toHaveBeenCalled();expect(f.nativeSave).not.toHaveBeenCalled();
 });

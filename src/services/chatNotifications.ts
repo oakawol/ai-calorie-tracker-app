@@ -6,6 +6,7 @@ import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken, oracleSess
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
+import { localDate } from '../../shared/dates';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
 import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, secretNotificationData, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 import { createPendingChatRoomStore, type PendingChatRoom } from '../../shared/pendingChatRoom';
@@ -91,14 +92,20 @@ async function loadPersistedPushToken(session: string): Promise<PersistedPushTok
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 let ntfyOwner: string | undefined;
+let notificationOwnerKnown = false;
 let ntfyGeneration = 0;
 
 /** The bridge stamps the current UI account before starting status work. */
 export function setNtfyCompanionOwner(owner?: string): void {
-  if (ntfyOwner === owner) return;
+  if (notificationOwnerKnown && ntfyOwner === owner) return;
+  notificationOwnerKnown = true;
   ntfyOwner = owner;
   ntfyGeneration += 1;
   ntfyCompanionConnected = false;
+  // Same room/message IDs can be visible to more than one account.
+  seenChatBanners.clear();
+  seenMusicInvites.clear();
+  seenGameBanners.clear();
 }
 
 // Push registration, ntfy and push test requests get a deadline
@@ -632,6 +639,12 @@ const seenChatBanners = new Set<string>();
 const seenMusicInvites = new Set<string>();
 const seenGameBanners = new Set<string>();
 
+function bannerOwnerGuard(expectedOwner?: string): () => boolean {
+  const generation = ntfyGeneration;
+  return () => generation === ntfyGeneration && (!notificationOwnerKnown ||
+    (ntfyOwner !== undefined && (expectedOwner === undefined || expectedOwner === ntfyOwner)));
+}
+
 function claimSeenBanner(seen: Set<string>, id: string, max: number): boolean {
   if (seen.has(id)) return false;
   seen.add(id);
@@ -644,6 +657,8 @@ function claimSeenBanner(seen: Set<string>, id: string, max: number): boolean {
 }
 
 export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean; secret?: boolean }): Promise<void> {
+  const current = bannerOwnerGuard(me);
+  if (!current()) return;
   const mentionedEarly = !!me && (message.mentions ?? []).includes(me);
   if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
   if (localBannerSuppressedByPush()) return;
@@ -652,7 +667,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
   if (seenChatBanners.has(bannerKey)) return;
   try {
     const module = await notifications();
-    if (!await permissionGranted(module, false)) return;
+    if (!current() || !await permissionGranted(module, false) || !current()) return;
     // Recheck after the awaits: the room may have opened, push
     // registration may have landed, or a duplicate report may
     // have claimed this message while permission was loading.
@@ -688,7 +703,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
       });
     } catch {
-      seenChatBanners.delete(bannerKey);
+      if (current()) seenChatBanners.delete(bannerKey);
     }
   } catch { /* notification is best effort */ }
 }
@@ -697,6 +712,8 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
 // Closed app delivery uses the server push path when a token exists.
 // The in room card works either way once the room is opened.
 export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string, options?: { muted?: boolean; secret?: boolean }): Promise<void> {
+  const current = bannerOwnerGuard(myUserId);
+  if (!current()) return;
   if (options?.muted || localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   if (myUserId && invite.hostUserId === myUserId) return;
@@ -704,7 +721,7 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
   if (seenMusicInvites.has(invite.id)) return;
   try {
     const module = await notifications();
-    if (!await permissionGranted(module, false)) return;
+    if (!current() || !await permissionGranted(module, false) || !current()) return;
     // Recheck after the awaits and claim before scheduling, so
     // opening the room or a duplicate invite report during the
     // permission load cannot banner twice or into the open room.
@@ -732,7 +749,7 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
         trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
       });
     } catch {
-      seenMusicInvites.delete(invite.id);
+      if (current()) seenMusicInvites.delete(invite.id);
     }
   } catch { /* notification is best effort */ }
 }
@@ -750,6 +767,8 @@ export async function notifyGameMove(
   notice: { text: string; version: number },
   options?: { muted?: boolean; secret?: boolean },
 ): Promise<void> {
+  const current = bannerOwnerGuard();
+  if (!current()) return;
   if (options?.muted || localBannerSuppressedByPush()) return;
   if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   const version = Number.isFinite(notice.version) ? Math.floor(notice.version) : 0;
@@ -757,7 +776,7 @@ export async function notifyGameMove(
   if (seenGameBanners.has(seenKey)) return;
   try {
     const module = await notifications();
-    if (!await permissionGranted(module, false)) return;
+    if (!current() || !await permissionGranted(module, false) || !current()) return;
     if (activeRoomId === roomId || localBannerSuppressedByPush() || isNtfyCompanionConnected()) return;
     if (!claimSeenBanner(seenGameBanners, seenKey, 500)) return;
     const secret = options?.secret === true;
@@ -781,7 +800,7 @@ export async function notifyGameMove(
         trigger: Platform.OS === 'android' ? { channelId: secret ? 'oakawol-steps' : 'oakawol-chat' } : null,
       });
     } catch {
-      seenGameBanners.delete(seenKey);
+      if (current()) seenGameBanners.delete(seenKey);
     }
   } catch { /* notification is best effort */ }
 }
@@ -809,18 +828,22 @@ let milestoneQueue: Promise<unknown> = Promise.resolve();
  * denied permission does not silently consume today's milestones.
  */
 export function checkStepMilestones(steps: number | null, goal: number, accountId?: string, current: () => boolean = () => true): Promise<string | null> {
+  // The queued work may start after midnight, even though its steps
+  // were sampled for the previous day. Stamp the invocation day now.
+  const checkedDay = localDate();
+  const currentDay = () => current() && localDate() === checkedDay;
   const run = milestoneQueue.catch(() => undefined).then(async (): Promise<string | null> => {
-    if (!current() || Platform.OS === 'web' || steps === null || !Number.isFinite(steps) || steps <= 0) return null;
-    const today = new Date();
-    const day = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
+    if (!currentDay() || Platform.OS === 'web' || steps === null || !Number.isFinite(steps) || steps <= 0) return null;
+    // Keep the deployed, unpadded storage key format for dedupe.
+    const day = checkedDay.split('-').map(Number).join('-');
     const key = `@oakawol/step-milestones/${accountId || 'guest'}/${day}`;
     try {
       const storedSeen: unknown = JSON.parse(await AsyncStorage.getItem(key) || '[]');
       const seen = new Set<string>(boundedStepMilestoneSeen(Array.isArray(storedSeen) ? storedSeen : []));
       const highest = highestFreshStepMilestone(steps, goal, seen);
-      if (!highest || !current()) return null;
+      if (!highest || !currentDay()) return null;
       const module = await notifications();
-      if (!await permissionGranted(module, false) || !current()) return null;
+      if (!currentDay() || !await permissionGranted(module, false) || !currentDay()) return null;
       const copy = STEP_COPY[highest] ?? {
         title: '👣 Your steps keep adding up',
         body: `${steps.toLocaleString()} steps today. Great work. Keep going.`,
@@ -833,7 +856,7 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         },
         trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
       });
-      if (!current()) return null;
+      if (!currentDay()) return null;
       for (const item of crossedStepMilestoneSeenKeys(steps, goal)) seen.add(item);
       await AsyncStorage.setItem(key, JSON.stringify(boundedStepMilestoneSeen(seen)));
       return highest;

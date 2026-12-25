@@ -3482,6 +3482,16 @@ export default function RoomChatScreen() {
     const latest = messagesRef.current.find(message => message.id === messageId);
     return latest && !latest.deleted && latest.roomId === activeRoomRef.current ? latest : null;
   }, []);
+  // Shared-library and reply viewers can legitimately contain older
+  // messages outside the loaded chat page. Keep those usable while
+  // still rejecting known deletions and stale cross-room callbacks.
+  const resolveViewerMessage = useCallback((input: RoomMessage): RoomMessage | null => {
+    const roomId = activeRoomRef.current;
+    if (!roomId || input.roomId !== roomId || input.deleted || searchDeletedIds(roomId)?.has(input.id)) return null;
+    const latest = messagesRef.current.find(item => item.id === input.id);
+    if (latest) return !latest.deleted && latest.roomId === roomId ? latest : null;
+    return input;
+  }, [searchDeletedIds]);
   const liveOpeningToken = openRoomTokenRef.current;
   const liveAccountGeneration = accountGenerationRef.current;
   const isLiveMessage = useCallback((messageId: string): boolean =>
@@ -8521,8 +8531,8 @@ export default function RoomChatScreen() {
   };
 
   const openFullVideo = (input: RoomMessage, autoSave = false) => {
-    const message = latestLiveMessage(input.id) ?? input;
-    if (message.deleted || message.mediaStatus === 'processing' || message.mediaStatus === 'failed') return;
+    const message = resolveViewerMessage(input);
+    if (!message || message.mediaStatus === 'processing' || message.mediaStatus === 'failed') return;
     void hapticButtonPress();
     setActionFor(null);
     setFullVideo({ message, autoSave });
@@ -8756,15 +8766,16 @@ export default function RoomChatScreen() {
         }));
   };
 
-  const openFullImage = (message: RoomMessage, album?: RoomMessage[]) => {
-    if (!activeRoom || message.deleted) return;
+  const openFullImage = (input: RoomMessage, album?: RoomMessage[]) => {
+    const message = resolveViewerMessage(input);
+    if (!activeRoom || !message) return;
     const captured = captureAccount();
     Keyboard.dismiss();
     void hapticButtonPress();
     const passedAlbum = album && album.length > 0 && album.every(item => sameAlbum(item, message)) ? album : undefined;
-    const sortedAlbum = passedAlbum
+    const sortedAlbum = (passedAlbum
       ? buildViewerAlbum(message, passedAlbum, messagesRef.current, true)
-      : buildViewerAlbum(message, album, messagesRef.current);
+      : buildViewerAlbum(message, album, messagesRef.current))?.filter(item => !!resolveViewerMessage(item));
     markMessagesViewed(passedAlbum && sortedAlbum ? sortedAlbum.filter(item => sameAlbum(item, message)).map(item => item.id) : [message.id]);
     loadFullImage(message, sortedAlbum);
     // Pagination can load only part of an album. The viewer count and
@@ -8895,9 +8906,8 @@ export default function RoomChatScreen() {
     let next: RoomMessage | undefined;
     for (let cursor = index + direction; cursor >= 0 && cursor < current.album.length; cursor += direction) {
       const candidate = current.album[cursor];
-      const live = candidate ? messagesRef.current.find(item => item.id === candidate.id) : undefined;
-      const resolved = live ?? candidate;
-      if (resolved && !resolved.deleted) { next = resolved; break; }
+      const resolved = candidate ? resolveViewerMessage(candidate) : null;
+      if (resolved) { next = resolved; break; }
     }
     if (!next) return;
     fullImageLastNavRef.current = now;
@@ -8942,8 +8952,9 @@ export default function RoomChatScreen() {
     const messageId = fullImage.message.id;
     const request = renderedFullImageRequest;
     const currentViewer = () => isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId
-      && fullImageRequestRef.current === request && fullImageRef.current?.message.id === messageId;
-    if (!currentViewer() || !latestLiveMessage(messageId)) return;
+      && fullImageRequestRef.current === request && fullImageRef.current?.message.id === messageId
+      && !!resolveViewerMessage(fullImage.message);
+    if (!currentViewer()) return;
     const held = fullImageReplySendRef.current;
     if (held?.request === request && held.roomId === roomId && held.messageId === messageId) return;
     const lock = { request, roomId, messageId };
@@ -8969,7 +8980,7 @@ export default function RoomChatScreen() {
       }, captured);
       if (!currentViewer()) return;
       if (!queued) throw new Error('Reply could not be queued. Please try again.');
-      if (!latestLiveMessage(messageId)) return;
+      if (!resolveViewerMessage(fullImage.message)) return;
       clearSubmittedDraft(true);
       void hapticStrongSelection();
     })().catch(error => {
@@ -9005,7 +9016,7 @@ export default function RoomChatScreen() {
     if (!activeRoom || !fullImage || fullImageSaveState === 'saving' || fullImageSaveMessageRef.current?.pending) return;
     const captured = captureAccount();
     const roomId = activeRoom.id;
-    const message = latestLiveMessage(fullImage.message.id);
+    const message = resolveViewerMessage(fullImage.message);
     if (!message || activeRoomRef.current !== roomId || fullImageRef.current?.message.id !== message.id) return;
     // A decoder retry changes fullImageRequestRef without changing the
     // displayed photo. The save owns its separate operation identity.
@@ -9013,7 +9024,7 @@ export default function RoomChatScreen() {
     fullImageSaveMessageRef.current = token;
     const ownsSave = () => fullImageSaveMessageRef.current === token && isCapturedAccountCurrent(captured)
       && activeRoomRef.current === roomId && fullImageRef.current?.message.id === message.id
-      && !!latestLiveMessage(message.id);
+      && !!resolveViewerMessage(message);
     const currentViewer = () => ownsSave() && screenFocusedRef.current;
     void hapticStrongSelection();
     setFullImageControls(true);
@@ -11640,6 +11651,8 @@ export default function RoomChatScreen() {
         }}
         onToast={showToast}
         libraryRevision={libraryRevision}
+        isMessageAvailable={messageId => !searchDeletedIds(activeRoom.id)?.has(messageId)
+          && !messagesRef.current.some(item => item.id === messageId && item.deleted)}
       />
       {showWallpaper && <ChatWallpaperPicker
         visible={showWallpaper}

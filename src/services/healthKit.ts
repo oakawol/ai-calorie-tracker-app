@@ -292,20 +292,22 @@ interface WeightTombstone { date: string; weight?: number }
 const tombstoneCache = new Map<string, WeightTombstone[]>();
 const tombstoneInFlight = new Map<string, Promise<WeightTombstone[]>>();
 function parseWeightTombstones(raw: string | null): WeightTombstone[] {
-  try {
-    const value: unknown = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(value)) return [];
-    return value.filter((item): item is WeightTombstone => Boolean(item)
-      && typeof (item as WeightTombstone).date === 'string'
-      && ((item as WeightTombstone).weight === undefined || Number.isFinite((item as WeightTombstone).weight)));
-  } catch { return []; }
+  const value: unknown = raw ? JSON.parse(raw) : [];
+  if (!Array.isArray(value)) throw new Error('Deleted health weights could not be read. Please try syncing again.');
+  return value.filter((item): item is WeightTombstone => Boolean(item)
+    && typeof (item as WeightTombstone).date === 'string'
+    && ((item as WeightTombstone).weight === undefined || Number.isFinite((item as WeightTombstone).weight)));
 }
 async function readWeightTombstones(accountId?: string): Promise<WeightTombstone[]> {
   const key = scope(accountId);
   const cached = tombstoneCache.get(key);
   if (cached) return [...cached];
-  const loaded = await dedupeHealth(tombstoneInFlight, key, async () => {
-    const value = parseWeightTombstones(await AsyncStorage.getItem(weightTombstoneKey(accountId)).catch(() => null));
+  const loaded = await dedupeHealth(tombstoneInFlight, key, async current => {
+    // A temporary storage read error is not an empty deletion list.
+    // Caching that fallback would resurrect previous deleted weights
+    // and a later deletion could overwrite their durable markers.
+    const value = parseWeightTombstones(await AsyncStorage.getItem(weightTombstoneKey(accountId)));
+    if (!current()) throw new Error('Deleted health weights read superseded.');
     tombstoneCache.set(key, value);
     return value;
   });
@@ -325,10 +327,11 @@ async function clearWeightTombstone(date: string, accountId?: string): Promise<v
   tombstoneCache.set(scope(accountId), next);
 }
 export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
-  const [imported, tombstones] = await Promise.all([
-    readHealthWeightsRaw(days, accountId),
-    readWeightTombstones(accountId),
-  ]);
+  const imported = await readHealthWeightsRaw(days, accountId);
+  // The native query can take long enough for a diary delete to
+  // complete. Filter against the current markers after the query,
+  // not the snapshot taken before it started.
+  const tombstones = await readWeightTombstones(accountId);
   if (!tombstones.length) return imported;
   return imported.filter(entry => !tombstones.some(item => item.date === entry.date
     && (item.weight === undefined || Math.abs(item.weight - entry.weight) < 0.001)));
@@ -773,7 +776,8 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
     if (Platform.OS === 'android') seedHealthConnectOptIn(accountId, opted);
     else optInCache.set(account, { value: opted, at: Date.now() });
     if (!tombstoneCache.has(account)) {
-      tombstoneCache.set(account, parseWeightTombstones(raw.get(weightTombstoneKey(accountId)) ?? null));
+      try { tombstoneCache.set(account, parseWeightTombstones(raw.get(weightTombstoneKey(accountId)) ?? null)); }
+      catch { /* Malformed deletion data must fail closed on its actual read. */ }
     }
     if (Platform.OS === 'android') {
       seedHealthConnectPendingDeletes(accountId, raw.get(pendingKey) ?? null);
@@ -810,6 +814,7 @@ export function clearHealthSyncCaches(accountId?: string): void {
   optInInFlight.delete(account);
   authorizedTypesCache.delete(account);
   tombstoneCache.delete(account);
+  tombstoneInFlight.delete(account);
   pendingDeleteCache.delete(account);
   statusInFlight.delete(account);
   for (const key of summaryInFlight.keys()) {

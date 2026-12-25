@@ -21,7 +21,13 @@ describe('round twelve main screens track', () => {
     const store = read('src/store.tsx');
     expect(store).toContain('const sameDay = current.bodyLogs.filter(entry => entry.date === log.date);');
     expect(store).toContain('if (log.waistCm !== undefined) merged.waistCm = log.waistCm;');
-    expect(store).toContain('if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) return current;');
+    // An identical measurement is a no-op unless the calculation
+    // profile also needs to be updated. Both changes are now committed
+    // inside the same store mutation.
+    const action = store.slice(store.indexOf('async addBodyLog(log)'), store.indexOf('async addBiomarker(log)'));
+    expect(action).toContain('if (sameDay.length === 1 && diaryValuesEqual(merged, sameDay[0])) {');
+    expect(action).toContain('return profile === current.profile ? current : { ...current, profile, goals };');
+    expect(action).toContain('return { ...current, bodyLogs: placed ? bodyLogs : [...bodyLogs, merged], profile, goals };');
     expect(store).toContain("throw new Error('Body fat should be between 5 and 60 percent.');");
     const progress = read('client/screens/ProgressScreen.tsx');
     expect(progress).toContain('latestBodyPerField(d.bodyLogs, today)');

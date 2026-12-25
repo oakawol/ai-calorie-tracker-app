@@ -189,6 +189,7 @@ export default function RoomProfile({
   onNicknameSaved,
   onToast,
   libraryRevision = 0,
+  isMessageAvailable = () => true,
 }: {
   visible: boolean;
   room: ChatRoom;
@@ -207,6 +208,7 @@ export default function RoomProfile({
   onNicknameSaved: (room: ChatRoom, members: RoomMember[]) => void;
   onToast: (text: string) => void;
   libraryRevision?: number;
+  isMessageAvailable?: (messageId: string) => boolean;
 }) {
   const scheme = useColorScheme();
   const dm = dmChatTheme(scheme);
@@ -224,7 +226,14 @@ export default function RoomProfile({
   const [nicknameDrafts, setNicknameDrafts] = useState<Record<string, string>>({});
   const [savingNickname, setSavingNickname] = useState('');
   const [openingDocument, setOpeningDocument] = useState('');
-  const [videoMessage, setVideoMessage] = useState<RoomMessage | null>(null);
+  const [videoSelection, setVideoMessage] = useState<RoomMessage | null>(null);
+  const isMessageAvailableRef = useRef(isMessageAvailable);
+  isMessageAvailableRef.current = isMessageAvailable;
+  const messageAvailable = (message: RoomMessage) => !message.deleted && isMessageAvailableRef.current(message.id);
+  const videoMessage = videoSelection && messageAvailable(videoSelection) ? videoSelection : null;
+  useLayoutEffect(() => {
+    if (videoSelection && !videoMessage) setVideoMessage(null);
+  }, [videoMessage, videoSelection]);
   const librarySeqRef = useRef<Record<RoomLibraryKind, number>>({ documents: 0, media: 0, links: 0 });
   const libraryInFlightRef = useRef<Record<RoomLibraryKind, number | null>>({ documents: null, media: null, links: null });
   const mountedRef = useRef(true);
@@ -239,6 +248,18 @@ export default function RoomProfile({
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const savingNicknameRef = useRef('');
+  const nicknameSaveOperationRef = useRef<object | null>(null);
+  const nicknameOpeningSeqRef = useRef(0);
+  const nicknameOwnerSessionRef = useRef({ me });
+  if (nicknameOwnerSessionRef.current.me !== me) nicknameOwnerSessionRef.current = { me };
+  useLayoutEffect(() => {
+    nicknameSaveOperationRef.current = null;
+    savingNicknameRef.current = '';
+    setSavingNickname('');
+  }, [me, room.id]);
+  useLayoutEffect(() => {
+    nicknameOpeningSeqRef.current += 1;
+  }, [me, room.id, visible]);
   const openingDocumentRef = useRef('');
   const documentOpenSeqRef = useRef(0);
   const nicknameBaseRef = useRef<Record<string, string>>({});
@@ -270,14 +291,15 @@ export default function RoomProfile({
     try {
       const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
       if (!isCurrent()) return;
-      if (kind === 'media' && reset) primeRoomMediaCache(targetRoomId, result.items);
+      const available = result.items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
+      if (kind === 'media' && reset) primeRoomMediaCache(targetRoomId, available);
       setLibrary(state => {
-        const old = reset ? [] : state[kind].items;
+        const old = reset ? [] : state[kind].items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
         const known = new Set(old.map(item => item.id));
         return {
           ...state,
           [kind]: {
-            items: [...old, ...result.items.filter(item => !known.has(item.id))],
+            items: [...old, ...available.filter(item => !known.has(item.id) && isMessageAvailableRef.current(item.id))],
             cursor: result.nextCursor,
             hasMore: result.hasMore,
             loading: false,
@@ -338,7 +360,13 @@ export default function RoomProfile({
   }, [libraryRevision, loadLibrary, visible]);
 
   const nicknameSeededRoomRef = useRef<string | null>(null);
+  const nicknameSeededOwnerRef = useRef(me);
   useEffect(() => {
+    if (nicknameSeededOwnerRef.current !== me) {
+      nicknameSeededOwnerRef.current = me;
+      nicknameSeededRoomRef.current = null;
+      nicknameBaseRef.current = {};
+    }
     if (!visible) {
       nicknameSeededRoomRef.current = null;
       nicknameBaseRef.current = {};
@@ -368,7 +396,7 @@ export default function RoomProfile({
       }
       return changed ? next : current;
     });
-  }, [room.id, room.members, visible]);
+  }, [me, room.id, room.members, visible]);
 
   const selectTab = (next: RoomLibraryKind) => {
     if (next === tab) return;
@@ -378,7 +406,7 @@ export default function RoomProfile({
   };
 
   const saveNickname = async (member: RoomMember, forcedNickname?: string) => {
-    if (savingNicknameRef.current) return;
+    if (savingNicknameRef.current || !mountedRef.current || !visibleRef.current || ownerRef.current !== me || roomIdRef.current !== room.id) return;
     const nickname = normalizeNickname(forcedNickname ?? nicknameDrafts[member.userId]);
     const base = nicknameBaseRef.current[member.userId] ?? normalizeNickname(member.nickname);
     if (nickname === base) {
@@ -388,7 +416,14 @@ export default function RoomProfile({
     const targetRoomId = room.id;
     const previousDraft = nicknameDrafts[member.userId] ?? '';
     const targetAccount = activeChatMediaCacheAccount();
-    const accountCurrent = () => ownerRef.current === me && activeChatMediaCacheAccount() === targetAccount;
+    const ownerSession = nicknameOwnerSessionRef.current;
+    const opening = nicknameOpeningSeqRef.current;
+    const operation = {};
+    const accountCurrent = () => ownerRef.current === me && activeChatMediaCacheAccount() === targetAccount
+      && nicknameOwnerSessionRef.current === ownerSession;
+    const uiCurrent = () => mountedRef.current && accountCurrent() && roomIdRef.current === targetRoomId
+      && visibleRef.current && nicknameOpeningSeqRef.current === opening && nicknameSaveOperationRef.current === operation;
+    nicknameSaveOperationRef.current = operation;
     savingNicknameRef.current = member.userId;
     setSavingNickname(member.userId);
     if (forcedNickname !== undefined) {
@@ -398,32 +433,35 @@ export default function RoomProfile({
       const result = await setRoomNickname(targetRoomId, member.userId, nickname);
       if (!accountCurrent()) return;
       const saved = normalizeNickname(result.members.find(item => item.userId === member.userId)?.nickname ?? nickname);
-      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+      if (uiCurrent()) {
         nicknameBaseRef.current[member.userId] = saved;
         setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
           ? { ...state, [member.userId]: saved }
           : state);
       }
       onNicknameSaved(result.room, result.members);
-      if (mountedRef.current && roomIdRef.current === targetRoomId && visibleRef.current) {
+      if (uiCurrent()) {
         void hapticButtonPress();
         onToast(nickname ? 'Nickname saved' : 'Nickname removed');
       }
     } catch (error) {
-      if (mountedRef.current && accountCurrent() && roomIdRef.current === targetRoomId) {
+      if (uiCurrent()) {
         setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
           ? { ...state, [member.userId]: previousDraft }
           : state);
         if (visibleRef.current) onToast(error instanceof Error ? error.message : 'Nickname could not be saved.');
       }
     } finally {
-      if (savingNicknameRef.current === member.userId) savingNicknameRef.current = '';
-      if (mountedRef.current) setSavingNickname(current => current === member.userId ? '' : current);
+      if (nicknameSaveOperationRef.current === operation) {
+        nicknameSaveOperationRef.current = null;
+        savingNicknameRef.current = '';
+        if (mountedRef.current) setSavingNickname(current => current === member.userId ? '' : current);
+      }
     }
   };
 
   const openDocument = async (message: RoomMessage) => {
-    if (!visibleRef.current || !mountedRef.current || openingDocumentRef.current) return;
+    if (!visibleRef.current || !mountedRef.current || openingDocumentRef.current || !messageAvailable(message)) return;
     const targetRoomId = room.id;
     const seq = ++documentOpenSeqRef.current;
     const targetAccount = activeChatMediaCacheAccount();
@@ -432,7 +470,7 @@ export default function RoomProfile({
     const isCurrent = () => mountedRef.current && documentOpenSeqRef.current === seq
       && activeChatMediaCacheAccount() === targetAccount && ownerRef.current === me
       && roomIdRef.current === targetRoomId
-      && visibleRef.current;
+      && visibleRef.current && messageAvailable(message);
     try {
       const uri = await downloadRoomDocument(targetRoomId, message);
       if (!isCurrent()) return;
@@ -463,12 +501,12 @@ export default function RoomProfile({
   };
 
   const openVideo = useCallback((message: RoomMessage) => {
-    if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me) return;
+    if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me || message.deleted || !isMessageAvailableRef.current(message.id)) return;
     void hapticButtonPress();
     setVideoMessage(message);
   }, [me, room.id]);
 
-  const current = library[tab];
+  const current = { ...library[tab], items: library[tab].items.filter(messageAvailable) };
   const linkEntries = useMemo(() => current.items.flatMap(message =>
     roomLibraryLinkEntries(message).map(entry => ({
       key: `${message.id}:${entry.url}`,
@@ -657,7 +695,7 @@ export default function RoomProfile({
     return (
       <FeedbackPressable
         accessibilityLabel={`Open link ${host}`}
-        onPress={() => void Linking.openURL(item.openUrl).catch(() => onToast('Link could not be opened.'))}
+        onPress={() => { if (visibleRef.current && mountedRef.current && roomIdRef.current === room.id && ownerRef.current === me && messageAvailable(item.message)) void Linking.openURL(item.openUrl).catch(() => onToast('Link could not be opened.')); }}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line }}
       >
         <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: '#0EA5E9', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
@@ -689,7 +727,7 @@ export default function RoomProfile({
       message={item}
       size={mediaSize}
       onPress={() => {
-        if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me) return;
+        if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me || item.deleted || !isMessageAvailableRef.current(item.id)) return;
         if (item.kind === 'video') openVideo(item);
         else onOpenImage(item);
       }}

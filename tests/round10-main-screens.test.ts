@@ -48,7 +48,17 @@ describe('round ten main screens track', () => {
     expect(source).toContain('item.date > today) return false;');
     expect(source).toContain('calendarDayNumber(item.date); return true;');
     expect(source).toContain('validMeasure(latestBody.bodyFatPct)');
-    expect(source).toContain('isCurrentOwner(userId)');
+    // The old owner check only guarded a second asynchronous profile
+    // write after the body log save. That separate write no longer
+    // exists; the account-keyed card invokes one atomic store action.
+    const bodyCard = source.slice(source.indexOf('const BodyMeasurementsCard'), source.indexOf('const ProgressPhotosCard'));
+    expect(bodyCard).toContain('if (savingBodyRef.current) return;');
+    expect(bodyCard).toContain('void d.addBodyLog(entry).then(() => {');
+    expect(bodyCard).not.toContain('d.updateProfile');
+    expect(source).toContain('if (userRef.current === owner) setError(message);');
+    const bodyAction = read('src/store.tsx').split('async addBodyLog(log)')[1]!.split('async addBiomarker(log)')[0]!;
+    expect(bodyAction.match(/await mutate\(/g)).toHaveLength(1);
+    expect(bodyAction).toContain('profile, goals');
     expect(source).toContain('if (userRef.current === owner) {');
   });
 
