@@ -29,6 +29,7 @@ import {
 import { useAppTheme } from '../src/theme/ThemeContext';
 import PhaseOneAnimation from './PhaseOneAnimation';
 import { FeedbackPressable } from './Motion';
+import { useMotionAppState } from './motionEnvironment';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 
 export interface AiJobOptions<T> {
@@ -114,12 +115,13 @@ function blobPath(phase: number, scale: number): string {
 function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
   const { colors, isDark } = useAppTheme();
   const reducedMotion = useReducedMotion();
+  const appActive = useMotionAppState() === 'active';
   const phase = useSharedValue(0.8);
 
   useEffect(() => {
-    if (reducedMotion) {
+    if (reducedMotion || !appActive) {
       cancelAnimation(phase);
-      phase.value = 0.8;
+      if (reducedMotion) phase.value = 0.8;
       return;
     }
     phase.value = withRepeat(
@@ -128,7 +130,7 @@ function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
       false,
     );
     return () => cancelAnimation(phase);
-  }, [phase, reducedMotion]);
+  }, [appActive, phase, reducedMotion]);
 
   const outer = useAnimatedProps(() => ({ d: blobPath(phase.value, 1.08) }));
   const middle = useAnimatedProps(() => ({ d: blobPath(phase.value + 0.55, 1.02) }));
@@ -169,12 +171,14 @@ function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
  */
 function AiStatusText({ job, compact }: { job: AiJobSnapshot; compact: boolean }) {
   const { colors } = useAppTheme();
-  const [now, setNow] = useState(Date.now());
+  const appActive = useMotionAppState() === 'active';
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (job.status !== 'processing') return undefined;
+    if (job.status !== 'processing' || !appActive) return undefined;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 650);
     return () => clearInterval(timer);
-  }, [job.status]);
+  }, [appActive, job.status]);
   const status = job.status === 'error'
     ? 'AI could not finish this one.'
     : job.status === 'ready' && job.macroPreview

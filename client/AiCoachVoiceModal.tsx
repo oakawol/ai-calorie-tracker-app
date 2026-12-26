@@ -1298,7 +1298,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
 
   return (
     <Modal visible={visible && focused} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
-      <KeyboardAvoidingView
+      {visible && focused && <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF' }}
         behavior={chatKeyboardBehavior(Platform.OS)}
       >
@@ -1341,7 +1341,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
                 void hapticStrongSelection();
               }}
             >
-              <OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={botSize} />
+              <OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={botSize} active={visible && focused} />
             </FeedbackPressable>
           </View>
 
@@ -1480,7 +1480,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         </View>
 
         <Modal visible={visible && focused && plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => { plusHandoffRef.current = null; setPlusOpen(false); }} onDismiss={Platform.OS === 'ios' ? finishPlusHandoff : undefined}>
-          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => { plusHandoffRef.current = null; setPlusOpen(false); }}>
+          {plusOpen && <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => { plusHandoffRef.current = null; setPlusOpen(false); }}>
             <View style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 10 }}>
               {[
                 { label: 'Ask AI Coach', icon: Send, action: () => { setPlusOpen(false); setAskOpen(true); } },
@@ -1499,11 +1499,11 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
                 </FeedbackPressable>
               ))}
             </View>
-          </FeedbackPressable>
+          </FeedbackPressable>}
         </Modal>
 
         <Modal visible={visible && focused && settingsOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
-          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
+          {settingsOpen && <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
             <Pressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
               <Text style={{ color: surfaceText, fontSize: 20, fontWeight: '900' }}>Voice settings</Text>
               <View style={{ gap: 8 }}>
@@ -1544,9 +1544,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
                 <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Apply and reconnect</Text>
               </FeedbackPressable>
             </Pressable>
-          </FeedbackPressable>
+          </FeedbackPressable>}
         </Modal>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingView>}
     </Modal>
   );
 }

@@ -67,7 +67,7 @@ import { waitForRoomRecordingForeground } from '../../shared/roomRecording';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNutritionPick } from '../../src/store';
+import { useNutritionPick, useNutritionStoreValue } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
@@ -388,6 +388,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
 });
 
 type CoachMessageItem = { message: ChatMessage; day: string; showDay: boolean };
+const messageKeyExtractor = (item: CoachMessageItem) => item.message.id;
 /**
  * Memoised coach row. Composer and voice state rerenders of the screen do
  * not rerender visible bubbles while the item and renderer stay stable.
@@ -440,7 +441,8 @@ const CoachAssistantText = memo(function CoachAssistantText({ content, messageId
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'bodyLogs', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'recentFoods', 'routines', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'calendarDate', 'calendarTimezoneOffset', 'calendarTimezoneId', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'deleteFood', 'deleteWater', 'deleteWeight', 'goals', 'logs', 'profile', 'streak', 'todayDate', 'calendarDate', 'calendarTimezoneOffset', 'calendarTimezoneId', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
+  const getStore = useNutritionStoreValue();
   const aiProcessing = useAiProcessing();
   const today = n.todayDate;
   const chatCalendarKey = `${n.calendarDate}:${n.calendarTimezoneOffset}:${n.calendarTimezoneId}`;
@@ -565,7 +567,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }, 80);
     return () => clearTimeout(timer);
   }, [initialPrompt]);
-  const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
+  const sendRef = useRef<(text: string, retry?: PendingSend) => Promise<void>>(async () => undefined);
   const dictationRef = useRef<() => Promise<void>>(async () => undefined);
   const attachRef = useRef<(fromCamera: boolean) => Promise<void>>(async () => undefined);
   const localMessagesRef = useRef<Map<string, ChatMessage[]>>(new Map());
@@ -812,15 +814,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, []);
 
   useEffect(() => {
-    const animation = Animated.timing(composerPadding, {
-      toValue: keyboardOpen ? 8 : Math.max(14, insets.bottom + 8),
-      duration: reducedMotion || Platform.OS === 'android' ? 0 : keyboardDurationRef.current,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [composerPadding, insets.bottom, keyboardOpen, reducedMotion]);
+    const target = keyboardOpen ? 8 : Math.max(14, insets.bottom + 8);
+    composerPadding.stopAnimation();
+    composerPadding.setValue(target);
+  }, [composerPadding, insets.bottom, keyboardOpen]);
 
   useEffect(() => {
     const animation = reducedMotion
@@ -981,7 +978,6 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, signedIn, today]));
 
-  const sleepHours = n.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
   const catalogueReady = useFoodCatalogueReady();
   // catalogueReady is a real dependency: microSummary reads the lazily
   // loaded catalogue for fiber, so the coach summary must refresh once
@@ -991,19 +987,23 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     return { todayLogs, summary: microSummary(todayLogs) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.logs, today, catalogueReady]);
-  const buildCurrentContext = () => buildChatContext({
-    today, now: Date.now(), profile: n.profile, goals: n.goals,
-    dynamicCalories: { enabled: n.dynamicCaloriesEnabled, baseCalories: n.baseGoals.calories, extraCalories: n.dynamicExtraCalories, baselineSteps: n.dynamicBaselineSteps, steps: n.dynamicSteps },
-    logs: n.logs, waterLogs: n.waterLogs,
-    weights: n.weights, sleepLogs: n.sleepLogs, streak: n.streak, steps, sleepHours,
-    savedFoods: n.savedFoods, routines: n.routines, bodyLogs: n.bodyLogs,
-    memories: memories.map(memory => memory.text), weather,
-    fiberG: (() => {
-      const row = todayMicro.summary.rows.find(item => item.key === 'fiber_g');
-      return todayMicro.todayLogs.length && row && !row.known ? null : todayMicro.summary.fiberG;
-    })(),
-    fiberCoveragePct: todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
-  });
+  const buildCurrentContext = () => {
+    const store = getStore();
+    const sleepHours = store.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
+    return buildChatContext({
+      today, now: Date.now(), profile: n.profile, goals: n.goals,
+      dynamicCalories: { enabled: store.dynamicCaloriesEnabled, baseCalories: store.baseGoals.calories, extraCalories: store.dynamicExtraCalories, baselineSteps: store.dynamicBaselineSteps, steps: store.dynamicSteps },
+      logs: n.logs, waterLogs: n.waterLogs,
+      weights: n.weights, sleepLogs: store.sleepLogs, streak: n.streak, steps, sleepHours,
+      savedFoods: store.savedFoods, routines: store.routines, bodyLogs: store.bodyLogs,
+      memories: memories.map(memory => memory.text), weather,
+      fiberG: (() => {
+        const row = todayMicro.summary.rows.find(item => item.key === 'fiber_g');
+        return todayMicro.todayLogs.length && row && !row.known ? null : todayMicro.summary.fiberG;
+      })(),
+      fiberCoveragePct: todayMicro.summary.rows.find(item => item.key === 'fiber_g')?.coveragePct ?? 0,
+    });
+  };
 
   const { coachSummary, coachJourneyDone } = useMemo(() => {
     const todayLogs = todayMicro.todayLogs;
@@ -1196,7 +1196,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     return value.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
   }
   function matchingSavedMeals(query: string): SavedFood[] {
-    const savedFoods = diaryRef.current.savedFoods;
+    const savedFoods = getStore().savedFoods;
     const clean = normalizedMatch(query.replace(/\b(saved meal|saved food|mera meal|my meal)\b/gi, ' '));
     if (!clean) return savedFoods.length === 1 ? [...savedFoods] : [];
     const exact = savedFoods.filter(item => normalizedMatch(item.name) === clean);
@@ -1301,7 +1301,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       try {
         const catalogue = await loadIndianFoods();
         if (ownerRef.current !== ownerAtStart) return;
-        const found = searchIndianFoods(action.query, catalogue, diaryRef.current.recentFoods, 5)[0];
+        const found = searchIndianFoods(action.query, catalogue, getStore().recentFoods, 5)[0];
         if (!found) {
           appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key, ownerAtStart);
           return;
@@ -1333,7 +1333,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
 
     if (action.kind === 'add_saved_meal') {
-      const savedFoods = diaryRef.current.savedFoods;
+      const savedFoods = getStore().savedFoods;
       const matches = matchingSavedMeals(action.query);
       if (!matches.length) {
         appendLocalMessages([assistantMessage(savedFoods.length
@@ -1541,7 +1541,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       let nextCard = card;
       const fresh = diaryRef.current;
       if (card.kind === 'savedMeal') {
-        const currentSaved = fresh.savedFoods.find(item => item.id === card.savedMeal.id);
+        const currentSaved = getStore().savedFoods.find(item => item.id === card.savedMeal.id);
         if (card.date !== fresh.todayDate || !sameCoachSavedMeal(currentSaved, card.savedMeal)) throw new Error('stale card');
         const log = await n.addSavedFood(card.savedMeal.id, card.date, { meal: card.meal, waitForSave: true });
         const after = diaryRef.current;
@@ -2427,6 +2427,100 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const headerTextColor = activeAiTheme ? (activeAiTheme.isLight ? '#1E1B4B' : '#FFFFFF') : C.text;
   const headerPillDark = activeAiTheme ? !activeAiTheme.isLight : isDarkUi;
 
+  const handleLoadEarlierMessages = useCallback(() => {
+    void loadEarlierMessages();
+  }, [loadEarlierMessages]);
+  const handleRetryFailedSend = useCallback(() => {
+    if (failedSend) void sendRef.current(failedSend.content, failedSend);
+  }, [failedSend]);
+  const listHeader = useMemo(() => (!signedIn ? (
+    <Card>
+      <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+        <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={74} active={screenFocused} />
+        <Text style={[s.label, { textAlign: 'center' }]}>Please sign in first</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>AI Coach uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
+      </View>
+    </Card>
+  ) : isInverted ? (
+    <View style={{ gap: 12 }}>
+      {busy && (
+        <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
+          <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
+          <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <Text style={s.sub}>Thinking</Text>
+            <ThinkingDots color={C.coral} />
+          </View>
+        </View>
+      )}
+      {!!error && (
+        <Card>
+          <FeedbackBanner kind="error" message={error} />
+          {!!failedSend && <Button title="Send again" secondary disabled={busy} onPress={handleRetryFailedSend} />}
+        </Card>
+      )}
+    </View>
+  ) : (
+    <View style={{ gap: 12 }}>
+      <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} journeyDone={coachJourneyDone} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
+      {loading && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
+          <ActivityIndicator color={C.coral} />
+          <Text style={s.sub}>Loading your coach history…</Text>
+        </View>
+      )}
+    </View>
+  )), [busy, coachJourneyDone, coachSummary, compactChat, error, failedSend, handleQuickAction, handleRetryFailedSend, isInverted, loading, reducedMotion, screenFocused, signedIn, themeMode, thinkingVolume]);
+  const listFooter = useMemo(() => (isInverted ? (
+    <View style={{ gap: 12 }}>
+      {hasMoreHistory ? (
+        <FeedbackPressable
+          accessibilityRole="button"
+          accessibilityLabel="Load earlier messages"
+          disabled={loadingMore}
+          onPress={handleLoadEarlierMessages}
+          style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+        >
+          {loadingMore && <ActivityIndicator size="small" color={C.coral} />}
+          <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}</Text>
+        </FeedbackPressable>
+      ) : (
+        <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} journeyDone={coachJourneyDone} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
+      )}
+    </View>
+  ) : (
+    <View style={{ gap: 12 }}>
+      {signedIn && busy && (
+        <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
+          <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
+          <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <Text style={s.sub}>Thinking</Text>
+            <ThinkingDots color={C.coral} />
+          </View>
+        </View>
+      )}
+      {!!error && (
+        <Card>
+          <FeedbackBanner kind="error" message={error} />
+          {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={handleRetryFailedSend} />}
+        </Card>
+      )}
+    </View>
+  )), [busy, coachJourneyDone, coachSummary, compactChat, error, failedSend, handleLoadEarlierMessages, handleRetryFailedSend, hasMoreHistory, isInverted, loadingMore, reducedMotion, screenFocused, signedIn, themeMode, thinkingVolume]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const memoriesEmptyElement = useMemo(() => <Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>, [themeMode]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const conversationsEmptyElement = useMemo(() => <EmptyState title="No coach chats yet" message="Tap New coach chat to start." />, [themeMode]);
+  const conversationsFooterElement = useMemo(() => (
+    <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 16, gap: 6, marginTop: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <Sparkles size={15} color="#F59E0B" />
+        <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Your old AI Chat history</Text>
+      </View>
+      <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>All previous chats stay here after the name changes to AI Coach.</Text>
+    </View>
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [themeMode]);
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior="padding">
       <View style={{ flex: 1, minHeight: 0 }} onLayout={event => {
@@ -2475,7 +2569,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         ref={scrollRef}
         data={signedIn ? displayedMessageItems : []}
         inverted={isInverted}
-        keyExtractor={item => item.message.id}
+        keyExtractor={messageKeyExtractor}
         renderItem={renderMessage}
         style={{ flex: 1, backgroundColor: activeAiTheme ? 'transparent' : C.bg }}
         contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
@@ -2518,81 +2612,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         windowSize={Platform.OS === 'android' ? 3 : 5}
         updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
         removeClippedSubviews={false}
-        onEndReached={isInverted && hasMoreHistory ? () => { void loadEarlierMessages(); } : undefined}
+        onEndReached={isInverted && hasMoreHistory ? handleLoadEarlierMessages : undefined}
         onEndReachedThreshold={0.2}
-        ListHeaderComponent={!signedIn ? (
-          <Card>
-            <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={74} active={screenFocused} />
-              <Text style={[s.label, { textAlign: 'center' }]}>Please sign in first</Text>
-              <Text style={[s.sub, { textAlign: 'center' }]}>AI Coach uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
-            </View>
-          </Card>
-        ) : isInverted ? (
-          <View style={{ gap: 12 }}>
-            {busy && (
-              <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
-                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <Text style={s.sub}>Thinking</Text>
-                  <ThinkingDots color={C.coral} />
-                </View>
-              </View>
-            )}
-            {!!error && (
-              <Card>
-                <FeedbackBanner kind="error" message={error} />
-                {!!failedSend && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
-              </Card>
-            )}
-          </View>
-        ) : (
-          <View style={{ gap: 12 }}>
-            <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} journeyDone={coachJourneyDone} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
-            {loading && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
-                <ActivityIndicator color={C.coral} />
-                <Text style={s.sub}>Loading your coach history…</Text>
-              </View>
-            )}
-          </View>
-        )}
-        ListFooterComponent={isInverted ? (
-          <View style={{ gap: 12 }}>
-            {hasMoreHistory ? (
-              <FeedbackPressable
-                accessibilityRole="button"
-                accessibilityLabel="Load earlier messages"
-                disabled={loadingMore}
-                onPress={() => void loadEarlierMessages()}
-                style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-              >
-                {loadingMore && <ActivityIndicator size="small" color={C.coral} />}
-                <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}</Text>
-              </FeedbackPressable>
-            ) : (
-              <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} journeyDone={coachJourneyDone} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
-            )}
-          </View>
-        ) : (
-          <View style={{ gap: 12 }}>
-            {signedIn && busy && (
-              <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />
-                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <Text style={s.sub}>Thinking</Text>
-                  <ThinkingDots color={C.coral} />
-                </View>
-              </View>
-            )}
-            {!!error && (
-              <Card>
-                <FeedbackBanner kind="error" message={error} />
-                {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
-              </Card>
-            )}
-          </View>
-        )}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
       />
       </View>
       {signedIn && (
@@ -2676,7 +2699,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               updateCellsBatchingPeriod={32}
               style={{ flexGrow: 0 }}
               contentContainerStyle={{ gap: 9, paddingBottom: 12 }}
-              ListEmptyComponent={<Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>}
+              ListEmptyComponent={memoriesEmptyElement}
               renderItem={renderMemoryItem}
             />
           </View>
@@ -2764,16 +2787,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         updateCellsBatchingPeriod={16}
               removeClippedSubviews={false}
               contentContainerStyle={{ gap: 8, paddingBottom: 30 }}
-              ListEmptyComponent={<EmptyState title="No coach chats yet" message="Tap New coach chat to start." />}
-              ListFooterComponent={(
-                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 16, gap: 6, marginTop: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    <Sparkles size={15} color="#F59E0B" />
-                    <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Your old AI Chat history</Text>
-                  </View>
-                  <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>All previous chats stay here after the name changes to AI Coach.</Text>
-                </View>
-              )}
+              ListEmptyComponent={conversationsEmptyElement}
+              ListFooterComponent={conversationsFooterElement}
               renderItem={renderConversationItem}
             />
           </Animated.View>

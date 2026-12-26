@@ -79,7 +79,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     } catch { /* cancelled or unavailable */ }
   };
   return <Modal visible={visible} transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
-    <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
+    {visible && <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
       <View style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderColor: current.color, borderWidth: 1, borderRadius: 28, width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%', padding: 20, gap: 16, minHeight: 460 }}>
         <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
         <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -116,6 +116,6 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
         </View>
         <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{slide + 1} of {slides.length} · Tap Next to keep unwrapping</Text>
       </View>
-    </View>
+    </View>}
   </Modal>;
 }

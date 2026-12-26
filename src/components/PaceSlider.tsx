@@ -48,7 +48,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const originRef = useRef(0);
   const rateRef = useRef(rate);
   rateRef.current = rate;
-  const animation = useRef<ReturnType<typeof setInterval> | null>(null);
+  const animation = useRef<number | null>(null);
   const warning = paceWarning(goal, rate);
   const color = paceColor(rate, goal);
   const minRate = paceMin(goal);
@@ -63,15 +63,17 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const pacePlan = effectivePacePlan({ goal, selectedRateKg: rate, weightKg, experience, maintenanceKcal, calorieFloorKcal });
   const dailyChange = goal === 'gain' ? pacePlan.surplusKcal : pacePlan.deficitKcal;
 
-  useEffect(() => () => {
-    if (animation.current) clearInterval(animation.current);
-  }, []);
-
-  useEffect(() => {
-    if (animation.current) {
-      clearInterval(animation.current);
+  const cancelAnimation = () => {
+    if (animation.current !== null) {
+      cancelAnimationFrame(animation.current);
       animation.current = null;
     }
+  };
+
+  useEffect(() => cancelAnimation, []);
+
+  useEffect(() => {
+    cancelAnimation();
   }, [goal]);
 
   const applyRate = (next: number, strong = false) => {
@@ -94,8 +96,8 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     const setFromX = (x: number) => {
       const w = widthRef.current;
       if (!w || !Number.isFinite(x)) return;
-      if (animation.current) {
-        clearInterval(animation.current);
+      if (animation.current !== null) {
+        cancelAnimationFrame(animation.current);
         animation.current = null;
       }
       const min = minRateRef.current;
@@ -122,20 +124,22 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   }, []);
 
   const animateTo = (target: number) => {
-    if (animation.current) clearInterval(animation.current);
+    cancelAnimation();
     void hapticStrongSelection();
     const start = rateRef.current;
     const startedAt = Date.now();
-    animation.current = setInterval(() => {
+    const tick = () => {
       const progress = Math.min(1, (Date.now() - startedAt) / 380);
       const eased = 1 - Math.pow(1 - progress, 3);
       applyRef.current(start + (target - start) * eased);
-      if (progress >= 1 && animation.current) {
-        clearInterval(animation.current);
+      if (progress < 1) {
+        animation.current = requestAnimationFrame(tick);
+      } else {
         animation.current = null;
         if (target >= 0.9) void hapticDelete();
       }
-    }, 16);
+    };
+    animation.current = requestAnimationFrame(tick);
   };
 
   const adjust = (direction: 1 | -1) => applyRate(rateRef.current + direction * 0.05);

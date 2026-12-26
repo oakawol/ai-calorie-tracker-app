@@ -72,10 +72,19 @@ export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => vo
   </View>;
 }
 
-export default function MicronutrientsCard({ entries, defaultExpanded = false }: { entries: FoodLog[]; defaultExpanded?: boolean }) {
+function MicronutrientsCard({ entries, defaultExpanded = false }: { entries: FoodLog[]; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const catalogueReady = useFoodCatalogueReady();
   const summary = useMemo(() => microSummary(entries), [entries, catalogueReady]);
+  const groupedRows = useMemo(() => {
+    const groups: Record<'vitamins' | 'minerals' | 'other', MicroRow[]> = { vitamins: [], minerals: [], other: [] };
+    for (const row of summary.rows) {
+      if (row.group === 'vitamins' || row.group === 'minerals' || row.group === 'other') {
+        groups[row.group].push(row);
+      }
+    }
+    return groups;
+  }, [summary.rows]);
   const toggle = () => { void hapticTabSelect(); setExpanded(v => !v); };
   return <Card>
     <FeedbackPressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>
@@ -98,7 +107,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
           </View>
           <Text style={{ color: C.text, fontSize: 13, fontWeight: '900', textTransform: 'capitalize' }}>{group === 'other' ? 'Fiber sugar and limits' : group}</Text>
         </View>
-        {summary.rows.filter(row => row.group === group).map(row => <View key={row.key} style={{ gap: 5 }}>
+        {groupedRows[group].map(row => <View key={row.key} style={{ gap: 5 }}>
           <View style={s.row}>
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
             <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.valueLabel + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + row.pctLabel + ')' + (row.coveragePct < 100 ? ' · ' + row.coverageLabel + ' known' : '') : 'Unknown'}</Text>
@@ -110,3 +119,5 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
     </View>}
   </Card>;
 }
+
+export default React.memo(MicronutrientsCard);

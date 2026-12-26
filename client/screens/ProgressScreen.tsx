@@ -220,9 +220,9 @@ export default function ProgressScreen() {
   const weekWaterLogs = useMemo(() => n.waterLogs.filter(log => log.date >= weekStart && log.date <= today), [n.waterLogs, today, weekStart]);
   const weekWaterLitres = useMemo(() => {
     const dates = weekDays;
-    if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
+    if (!hasKnownWater(weekWaterLogs, weekLogs, dates)) return null;
     return dates.reduce((sum, date) => sum + waterTotalMl(weekWaterLogs, logsByDate.get(date) ?? [], date), 0) / 1000;
-  }, [n.waterLogs, weekDays, weekLogs, weekWaterLogs, logsByDate]);
+  }, [weekDays, weekLogs, weekWaterLogs, logsByDate]);
 
   const badges = [
     { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },

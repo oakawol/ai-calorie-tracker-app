@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from '../client/useStableAnimatedValue';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -164,14 +164,22 @@ export default function OnboardingScreen() {
   }, []);
   const draftKey = onboardingDraftKey(owner);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingDraft = useRef<{ key: string; json: string } | null>(null);
+  const pendingDraft = useRef<{
+    key: string;
+    data: {
+      step: number; goal: Profile['goal']; targetKg: number; targetUnit: string; rate: number;
+      paceAcknowledged: boolean; name: string; age: number; heightCm: number; heightUnit: string;
+      weightKg: number; weightUnit: string; sex: GenderOption; calculationBasis: CalculationBasis | undefined;
+      activity: ActivityLevel; dailySteps: number;
+    };
+  } | null>(null);
   const draftStep = useRef<number | null>(null);
   const flushDraft = useCallback(() => {
     if (draftTimer.current) clearTimeout(draftTimer.current);
     draftTimer.current = null;
     const pending = pendingDraft.current;
     pendingDraft.current = null;
-    if (pending) void AsyncStorage.setItem(pending.key, pending.json).catch(() => undefined);
+    if (pending) void AsyncStorage.setItem(pending.key, JSON.stringify(pending.data)).catch(() => undefined);
   }, []);
   const cancelDraft = useCallback(() => {
     if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -277,11 +285,11 @@ export default function OnboardingScreen() {
     if (n.profile.onboardingCompleted) { cancelDraft(); return; }
     pendingDraft.current = {
       key: draftKey,
-      json: JSON.stringify({
+      data: {
         step, goal, targetKg, targetUnit, rate, paceAcknowledged, name, age,
         heightCm, heightUnit, weightKg, weightUnit, sex, calculationBasis,
         activity, dailySteps,
-      }),
+      },
     };
     if (draftStep.current !== null && draftStep.current !== step) {
       draftStep.current = step;
@@ -302,34 +310,82 @@ export default function OnboardingScreen() {
     return () => { live = false; };
   }, [n.user?.id, step]);
 
+  const sanitizedBodyFatPct = n.profile.bodyFatPct !== undefined && Number.isFinite(n.profile.bodyFatPct) && n.profile.bodyFatPct >= 5 && n.profile.bodyFatPct <= 60 ? n.profile.bodyFatPct : undefined;
+  const sanitizedTrainingExperience = ['beginner', 'intermediate', 'advanced'].includes(n.profile.trainingExperience ?? '') ? n.profile.trainingExperience : undefined;
+  const resolvedTargetWeight = goal === 'maintain' ? weightKg : targetKg;
+  const resolvedCalculationBasis = sex === 'transgender' ? calculationBasis ?? 'average' : undefined;
+  const resolvedWeeklyRateKg = goal === 'maintain' ? 0 : rate;
+
   const profile: Profile = {
     displayName: name.trim(),
     age,
     height: heightCm,
     weight: weightKg,
-    targetWeight: goal === 'maintain' ? weightKg : targetKg,
+    targetWeight: resolvedTargetWeight,
     sex,
-    calculationBasis: sex === 'transgender' ? calculationBasis ?? 'average' : undefined,
+    calculationBasis: resolvedCalculationBasis,
     activity,
     goal,
-    weeklyRateKg: goal === 'maintain' ? 0 : rate,
+    weeklyRateKg: resolvedWeeklyRateKg,
     dailyStepsGoal: dailySteps,
-    bodyFatPct: n.profile.bodyFatPct !== undefined && Number.isFinite(n.profile.bodyFatPct) && n.profile.bodyFatPct >= 5 && n.profile.bodyFatPct <= 60 ? n.profile.bodyFatPct : undefined,
-    trainingExperience: ['beginner', 'intermediate', 'advanced'].includes(n.profile.trainingExperience ?? '') ? n.profile.trainingExperience : undefined,
+    bodyFatPct: sanitizedBodyFatPct,
+    trainingExperience: sanitizedTrainingExperience,
     dynamicCalories: n.profile.dynamicCalories,
     avatarId,
     onboardingCompleted: true,
   };
 
-  let targets: ReturnType<typeof calculateDailyTargets> | null = null;
-  let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
-  try {
-    targets = calculateDailyTargets(profile);
-    minBurn = calculateMinBurnToday(profile, { steps: 0 });
-  } catch {
-    targets = null;
-    minBurn = null;
-  }
+  const maintenanceKcal = useMemo(() => {
+    try { return n.profile.onboardingCompleted ? calculateTdee(n.profile) : undefined; } catch { return undefined; }
+  }, [n.profile]);
+
+  const calcProfile = useMemo<Profile>(() => ({
+    displayName: '',
+    age,
+    height: heightCm,
+    weight: weightKg,
+    targetWeight: resolvedTargetWeight,
+    sex,
+    calculationBasis: resolvedCalculationBasis,
+    activity,
+    goal,
+    weeklyRateKg: resolvedWeeklyRateKg,
+    dailyStepsGoal: dailySteps,
+    bodyFatPct: sanitizedBodyFatPct,
+    trainingExperience: sanitizedTrainingExperience,
+    avatarId,
+    onboardingCompleted: true,
+  }), [activity, age, avatarId, dailySteps, goal, heightCm, resolvedCalculationBasis, resolvedTargetWeight, resolvedWeeklyRateKg, sanitizedBodyFatPct, sanitizedTrainingExperience, sex, weightKg]);
+
+  const { targets, minBurn } = useMemo(() => {
+    let nextTargets: ReturnType<typeof calculateDailyTargets> | null = null;
+    let nextMinBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
+    try {
+      nextTargets = calculateDailyTargets(calcProfile);
+      nextMinBurn = calculateMinBurnToday(calcProfile, { steps: 0 });
+    } catch {
+      nextTargets = null;
+      nextMinBurn = null;
+    }
+    return { targets: nextTargets, minBurn: nextMinBurn };
+  }, [calcProfile]);
+
+  const step4PaceSummary = useMemo(() => {
+    if (step !== 4) return null;
+    let step4MaintenanceKcal: number | undefined;
+    try { step4MaintenanceKcal = calculateTdee(calcProfile); } catch { step4MaintenanceKcal = undefined; }
+    const pace = effectivePacePlan({
+      goal,
+      selectedRateKg: rate,
+      weightKg,
+      experience: sanitizedTrainingExperience,
+      maintenanceKcal: step4MaintenanceKcal,
+      calorieFloorKcal: calorieFloor(calcProfile),
+    });
+    if (goal === 'gain') return `${pace.bulkTier} · About +${pace.surplusKcal.toLocaleString()} kcal surplus · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week. Hold for 2 to 3 weeks, then adjust by 50 to 100 kcal from your trend.`;
+    if (goal === 'lose') return `About ${pace.deficitKcal.toLocaleString()} kcal deficit · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week${pace.capped ? ' after safety caps' : ''}. These are estimates.`;
+    return 'These are estimates. Your targets can evolve with your logged intake and weight trend.';
+  }, [calcProfile, goal, rate, sanitizedTrainingExperience, step, weightKg]);
 
   const choose = (action: () => void) => {
     void hapticStrongSelection();
@@ -637,7 +693,7 @@ export default function OnboardingScreen() {
                     colors={colors}
                     weightKg={n.profile.onboardingCompleted ? n.profile.weight : undefined}
                     experience={n.profile.trainingExperience}
-                    maintenanceKcal={(() => { try { return n.profile.onboardingCompleted ? calculateTdee(n.profile) : undefined; } catch { return undefined; } })()}
+                    maintenanceKcal={maintenanceKcal}
                     calorieFloorKcal={calorieFloor(n.profile)}
                   />
                   {(rate < paceMin(goal) || rate > paceMax(goal)) && (
@@ -822,21 +878,7 @@ export default function OnboardingScreen() {
                   </View>
                   <TdeeBreakdown value={minBurn} />
                   <Text style={[s.sub, { color: colors.muted, fontSize: 11 }]}>
-                    {(() => {
-                      let maintenanceKcal: number | undefined;
-                      try { maintenanceKcal = calculateTdee(profile); } catch { maintenanceKcal = undefined; }
-                      const pace = effectivePacePlan({
-                        goal,
-                        selectedRateKg: rate,
-                        weightKg,
-                        experience: profile.trainingExperience,
-                        maintenanceKcal,
-                        calorieFloorKcal: calorieFloor(profile),
-                      });
-                      if (goal === 'gain') return `${pace.bulkTier} · About +${pace.surplusKcal.toLocaleString()} kcal surplus · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week. Hold for 2 to 3 weeks, then adjust by 50 to 100 kcal from your trend.`;
-                      if (goal === 'lose') return `About ${pace.deficitKcal.toLocaleString()} kcal deficit · Effective pace ${pace.effectiveRateKg.toFixed(2)} kg a week${pace.capped ? ' after safety caps' : ''}. These are estimates.`;
-                      return 'These are estimates. Your targets can evolve with your logged intake and weight trend.';
-                    })()}
+                    {step4PaceSummary}
                   </Text>
                 </>
               )}

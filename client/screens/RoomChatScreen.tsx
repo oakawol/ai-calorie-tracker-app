@@ -67,7 +67,7 @@ import { availableChatKeyboardLayout } from '../../shared/chatKeyboardLayout';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
-import { CHAT_BUBBLE_TAIL_PATH, groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
+import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
@@ -376,6 +376,17 @@ function mergeRoomSnapshotFields(current: ChatRoom, snapshot: ChatRoom, fields: 
 }
 
 const roomKeyExtractor = (room: ChatRoom) => room.id;
+
+const sortedMediaBatchPreviewCache = new WeakMap<RoomMessage[], RoomMessage[]>();
+
+function sortedMediaBatchPreview(messages: RoomMessage[]): RoomMessage[] {
+  let cached = sortedMediaBatchPreviewCache.get(messages);
+  if (!cached) {
+    cached = [...messages].sort(compareMediaBatchOrder).slice(0, 4);
+    sortedMediaBatchPreviewCache.set(messages, cached);
+  }
+  return cached;
+}
 
 function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
@@ -698,11 +709,7 @@ function TypingBubble({ typers }: { typers: TyperPresence[] }) {
       }}
     >
       <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
-        style={{ position: 'absolute', left: -5, bottom: -1, width: 10, height: 12, transform: [{ scaleX: -1 }] }}>
-        <Svg width={10} height={12} viewBox="0 0 12 14">
-          <Path d={CHAT_BUBBLE_TAIL_PATH} fill={dm.other} />
-        </Svg>
-      </View>
+        style={{ position: 'absolute', left: -5, bottom: 0, width: 0, height: 0, borderTopWidth: 8, borderTopColor: 'transparent', borderRightWidth: 8, borderRightColor: dm.other }} />
       <View accessible={false} style={{ flexDirection: 'row', gap: 5, height: 10, alignItems: 'center' }}>
         {dots.map((dot, index) => (
           <Animated.View key={index} style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: dm.muted, opacity: dot.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }), transform: [{ translateY: dot.interpolate({ inputRange: [0, 1], outputRange: [1, -2] }) }] }} />
@@ -2113,19 +2120,13 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
   useEffect(() => {
     if (!visible) { setKeyboardHeight(0); translateY.setValue(0); return; }
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => setKeyboardHeight(event.endCoordinates?.height ?? 0));
-    const frame = Keyboard.addListener('keyboardWillChangeFrame', event => setKeyboardHeight(event.endCoordinates?.height ?? 0));
+    const frame = Platform.OS === 'ios' ? Keyboard.addListener('keyboardWillChangeFrame', event => setKeyboardHeight(event.endCoordinates?.height ?? 0)) : null;
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardHeight(0));
-    return () => { show.remove(); frame.remove(); hide.remove(); };
+    return () => { show.remove(); frame?.remove(); hide.remove(); };
   }, [visible, translateY]);
   useEffect(() => {
-    const animation = Animated.timing(keyboardPadding, {
-      toValue: keyboardHeight,
-      duration: chatKeyboardAnimationDuration(Platform.OS),
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    });
-    animation.start();
-    return () => animation.stop();
+    keyboardPadding.stopAnimation();
+    keyboardPadding.setValue(keyboardHeight);
   }, [keyboardHeight, keyboardPadding]);
   const pan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
@@ -2587,24 +2588,62 @@ function useChatCoachSummary() {
   }, [n.goals, n.logs, n.profile, n.streak.current, n.todayDate, n.waterLogs, n.weights, catalogueReady]);
 }
 
-function ChatCoachFocusLabel() {
+type ChatCoachSummary = ReturnType<typeof useChatCoachSummary>;
+
+const ChatCoachSummaryContext = React.createContext<ChatCoachSummary | null | undefined>(undefined);
+
+function ChatCoachSummaryProvider({ children }: { children: React.ReactNode }) {
+  const focused = useIsFocused();
+  return focused
+    ? <VisibleChatCoachSummaryProvider>{children}</VisibleChatCoachSummaryProvider>
+    : <ChatCoachSummaryContext.Provider value={null}>{children}</ChatCoachSummaryContext.Provider>;
+}
+
+function VisibleChatCoachSummaryProvider({ children }: { children: React.ReactNode }) {
+  const summary = useChatCoachSummary();
+  return <ChatCoachSummaryContext.Provider value={summary}>{children}</ChatCoachSummaryContext.Provider>;
+}
+
+function ChatCoachFocusLabel({ summary: summaryProp }: { summary?: ChatCoachSummary }) {
+  const contextSummary = React.useContext(ChatCoachSummaryContext);
+  if (summaryProp !== undefined) return <ChatCoachFocusLabelText summary={summaryProp} />;
+  if (contextSummary !== undefined) return contextSummary ? <ChatCoachFocusLabelText summary={contextSummary} /> : null;
+  return <StandaloneChatCoachFocusLabel />;
+}
+
+function StandaloneChatCoachFocusLabel() {
   const focused = useIsFocused();
   return focused ? <VisibleChatCoachFocusLabel /> : null;
 }
 
 function VisibleChatCoachFocusLabel() {
   const summary = useChatCoachSummary();
+  return <ChatCoachFocusLabelText summary={summary} />;
+}
+
+function ChatCoachFocusLabelText({ summary }: { summary: ChatCoachSummary }) {
   const { colors } = useAppTheme();
   return <Text numberOfLines={1} style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>● {summary.focusLabel}</Text>;
 }
 
-function ChatCoachInsight({ muted }: { muted: string }) {
+function ChatCoachInsight({ muted, summary: summaryProp }: { muted: string; summary?: ChatCoachSummary }) {
+  const contextSummary = React.useContext(ChatCoachSummaryContext);
+  if (summaryProp !== undefined) return <ChatCoachInsightText muted={muted} summary={summaryProp} />;
+  if (contextSummary !== undefined) return contextSummary ? <ChatCoachInsightText muted={muted} summary={contextSummary} /> : null;
+  return <StandaloneChatCoachInsight muted={muted} />;
+}
+
+function StandaloneChatCoachInsight({ muted }: { muted: string }) {
   const focused = useIsFocused();
   return focused ? <VisibleChatCoachInsight muted={muted} /> : null;
 }
 
 function VisibleChatCoachInsight({ muted }: { muted: string }) {
   const summary = useChatCoachSummary();
+  return <ChatCoachInsightText muted={muted} summary={summary} />;
+}
+
+function ChatCoachInsightText({ muted, summary }: { muted: string; summary: ChatCoachSummary }) {
   const { colors } = useAppTheme();
   return <>
     <Text style={{ color: colors.text, fontWeight: '700' }}>● {summary.focusLabel} · </Text>
@@ -6284,7 +6323,7 @@ export default function RoomChatScreen() {
       let shownAlbum: RoomMessage[] | null = null;
       if (item.kind === 'message') viewableMessages.push(item.message);
       else if (item.kind === 'album') {
-        shownAlbum = mediaBatchIdentity(item.message) ? [...item.messages].sort(compareMediaBatchOrder).slice(0, 4) : shownAlbumMessages(item.messages, heavy);
+        shownAlbum = mediaBatchIdentity(item.message) ? sortedMediaBatchPreview(item.messages) : shownAlbumMessages(item.messages, heavy);
         viewableMessages.push(...shownAlbum);
       }
       const ids = item.kind === 'message' ? [item.message.id]
@@ -9770,11 +9809,16 @@ export default function RoomChatScreen() {
             },
           ]}>
           {bubbleTail && (
-            <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.bubbleTail, own ? styles.bubbleTailOwn : styles.bubbleTailOther]}>
-              <Svg width={12} height={14} viewBox="0 0 12 14">
-                <Path d={CHAT_BUBBLE_TAIL_PATH} fill={bubbleFill} />
-              </Svg>
-            </View>
+            <View
+              pointerEvents="none"
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                styles.bubbleTail,
+                own ? styles.bubbleTailOwn : styles.bubbleTailOther,
+                { borderRightColor: bubbleFill },
+              ]}
+            />
           )}
           {!!message.forwarded && !message.deleted && (
             <Text style={{ color: premiumText?.secondary ?? (own ? dm.ownMeta : dm.otherMeta), fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
@@ -10011,7 +10055,7 @@ export default function RoomChatScreen() {
                 </View>
               </View>
               <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
-                <ChatCoachInsight muted={colors.muted} />
+                <ChatCoachSummaryProvider><ChatCoachInsight muted={colors.muted} /></ChatCoachSummaryProvider>
               </Text>
             </FeedbackPressable>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
@@ -10110,6 +10154,180 @@ export default function RoomChatScreen() {
     // full-screen cover). applyViewedChange consumes only seen IDs.
   }, [activeRoomId, hasRoomSearch, heavyChat, renderedOpeningToken, requestOpeningPosition, showRoomSearch]);
 
+  const actRef = useRef(act);
+  actRef.current = act;
+  const hasRoomSearchText = !!search.trim();
+  const roomListEmpty = useMemo(() => (
+    !loading ? (
+      <EnterMotion><View style={[styles.emptyCard, { backgroundColor: dm.surfaceStrong, borderColor: colors.line, overflow: 'hidden' }]}>
+        <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
+          <Users size={34} color={dm.accent} />
+        </View>
+        <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
+          {secretRevealed && !hasRoomSearchText ? 'No secret chats' : roomFilter === 'all' && !hasRoomSearchText ? 'No chats yet' : 'No matching chats'}
+        </Text>
+        <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
+          {secretRevealed && !hasRoomSearchText
+            ? 'Open a chat and send /secret to hide it here.'
+            : roomFilter === 'all' && !hasRoomSearchText
+              ? 'Tap New chat to start a conversation and share its invite code, or tap Enter code to join a chat.'
+              : 'Try clearing the search or switching back to All.'}
+        </Text>
+      </View></EnterMotion>
+    ) : null
+  ), [colors.line, colors.muted, colors.text, dm.accent, dm.line, dm.surfaceStrong, hasRoomSearchText, loading, roomFilter, secretRevealed]);
+
+  // A jump can leave missing pages between two already loaded
+  // segments even when there are no rows older than the first one.
+  // Offer a separate gap fetch before ordinary oldest-page history.
+  const visibleHistoryGap = activeRoom && !roomSearch.trim() && historyGapsRef.current?.roomId === activeRoom.id
+    ? historyGapsRef.current.gaps[0] : undefined;
+  const historyGapCursor = visibleHistoryGap && activeRoom && (messages.find(item => item.id === visibleHistoryGap.beforeId)
+    ?? messages.find(item => !item.queued && !item.id.startsWith('local-') && visibleHistoryGap.beforeAt !== undefined
+      && compareMessageOrder(item, { id: visibleHistoryGap.beforeId, roomId: activeRoom.id, userId: '', createdAt: visibleHistoryGap.beforeAt, seq: visibleHistoryGap.beforeSeq }) >= 0));
+  const chatListHeader = useMemo(() => {
+    if (!activeRoom) return null;
+    if (hiddenHeavyItems > 0) {
+      return (
+        <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => {
+          // Search rows never move or clear the pre search
+          // anchor. Growing the limit is enough there.
+          if (roomSearch.trim()) {
+            setHeavyDisplayLimit(current => current + 25);
+          } else if (effectiveHeavyAnchorKey) {
+            const anchorIndex = displayItems.findIndex(item => chatDisplayItemKey(item) === effectiveHeavyAnchorKey);
+            if (anchorIndex < 0) {
+              // The anchor row left the list, for example it
+              // was deleted or hidden. Reveal the first row
+              // would jump the whole history in. Fall back to
+              // the newest window grown by 25 instead.
+              setHeavyAnchorKey(null);
+              setHeavyDisplayLimit(current => current + 25);
+            } else {
+              const earlier = displayItems[Math.max(0, anchorIndex - 25)];
+              if (earlier) {
+                heavyAnchorIdentityRef.current = displayItemMessageIds(earlier);
+                setHeavyAnchorKey(chatDisplayItemKey(earlier));
+              }
+              else setHeavyDisplayLimit(current => current + 25);
+            }
+          } else {
+            setHeavyDisplayLimit(current => current + 25);
+          }
+        }} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Show earlier messages</Text>
+        </FeedbackPressable>
+      );
+    }
+    const trimmedRoomSearch = roomSearch.trim();
+    if (trimmedRoomSearch && searchResults && searchResults.roomId === activeRoom.id && searchResults.query === trimmedRoomSearch.toLowerCase() && searchResults.hasMore && searchResults.nextCursor) {
+      return (
+        <FeedbackPressable accessibilityLabel="Load older search results" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void actRef.current(async () => {
+          const captured = captureAccount();
+          const roomId = activeRoom.id;
+          const query = roomSearch.trim();
+          const token = openRoomTokenRef.current;
+          const cursor = searchResults.nextCursor;
+          if (!cursor) return;
+          const result = await roomMessages(roomId, cursor, query);
+          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
+          setSearchResults(current => {
+            if (!current || current.roomId !== roomId || current.query !== query.toLowerCase()) return current;
+            const known = new Set(current.messages.map(item => item.id));
+            return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
+          });
+          setHeavyDisplayLimit(current => current + 50);
+        })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older results'}</Text>
+        </FeedbackPressable>
+      );
+    }
+    if ((hasMore || historyGapCursor) && !roomSearch) {
+      return (
+        <FeedbackPressable accessibilityLabel={historyGapCursor ? "Load missing messages" : "Load older messages"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void actRef.current(async () => {
+          const captured = captureAccount();
+          const gap = historyGapCursor ? visibleHistoryGap : undefined;
+          const first = historyGapCursor || messages.find(item => !item.queued);
+          const roomId = activeRoom.id;
+          const token = openRoomTokenRef.current;
+          const pinPage = capturePinPage(roomId);
+          if (!first || first.queued) return;
+          const atFetchStart = messagesRef.current;
+          const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
+          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
+          const incoming = safeHistoryPage(roomId, result.messages);
+          if (gap && !incoming.length) {
+            setError('The missing messages are unavailable. Please try again.');
+            return;
+          }
+          const knownIds = new Set(messagesRef.current.map(old => old.id));
+          const older = incoming.filter(item => !knownIds.has(item.id));
+          // This page ends right before the cursor row, so it
+          // joins that segment. It can move or clear a gap
+          // above it, and a partial fill stays a gap.
+          recordHistoryGaps(roomId, messagesRef.current, incoming, {
+            hasMoreBefore: result.hasMore, hasMoreAfter: false,
+            connectsAfterId: first.id,
+          });
+          // Merge, never blind prepend: a fetched older copy
+          // replaces a stale cached copy, so a deleted photo
+          // the cache still shows alive becomes its deleted
+          // placeholder instead of returning.
+          setMessages(current => withReceiptState(
+            current,
+            mergeMissingMessages(current, incoming, atFetchStart),
+          ));
+          if (anchorRef.current?.roomId === roomId && older.length) {
+            anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };
+            setUnreadAnchor(anchorRef.current);
+          }
+          if (result.pinnedMessageIds) applyPinPage(pinPage, result.pinnedMessageIds);
+          if (!gap) setHasMore(result.hasMore);
+          // Heavy chat slices to the last heavyDisplayLimit items, so
+          // a fetched older page stayed hidden behind Show earlier.
+          // Anchor the window at the first fetched row instead.
+          setHeavyDisplayLimit(current => current + 50);
+          const firstOlder = older[0] ?? incoming[0];
+          // Only a latched heavy chat takes the anchor. In a
+          // light chat the full list already shows the page,
+          // and a stale anchor sliced the window the moment
+          // heavy latched on later.
+          if (!gap && firstOlder && heavyChatRef.current) {
+            // An album page can merge into an album row that
+            // was already loaded, or complete a partial album
+            // so the row key flips. The anchor names the
+            // first fetched photo and the reanchor above
+            // follows its message id to the merged row.
+            // Shared display key: a system stack and a deleted
+            // album photo name different rows than a hand
+            // built album or message key, and a missed anchor
+            // jumped the window back to the newest rows.
+            heavyAnchorIdentityRef.current = [firstOlder.id];
+            setHeavyAnchorKey(chatDisplayKeyForMessage(firstOlder));
+          }
+        })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : historyGapCursor ? 'Load missing messages' : 'View older messages'}</Text>
+        </FeedbackPressable>
+      );
+    }
+    return null;
+  }, [activeRoom, applyPinPage, busy, captureAccount, capturePinPage, colors.text, displayItems, effectiveHeavyAnchorKey, floatingGlass.border, floatingGlass.pill, hasMore, hiddenHeavyItems, historyGapCursor, isCapturedAccountCurrent, messages, recordHistoryGaps, roomSearch, safeHistoryPage, searchAuthoritativeRows, searchDeletedIds, searchResults, visibleHistoryGap]);
+
+  const activeRoomMembers = activeRoom?.members;
+  const chatListFooter = useMemo(() => (
+    activeRoomMembers ? (
+      <ChatPresenceLane
+        recorders={activeRecorders}
+        typers={activeTypers}
+        members={activeRoomMembers}
+        colors={colors}
+        holdRemoval={chatScrolling}
+        reducedMotion={reducedMotion}
+        captureExpansionFollow={capturePresenceExpansionFollow}
+      />
+    ) : null
+  ), [activeRecorders, activeRoomMembers, activeTypers, capturePresenceExpansionFollow, chatScrolling, colors, reducedMotion]);
+
   if (!signedIn) {
     const openSignIn = () => {
       void hapticButtonPress();
@@ -10144,7 +10362,7 @@ export default function RoomChatScreen() {
                 </View>
                 <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>Your personal nutrition coach</Text>
                 <View style={{ alignSelf: 'flex-start', backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
-                  <ChatCoachFocusLabel />
+                  <ChatCoachSummaryProvider><ChatCoachFocusLabel /></ChatCoachSummaryProvider>
                 </View>
               </View>
               <Text style={{ color: colors.muted, fontSize: 11, alignSelf: 'flex-start' }}>Now</Text>
@@ -10396,23 +10614,7 @@ export default function RoomChatScreen() {
           data={visibleRooms}
           keyExtractor={roomKeyExtractor}
           contentContainerStyle={{ paddingBottom: 116 }}
-          ListEmptyComponent={!loading ? (
-            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
-              <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-                <Users size={34} color={dm.accent} />
-              </View>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
-                {secretRevealed && !search.trim() ? 'No secret chats' : roomFilter === 'all' && !search.trim() ? 'No chats yet' : 'No matching chats'}
-              </Text>
-              <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-                {secretRevealed && !search.trim()
-                  ? 'Open a chat and send /secret to hide it here.'
-                  : roomFilter === 'all' && !search.trim()
-                    ? 'Tap New chat to start a conversation and share its invite code, or tap Enter code to join a chat.'
-                    : 'Try clearing the search or switching back to All.'}
-              </Text>
-            </View></EnterMotion>
-          ) : null}
+          ListEmptyComponent={roomListEmpty}
           ListFooterComponent={socialListFooter}
           renderItem={renderSocialItem}
 
@@ -10584,14 +10786,6 @@ export default function RoomChatScreen() {
     );
   }
 
-  // A jump can leave missing pages between two already loaded
-  // segments even when there are no rows older than the first one.
-  // Offer a separate gap fetch before ordinary oldest-page history.
-  const visibleHistoryGap = !roomSearch.trim() && historyGapsRef.current?.roomId === activeRoom.id
-    ? historyGapsRef.current.gaps[0] : undefined;
-  const historyGapCursor = visibleHistoryGap && (messages.find(item => item.id === visibleHistoryGap.beforeId)
-    ?? messages.find(item => !item.queued && !item.id.startsWith('local-') && visibleHistoryGap.beforeAt !== undefined
-      && compareMessageOrder(item, { id: visibleHistoryGap.beforeId, roomId: activeRoom.id, userId: '', createdAt: visibleHistoryGap.beforeAt, seq: visibleHistoryGap.beforeSeq }) >= 0));
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   const customChatChrome = !!(activeTheme || presetWallpaper || showWallpaperPhoto);
   // Keep the actual artwork visible behind the header once the chat is
@@ -11048,131 +11242,8 @@ export default function RoomChatScreen() {
             } catch { /* list not ready */ }
           });
         }}
-        ListHeaderComponent={hiddenHeavyItems > 0 ? (
-          <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => {
-            // Search rows never move or clear the pre search
-            // anchor. Growing the limit is enough there.
-            if (roomSearch.trim()) {
-              setHeavyDisplayLimit(current => current + 25);
-            } else if (effectiveHeavyAnchorKey) {
-              const anchorIndex = displayItems.findIndex(item => chatDisplayItemKey(item) === effectiveHeavyAnchorKey);
-              if (anchorIndex < 0) {
-                // The anchor row left the list, for example it
-                // was deleted or hidden. Reveal the first row
-                // would jump the whole history in. Fall back to
-                // the newest window grown by 25 instead.
-                setHeavyAnchorKey(null);
-                setHeavyDisplayLimit(current => current + 25);
-              } else {
-                const earlier = displayItems[Math.max(0, anchorIndex - 25)];
-                if (earlier) {
-                  heavyAnchorIdentityRef.current = displayItemMessageIds(earlier);
-                  setHeavyAnchorKey(chatDisplayItemKey(earlier));
-                }
-                else setHeavyDisplayLimit(current => current + 25);
-              }
-            } else {
-              setHeavyDisplayLimit(current => current + 25);
-            }
-          }} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Show earlier messages</Text>
-          </FeedbackPressable>
-        ) : roomSearch.trim() && searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && searchResults.hasMore && searchResults.nextCursor ? (
-          <FeedbackPressable accessibilityLabel="Load older search results" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
-            const captured = captureAccount();
-            const roomId = activeRoom.id;
-            const query = roomSearch.trim();
-            const token = openRoomTokenRef.current;
-            const cursor = searchResults.nextCursor;
-            if (!cursor) return;
-            const result = await roomMessages(roomId, cursor, query);
-            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
-            setSearchResults(current => {
-              if (!current || current.roomId !== roomId || current.query !== query.toLowerCase()) return current;
-              const known = new Set(current.messages.map(item => item.id));
-              return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
-            });
-            setHeavyDisplayLimit(current => current + 50);
-          })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : 'View older results'}</Text>
-          </FeedbackPressable>
-        ) : (hasMore || historyGapCursor) && !roomSearch ? (
-          <FeedbackPressable accessibilityLabel={historyGapCursor ? "Load missing messages" : "Load older messages"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void act(async () => {
-            const captured = captureAccount();
-            const gap = historyGapCursor ? visibleHistoryGap : undefined;
-            const first = historyGapCursor || messages.find(item => !item.queued);
-            const roomId = activeRoom.id;
-            const token = openRoomTokenRef.current;
-            const pinPage = capturePinPage(roomId);
-            if (!first || first.queued) return;
-            const atFetchStart = messagesRef.current;
-            const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
-            if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
-            const incoming = safeHistoryPage(roomId, result.messages);
-            if (gap && !incoming.length) {
-              setError('The missing messages are unavailable. Please try again.');
-              return;
-            }
-            const knownIds = new Set(messagesRef.current.map(old => old.id));
-            const older = incoming.filter(item => !knownIds.has(item.id));
-            // This page ends right before the cursor row, so it
-            // joins that segment. It can move or clear a gap
-            // above it, and a partial fill stays a gap.
-            recordHistoryGaps(roomId, messagesRef.current, incoming, {
-              hasMoreBefore: result.hasMore, hasMoreAfter: false,
-              connectsAfterId: first.id,
-            });
-            // Merge, never blind prepend: a fetched older copy
-            // replaces a stale cached copy, so a deleted photo
-            // the cache still shows alive becomes its deleted
-            // placeholder instead of returning.
-            setMessages(current => withReceiptState(
-              current,
-              mergeMissingMessages(current, incoming, atFetchStart),
-            ));
-            if (anchorRef.current?.roomId === roomId && older.length) {
-              anchorRef.current = { ...anchorAfterLoadingOlder(anchorRef.current, older, meRef.current), roomId };
-              setUnreadAnchor(anchorRef.current);
-            }
-            if (result.pinnedMessageIds) applyPinPage(pinPage, result.pinnedMessageIds);
-            if (!gap) setHasMore(result.hasMore);
-            // Heavy chat slices to the last heavyDisplayLimit items, so
-            // a fetched older page stayed hidden behind Show earlier.
-            // Anchor the window at the first fetched row instead.
-            setHeavyDisplayLimit(current => current + 50);
-            const firstOlder = older[0] ?? incoming[0];
-            // Only a latched heavy chat takes the anchor. In a
-            // light chat the full list already shows the page,
-            // and a stale anchor sliced the window the moment
-            // heavy latched on later.
-            if (!gap && firstOlder && heavyChatRef.current) {
-              // An album page can merge into an album row that
-              // was already loaded, or complete a partial album
-              // so the row key flips. The anchor names the
-              // first fetched photo and the reanchor above
-              // follows its message id to the merged row.
-              // Shared display key: a system stack and a deleted
-              // album photo name different rows than a hand
-              // built album or message key, and a missed anchor
-              // jumped the window back to the newest rows.
-              heavyAnchorIdentityRef.current = [firstOlder.id];
-              setHeavyAnchorKey(chatDisplayKeyForMessage(firstOlder));
-            }
-          })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, opacity: busy ? 0.45 : 1 }]}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{busy ? 'Loading' : historyGapCursor ? 'Load missing messages' : 'View older messages'}</Text>
-          </FeedbackPressable>
-        ) : null}
-        ListFooterComponent={(
-          <ChatPresenceLane
-            recorders={activeRecorders}
-            typers={activeTypers}
-            members={activeRoom.members}
-            colors={colors}
-            holdRemoval={chatScrolling}
-            reducedMotion={reducedMotion}
-            captureExpansionFollow={capturePresenceExpansionFollow}
-          />
-        )}
+        ListHeaderComponent={chatListHeader}
+        ListFooterComponent={chatListFooter}
         renderItem={renderChatItem}
       />
       )}
@@ -12146,9 +12217,9 @@ const styles = StyleSheet.create({
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 4 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
-  bubbleTail: { position: 'absolute', bottom: -2, width: 12, height: 14 },
-  bubbleTailOwn: { right: -7 },
-  bubbleTailOther: { left: -7, transform: [{ scaleX: -1 }] },
+  bubbleTail: { position: 'absolute', bottom: 0, width: 0, height: 0, borderTopWidth: 9, borderTopColor: 'transparent', borderRightWidth: 9, borderRightColor: 'transparent' },
+  bubbleTailOwn: { right: -5, transform: [{ scaleX: -1 }] },
+  bubbleTailOther: { left: -5 },
   bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 19, paddingHorizontal: 12, paddingVertical: 7 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
   reactionChip: { minHeight: 24, minWidth: 24, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },

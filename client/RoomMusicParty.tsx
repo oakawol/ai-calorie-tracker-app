@@ -149,6 +149,8 @@ function RoomMusicPartyInner({
   const [seekWidth, setSeekWidth] = useState(0);
   const seekTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [sheetMounted, setSheetMounted] = useState(expanded);
+  useEffect(() => { if (expanded) setSheetMounted(true); }, [expanded]);
   const bannerStateRef = useRef<MusicBannerState | null>(null);
   const lastSyncRef = useRef(0);
   const syncIntentRef = useRef<{ fields: readonly unknown[]; generation: number }>({ fields: [], generation: 0 });
@@ -726,7 +728,7 @@ function RoomMusicPartyInner({
         </View>
       )}
 
-      <Modal visible={expanded} transparent statusBarTranslucent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
+      {sheetMounted && <Modal visible={expanded} transparent statusBarTranslucent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={{ flex: 1 }} />
           <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: glassTokens(colors).surfaceStrong, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(colors).border, maxHeight: Math.round(windowHeight * 0.88), paddingBottom: Math.max(16, insets.bottom + 8) }]}>
@@ -835,7 +837,7 @@ function RoomMusicPartyInner({
                             music={music}
                             durationMs={effectiveDurationMs}
                             clockOffsetMs={clockOffsetMs}
-                            active={clockActive && visible}
+                            active={expanded && clockActive && visible}
                             color={colors.coral}
                           />
                         </View>
@@ -845,7 +847,7 @@ function RoomMusicPartyInner({
                           music={music}
                           durationMs={effectiveDurationMs}
                           clockOffsetMs={clockOffsetMs}
-                          active={clockActive && visible}
+                          active={expanded && clockActive && visible}
                           color={colors.muted}
                         />
                         {pastEnd && (
@@ -1127,7 +1129,7 @@ function RoomMusicPartyInner({
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </Modal>}
     </>
   );
 }

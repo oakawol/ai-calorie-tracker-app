@@ -736,7 +736,7 @@ export default function RoomProfile({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} onDismiss={Platform.OS === 'ios' ? onDismiss : undefined} presentationStyle="fullScreen">
-      <View style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}>
+      {visible && <View style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}>
         {tab === 'media' ? (
           <FlatList
             key="media"
@@ -791,7 +791,7 @@ export default function RoomProfile({
             renderItem={renderLink}
           />
         )}
-      </View>
+      </View>}
 
       <Modal visible={visible && showNicknames} animationType="slide" onRequestClose={() => setShowNicknames(false)} presentationStyle="fullScreen">
         <KeyboardAvoidingView

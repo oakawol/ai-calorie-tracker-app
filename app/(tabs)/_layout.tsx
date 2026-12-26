@@ -171,7 +171,44 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
-  useEffect(() => { resetSocialUnread(); if (!owner) { setSocialUnread(0, undefined, 0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadSummary().then(summary => { if (alive) setSocialUnread(summary.total, revision, summary.secretCount); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [owner]);
+  useEffect(() => {
+    resetSocialUnread();
+    if (!owner) { setSocialUnread(0, undefined, 0); return; }
+    let alive = true;
+    let loading = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const load = () => {
+      if (loading || AppState.currentState !== 'active') return;
+      loading = true;
+      const revision = getSocialUnreadRevision();
+      void getUnreadSummary().then(summary => {
+        if (alive) setSocialUnread(summary.total, revision, summary.secretCount);
+      }).catch(() => undefined).finally(() => { loading = false; });
+    };
+    const stopTimer = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== null) return;
+      timer = setInterval(load, 300000);
+    };
+    if (AppState.currentState === 'active') {
+      load();
+      startTimer();
+    }
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        load();
+        startTimer();
+      } else {
+        stopTimer();
+      }
+    });
+    return () => { alive = false; stopTimer(); sub.remove(); };
+  }, [owner]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useStableAnimatedValue(0);
   const pillIntentRef = useRef<{ target: number; reduced: boolean } | null>(null);

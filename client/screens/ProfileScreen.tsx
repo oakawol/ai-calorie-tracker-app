@@ -347,10 +347,17 @@ export default function ProfileScreen() {
   // fresh sectionProps object on every Profile render.
   const expandStatsSection = useCallback(() => scrollSectionIntoView('your-stats'), [scrollSectionIntoView]);
   const layoutStatsSection = useCallback((y: number) => { sectionOffsets.current['your-stats'] = y; }, []);
-  const sectionProps = (id: string) => ({
-    onExpand: () => scrollSectionIntoView(id),
-    onLayout: (y: number) => { sectionOffsets.current[id] = y; },
-  });
+  const sectionPropsCacheRef = useRef<Record<string, { onExpand: () => void; onLayout: (y: number) => void }>>({});
+  const sectionProps = useCallback((id: string) => {
+    const cache = sectionPropsCacheRef.current;
+    if (!cache[id]) {
+      cache[id] = {
+        onExpand: () => scrollSectionIntoView(id),
+        onLayout: (y: number) => { sectionOffsets.current[id] = y; },
+      };
+    }
+    return cache[id]!;
+  }, [scrollSectionIntoView]);
   const openEditJourney = () => {
     setEditJourneyExpanded(true);
     requestAnimationFrame(() => {

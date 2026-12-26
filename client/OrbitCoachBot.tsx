@@ -1,8 +1,9 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { memo, useEffect, useMemo, useState } from 'react';
-import { Animated, AppState, Easing, Platform, View } from 'react-native';
+import React, { memo, useEffect, useMemo } from 'react';
+import { Animated, Easing, Platform, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
+import { useMotionAppState } from './motionEnvironment';
 
 interface Props {
   state: CoachVoiceState;
@@ -44,11 +45,7 @@ function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300, activ
     }).start();
   }, [reducedMotion, stage, state]);
 
-  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
-    return () => sub.remove();
-  }, []);
+  const appActive = useMotionAppState() === 'active';
 
   useEffect(() => {
     if (reducedMotion || !appActive || !active) {

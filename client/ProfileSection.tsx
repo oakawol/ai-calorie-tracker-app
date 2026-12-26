@@ -25,7 +25,7 @@ type ProfileSectionProps = {
   children: React.ReactNode;
 };
 
-export default function ProfileSection({
+function ProfileSection({
   id,
   title,
   summary,
@@ -238,3 +238,5 @@ export default function ProfileSection({
     </View>
   );
 }
+
+export default React.memo(ProfileSection);

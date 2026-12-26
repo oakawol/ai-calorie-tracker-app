@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 import FastImage from './FastImage';
 import { festivalForDate } from '../src/data/appIcons';
@@ -21,12 +21,12 @@ const THUMBS: Record<string, number> = {
   dussehra: require('../assets/app-icons/thumbs/dussehra.webp'), valentine: require('../assets/app-icons/thumbs/valentine.webp'),
   ramadan: require('../assets/app-icons/thumbs/ramadan.webp'), 'eid-al-adha': require('../assets/app-icons/thumbs/eid-al-adha.webp'),
 };
-export default function FestivalHomeDecoration({ date = localDate() }: { date?: string }) {
+function FestivalHomeDecoration({ date = localDate() }: { date?: string }) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const n = useNutritionPick(['profile', 'user']);
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
-  const festival = festivalForDate(date);
+  const festival = useMemo(() => festivalForDate(date), [date]);
   const dress = festival ? festivalSpriteSource(festival.slug, spriteId) : null;
   if (!festival) return null;
   return (
@@ -40,3 +40,5 @@ export default function FestivalHomeDecoration({ date = localDate() }: { date?: 
     </View>
   );
 }
+
+export default React.memo(FestivalHomeDecoration);

@@ -40,6 +40,169 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'saved-preview' | 'permission' | 
 type VideoModule = typeof import('expo-video');
 type VideoSource = { uri: string; headers: Record<string, string> };
 
+const RoomVideoTimeline = React.memo(function RoomVideoTimeline({
+  player,
+  durationFallbackSeconds,
+  playing,
+  scrubbingRef,
+  onTogglePlayback,
+  onBufferingChange,
+}: {
+  player: ReturnType<VideoModule['useVideoPlayer']>;
+  durationFallbackSeconds: number;
+  playing: boolean;
+  scrubbingRef: React.MutableRefObject<boolean>;
+  onTogglePlayback: () => void;
+  onBufferingChange: (stalled: boolean) => void;
+}) {
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(durationFallbackSeconds);
+  const [bufferedPosition, setBufferedPosition] = useState(0);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const scrubPositionRef = useRef(0);
+  const trackWidthRef = useRef(1);
+  const lastSeekAtRef = useRef(0);
+  const lastStalledRef = useRef(false);
+
+  useEffect(() => {
+    setDuration(durationFallbackSeconds);
+    setCurrentTime(0);
+    setBufferedPosition(0);
+    if (lastStalledRef.current) {
+      lastStalledRef.current = false;
+      onBufferingChange(false);
+    }
+  }, [durationFallbackSeconds, onBufferingChange, player]);
+
+  useEffect(() => {
+    const subscriptions = [
+      player.addListener('statusChange', ({ status: nextStatus }) => {
+        if (player.duration > 0) setDuration(player.duration);
+        if (nextStatus === 'error' || nextStatus === 'idle' || nextStatus === 'loading') {
+          if (lastStalledRef.current) {
+            lastStalledRef.current = false;
+            onBufferingChange(false);
+          }
+        }
+      }),
+      player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
+        if (!scrubbingRef.current) setCurrentTime(nextTime);
+        setBufferedPosition(prev => Math.abs(prev - nextBuffered) < 0.2 ? prev : nextBuffered);
+        const nextDur = player.duration > 0 ? player.duration : durationFallbackSeconds;
+        if (player.duration > 0) setDuration(player.duration);
+        const stalled = nextDur > 0 && nextTime < nextDur - 0.5 && nextBuffered >= 0 && nextBuffered < nextTime + 0.2;
+        if (stalled !== lastStalledRef.current) {
+          lastStalledRef.current = stalled;
+          onBufferingChange(stalled);
+        }
+      }),
+      player.addListener('playToEnd', () => {
+        setCurrentTime(player.duration > 0 ? player.duration : durationFallbackSeconds);
+        if (lastStalledRef.current) {
+          lastStalledRef.current = false;
+          onBufferingChange(false);
+        }
+      }),
+    ];
+    return () => { subscriptions.forEach(subscription => subscription.remove()); };
+  }, [durationFallbackSeconds, onBufferingChange, player, scrubbingRef]);
+
+  const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
+    if (!scrubbingRef.current) return false;
+    const safeDuration = player.duration > 0 ? player.duration : duration;
+    const x = event.nativeEvent.locationX;
+    if (!Number.isFinite(safeDuration) || safeDuration <= 0 || !Number.isFinite(x)) return false;
+    const fraction = x / Math.max(1, trackWidthRef.current);
+    const nextTime = roomVideoSeekTime(fraction, safeDuration);
+    scrubPositionRef.current = nextTime;
+    setScrubTime(nextTime);
+    setCurrentTime(nextTime);
+    const now = Date.now();
+    if (commit || now - lastSeekAtRef.current >= 90) {
+      lastSeekAtRef.current = now;
+      player.currentTime = nextTime;
+    }
+    return true;
+  }, [duration, player, scrubbingRef]);
+
+  const beginScrub = useCallback((event: GestureResponderEvent) => {
+    const safeDuration = player.duration > 0 ? player.duration : duration;
+    if (!Number.isFinite(safeDuration) || safeDuration <= 0
+      || !Number.isFinite(event.nativeEvent.locationX)) return;
+    void hapticStrongSelection();
+    scrubbingRef.current = true;
+    setScrubbing(true);
+    updateScrub(event, true);
+  }, [duration, player, scrubbingRef, updateScrub]);
+
+  const cancelScrub = useCallback(() => {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    setScrubbing(false);
+    player.currentTime = scrubPositionRef.current;
+  }, [player, scrubbingRef]);
+
+  const finishScrub = useCallback((event: GestureResponderEvent) => {
+    if (!scrubbingRef.current) return;
+    if (!updateScrub(event, true)) {
+      cancelScrub();
+      return;
+    }
+    scrubbingRef.current = false;
+    setScrubbing(false);
+    void hapticStrongSelection();
+  }, [cancelScrub, scrubbingRef, updateScrub]);
+
+  const shownTime = scrubbing ? scrubTime : currentTime;
+  const progressFraction = duration > 0 ? Math.min(1, Math.max(0, shownTime / duration)) : 0;
+  const bufferedFraction = duration > 0 ? Math.min(1, Math.max(0, bufferedPosition / duration)) : 0;
+
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <FeedbackPressable
+        accessibilityLabel={playing ? 'Pause video' : 'Play video'}
+        onPress={onTogglePlayback}
+        style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
+      >
+        {playing ? <Pause size={20} color="#FFFFFF" fill="#FFFFFF" /> : <Play size={20} color="#FFFFFF" fill="#FFFFFF" />}
+      </FeedbackPressable>
+      <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+        {formatRoomVideoTime(shownTime)}
+      </Text>
+      <View
+        accessibilityLabel="Video seek bar"
+        onLayout={(event: LayoutChangeEvent) => { trackWidthRef.current = event.nativeEvent.layout.width; }}
+        onTouchStart={beginScrub}
+        onTouchMove={event => updateScrub(event, false)}
+        onTouchEnd={finishScrub}
+        onTouchCancel={cancelScrub}
+        style={{ flex: 1, height: 38, justifyContent: 'center' }}
+      >
+        <View pointerEvents="none" style={{ height: 5, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.38)', overflow: 'hidden' }}>
+          <View style={{ width: `${bufferedFraction * 100}%`, height: '100%', backgroundColor: 'rgba(255,255,255,0.62)' }} />
+          <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progressFraction * 100}%`, backgroundColor: '#FFA637' }} />
+        </View>
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: `${progressFraction * 100}%`,
+            width: scrubbing ? 18 : 14,
+            height: scrubbing ? 18 : 14,
+            borderRadius: 9,
+            backgroundColor: '#FFFFFF',
+            transform: [{ translateX: scrubbing ? -9 : -7 }],
+          }}
+        />
+      </View>
+      <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+        {formatRoomVideoTime(duration)}
+      </Text>
+    </View>
+  );
+});
+
 const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset, scrubbingRef, onRetrySource }: {
   source: VideoSource;
   module: VideoModule;
@@ -66,25 +229,19 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   // separately so pause always works while the network catches up.
   const [playing, setPlaying] = useState(true);
   const [status, setStatus] = useState(player.status);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(durationFallbackSeconds);
-  const [bufferedPosition, setBufferedPosition] = useState(0);
+  const [bufferStalled, setBufferStalled] = useState(false);
   const [speed, setSpeed] = useState<RoomVideoSpeed>(1);
   const [speedFlash, setSpeedFlash] = useState<RoomVideoSpeed | null>(null);
   const [centerIcon, setCenterIcon] = useState<'play' | 'pause' | null>(null);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [scrubTime, setScrubTime] = useState(0);
   const playingRef = useRef(true);
   const speedRef = useRef<RoomVideoSpeed>(1);
-  const scrubPositionRef = useRef(0);
-  const trackWidthRef = useRef(1);
-  const lastSeekAtRef = useRef(0);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerLifecycleRef = useRef(0);
   const retryingRef = useRef(false);
   useLayoutEffect(() => {
     playerLifecycleRef.current += 1;
     retryingRef.current = false;
+    setBufferStalled(false);
     return () => {
       playerLifecycleRef.current += 1;
       retryingRef.current = false;
@@ -113,18 +270,12 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
         if (nextStatus === 'error') {
           playingRef.current = false;
           setPlaying(false);
+          setBufferStalled(false);
         }
-        if (player.duration > 0) setDuration(player.duration);
-      }),
-      player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
-        if (!scrubbingRef.current) setCurrentTime(nextTime);
-        setBufferedPosition(prev => Math.abs(prev - nextBuffered) < 0.2 ? prev : nextBuffered);
-        if (player.duration > 0) setDuration(player.duration);
       }),
       player.addListener('playToEnd', () => {
         playingRef.current = false;
         setPlaying(false);
-        setCurrentTime(player.duration > 0 ? player.duration : durationFallbackSeconds);
       }),
     ];
     const appState = AppState.addEventListener('change', state => {
@@ -137,7 +288,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       try { player.pause(); } catch { /* Native cleanup may already have paused it. */ }
     });
     return () => { subscriptions.forEach(subscription => subscription.remove()); appState.remove(); };
-  }, [durationFallbackSeconds, player]);
+  }, [player]);
 
   const togglePlayback = useCallback(() => {
     void hapticStrongSelection();
@@ -148,17 +299,16 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       showFlash(null, 'pause');
       return;
     }
-    const safeDuration = player.duration > 0 ? player.duration : duration;
+    const safeDuration = player.duration > 0 ? player.duration : durationFallbackSeconds;
     if (safeDuration > 0 && player.currentTime >= safeDuration - 0.08) {
       player.currentTime = 0;
-      setCurrentTime(0);
     }
     playingRef.current = true;
     setPlaying(true);
     player.playbackRate = speedRef.current;
     player.play();
     showFlash(null, 'play');
-  }, [duration, player, showFlash]);
+  }, [durationFallbackSeconds, player, showFlash]);
 
   const cycleSpeed = useCallback(() => {
     void hapticStrongSelection();
@@ -169,54 +319,9 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     showFlash(nextSpeed, null);
   }, [player, showFlash]);
 
-  const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
-    if (!scrubbingRef.current) return false;
-    const safeDuration = player.duration > 0 ? player.duration : duration;
-    const x = event.nativeEvent.locationX;
-    if (!Number.isFinite(safeDuration) || safeDuration <= 0 || !Number.isFinite(x)) return false;
-    const fraction = x / Math.max(1, trackWidthRef.current);
-    const nextTime = roomVideoSeekTime(fraction, safeDuration);
-    scrubPositionRef.current = nextTime;
-    setScrubTime(nextTime);
-    setCurrentTime(nextTime);
-    const now = Date.now();
-    if (commit || now - lastSeekAtRef.current >= 90) {
-      lastSeekAtRef.current = now;
-      player.currentTime = nextTime;
-    }
-    return true;
-  }, [duration, player]);
-
-  const beginScrub = useCallback((event: GestureResponderEvent) => {
-    const safeDuration = player.duration > 0 ? player.duration : duration;
-    if (!Number.isFinite(safeDuration) || safeDuration <= 0
-      || !Number.isFinite(event.nativeEvent.locationX)) return;
-    void hapticStrongSelection();
-    scrubbingRef.current = true;
-    setScrubbing(true);
-    updateScrub(event, true);
-  }, [duration, player, updateScrub]);
-
-  const cancelScrub = useCallback(() => {
-    if (!scrubbingRef.current) return;
-    scrubbingRef.current = false;
-    setScrubbing(false);
-    // Android/iOS can cancel a touch when a parent claims the
-    // gesture or the OS interrupts it. Its coordinates need not
-    // be on the track. Commit only the last visible valid seek.
-    player.currentTime = scrubPositionRef.current;
-  }, [player]);
-
-  const finishScrub = useCallback((event: GestureResponderEvent) => {
-    if (!scrubbingRef.current) return;
-    if (!updateScrub(event, true)) {
-      cancelScrub();
-      return;
-    }
-    scrubbingRef.current = false;
-    setScrubbing(false);
-    void hapticStrongSelection();
-  }, [cancelScrub, updateScrub]);
+  const handleBufferingChange = useCallback((stalled: boolean) => {
+    setBufferStalled(stalled);
+  }, []);
 
   const retryPlayback = useCallback(() => {
     if (retryingRef.current) return;
@@ -225,6 +330,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     const isCurrent = () => playerLifecycleRef.current === lifecycle;
     void hapticStrongSelection();
     setStatus('loading');
+    setBufferStalled(false);
     playingRef.current = true;
     setPlaying(true);
     void (async () => {
@@ -248,11 +354,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
     })();
   }, [onRetrySource, player, source]);
 
-  const shownTime = scrubbing ? scrubTime : currentTime;
-  const progressFraction = duration > 0 ? Math.min(1, Math.max(0, shownTime / duration)) : 0;
-  const bufferedFraction = duration > 0 ? Math.min(1, Math.max(0, bufferedPosition / duration)) : 0;
-  const buffering = playing && (status === 'loading'
-    || (duration > 0 && shownTime < duration - 0.5 && bufferedPosition >= 0 && bufferedPosition < shownTime + 0.2));
+  const buffering = playing && (status === 'loading' || bufferStalled);
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
@@ -326,47 +428,14 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
             <Text style={{ color: '#2D1E05', fontSize: 17, lineHeight: 22, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{speed}x</Text>
           </FeedbackPressable>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <FeedbackPressable
-            accessibilityLabel={playing ? 'Pause video' : 'Play video'}
-            onPress={togglePlayback}
-            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
-          >
-            {playing ? <Pause size={20} color="#FFFFFF" fill="#FFFFFF" /> : <Play size={20} color="#FFFFFF" fill="#FFFFFF" />}
-          </FeedbackPressable>
-          <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
-            {formatRoomVideoTime(shownTime)}
-          </Text>
-          <View
-            accessibilityLabel="Video seek bar"
-            onLayout={(event: LayoutChangeEvent) => { trackWidthRef.current = event.nativeEvent.layout.width; }}
-            onTouchStart={beginScrub}
-            onTouchMove={event => updateScrub(event, false)}
-            onTouchEnd={finishScrub}
-            onTouchCancel={cancelScrub}
-            style={{ flex: 1, height: 38, justifyContent: 'center' }}
-          >
-            <View pointerEvents="none" style={{ height: 5, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.38)', overflow: 'hidden' }}>
-              <View style={{ width: `${bufferedFraction * 100}%`, height: '100%', backgroundColor: 'rgba(255,255,255,0.62)' }} />
-              <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progressFraction * 100}%`, backgroundColor: '#FFA637' }} />
-            </View>
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: `${progressFraction * 100}%`,
-                width: scrubbing ? 18 : 14,
-                height: scrubbing ? 18 : 14,
-                borderRadius: 9,
-                backgroundColor: '#FFFFFF',
-                transform: [{ translateX: scrubbing ? -9 : -7 }],
-              }}
-            />
-          </View>
-          <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
-            {formatRoomVideoTime(duration)}
-          </Text>
-        </View>
+        <RoomVideoTimeline
+          player={player}
+          durationFallbackSeconds={durationFallbackSeconds}
+          playing={playing}
+          scrubbingRef={scrubbingRef}
+          onTogglePlayback={togglePlayback}
+          onBufferingChange={handleBufferingChange}
+        />
       </View>
     </View>
   );

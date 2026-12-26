@@ -98,10 +98,10 @@ export default function WeeklyReportScreen() {
     () => days.filter((date) => date < today && n.completedDays.includes(date)),
     [days, n.completedDays, today],
   );
-  const completedTotals = useMemo(
-    () => sumMacros(weekLogs.filter((log) => completedWeekDays.includes(log.date))),
-    [completedWeekDays, weekLogs],
-  );
+  const completedTotals = useMemo(() => {
+    const completedSet = new Set(completedWeekDays);
+    return sumMacros(weekLogs.filter((log) => completedSet.has(log.date)));
+  }, [completedWeekDays, weekLogs]);
   const completedAvgCalories = completedWeekDays.length
     ? Math.round(completedTotals.calories / completedWeekDays.length)
     : null;
@@ -115,10 +115,13 @@ export default function WeeklyReportScreen() {
       waterTotalMl(weekWaterLogs, weekLogsByDate.get(date) ?? [], date),
     ])) as Record<string, number>
   ), [days, weekLogsByDate, weekWaterLogs]);
-  const weekWater = days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0);
-  const weekWaterFloor = weeklyWaterIsFloor({
-    dates: days, today, waterLogs: n.waterLogs, entriesByDate: weekLogsByDate,
-  });
+  const weekWater = useMemo(
+    () => days.reduce((sum, date) => sum + (waterByDay[date] ?? 0), 0),
+    [days, waterByDay],
+  );
+  const weekWaterFloor = useMemo(() => weeklyWaterIsFloor({
+    dates: days, today, waterLogs: weekWaterLogs, entriesByDate: weekLogsByDate,
+  }), [days, today, weekLogsByDate, weekWaterLogs]);
   const sortedWeights = useMemo(() => n.weights
     .filter((item) => item.date <= today && isValidWeightKg(item.weight))
     .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, today]);
@@ -127,8 +130,9 @@ export default function WeeklyReportScreen() {
     ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : isValidWeightKg(goalWeight) ? goalWeight : 0);
   const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? latestWeight;
   const journeyPercent = Math.round(journeyProgress(startWeight, latestWeight, goalWeight, n.profile.goal) * 100);
-  let maintenance: number | null = null;
-  try { maintenance = calculateTdee(n.profile); } catch { maintenance = null; }
+  const maintenance = useMemo(() => {
+    try { return calculateTdee(n.profile); } catch { return null; }
+  }, [n.profile]);
   const estimatedFatLossKg = maintenance && completedAvgCalories !== null
     ? Math.max(0, ((maintenance - completedAvgCalories) * completedWeekDays.length) / 7700)
     : null;
@@ -297,15 +301,21 @@ export default function WeeklyReportScreen() {
   const routineDone = routineScore.done;
   const routinePossible = routineScore.possible;
 
-  const reportText = [
+  const nextActionsText = nextActions.join(' ');
+  const reportText = useMemo(() => [
     `Oakawol Weekly Report ${days[0]} to ${today}`,
     `Logged days ${loggedDays.length} of 7 · meals ${weekLogs.length}`,
     ...weeklyShareAverageLines({ averageCalories: avgCalories, goalCalories: loggedGoalCalories, averageProtein: avgProtein, goalProtein: loggedGoalProtein }),
     `Water ${weekWaterFloor ? '≥' : ''}${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
     weeklyShareStepsLine({ averageSteps, weeklySteps, measuredDays: knownSteps.length, totalDays: days.length, providerName: HEALTH_PROVIDER_NAME }),
     `Weight start ${formatWeightKg(startWeight, unitSystem)} · latest ${formatWeightKg(latestWeight, unitSystem)} · goal ${formatWeightKg(goalWeight, unitSystem)}`,
-    `Next week: ${nextActions.join(' ')}`,
-  ].join('\n');
+    `Next week: ${nextActionsText}`,
+  ].join('\n'), [
+    averageSteps, avgCalories, avgProtein, days, goalWeight, knownSteps.length,
+    latestWeight, loggedDays.length, loggedGoalCalories, loggedGoalProtein,
+    nextActionsText, startWeight, today, unitSystem, waterUnit, weekLogs.length,
+    weekWater, weekWaterFloor, weeklySteps,
+  ]);
 
   return (
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>

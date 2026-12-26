@@ -1366,9 +1366,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (!evaluateWeeklyCoach({ ...data, asOfDate: today }).ready) return;
     coachPending.current = true;
     void runWeeklyCoach().catch(() => {}).finally(() => { coachPending.current = false; });
-  // A failed network attempt is retried when diary data changes or the app reopens.
+  // A failed network attempt is retried when relevant diary slices change or the app reopens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, today, data]);
+  }, [ready, today, data.profile, data.goals, data.weights, data.logs, data.completedDays, data.coachCheckins]);
   async function refreshDataInternal(): Promise<void> {
     const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
     const previousToday = todayRef.current;
@@ -2335,4 +2335,18 @@ export function useNutritionPick<K extends keyof NutritionContext>(keys: readonl
     return pickedRef.current;
   }, [store]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Non-subscribing getter so screens can read infrequently-displayed slices on
+ * demand inside callbacks without subscribing to re-renders.
+ */
+export function useNutritionStoreValue(): () => NutritionContext {
+  const store = useContext(StoreContext);
+  if (!store) throw new Error('useNutritionStoreValue must be used inside NutritionProvider');
+  return useCallback(() => {
+    const current = store.value;
+    if (!current) throw new Error('Nutrition store is not ready');
+    return current;
+  }, [store]);
 }

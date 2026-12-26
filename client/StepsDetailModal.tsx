@@ -90,7 +90,7 @@ function axisLabel(detail: StepsDetail, index: number): string {
     ? String(new Date(detail.buckets[index]?.start ?? '').getDate()) : '';
 }
 
-function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSystem: 'metric' | 'imperial' }) {
+const SessionRow = React.memo(function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSystem: 'metric' | 'imperial' }) {
   const parts = [
     durationLabel(session.durationMinutes),
     session.steps !== null ? `${NUMBER_FORMAT.format(session.steps)} steps` : null,
@@ -118,7 +118,7 @@ function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSyst
       <Text style={[s.sub, { fontSize: 12 }]}>Distance unknown for this session.</Text>
     )}
   </View>;
-}
+});
 
 export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }: {
   visible: boolean;
@@ -138,6 +138,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
   const [reload, setReload] = useState(0);
+  const [sheetMounted, setSheetMounted] = useState(visible);
+  useEffect(() => { if (visible) setSheetMounted(true); }, [visible]);
   const loadRequestRef = useRef(0);
   const previousOwnerRef = useRef<string | undefined>(owner);
 
@@ -205,7 +207,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const detailRange = detail?.range ?? range;
   const days = detailRange === 'day' ? 1 : detailRange === 'week' ? 7 : 30;
 
-  return <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
+  return sheetMounted ? <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
       <FeedbackPressable feedback={false} accessibilityLabel="Close steps detail" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View style={{ overflow: 'hidden', backgroundColor: glass.surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glass.border, maxHeight: '92%', paddingTop: 14 }}>
@@ -343,5 +345,5 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
         </ScrollView>
       </View>
     </View>
-  </Modal>;
+  </Modal> : null;
 }

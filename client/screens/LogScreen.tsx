@@ -217,6 +217,69 @@ function StampChip({ label, selected, onPress }: { label: string; selected: bool
   </FeedbackPressable>;
 }
 
+const FastingTrackerCard = React.memo(function FastingTrackerCard({
+  active,
+  dayCutoffHour,
+  fastTarget,
+  logs,
+  selectedDate,
+  today,
+  onSetTarget,
+}: {
+  active: boolean;
+  dayCutoffHour: number | undefined;
+  fastTarget: number;
+  logs: FoodLog[];
+  selectedDate: string;
+  today: string;
+  onSetTarget: (target: number) => void;
+}) {
+  useAppTheme();
+  const [fastTick, setFastTick] = useState(0);
+  useEffect(() => {
+    if (!active || selectedDate !== today) return undefined;
+    // Refresh immediately on resume instead of waiting another minute.
+    setFastTick(tick => tick + 1);
+    const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
+    return () => clearInterval(timer);
+  }, [active, selectedDate, today]);
+  const { hours, note } = useMemo(() => {
+    void fastTick;
+    let nextHours: number | null = null;
+    let nextNote = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
+    if (selectedDate === today) {
+      const result = fastingHoursToday(logs, today, Date.now(), dayCutoffHour);
+      nextHours = result.hours;
+      if (result.lastMealName) {
+        nextNote = 'Since last logged meal: ' + result.lastMealName + '. Based on logged times. Backfilled meals do not move the clock.';
+      }
+    } else {
+      nextHours = fastingGapForDate(logs, selectedDate, dayCutoffHour);
+      if (nextHours !== null) {
+        nextNote = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
+      }
+    }
+    return { hours: nextHours, note: nextNote };
+  }, [dayCutoffHour, fastTick, logs, selectedDate, today]);
+  return <Card style={{ backgroundColor: C.card, borderColor: C.line }}>
+    <View style={s.row}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text style={s.label}>Fasting tracker</Text>
+        <Text style={s.sub}>{note}</Text>
+      </View>
+      <Timer color={C.yellow} size={22} />
+    </View>
+    <Text style={{ color: C.yellow, fontSize: 32, fontWeight: '900' }}>
+      {hours === null ? 'Unknown' : hours.toFixed(1)}
+      <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {fastTarget} hours</Text>
+    </Text>
+    <Progress value={hours === null ? 0 : hours / fastTarget} color={C.yellow} />
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => onSetTarget(target)} />)}
+    </View>
+  </Card>;
+});
+
 function QuantitySlider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
   const [width, setWidth] = useState(0);
   const fraction = Math.max(0, Math.min(1, max > min ? (value - min) / (max - min) : 0));
@@ -644,7 +707,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 });
 
 export default function LogScreen() {
-  useAppTheme(); // rerender in place on theme change, keep scroll position
+  const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'updateAppSettings', 'updateFoodLog', 'uploadMealPhoto', 'user', 'waterLogs']);
   const setSelectedDate = n.setSelectedDate;
   const pullRefresh = usePullRefresh();
@@ -679,10 +742,10 @@ export default function LogScreen() {
   const [messageKind, setMessageKind] = useState<FeedbackKind>('error');
   // Kind is set at the call site, never guessed from the message text:
   // a success shown red or an error shown green reads as a bug.
-  const setMessage = (text: string, kind: FeedbackKind = 'error') => {
+  const setMessage = useCallback((text: string, kind: FeedbackKind = 'error') => {
     setMessageText(text);
     setMessageKind(kind);
-  };
+  }, []);
   const [busy, setBusy] = useState(false);
   const addingRef = useRef(false);
   const addingSessionRef = useRef(0);
@@ -764,7 +827,6 @@ export default function LogScreen() {
   const accountOwnerRef = useRef(accountOwnerKey);
   accountOwnerRef.current = accountOwnerKey;
   const previousOwnerRef = useRef(accountOwnerKey);
-  const [fastTick, setFastTick] = useState(0);
   const dateStripRef = useRef<ScrollView>(null);
   const nutritionScrollRef = useRef<ScrollView>(null);
   const searchCardYRef = useRef(0);
@@ -864,14 +926,6 @@ export default function LogScreen() {
     return () => subscription.remove();
   }, [setSelectedDate, today]);
   useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
-  // The fasting clock keeps moving while this screen stays open.
-  useEffect(() => {
-    if (!focused || !logForeground || mode !== null || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
-    // Refresh immediately on resume instead of waiting another minute.
-    setFastTick(tick => tick + 1);
-    const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
-    return () => clearInterval(timer);
-  }, [focused, logForeground, mode, n.appSettings.fastingTracker, n.selectedDate, today]);
   // The strip ends at today, so open it scrolled to the selected day
   // instead of showing two weeks ago with today off screen.
   useEffect(() => {
@@ -2271,47 +2325,24 @@ export default function LogScreen() {
     </View>
   );
 
-  const fastingData = useMemo(() => {
-    void fastTick;
-    if (mode !== null || !n.appSettings.fastingTracker) return null;
-    let hours: number | null = null;
-    let note = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
-    if (n.selectedDate === today) {
-      const result = fastingHoursToday(n.logs, today, Date.now(), n.appSettings.dayCutoffHour);
-      hours = result.hours;
-      if (result.lastMealName) {
-        note = 'Since last logged meal: ' + result.lastMealName + '. Based on logged times. Backfilled meals do not move the clock.';
-      }
-    } else {
-      hours = fastingGapForDate(n.logs, n.selectedDate, n.appSettings.dayCutoffHour);
-      if (hours !== null) {
-        note = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
-      }
-    }
-    return { hours, note };
-  }, [fastTick, mode, n.appSettings.dayCutoffHour, n.appSettings.fastingTracker, n.logs, n.selectedDate, today]);
-  const fasting = fastingData ? (() => {
-    const { hours, note } = fastingData;
-    return <Card style={{ backgroundColor: nutritionSurface, borderColor: nutritionBorder }}>
-      <View style={s.row}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={s.label}>Fasting tracker</Text>
-          <Text style={s.sub}>{note}</Text>
-        </View>
-        <Timer color={C.yellow} size={22} />
-      </View>
-      <Text style={{ color: C.yellow, fontSize: 32, fontWeight: '900' }}>
-        {hours === null ? 'Unknown' : hours.toFixed(1)}
-        <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {fastTarget} hours</Text>
-      </Text>
-      <Progress value={hours === null ? 0 : hours / fastTarget} color={C.yellow} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => void n.updateAppSettings({ fastingTargetHours: target })} />)}
-      </View>
-    </Card>;
-  })() : null;
+  const runRef = useRef(run);
+  runRef.current = run;
+  const setFastingTarget = useCallback((target: number) => {
+    void n.updateAppSettings({ fastingTargetHours: target });
+  }, [n.updateAppSettings]);
+  const fasting = mode === null && n.appSettings.fastingTracker ? (
+    <FastingTrackerCard
+      active={focused && logForeground}
+      dayCutoffHour={n.appSettings.dayCutoffHour}
+      fastTarget={fastTarget}
+      logs={n.logs}
+      selectedDate={n.selectedDate}
+      today={today}
+      onSetTarget={setFastingTarget}
+    />
+  ) : null;
 
-  const nutritionDateStrip = mode === null ? <ScrollView
+  const nutritionDateStrip = useMemo(() => (mode === null ? <ScrollView
     ref={dateStripRef}
     horizontal
     showsHorizontalScrollIndicator={false}
@@ -2327,7 +2358,9 @@ export default function LogScreen() {
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: selected ? C.text : C.muted, fontSize: 13, fontWeight: selected ? '700' : '600', fontVariant: ['tabular-nums'] }}>{day.getDate()} {MONTH_SHORT[day.getMonth()]}</Text>
       </FeedbackPressable>;
     })}
-  </ScrollView> : null;
+  </ScrollView> : null),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [mode, n.selectedDate, n.setSelectedDate, nutritionBorder, setMessage, tabletLandscape, themeMode, today]);
 
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
@@ -2341,7 +2374,9 @@ export default function LogScreen() {
     {nutrientCard('Water', (entriesWaterFloor ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (entriesWaterFloor ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue)}
   </View> : null;
 
-  const nutritionMealCards = mode === null ? MEALS.map((m) => {
+  const isLikedRef = useRef(isLiked);
+  isLikedRef.current = isLiked;
+  const nutritionMealCards = useMemo(() => (mode === null ? MEALS.map((m) => {
     const foods = entriesByMeal.get(m.id) ?? [];
     const sectionKey = n.selectedDate + ':' + m.id;
     const sectionOpen = mealSectionOpen[sectionKey] ?? foods.length > 0;
@@ -2361,36 +2396,44 @@ export default function LogScreen() {
           <Text style={{ color: C.text, fontSize: 13, lineHeight: 17, fontWeight: '700', includeFontPadding: true }}>Add</Text>
         </FeedbackPressable>
       </View>
-      {sectionOpen && foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Edit ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry, entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: nutritionBorder }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
-        <View style={{ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-          <PrivateMealPhoto food={entry} size={48} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text numberOfLines={2} style={s.label}>{entry.name}</Text>
-          <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {formatMacroGrams(entry.macros.protein)} · C {formatMacroGrams(entry.macros.carbs)} · F {formatMacroGrams(entry.macros.fat)}</Text>
-          {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11, fontWeight: '600' }}>Creating food image…</Text>}
-        </View>
-        <View style={{ minWidth: 76, flexShrink: 0, alignItems: 'flex-end', gap: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={24} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
-            <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
+      {sectionOpen && foods.map(entry => {
+        const liked = isLikedRef.current(entry);
+        return <FeedbackPressable key={entry.id} accessibilityLabel={'Edit ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreviewRef.current(entry, entry)} onLongPress={() => void toggleLikeRef.current(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: nutritionBorder }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+          <View style={{ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+            <PrivateMealPhoto food={entry} size={48} />
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {heartButton(entry)}
-            <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-              onPress={() => {
-                const remove = () => void run(() => n.deleteFood(entry.id));
-                if (Platform.OS === 'web') { if (window.confirm(`Remove ${entry.name}? This food will be removed from your diary.`)) remove(); return; }
-                Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: remove }]);
-              }} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <Trash2 size={17} color={C.muted} />
-            </FeedbackPressable>
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text numberOfLines={2} style={s.label}>{entry.name}</Text>
+            <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {formatMacroGrams(entry.macros.protein)} · C {formatMacroGrams(entry.macros.carbs)} · F {formatMacroGrams(entry.macros.fat)}</Text>
+            {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11, fontWeight: '600' }}>Creating food image…</Text>}
           </View>
-        </View>
-      </FeedbackPressable>)}
+          <View style={{ minWidth: 76, flexShrink: 0, alignItems: 'flex-end', gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={24} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
+              <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${entry.name}` : `Like and save ${entry.name}`}
+                onPress={() => void toggleLikeRef.current(entry)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
+              </FeedbackPressable>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
+                onPress={() => {
+                  const remove = () => void runRef.current(() => n.deleteFood(entry.id));
+                  if (Platform.OS === 'web') { if (window.confirm(`Remove ${entry.name}? This food will be removed from your diary.`)) remove(); return; }
+                  Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: remove }]);
+                }} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <Trash2 size={17} color={C.muted} />
+              </FeedbackPressable>
+            </View>
+          </View>
+        </FeedbackPressable>;
+      })}
       {sectionOpen && !foods.length && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}><MealEmptyVisual /><Text style={[s.sub, { flex: 1 }]}>Nothing logged for {m.label.toLowerCase()} yet. Tap Add to start.</Text></View>}
     </View>;
-  }) : null;
+  }) : null),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [caloriesByMeal, entriesByMeal, mealSectionOpen, mode, n.deleteFood, n.mealAddStatus, n.savedFoods, n.selectedDate, nutritionBorder, setMessage, themeMode]);
 
   const nutritionView = mode === null && <>
     {tabletLandscape

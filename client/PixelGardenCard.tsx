@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useIsFocused } from 'expo-router';
@@ -99,11 +99,34 @@ interface PixelGardenCardProps {
   mealsLogged: number;
 }
 
-export default function PixelGardenCard(props: PixelGardenCardProps) {
+function PixelGardenCard({
+  calories,
+  calorieGoal,
+  protein,
+  proteinGoal,
+  waterMl,
+  waterGoalMl,
+  waterIsFloor,
+  waterUnit,
+  mealsLogged,
+}: PixelGardenCardProps) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const compact = width < 380;
-  const { quests, completedCount } = computeDailyQuests(props);
+  const { quests, completedCount } = useMemo(
+    () => computeDailyQuests({
+      calories,
+      calorieGoal,
+      protein,
+      proteinGoal,
+      waterMl,
+      waterGoalMl,
+      waterIsFloor,
+      waterUnit,
+      mealsLogged,
+    }),
+    [calories, calorieGoal, protein, proteinGoal, waterMl, waterGoalMl, waterIsFloor, waterUnit, mealsLogged],
+  );
   const [selected, setSelected] = useState<DailyQuest | null>(quests[0] ?? null);
   const celebratedRef = useRef(false);
 
@@ -200,3 +223,5 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
     </Card>
   );
 }
+
+export default React.memo(PixelGardenCard);
