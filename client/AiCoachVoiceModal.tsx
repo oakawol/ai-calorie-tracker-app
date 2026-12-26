@@ -1072,7 +1072,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     // action, so tapping Send again can still do both exactly once.
     if (!readyRef.current || !sendSocket({ type: 'text', text })) {
       setError('Voice chat is not connected yet. Your words are still here, tap Send again in a moment.');
-      setState('error');
+      if (stateRef.current !== 'connecting' && stateRef.current !== 'reconnecting') {
+        setState('error');
+      }
       return;
     }
     const clean = normalizeCaptionSpacing(text);

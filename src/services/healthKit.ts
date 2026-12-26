@@ -71,6 +71,7 @@ const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
 const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+const cacheGeneration = new Map<string, number>();
 function bumpVersion(map: Map<string, number>, key: string): number {
   const next = (map.get(key) ?? 0) + 1;
   map.set(key, next);
@@ -331,17 +332,25 @@ async function readWeightTombstones(accountId?: string): Promise<WeightTombstone
   return [...loaded];
 }
 async function addWeightTombstone(date: string, weight: number | undefined, accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   const current = await readWeightTombstones(accountId);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   const next = [...current.filter(item => item.date !== date), { date, weight }].slice(-400);
   await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(next));
-  tombstoneCache.set(scope(accountId), next);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+  tombstoneCache.set(key, next);
 }
 async function clearWeightTombstone(date: string, accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   const current = await readWeightTombstones(accountId);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   if (!current.some(item => item.date === date)) return;
   const next = current.filter(item => item.date !== date);
   await AsyncStorage.setItem(weightTombstoneKey(accountId), JSON.stringify(next));
-  tombstoneCache.set(scope(accountId), next);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+  tombstoneCache.set(key, next);
 }
 export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
   const imported = await readHealthWeightsRaw(days, accountId);
@@ -536,11 +545,15 @@ async function deleteWeightSamples(module: HealthKit, date: string, accountId?: 
   await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId('weight', date, accountId) } });
 }
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   const pending = await readPendingDeletes(accountId);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   if (!pending.includes(id)) return;
   const remaining = pending.filter(item => item !== id);
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(remaining));
-  pendingDeleteCache.set(scope(accountId), remaining);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+  pendingDeleteCache.set(key, remaining);
 }
 // Exported fingerprints. Automatic sync used to rewrite ninety days of
 // meals and weights into the health store on every app open and every
@@ -697,19 +710,28 @@ function writeMealNow(log: FoodLog, accountId?: string): Promise<boolean> {
 /** Deletes only samples exported for this account and diary ID. */
 function removeMealNow(id: string, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return removeMealFromHealthConnect(id, accountId);
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   return ordered(async () => {
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!pending.includes(id)) {
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
-      pendingDeleteCache.set(scope(accountId), [...pending, id]);
+      const next = [...pending, id];
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+      pendingDeleteCache.set(key, next);
     }
     // Persist before the opt in, native availability and permission
     // checks: deleting while disconnected must still remove the old
     // sample when health is connected again.
     if (!await optedIn(accountId)) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     await deleteMealSamples(module, id, accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     await clearPendingDelete(id, accountId);
   });
 }
@@ -728,16 +750,25 @@ export function flushHealthDeletes(accountId?: string): Promise<void> {
 }
 function removeWeightNow(date: string, accountId?: string): Promise<void> {
   if (Platform.OS === 'android') return removeWeightFromHealthConnect(date, accountId);
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   return ordered(async () => {
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     const pendingId = `weight:${date}`;
     const pending = await readPendingDeletes(accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!pending.includes(pendingId)) {
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
-      pendingDeleteCache.set(scope(accountId), [...pending, pendingId]);
+      const next = [...pending, pendingId];
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+      pendingDeleteCache.set(key, next);
     }
     if (!await optedIn(accountId)) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     await deleteWeightSamples(module, date, accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     await clearPendingDelete(pendingId, accountId);
   });
 }
@@ -836,6 +867,7 @@ export function flushHealthSyncPersists(): Promise<unknown> {
 export function clearHealthSyncCaches(accountId?: string): void {
   healthIntents.cancel(scope(accountId));
   const account = scope(accountId);
+  bumpVersion(cacheGeneration, account);
   primeReadsInFlight.delete(account);
   optInCache.delete(account);
   optInInFlight.delete(account);

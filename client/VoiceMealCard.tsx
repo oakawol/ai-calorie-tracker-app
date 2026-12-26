@@ -354,7 +354,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       void transcribeRecorded(generation);
       return;
     }
-    setStage('offline');
+    generationRef.current += 1;
+    setRecordingState('starting');
+    recordingStateRef.current = 'starting';
+    setStage('idle');
     setBusy(false);
     setError('No meal was understood. Please record again.');
   }, [clearAudio, clearTimer, closeSocket, stopNative, transcribeRecorded]);
@@ -735,7 +738,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           clearAudio();
           void hapticStrongSelection();
         } else {
-          setStage('offline');
+          generationRef.current += 1;
+          setRecordingState('starting');
+          recordingStateRef.current = 'starting';
+          setStage('idle');
           setBusy(false);
           setError('No meal was understood. Please record again.');
         }
@@ -775,8 +781,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     } catch (caught) {
       if (generation !== generationRef.current) return;
       setBusy(false);
-      setStage('offline');
-      setError(caught instanceof Error ? caught.message : 'The recording could not be read. Tap Retry.');
+      if (!pcmChunksRef.current.length && !recordedPayloadRef.current) {
+        generationRef.current += 1;
+        setRecordingState('starting');
+        recordingStateRef.current = 'starting';
+        setStage('idle');
+        setError(caught instanceof Error ? caught.message : 'The recording could not be read. Please record again.');
+      } else {
+        setStage('offline');
+        setError(caught instanceof Error ? caught.message : 'The recording could not be read. Tap Retry.');
+      }
     }
   }, [clearTimer, discardRecordedUri, finishLive, flushMic, liveMode, stage, stopNative, transcribeRecorded]);
   const stopListeningRef = useRef(stopListening);

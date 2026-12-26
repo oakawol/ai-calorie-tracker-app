@@ -110,6 +110,7 @@ function decodeSvgCss(value) {
     .replace(/&sol;/gi, '/')
     .replace(/&bsol;/gi, '\\')
     .replace(/&amp;/gi, '&')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
       const code = Number.parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
@@ -131,8 +132,23 @@ function svgTagAttributes(tag) {
 
 function svgStyleLength(style, property) {
   if (!style) return undefined;
-  const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;!]+)`, 'i').exec(decodeSvgCss(style));
-  return match ? match[1].trim() : undefined;
+  const target = property.toLowerCase();
+  let normalValue;
+  let importantValue;
+  for (const declaration of decodeSvgCss(style).split(';')) {
+    const colonIndex = declaration.indexOf(':');
+    if (colonIndex === -1) continue;
+    const name = declaration.slice(0, colonIndex).trim().toLowerCase();
+    if (name !== target) continue;
+    const rawValue = declaration.slice(colonIndex + 1).trim();
+    const importantMatch = /^(.*?)\s*!\s*important\s*$/i.exec(rawValue);
+    if (importantMatch) {
+      importantValue = importantMatch[1].trim();
+    } else if (!rawValue.includes('!')) {
+      normalValue = rawValue;
+    }
+  }
+  return importantValue !== undefined ? importantValue : normalValue;
 }
 
 export function svgCanvasDimensions(attributes) {

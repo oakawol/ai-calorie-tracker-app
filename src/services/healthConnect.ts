@@ -64,6 +64,7 @@ const summaryCache = new Map<string, { value: HealthConnectSummary; at: number }
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
 const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+const cacheGeneration = new Map<string, number>();
 function bumpVersion(map: Map<string, number>, key: string): number {
   const next = (map.get(key) ?? 0) + 1;
   map.set(key, next);
@@ -121,6 +122,7 @@ export function healthConnectSyncCachesWarm(accountId?: string): boolean {
 export function clearHealthConnectSyncCaches(accountId?: string): void {
   healthIntents.cancel(scope(accountId));
   const key = scope(accountId);
+  bumpVersion(cacheGeneration, key);
   optInCache.delete(key);
   optInInFlight.delete(key);
   pendingDeleteCache.delete(key);
@@ -662,9 +664,13 @@ async function readPendingDeletes(accountId?: string): Promise<string[]> {
   });
   return [...loaded];
 }
-async function storePendingDeletes(accountId: string | undefined, next: string[]): Promise<void> {
+async function storePendingDeletes(accountId: string | undefined, next: string[], expectedGen?: number): Promise<void> {
+  const key = scope(accountId);
+  const gen = expectedGen ?? (cacheGeneration.get(key) ?? 0);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
-  pendingDeleteCache.set(scope(accountId), [...next]);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+  pendingDeleteCache.set(key, [...next]);
 }
 async function deleteMeal(module: HealthConnect, id: string, accountId?: string): Promise<void> {
   await ensureWrite(module, 'Nutrition');
@@ -675,9 +681,12 @@ async function deleteWeightRecord(module: HealthConnect, date: string, accountId
   await module.deleteRecordsByUuids('Weight', [], [clientId('weight', date, accountId)]);
 }
 async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   const pending = await readPendingDeletes(accountId);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   if (!pending.includes(id)) return;
-  await storePendingDeletes(accountId, pending.filter(item => item !== id));
+  await storePendingDeletes(accountId, pending.filter(item => item !== id), gen);
 }
 export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Promise<boolean> {
   return ordered(async () => {
@@ -700,18 +709,28 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
   });
 }
 export function removeMealFromHealthConnect(id: string, accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   return ordered(async () => {
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
     const pending = await readPendingDeletes(accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!pending.includes(id)) {
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
-      pendingDeleteCache.set(scope(accountId), [...pending, id]);
+      const next = [...pending, id];
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+      pendingDeleteCache.set(key, next);
     }
     // Persist before the opt in check: deleting while disconnected
     // must still remove the old record when health connects again.
     if (!await optedIn(accountId)) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
-    await deleteMeal(module, id, accountId); await clearPendingDelete(id, accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+    await deleteMeal(module, id, accountId);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+    await clearPendingDelete(id, accountId);
   });
 }
 export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
@@ -730,20 +749,29 @@ export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
   });
 }
 export function removeWeightFromHealthConnect(date: string, accountId?: string): Promise<void> {
-  const key = `${scope(accountId)}:${date}`;
+  const scopeKey = scope(accountId);
+  const key = `${scopeKey}:${date}`;
+  const gen = cacheGeneration.get(scopeKey) ?? 0;
   bumpVersion(summaryVersion, key);
   summaryCache.delete(key);
   summaryInFlight.delete(key);
   return ordered(async () => {
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     const pendingId = `weight:${date}`;
     const pending = await readPendingDeletes(accountId);
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     if (!pending.includes(pendingId)) {
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, pendingId]));
-      pendingDeleteCache.set(scope(accountId), [...pending, pendingId]);
+      const next = [...pending, pendingId];
+      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
+      pendingDeleteCache.set(scopeKey, next);
     }
     if (!await optedIn(accountId)) return;
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     await deleteWeightRecord(module, date, accountId);
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     await clearPendingDelete(pendingId, accountId);
   });
 }

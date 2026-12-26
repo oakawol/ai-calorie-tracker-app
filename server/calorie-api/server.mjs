@@ -4757,8 +4757,8 @@ async function handleGeminiInstall(req, res, url) {
   if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
   // One install at a time. The lock is taken before reading the body,
   // so two parallel posts with the same one time token cannot both
-  // write the env file. The token is consumed as soon as a well
-  // formed key arrives, before the env write.
+  // write the env file. The token is consumed only after the env write
+  // succeeds so a transient read or write failure does not burn the link.
   if (geminiInstallInFlight) return htmlPage(res, 409, 'Already installing', '<h1>Already installing</h1><p>Wait a moment and check again.</p>');
   geminiInstallInFlight = true;
   try {
@@ -4767,10 +4767,12 @@ async function handleGeminiInstall(req, res, url) {
     for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
     const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
     if (!/^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Google AI Studio key. Go back and try again.</p>');
-    fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
     await withEnvWriteLock(() => {
       let env = '';
-      try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
+      try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+        env = '';
+      }
       const line = `GEMINI_API_KEY=${key}`;
       env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, () => line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
       const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -4783,6 +4785,7 @@ async function handleGeminiInstall(req, res, url) {
         try { fs.unlinkSync(tempEnv); } catch {}
       }
     });
+    fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
     htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -11473,7 +11476,7 @@ const server = http.createServer(async (req, res) => {
       const email = String(body.email || '').trim().toLowerCase();
       const code = String(body.code || '').trim();
       if (!validEmail(email) || !/^\d{6}$/.test(code)) return json(res, 400, { error: 'Enter the 6 digit code from your email.' });
-      if (!rateLimit(`verify-ip:${ip}`, 30, 900000) || !rateLimit(`verify-email:${email}`, 20, 900000)) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
+      if (!rateLimitAll([[`verify-ip:${ip}`, 30, 900000], [`verify-email:${email}`, 20, 900000]])) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
       const guessState = db.prepare('SELECT failures, window_start, cooldown_until FROM otp_guesses WHERE email = ?').get(email);
       if (guessState && guessState.cooldown_until > now()) {
         return json(res, 429, { error: 'Too many wrong codes. Wait a few minutes and try again.', code: 'otp_cooldown' });
@@ -11659,7 +11662,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { room: roomSummary(room, user.id, online) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
-        if (!rateLimit(`room-join:${user.id}`, 30, 3600000) || !rateLimit(`room-join-ip:${ip}`, 60, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
+        if (!rateLimitAll([[`room-join:${user.id}`, 30, 3600000], [`room-join-ip:${ip}`, 60, 3600000]])) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
         if (rateLimitExceeded('room-join-failed-global', 300, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
         const body = await readBody(req);
         if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
@@ -11726,7 +11729,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/push-token') {
-        if (!rateLimit(`push-token:${user.id}`, 60, 3600000) || !rateLimit(`push-token-ip:${ip}`, 120, 3600000)) {
+        if (!rateLimitAll([[`push-token:${user.id}`, 60, 3600000], [`push-token-ip:${ip}`, 120, 3600000]])) {
           return json(res, 429, { error: 'Too many push token updates. Wait a while.' });
         }
         const body = await readBody(req);
@@ -14185,9 +14188,11 @@ const server = http.createServer(async (req, res) => {
           if (conversationDeleted()) return { status: 404, body: deletedChatBody };
           const racedExisting = existingChatTurn(user.id, clientMessageId);
           if (racedExisting) return { status: 200, body: duplicateBody(racedExisting) };
-          if (!rateLimit(`chat-user-minute:${user.id}`, CHAT_USER_MINUTE_LIMIT, 60000) ||
-              !rateLimit(`chat-user-hour:${user.id}`, CHAT_USER_HOURLY_LIMIT, 3600000) ||
-              !rateLimit(`chat-ip-hour:${ip}`, 120, 3600000)) {
+          if (!rateLimitAll([
+            [`chat-user-minute:${user.id}`, CHAT_USER_MINUTE_LIMIT, 60000],
+            [`chat-user-hour:${user.id}`, CHAT_USER_HOURLY_LIMIT, 3600000],
+            [`chat-ip-hour:${ip}`, 120, 3600000],
+          ])) {
             return { status: 429, body: { error: 'Too many messages too quickly. Wait a minute and tap Send again.', code: 'chat_rate_limited' } };
           }
           const history = existingConversation
@@ -14746,7 +14751,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/profile-photo' && (req.method === 'POST' || req.method === 'DELETE')) {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
-      if (req.method === 'POST' && (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000))) {
+      if (req.method === 'POST' && !rateLimitAll([[`profile-photo:${user.id}`, 30, 3600000], [`profile-photo-ip:${ip}`, 60, 3600000]])) {
         return json(res, 429, { error: 'Too many profile photo uploads. Wait a few minutes.' });
       }
       const mutation = beginProfilePhotoMutation(user.id);
@@ -14856,7 +14861,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/photos' && req.method === 'POST') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
-      if (!rateLimit(`photo-upload:${user.id}`, 60, 3600000) || !rateLimit(`photo-upload-ip:${ip}`, 120, 3600000)) {
+      if (!rateLimitAll([[`photo-upload:${user.id}`, 60, 3600000], [`photo-upload-ip:${ip}`, 120, 3600000]])) {
         return json(res, 429, { error: 'Too many photo uploads. Wait a few minutes.' });
       }
       const body = await readBody(req, 12 * 1024 * 1024);

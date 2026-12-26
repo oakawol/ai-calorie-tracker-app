@@ -648,7 +648,7 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Notifications and Reminders</Text>
-              <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={(value) => { wakingOwnerRef.current = n.user?.id; setWakingTimeInput(value); }} onBlur={() => {
+              <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingOwnerMatches ? wakingTimeInput : String(settings.wakingTime ?? '8:00 AM')} onChange={(value) => { wakingOwnerRef.current = n.user?.id; setWakingTimeInput(value); }} onBlur={() => {
                 if (!wakingOwnerMatches || wakingOwnerRef.current !== n.user?.id) return;
                 const wakingTime = wakingTimeInput.trim();
                 if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;

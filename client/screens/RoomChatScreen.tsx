@@ -7216,7 +7216,6 @@ export default function RoomChatScreen() {
     const secretCommand = editing ? null : secretChatCommand(draftRef.current);
     const silentCommand = editing ? null : silentChatCommand(draftRef.current);
     if (secretCommand !== null || silentCommand !== null) {
-      setReplyTo(current => current?.id === sentReplyToId ? null : current);
       await runChatToggleCommand(sentRoomId, sentDraft, captured);
       if (!isCapturedAccountCurrent(captured)) return;
       setReplyTo(current => current?.id === sentReplyToId ? null : current);
@@ -10515,14 +10514,18 @@ export default function RoomChatScreen() {
     try {
       const result = await pinRoomMessage(roomId, pinnedId, false);
       if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
-      if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(result.pinnedMessageIds);
-      setPinCycle(0);
+      if (pinSnapshotRevisionRef.current === pinRevision) {
+        setPinnedIds(result.pinnedMessageIds);
+        setPinCycle(0);
+      }
       showToast('Pin removed 📌');
       void refreshRooms().catch(() => undefined);
     } catch (e) {
       if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
-      if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
-      setPinCycle(previousPinCycle);
+      if (pinSnapshotRevisionRef.current === pinRevision) {
+        setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+        setPinCycle(previousPinCycle);
+      }
       throw e;
     } finally {
       settlePinOperation(captured);
@@ -11592,15 +11595,19 @@ export default function RoomChatScreen() {
           void pinRoomMessage(roomId, target.id, pinning)
             .then(result => {
               if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
-              if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(result.pinnedMessageIds);
-              setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
+              if (pinSnapshotRevisionRef.current === pinRevision) {
+                setPinnedIds(result.pinnedMessageIds);
+                setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
+              }
               showToast(pinning ? 'Message pinned' : 'Pin removed');
               void refreshRooms().catch(() => undefined);
             })
             .catch(e => {
               if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
-              if (pinSnapshotRevisionRef.current === pinRevision) setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
-              setPinCycle(previousPinCycle);
+              if (pinSnapshotRevisionRef.current === pinRevision) {
+                setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+                setPinCycle(previousPinCycle);
+              }
               setError(e instanceof Error ? e.message : 'Pin could not be updated.');
             })
             .finally(() => { settlePinOperation(captured); });

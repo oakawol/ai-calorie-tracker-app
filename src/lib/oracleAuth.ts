@@ -478,13 +478,34 @@ export async function oracleScannerRequest(
   }
   let payload: Record<string, unknown> = {};
   let validPayload = false;
+  let onAbort: (() => void) | undefined;
   try {
-    const value: unknown = await response.json();
+    const jsonPromise = response.json();
+    let value: unknown;
+    if (signal) {
+      jsonPromise.catch(() => undefined);
+      value = await Promise.race([
+        jsonPromise,
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error('Meal scanning timed out. Please try again.'));
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } else {
+      value = await jsonPromise;
+    }
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       payload = value as Record<string, unknown>;
       validPayload = true;
     }
   } catch { /* handled below */ }
+  finally {
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
   if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
   if (!response.ok) {
     if (response.status === 401) await expireToken(token);

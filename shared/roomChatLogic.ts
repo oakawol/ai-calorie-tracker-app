@@ -1093,6 +1093,7 @@ export function filterDeletedChatSearchRows<T extends {
   query?: string,
 ): T[] {
   const knownDeleted = new Set(deletedIds);
+  const normalizedQuery = query?.toLowerCase();
   const latest = new Map<string, T>();
   for (const message of currentMessages) {
     if (message.roomId !== roomId) continue;
@@ -1105,7 +1106,7 @@ export function filterDeletedChatSearchRows<T extends {
     if (message.roomId !== roomId || message.deleted || knownDeleted.has(message.id)) continue;
     const current = latest.get(message.id);
     if (current && (current.editedAt ?? 0) > (message.editedAt ?? 0)) {
-      if (query && ![current.text, current.senderName, current.fileName].some(value => value?.toLowerCase().includes(query))) continue;
+      if (normalizedQuery && ![current.text, current.senderName, current.fileName].some(value => value?.toLowerCase().includes(normalizedQuery))) continue;
       rows.push(current);
     } else rows.push(message);
   }
@@ -1420,11 +1421,13 @@ export function resortQueuedBubbles<T extends QueuedBubbleLike>(messages: readon
     message => message.queued || typeof message.queueSeq === 'number',
   );
   if (movable.length < 2) return [...messages];
+  const hasSeq = (entry: T): entry is T & { seq: number } =>
+    !entry.queued && typeof entry.seq === 'number' && Number.isFinite(entry.seq);
+  const rankOf = (entry: T): number => (hasSeq(entry) ? 0 : entry.queued ? 2 : 1);
   const sorted = [...movable].sort((a, b) => {
-    if (!a.queued && !b.queued
-      && typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) {
-      return a.seq - b.seq;
-    }
+    const rankDiff = rankOf(a) - rankOf(b);
+    if (rankDiff !== 0) return rankDiff;
+    if (hasSeq(a) && hasSeq(b) && a.seq !== b.seq) return a.seq - b.seq;
     return compareQueuedEntries(
       {
         clientId: a.clientMessageId ?? a.id,

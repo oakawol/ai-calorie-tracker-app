@@ -2705,6 +2705,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
       }
       if (parsed.type === 'ready') {
         if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+        if (stallFallbackTimer) { clearTimeout(stallFallbackTimer); stallFallbackTimer = null; }
         attempts = 0;
         ready = true;
         readyUserId = parsed.userId;
@@ -2756,13 +2757,12 @@ async function connectSharedSocket(gen: number): Promise<void> {
   };
   current.onclose = () => {
     if (socket !== current) return;
-    if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+    clearRoomSocketTimers();
     socket = null;
     ready = false;
     readyUserId = null;
     lastSentPresence = null;
     socketDeliveredAt.clear();
-    if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
     emitRoomSocketLive(false);
     scheduleRetry();
   };

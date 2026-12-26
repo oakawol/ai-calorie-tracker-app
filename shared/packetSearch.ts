@@ -1182,7 +1182,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
       : null;
     const servingGrams = eachGrams || candidate.serving_size_g || null;
     if (counts.length) {
-      if (counts.length !== 1 || !servingGrams) return null;
+      if (counts.length !== 1 || !servingGrams || !(packWeight > 0)) return null;
       const packGrams = counts[0]!.count * packWeight;
       const serveGrams = servingCount * servingGrams;
       if (Math.abs(packGrams - serveGrams) > Math.max(0.6, packGrams * 0.02)) return null;
@@ -1213,7 +1213,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
         : bareFraction ? Number(bareFraction[1]) / Number(bareFraction[2])
           : bareUnicode ? unicodeValue(bareUnicode[1]!) : null;
     if (bareCount !== null) {
-      if (!(bareCount > 0 && bareCount <= 20)) return null;
+      if (!(bareCount > 0 && bareCount <= 20) || !(packWeight > 0)) return null;
       const wholeGrams = bareCount * packWeight;
       if (distinctGrams.length > 1) return null;
       if (distinctGrams.length === 1) {
@@ -1233,7 +1233,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   const trailingFraction = /\b(half|quarter)\s+(?:eaten|consumed|finished|had)\b/.exec(raw)
     || /\b(?:ate|had|eaten|consumed)\s+(?:a\s+)?(half|quarter)\b/.exec(raw);
   if (trailingFraction && counts.length) {
-    if (counts.length === 1 && counts[0]!.count === 1) {
+    if (counts.length === 1 && counts[0]!.count === 1 && packWeight > 0) {
       const count = trailingFraction[1] === 'half' ? 0.5 : 0.25;
       return { grams: count * packWeight, count };
     }
@@ -1241,6 +1241,7 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
   }
   if (counts.length > 1) return null;
   if (counts.length === 1) {
+    if (!(packWeight > 0)) return null;
     const count = counts[0]!.count;
     const wholeGrams = count * packWeight;
     if (distinctGrams.length > 1) return null;
@@ -1259,12 +1260,12 @@ function packetComponentAmount(quantity: string, candidate: PacketSearchCandidat
     return { grams: wholeGrams, count };
   }
   if (/^\s*(?:1\s+|one\s+|ek\s+)?(?:pack|packet|bar|pouch|bottle|can|sachet|box|tub|jar|carton)\s*$/.test(raw)) {
-    return { grams: packWeight, count: 1 };
+    return packWeight > 0 ? { grams: packWeight, count: 1 } : null;
   }
   if (distinctGrams.length === 1) {
     const trailing = /\b(half|quarter)\s+(?:eaten|consumed|finished|had)\b/.exec(raw)
       || /\b(?:ate|had|eaten|consumed)\s+(?:a\s+)?(half|quarter)\b/.exec(raw);
-    if (trailing && Math.abs(distinctGrams[0]! - packWeight) <= Math.max(0.6, packWeight * 0.02)) {
+    if (trailing && packWeight > 0 && Math.abs(distinctGrams[0]! - packWeight) <= Math.max(0.6, packWeight * 0.02)) {
       const count = trailing[1] === 'half' ? 0.5 : 0.25;
       return { grams: count * packWeight, count };
     }
@@ -1290,7 +1291,7 @@ export function mergeMixedPacketComponentEstimate(
   if (index < 0) return null;
   const ingredient = estimate.ingredients![index]!;
   const amount = packetComponentAmount(ingredient.quantity, candidate);
-  if (!amount) return null;
+  if (!amount || !(amount.grams > 0)) return null;
   const searchedPack = searchedPacketNutrition(candidate, true);
   const scale = amount.grams / (candidate.multi_size ? (candidate.serving_size_g || 100) : (candidate.pack_weight_g || 100));
   const round2 = (value: number) => Math.round(value * 100) / 100;

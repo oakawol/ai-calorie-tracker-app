@@ -721,13 +721,16 @@ function uploadVideoPart(
 // Normal foreground upload only. Parts go one by one while the
 // app is open. Leaving or closing the app stops this work, and
 // opening the app again resumes from the parts already received.
-async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
+const MAX_EXPIRED_SESSION_RESETS = 1;
+
+async function runForegroundUpload(record: VideoUploadRecord, initialResetCount = 0): Promise<void> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   if (isPermanentVideoUploadFailure(record)) return;
   const controller = new AbortController();
   uploadControllers.set(record.clientMessageId, controller);
   try {
     let current = record;
+    let resetCount = initialResetCount;
     const resetUploadIds = new Set<string>();
     while (true) {
       if (isCancelledRecord(await currentRecord(current.accountId, current.clientMessageId))) {
@@ -775,8 +778,10 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
           const afterPart = await currentRecord(current.accountId, current.clientMessageId);
           if (isCancelledRecord(afterPart)) throw new Error('cancelled');
           if (afterPart!.pausedByUser || controller.signal.aborted) return;
-          if (isExpiredVideoSession(error) && current.uploadId && !resetUploadIds.has(current.uploadId)) {
+          if (isExpiredVideoSession(error) && current.uploadId) {
+            if (resetCount >= MAX_EXPIRED_SESSION_RESETS || resetUploadIds.has(current.uploadId)) throw error;
             resetUploadIds.add(current.uploadId);
+            resetCount += 1;
             const refreshed = await resetExpiredVideoSession(current);
             if (refreshed) { current = refreshed; restartedSession = true; break; }
           }
@@ -799,8 +804,10 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
         await completeOnServer(current);
         return;
       } catch (error) {
-        if (isExpiredVideoSession(error) && current.uploadId && !resetUploadIds.has(current.uploadId)) {
+        if (isExpiredVideoSession(error) && current.uploadId) {
+          if (resetCount >= MAX_EXPIRED_SESSION_RESETS || resetUploadIds.has(current.uploadId)) throw error;
           resetUploadIds.add(current.uploadId);
+          resetCount += 1;
           const refreshed = await resetExpiredVideoSession(current);
           if (refreshed) { current = refreshed; continue; }
         }
@@ -847,7 +854,7 @@ function startForegroundUpload(record: VideoUploadRecord): Promise<void> {
       try { await completeOnServer(live); return; } catch (error) {
         if (isExpiredVideoSession(error)) {
           const refreshed = await resetExpiredVideoSession(live);
-          if (refreshed) await runForegroundUpload(refreshed);
+          if (refreshed) await runForegroundUpload(refreshed, 1);
           return;
         }
         if (!(error as { receivedParts?: number[] })?.receivedParts) throw error;
