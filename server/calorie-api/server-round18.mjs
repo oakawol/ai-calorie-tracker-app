@@ -90,7 +90,7 @@ function decodeSvgNumericEntities(value) {
 
 export function parseSvgLength(value) {
   if (value === undefined || value === null) return null;
-  const match = /^\s*([0-9]*\.?[0-9]+(?:e[+-]?[0-9]+)?)\s*(px|pt|pc|mm|cm|in|em|rem|%)?\s*$/i
+  const match = /^\s*\+?([0-9]*\.?[0-9]+(?:e[+-]?[0-9]+)?)\s*(px|pt|pc|mm|cm|in|em|rem|%)?\s*$/i
     .exec(decodeSvgNumericEntities(value));
   if (!match) return null;
   const amount = Number(match[1]);
@@ -100,6 +100,21 @@ export function parseSvgLength(value) {
   // it carries no intrinsic pixel size of its own.
   if (unit === '%') return null;
   return amount * SVG_UNIT_PX[unit];
+}
+
+function decodeSvgCss(value) {
+  return decodeSvgNumericEntities(value)
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&sol;/gi, '/')
+    .replace(/&bsol;/gi, '\\')
+    .replace(/&amp;/gi, '&')
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\\(.)/g, '$1');
 }
 
 function svgTagAttributes(tag) {
@@ -116,7 +131,7 @@ function svgTagAttributes(tag) {
 
 function svgStyleLength(style, property) {
   if (!style) return undefined;
-  const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;!]+)`, 'i').exec(decodeSvgNumericEntities(style));
+  const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;!]+)`, 'i').exec(decodeSvgCss(style));
   return match ? match[1].trim() : undefined;
 }
 
@@ -127,12 +142,19 @@ export function svgCanvasDimensions(attributes) {
   let height = parseSvgLength(styleHeight !== undefined ? styleHeight : attributes.height);
   const explicitWidth = styleWidth !== undefined ? styleWidth : attributes.width;
   const explicitHeight = styleHeight !== undefined ? styleHeight : attributes.height;
-  // An explicit zero or negative canvas is broken, not small.
+  // An explicit zero, negative, or unparseable non-percent canvas is rejected.
   for (const explicit of [explicitWidth, explicitHeight]) {
     if (explicit === undefined) continue;
     const parsed = parseSvgLength(explicit);
-    if (parsed !== null && parsed <= 0) return null;
-    if (parsed === null && /^\s*-/.test(decodeSvgNumericEntities(explicit))) return null;
+    if (parsed !== null) {
+      if (parsed <= 0) return null;
+      continue;
+    }
+    const percentMatch = /^\s*\+?([0-9]*\.?[0-9]+(?:e[+-]?[0-9]+)?)\s*%\s*$/i
+      .exec(decodeSvgNumericEntities(explicit));
+    if (!percentMatch) return null;
+    const percentAmount = Number(percentMatch[1]);
+    if (!Number.isFinite(percentAmount) || percentAmount <= 0) return null;
   }
   let viewBoxWidth = null;
   let viewBoxHeight = null;

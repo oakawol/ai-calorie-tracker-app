@@ -512,8 +512,9 @@ async function readPendingDeletes(accountId?: string): Promise<string[]> {
   const key = scope(accountId);
   const cached = pendingDeleteCache.get(key);
   if (cached) return [...cached];
-  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async () => {
+  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async current => {
     const value = parsePendingDeletes(await AsyncStorage.getItem(pendingDeleteKey(accountId)));
+    if (!current()) throw new Error('Pending Apple Health deletions read superseded.');
     pendingDeleteCache.set(key, value);
     return value;
   });
@@ -842,6 +843,7 @@ export function clearHealthSyncCaches(accountId?: string): void {
   tombstoneCache.delete(account);
   tombstoneInFlight.delete(account);
   pendingDeleteCache.delete(account);
+  pendingDeleteInFlight.delete(account);
   statusInFlight.delete(account);
   for (const key of summaryInFlight.keys()) {
     if (key.startsWith(`${account}:`)) summaryInFlight.delete(key);

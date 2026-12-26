@@ -101,7 +101,12 @@ function setEnvLine(text, name, value) {
 
 function saveEnvValues(envFile, values) {
   let env = '';
-  try { env = fs.readFileSync(envFile, 'utf8'); } catch { env = ''; }
+  try {
+    env = fs.readFileSync(envFile, 'utf8');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    env = '';
+  }
   for (const [name, value] of Object.entries(values)) env = setEnvLine(env, name, value);
   const directory = path.dirname(path.resolve(envFile));
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });

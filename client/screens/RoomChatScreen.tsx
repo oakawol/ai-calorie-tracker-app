@@ -1170,17 +1170,21 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri, isLiveMessag
   };
 
   const seek = (fraction: number) => {
+    const targetId = message.id;
     const epoch = chatVoiceMode.epoch();
-    if (!chatVoiceMode.canPlayback(epoch)) return;
+    const seekCurrent = () => mountedRef.current && messageIdRef.current === targetId && !message.deleted && chatVoiceMode.canPlayback(epoch);
+    if (!seekCurrent()) return;
     setProgress(fraction);
     void (async () => {
       try {
         const player = await ensurePlayer(epoch);
-        if (!chatVoiceMode.canPlayback(epoch)) return;
+        if (!seekCurrent()) return;
         const durationSec = player.duration && player.duration > 0 ? player.duration : message.durationMs / 1000;
-        await player.seekTo?.(fraction * durationSec);
+        if (Number.isFinite(durationSec) && durationSec > 0) {
+          await player.seekTo?.(fraction * durationSec);
+        }
       } catch {
-        if (chatVoiceMode.canPlayback(epoch)) setError('Could not seek in the voice note 🐣');
+        if (seekCurrent()) setError('Could not seek in the voice note 🐣');
       }
     })();
   };
@@ -1942,7 +1946,7 @@ function AlbumBubble({ roomId, messages, onOpen, onOpenVideo, onLongPress, safeM
     }
     const overlay = !expanded && index === layoutCount - 1 && extra > 0 ? `+${extra}` : undefined;
     const open = () => {
-      if (mixed && overlay && message.kind === 'video') { setPage(0); setExpanded(true); return; }
+      if (mixed && overlay) { setPage(0); setExpanded(true); return; }
       if (message.kind === 'video') onOpenVideo(message);
       else onOpen(message, mixed ? photos : sorted);
     };
@@ -2475,11 +2479,11 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   }, [dataRef, paused, recorder]);
 
   useEffect(() => {
-    if (recordElapsedMs >= ROOM_RECORDING_LIMIT_MS && !autoStoppedRef.current) {
+    if (recordElapsedMs >= ROOM_RECORDING_LIMIT_MS && !busy && !autoStoppedRef.current) {
       autoStoppedRef.current = true;
       onAutoStop();
     }
-  }, [onAutoStop, recordElapsedMs]);
+  }, [busy, onAutoStop, recordElapsedMs]);
 
   return (
     <Animated.View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
@@ -7584,7 +7588,7 @@ export default function RoomChatScreen() {
     // A double tap before the sheet closes created two albums with
     // different ids, so server dedupe could not catch the duplicate.
     const draft = albumDraftRef.current;
-    if (!draft || albumDraft?.id !== draft.id || activeRoomRef.current !== draft.roomId || openRoomTokenRef.current !== draft.roomToken || draft.photos.length < 2 || albumSendingRef.current.has(draft.id) || busyRef.current) return;
+    if (!draft || albumDraft?.id !== draft.id || activeRoomRef.current !== draft.roomId || openRoomTokenRef.current !== draft.roomToken || draft.photos.length < 1 || albumSendingRef.current.has(draft.id) || busyRef.current) return;
     const captured = { accountId: draft.accountId, generation: draft.generation };
     const draftCurrent = () => albumDraftRef.current?.id === draft.id
       && albumDraftRef.current.generation === draft.generation && albumDraftRef.current.roomToken === draft.roomToken;
@@ -7608,6 +7612,47 @@ export default function RoomChatScreen() {
     }
     if (!isCapturedAccountCurrent(captured)) {
       markAlbumSending(draft.id, false);
+      return;
+    }
+    if (draft.photos.length === 1) {
+      const photo = draft.photos[0];
+      if (!photo) {
+        markAlbumSending(draft.id, false);
+        return;
+      }
+      const entry: QueuedRoomEntry = {
+        clientId: newClientMessageId(),
+        roomId,
+        kind: 'image',
+        text: mediaCaption,
+        replyTo: replyToId,
+        mimeType: photo.mimeType,
+        fileUri: photo.uri,
+        fileName: photo.fileName,
+        size: photo.size,
+        width: photo.width,
+        height: photo.height,
+        original: true,
+        createdAt: Date.now(),
+        attempts: 0,
+      };
+      const clearedForSend = openingCurrent() && draftCurrent();
+      if (clearedForSend) {
+        setAlbumDraft(null);
+        if (draftRef.current === draft.sourceDraft) setDraft('');
+        setReplyTo(current => current?.id === replyToId ? null : current);
+        void hapticButtonPress();
+      }
+      try {
+        await enqueueMessage(entry, captured);
+      } catch (error) {
+        if (isCapturedAccountCurrent(captured)) {
+          if (openingCurrent() && clearedForSend && albumDraftSequenceRef.current === draft.id) setAlbumDraft(current => current ?? draft);
+          if (openingCurrent() && draftCurrent()) setError(error instanceof Error ? error.message : 'Photo could not be saved for sending. Please try again.');
+        }
+      } finally {
+        markAlbumSending(draft.id, false);
+      }
       return;
     }
     const albumId = `album-${newClientMessageId()}`;
@@ -11478,12 +11523,12 @@ export default function RoomChatScreen() {
             />
             <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview is sharp and loads fast. Tap any photo for the original.</Text>
             <FeedbackPressable
-              accessibilityLabel={`Send ${albumDraft.photos.length} photos`}
-              disabled={albumDraft.photos.length < 2 || busy || albumDraftSending}
+              accessibilityLabel={albumDraft.photos.length === 1 ? 'Send photo' : `Send ${albumDraft.photos.length} photos`}
+              disabled={albumDraft.photos.length < 1 || busy || albumDraftSending}
               onPress={() => void sendAlbumDraft()}
-              style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 2 || busy || albumDraftSending ? 0.5 : 1 }]}
+              style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 1 || busy || albumDraftSending ? 0.5 : 1 }]}
             >
-              <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>{albumDraftSending ? 'Sending…' : `Send ${albumDraft.photos.length} photos`}</Text>
+              <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>{albumDraftSending ? 'Sending…' : albumDraft.photos.length === 1 ? 'Send photo' : `Send ${albumDraft.photos.length} photos`}</Text>
             </FeedbackPressable>
           </View>
         )}

@@ -1089,9 +1089,13 @@ function assemblePdf(streams, { logo = false } = {}) {
   // open the attachment even though desktop readers accept it.
   let pdf = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';
   const offsets = [0];
+  const pageIdSet = new Set(pageIds);
   objects.forEach((body, index) => {
     offsets.push(Buffer.byteLength(pdf, 'latin1'));
-    pdf += `${index + 1} 0 obj\n${body.replace('PAGES_ID', `${pagesId} 0 R`)}\nendobj\n`;
+    const rendered = pageIdSet.has(index + 1)
+      ? body.replace('/Parent PAGES_ID', `/Parent ${pagesId} 0 R`)
+      : body;
+    pdf += `${index + 1} 0 obj\n${rendered}\nendobj\n`;
   });
   const xref = Buffer.byteLength(pdf, 'latin1');
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;

@@ -233,9 +233,13 @@ async function api(
   if (!response.ok) {
     const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
       status?: number;
+      code?: string;
+      retryable?: boolean;
       receivedParts?: number[];
     };
     error.status = response.status;
+    error.code = typeof body.code === 'string' ? body.code : undefined;
+    error.retryable = body.retryable === true ? true : undefined;
     error.receivedParts = Array.isArray(body.receivedParts) ? body.receivedParts as number[] : undefined;
     throw error;
   }
@@ -304,13 +308,16 @@ async function rememberCancelledUpload(record: VideoUploadRecord, uploadId?: str
 
 function scheduleCancelledReconciliation(record: VideoUploadRecord) {
   const key = cancelledRetryKey(record);
+  if (retryTimers.has(key) || !isCurrentAccount(record.accountId) || clearedVideoAccounts.has(record.accountId)) return;
   const attempts = cancelledRetryAttempts.get(key) ?? 0;
-  if (attempts >= 3 || retryTimers.has(key) || !isCurrentAccount(record.accountId) || clearedVideoAccounts.has(record.accountId)) return;
   cancelledRetryAttempts.set(key, attempts + 1);
+  // Bounded exponential backoff (30s -> 60s -> 120s -> 240s -> 300s cap)
+  // so cancelled uploads still processing on the server keep reconciling.
+  const delay = Math.min(300000, 30000 * 2 ** Math.min(4, attempts));
   const timer = setTimeout(() => {
     retryTimers.delete(key);
     if (isCurrentAccount(record.accountId)) void reconcileVideoUploads(record.accountId);
-  }, 30000);
+  }, delay);
   (timer as unknown as { unref?: () => void }).unref?.();
   retryTimers.set(key, timer);
 }
@@ -555,7 +562,12 @@ async function failRecord(record: VideoUploadRecord, error: unknown): Promise<vo
   const live = await currentRecord(record.accountId, record.clientMessageId);
   if (isCancelledRecord(live) || live!.pausedByUser) return;
   const missingSource = error instanceof MissingVideoSourceError;
-  const permanent = missingSource || isPermanentVideoUploadStatus(errorStatus(error));
+  const errObj = error as { code?: string; retryable?: boolean } | null | undefined;
+  const errMessage = error instanceof Error ? error.message : '';
+  const status = errorStatus(error);
+  const retryable409 = status === 409 && /is finishing/i.test(errMessage);
+  const retryable = errObj?.retryable === true || isExpiredVideoSession(error) || retryable409;
+  const permanent = missingSource || (!retryable && isPermanentVideoUploadStatus(status));
   const next = await updateRecord(record.accountId, record.clientMessageId, {
     state: 'failed',
     attempts: live!.attempts + 1,
@@ -685,9 +697,13 @@ function uploadVideoPart(
       try { body = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain error body */ }
       const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
         status?: number;
+        code?: string;
+        retryable?: boolean;
         receivedParts?: number[];
       };
       error.status = xhr.status;
+      error.code = typeof body.code === 'string' ? body.code : undefined;
+      error.retryable = body.retryable === true ? true : undefined;
       error.receivedParts = Array.isArray(body.receivedParts) ? body.receivedParts as number[] : undefined;
       reject(error);
     });
@@ -712,6 +728,7 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
   uploadControllers.set(record.clientMessageId, controller);
   try {
     let current = record;
+    const resetUploadIds = new Set<string>();
     while (true) {
       if (isCancelledRecord(await currentRecord(current.accountId, current.clientMessageId))) {
         throw new Error('cancelled');
@@ -736,6 +753,7 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
       current = updated;
       if (current.pausedByUser) return;
       const received = new Set(session.receivedParts);
+      let restartedSession = false;
       for (let partNumber = 1; partNumber <= current.partCount; partNumber += 1) {
         if (received.has(partNumber)) continue;
         const beforePart = await currentRecord(current.accountId, current.clientMessageId);
@@ -757,6 +775,11 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
           const afterPart = await currentRecord(current.accountId, current.clientMessageId);
           if (isCancelledRecord(afterPart)) throw new Error('cancelled');
           if (afterPart!.pausedByUser || controller.signal.aborted) return;
+          if (isExpiredVideoSession(error) && current.uploadId && !resetUploadIds.has(current.uploadId)) {
+            resetUploadIds.add(current.uploadId);
+            const refreshed = await resetExpiredVideoSession(current);
+            if (refreshed) { current = refreshed; restartedSession = true; break; }
+          }
           throw error;
         }
         received.add(partNumber);
@@ -771,10 +794,16 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
         current = next;
         if (current.pausedByUser) return;
       }
+      if (restartedSession) continue;
       try {
         await completeOnServer(current);
         return;
       } catch (error) {
+        if (isExpiredVideoSession(error) && current.uploadId && !resetUploadIds.has(current.uploadId)) {
+          resetUploadIds.add(current.uploadId);
+          const refreshed = await resetExpiredVideoSession(current);
+          if (refreshed) { current = refreshed; continue; }
+        }
         const receivedParts = (error as { receivedParts?: number[] })?.receivedParts;
         if (!receivedParts || current.attempts >= 5) throw error;
         const next = await currentRecord(current.accountId, current.clientMessageId);
@@ -790,7 +819,12 @@ async function runForegroundUpload(record: VideoUploadRecord): Promise<void> {
 }
 
 function isExpiredVideoSession(error: unknown): boolean {
-  return errorStatus(error) === 404 && error instanceof Error && /video upload not found/i.test(error.message);
+  if (!(error instanceof Error)) return false;
+  const status = errorStatus(error);
+  const code = (error as { code?: string }).code;
+  if (status === 404 && /video upload not found/i.test(error.message)) return true;
+  if (status === 410 && (code === 'upload_expired' || /video upload expired/i.test(error.message))) return true;
+  return false;
 }
 
 async function resetExpiredVideoSession(record: VideoUploadRecord): Promise<VideoUploadRecord | null> {

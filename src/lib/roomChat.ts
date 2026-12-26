@@ -2658,15 +2658,14 @@ async function connectSharedSocket(gen: number): Promise<void> {
   const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
   const current = new WebSocket(url);
   socket = current;
-  const stallAuthWatchdog = () => {
-    authTimer = null;
-    if (socket !== current || ready) return;
-    try { current.close(); } catch { /* reconnect handles it */ }
+  const forceCloseSocket = (target: WebSocket, onlyWhenNotReady: boolean) => {
+    if (socket !== target || (onlyWhenNotReady && ready)) return;
+    try { target.close(); } catch { /* reconnect handles it */ }
     // Fallback cleanup/retry if a stalled native socket never emits onclose.
     if (stallFallbackTimer) clearTimeout(stallFallbackTimer);
     stallFallbackTimer = setTimeout(() => {
       stallFallbackTimer = null;
-      if (socket !== current || ready) return;
+      if (socket !== target || (onlyWhenNotReady && ready)) return;
       socket = null;
       ready = false;
       readyUserId = null;
@@ -2676,6 +2675,10 @@ async function connectSharedSocket(gen: number): Promise<void> {
       emitRoomSocketLive(false);
       scheduleRetry();
     }, 1000);
+  };
+  const stallAuthWatchdog = () => {
+    authTimer = null;
+    forceCloseSocket(current, true);
   };
   // CONNECTING can hang too, before onopen can install an auth watchdog.
   authTimer = setTimeout(stallAuthWatchdog, 15000);
@@ -2714,7 +2717,8 @@ async function connectSharedSocket(gen: number): Promise<void> {
         heartbeat = setInterval(() => {
           if (socket !== current) return;
           if (Date.now() - lastPongAt > 65000) {
-            try { current.close(); } catch { /* reconnect handles it */ }
+            if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+            forceCloseSocket(current, false);
             return;
           }
           try { current.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }

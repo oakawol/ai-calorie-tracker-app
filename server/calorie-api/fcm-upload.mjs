@@ -97,7 +97,12 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
   }
   fs.chmodSync(absoluteTarget, 0o600);
   let env = '';
-  try { env = fs.readFileSync(envFile, 'utf8'); } catch { env = ''; }
+  try {
+    env = fs.readFileSync(envFile, 'utf8');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    env = '';
+  }
   const setLine = (text, name, value) => {
     const line = `${name}=${value}`;
     return new RegExp(`^${name}=.*$`, 'm').test(text)

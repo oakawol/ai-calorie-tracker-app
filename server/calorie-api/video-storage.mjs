@@ -360,8 +360,11 @@ export class R2VideoStorage {
     const hash = crypto.createHash('sha256');
     let received = 0;
     const output = fs.createWriteStream(filePath, { mode: 0o600 });
+    let streamError = null;
+    output.on('error', err => { streamError = err; });
     try {
       for await (const chunk of response.body) {
+        if (streamError) throw streamError;
         const buffer = Buffer.from(chunk);
         received += buffer.length;
         if (expectedBytes && received > expectedBytes) {
@@ -369,15 +372,35 @@ export class R2VideoStorage {
         }
         hash.update(buffer);
         if (!output.write(buffer)) {
+          if (streamError) throw streamError;
           await new Promise((resolve, reject) => {
-            const onDrain = () => { output.off('error', onError); resolve(); };
-            const onError = err => { output.off('drain', onDrain); reject(err); };
+            if (streamError) { reject(streamError); return; }
+            const cleanup = () => {
+              output.off('drain', onDrain);
+              output.off('error', onError);
+              output.off('close', onClose);
+            };
+            const onDrain = () => { cleanup(); resolve(); };
+            const onError = err => { cleanup(); reject(err); };
+            const onClose = () => {
+              cleanup();
+              reject(streamError || new Error('Output stream closed before draining.'));
+            };
             output.once('drain', onDrain);
             output.once('error', onError);
+            output.once('close', onClose);
           });
         }
       }
-      await new Promise((resolve, reject) => output.end(error => error ? reject(error) : resolve()));
+      if (streamError) throw streamError;
+      await new Promise((resolve, reject) => {
+        if (streamError) { reject(streamError); return; }
+        output.end(error => {
+          const failure = error || streamError;
+          if (failure) reject(failure);
+          else resolve();
+        });
+      });
     } catch (error) {
       output.destroy();
       try { fs.unlinkSync(filePath); } catch {}

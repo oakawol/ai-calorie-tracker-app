@@ -204,6 +204,7 @@ export function isPrivateIpAddress(address) {
     if (groups[0] === 0x2001 && (groups[1] === 0x0db8 || groups[1] === 0x0000
       || (groups[1] & 0xfff0) === 0x0010 || (groups[1] & 0xfff0) === 0x0020
       || groups[1] === 0x0002)) return true;
+    if (groups[0] === 0x2002) return true;
     if (groups[0] === 0x3fff && (groups[1] & 0xf000) === 0) return true;
     if (groups[0] === 0x5f00) return true;
     return false;

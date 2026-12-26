@@ -498,12 +498,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     accountSessionRef.current = null;
     if (turn !== revision.current || sessionExpiredOwnerRef.current !== owner || userRef.current?.id !== owner) return;
     if (expiringToken) await unregisterChatNotifications(expiringToken).catch(() => undefined);
-    if (turn !== revision.current || userRef.current?.id !== owner) return;
+    if (turn !== revision.current || sessionExpiredOwnerRef.current !== owner || userRef.current?.id !== owner) return;
     setAuthKind('guest');
     setUser(null);
     setSyncStatus('error');
     setError('Your session expired. Your diary is safe on this device. Sign in again from Profile to resume sync.');
     await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
+    if (turn !== revision.current || sessionExpiredOwnerRef.current !== owner || userRef.current?.id !== owner) return;
     await clearAllScannerSettings().catch(() => undefined);
   }, [setAuthKind, setSyncStatus]);
   const oracleSyncRunning = useRef(false);

@@ -513,7 +513,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
             setRecordingState('analyzing');
             void transcribeRecorded(generation);
           } else {
-            setStage('offline');
+            generationRef.current += 1;
+            setRecordingState('starting');
+            recordingStateRef.current = 'starting';
+            setStage('idle');
             setBusy(false);
             setError('Recording was interrupted by another call or audio app. Please record again.');
           }

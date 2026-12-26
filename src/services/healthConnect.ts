@@ -124,6 +124,7 @@ export function clearHealthConnectSyncCaches(accountId?: string): void {
   optInCache.delete(key);
   optInInFlight.delete(key);
   pendingDeleteCache.delete(key);
+  pendingDeleteInFlight.delete(key);
   statusInFlight.delete(key);
   for (const cacheKey of summaryInFlight.keys()) {
     if (cacheKey.startsWith(`${key}:`)) summaryInFlight.delete(cacheKey);
@@ -653,8 +654,9 @@ async function readPendingDeletes(accountId?: string): Promise<string[]> {
   const key = scope(accountId);
   const cached = pendingDeleteCache.get(key);
   if (cached) return [...cached];
-  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async () => {
+  const loaded = await dedupeHealth(pendingDeleteInFlight, key, async current => {
     const value = parsePendingDeletes(await AsyncStorage.getItem(pendingDeleteKey(accountId)));
+    if (!current()) throw new Error('Pending Health Connect deletions read superseded.');
     pendingDeleteCache.set(key, value);
     return value;
   });

@@ -208,6 +208,7 @@ export default function SettingsScreen() {
   const [localReadFailed, setLocalReadFailed] = useState(false);
   const phoneEditVersion = useRef(0);
   const dobEditVersion = useRef(0);
+  const wakingOwnerRef = useRef<string | undefined>(n.user?.id);
   const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [savingPersonal, setSavingPersonal] = useState(false);
@@ -338,9 +339,15 @@ export default function SettingsScreen() {
     if (search.trim() && visibleSections.length) setOpenSection(current => visibleSections.includes(current) ? current : visibleSections[0]!);
   }, [search, visibleSections]);
 
-  useEffect(() => { setWakingTimeInput(String(settings.wakingTime ?? '8:00 AM')); }, [settings.wakingTime]);
+  useEffect(() => {
+    wakingOwnerRef.current = n.user?.id;
+    setWakingTimeInput(String(settings.wakingTime ?? '8:00 AM'));
+  }, [n.user?.id, settings.wakingTime]);
+  const wakingOwnerMatches = wakingOwnerRef.current === n.user?.id;
   const wakingDraftRef = useRef({ input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id });
-  wakingDraftRef.current = { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id };
+  wakingDraftRef.current = wakingOwnerMatches
+    ? { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id }
+    : { input: String(settings.wakingTime ?? '8:00 AM'), saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id };
   const latestAccountRef = useRef(n.user?.id);
   latestAccountRef.current = n.user?.id;
   const soundSaveSeqRef = useRef(0);
@@ -641,13 +648,14 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[s.label, { color: C.text, marginTop: 8 }]}>Notifications and Reminders</Text>
-              <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
+              <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={(value) => { wakingOwnerRef.current = n.user?.id; setWakingTimeInput(value); }} onBlur={() => {
+                if (!wakingOwnerMatches || wakingOwnerRef.current !== n.user?.id) return;
                 const wakingTime = wakingTimeInput.trim();
                 if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;
                 const ownerAtTap = n.user?.id;
                 void n.updateAppSettings({ wakingTime }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Waking time could not save.'); });
               }} />
-              {!isValidClockTime(wakingTimeInput) && <Text style={s.sub}>Use a full time like 8:00 AM. Your last valid reminder schedule stays active.</Text>}
+              {wakingOwnerMatches && !isValidClockTime(wakingTimeInput) && <Text style={s.sub}>Use a full time like 8:00 AM. Your last valid reminder schedule stays active.</Text>}
               <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { const ownerAtTap = n.user?.id; void n.updateAppSettings({ reminderFrequency }).catch((error) => { if (latestAccountRef.current === ownerAtTap) setMessage(error instanceof Error ? error.message : 'Reminder frequency could not save.'); }); }} />
               <ToggleRow
                 label="Automatic reminders"
@@ -655,7 +663,7 @@ export default function SettingsScreen() {
                 value={settings.automaticReminders}
                 onChange={(automaticReminders) => {
                   const ownerAtTap = n.user?.id;
-                  const draftWaking = wakingTimeInput.trim();
+                  const draftWaking = wakingOwnerMatches && wakingOwnerRef.current === ownerAtTap ? wakingTimeInput.trim() : '';
                   const effectiveSettings = isValidClockTime(draftWaking) && draftWaking !== settings.wakingTime
                     ? { ...settings, wakingTime: draftWaking }
                     : settings;
