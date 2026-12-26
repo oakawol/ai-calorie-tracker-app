@@ -1404,7 +1404,8 @@ export function sortQueuedEntries<T extends Pick<QueuedRoomEntry, 'clientId' | '
 // carry their queueSeq, and a confirmed bubble keeps it for the
 // session, so the movable rows resort by tap order inside the
 // slots they already hold. Confirmed rows from other people
-// never move. Two confirmed movable rows order by server seq.
+// never move. Settled rows retain authoritative server order;
+// pending tap blocks slot around them without changing that order.
 export interface QueuedBubbleLike {
   id: string;
   clientMessageId?: string;
@@ -1423,28 +1424,65 @@ export function resortQueuedBubbles<T extends QueuedBubbleLike>(messages: readon
   if (movable.length < 2) return [...messages];
   const hasSeq = (entry: T): entry is T & { seq: number } =>
     !entry.queued && typeof entry.seq === 'number' && Number.isFinite(entry.seq);
-  const rankOf = (entry: T): number => (hasSeq(entry) ? 0 : entry.queued ? 2 : 1);
-  const sorted = [...movable].sort((a, b) => {
-    const rankDiff = rankOf(a) - rankOf(b);
-    if (rankDiff !== 0) return rankDiff;
-    if (hasSeq(a) && hasSeq(b) && a.seq !== b.seq) return a.seq - b.seq;
-    return compareQueuedEntries(
-      {
-        clientId: a.clientMessageId ?? a.id,
-        createdAt: a.createdAt,
-        albumId: a.albumId,
-        albumIndex: a.albumIndex,
-        queueSeq: a.queueSeq,
-      },
-      {
-        clientId: b.clientMessageId ?? b.id,
-        createdAt: b.createdAt,
-        albumId: b.albumId,
-        albumIndex: b.albumIndex,
-        queueSeq: b.queueSeq,
-      },
-    );
-  });
+  // An album remains one pending tap block until every movable tile
+  // is confirmed and sequenced. An early acknowledgment must not
+  // move that tile out of the block while the other tiles upload.
+  const pendingAlbums = new Set<string>();
+  for (const row of movable) {
+    if (row.albumId && !hasSeq(row)) pendingAlbums.add(row.albumId);
+  }
+  const blocks = new Map<string, { baseAt: number; queueSeq?: number }>();
+  for (const row of movable) {
+    if (!row.albumId || !pendingAlbums.has(row.albumId)) continue;
+    const rawBase = row.createdAt - (row.albumIndex ?? 0);
+    const baseAt = Number.isFinite(rawBase) ? rawBase : 0;
+    const queueSeq = typeof row.queueSeq === 'number' && Number.isFinite(row.queueSeq) ? row.queueSeq : undefined;
+    const block = blocks.get(row.albumId);
+    if (!block) {
+      blocks.set(row.albumId, { baseAt, queueSeq });
+    } else {
+      block.baseAt = Math.min(block.baseAt, baseAt);
+      if (queueSeq !== undefined) block.queueSeq = Math.min(block.queueSeq ?? queueSeq, queueSeq);
+    }
+  }
+  const tapEntry = (row: T) => {
+    // A confirmed tile may now carry the server's creation time.
+    // Normalize all in-flight album members to one shared tap key
+    // so their album index, not confirmation time, orders the tiles.
+    const block = row.albumId ? blocks.get(row.albumId) : undefined;
+    return {
+      clientId: row.clientMessageId ?? row.id,
+      createdAt: block ? block.baseAt + (row.albumIndex ?? 0) : row.createdAt,
+      albumId: row.albumId,
+      albumIndex: row.albumIndex,
+      queueSeq: block?.queueSeq ?? row.queueSeq,
+    };
+  };
+  const compareTap = (a: T, b: T) => compareQueuedEntries(tapEntry(a), tapEntry(b));
+  const settled: (T & { seq: number })[] = [];
+  const pending: T[] = [];
+  for (const row of movable) {
+    if (hasSeq(row) && !(row.albumId && pendingAlbums.has(row.albumId))) settled.push(row);
+    else pending.push(row);
+  }
+  settled.sort((a, b) => a.seq - b.seq || compareTap(a, b));
+  pending.sort(compareTap);
+
+  // Merge two stable chains instead of a mixed pairwise comparator:
+  // settled rows always retain their authoritative sequence, pending
+  // rows retain tap order, and a newly acknowledged later text does
+  // not jump ahead of an earlier still-pending album.
+  const sorted: T[] = [];
+  let settledIndex = 0;
+  let pendingIndex = 0;
+  while (settledIndex < settled.length && pendingIndex < pending.length) {
+    const a = settled[settledIndex]!;
+    const b = pending[pendingIndex]!;
+    const takePending = compareTap(b, a) < 0;
+    sorted.push(takePending ? pending[pendingIndex++]! : settled[settledIndex++]!);
+  }
+  while (settledIndex < settled.length) sorted.push(settled[settledIndex++]!);
+  while (pendingIndex < pending.length) sorted.push(pending[pendingIndex++]!);
   let cursor = 0;
   return messages.map(message => (
     message.queued || typeof message.queueSeq === 'number'

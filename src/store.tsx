@@ -1740,12 +1740,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         diaryBlockedRef.current = 'This account has been deleted.';
         cancelOracleSync();
       }
-      const stillSignedOutAccount = async () => {
-        if (deleteTurn === null) return false;
-        const matches = () => revision.current === deleteTurn && userRef.current?.id === owner && !authVerificationRef.current;
-        if (!matches()) return false;
-        return await oracleSessionToken() === null && matches();
-      };
+      const matchesDeletion = () => deleteTurn !== null && revision.current === deleteTurn && userRef.current?.id === owner && !authVerificationRef.current;
+      const stillSignedOutAccount = async () => matchesDeletion() && await oracleSessionToken() === null && matchesDeletion();
       // These caches are strictly owner-scoped and must be cleared even
       // when a different account signed in during the confirmed deletion.
       clearAvatarCache(owner);
@@ -1776,10 +1772,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // carry the account id in a key prefix with one key per
       // day. Scan for that exact prefix so every day goes and
       // no other account day is touched.
-      const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-      const guestBelongsToOwner = claimedBy === owner;
       const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
-      const stillCurrent = await stillSignedOutAccount();
       const dayKeys = storedKeys.filter(key =>
         key.startsWith(`oakawol.phase1.goalCelebrations.${owner}.`)
         || key.startsWith(`@oakawol/step-milestones/${owner}/`));
@@ -1790,6 +1783,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         persistQueue.enqueueTask(accountKey(owner), async () => {}),
         persistQueue.enqueueTask(ancestorKey(owner), async () => {}),
       ]);
+      // A new login can finish while waiting for those writes. Resolve the
+      // guest claim and recheck the signed-out session after the barrier,
+      // with a synchronous owner/turn check at the destructive boundary.
+      const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+      const guestBelongsToOwner = claimedBy === owner;
+      const stillCurrent = await stillSignedOutAccount() && matchesDeletion();
       await AsyncStorage.multiRemove([
         accountKey(owner), dirtyKey(owner), ancestorKey(owner), ancestorMetaKey(owner), corruptBackupKey(accountKey(owner)),
         ...(stillCurrent ? [LAST_ORACLE_USER_KEY] : []),

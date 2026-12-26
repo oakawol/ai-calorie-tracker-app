@@ -44,7 +44,9 @@ function writeTokenState(tokenFile, state) {
 
 export function fcmUploadTokenValid(token, tokenFile, nowMs = Date.now()) {
   const saved = readTokenState(tokenFile);
-  if (!saved || !token || Number(saved.expiresAt || 0) < nowMs || Number(saved.attemptsLeft ?? 5) <= 0) return false;
+  const expiresAt = Number(saved?.expiresAt);
+  const attempts = Number(saved?.attemptsLeft ?? 5);
+  if (!saved || !token || !Number.isFinite(expiresAt) || expiresAt < nowMs || !Number.isSafeInteger(attempts) || attempts <= 0) return false;
   const given = Buffer.from(sha(token));
   const expected = Buffer.from(String(saved.hash || ''));
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
@@ -52,7 +54,7 @@ export function fcmUploadTokenValid(token, tokenFile, nowMs = Date.now()) {
 
 // Counts one upload attempt against the one time link. Returns false when
 // the link is expired, exhausted or the token does not match.
-export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now()) {
+export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now(), onAccepted = () => {}) {
   if (!token || typeof token !== 'string') return false;
   let release;
   try {
@@ -64,23 +66,26 @@ export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now()) {
   if (!release) return false;
   try {
     const saved = readTokenState(tokenFile);
-    if (!saved || Number(saved.expiresAt || 0) < nowMs) return false;
+    const expiresAt = Number(saved?.expiresAt);
+    const attempts = Number(saved?.attemptsLeft ?? 5);
+    if (!saved || !Number.isFinite(expiresAt) || expiresAt < nowMs || !Number.isSafeInteger(attempts) || attempts <= 0) return false;
     const given = Buffer.from(sha(token));
     const expected = Buffer.from(String(saved.hash || ''));
     const matches = given.length === expected.length && crypto.timingSafeEqual(given, expected);
     // A wrong token never burns an attempt. Only the real link holder
     // can spend attempts, so guessing cannot kill a fresh link.
     if (!matches) return false;
-    const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
+    const attemptsLeft = attempts - 1;
     if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
     else writeTokenState(tokenFile, { ...saved, attemptsLeft });
-    return attemptsLeft >= 0;
+    onAccepted(attemptsLeft === 0);
+    return true;
   } finally {
     release();
   }
 }
 
-export function installFcmServiceAccount(raw, { targetFile, envFile }) {
+export function installFcmServiceAccount(raw, { targetFile, envFile, beforeCommit = () => {} }) {
   const checked = validateFcmServiceAccount(raw);
   if (!checked.ok) return checked;
   const absoluteTarget = path.resolve(targetFile);
@@ -89,6 +94,8 @@ export function installFcmServiceAccount(raw, { targetFile, envFile }) {
   const temporary = `${absoluteTarget}.tmp-${crypto.randomBytes(6).toString('hex')}`;
   try {
     fs.writeFileSync(temporary, `${JSON.stringify(checked.account, null, 2)}\n`, { mode: 0o600 });
+    // Revoke the one-time link before the first persistent credential write.
+    beforeCommit();
     fs.renameSync(temporary, absoluteTarget);
   } finally {
     // The temp holds the private key. It must never survive a

@@ -38,7 +38,9 @@ function tokenMatches(token, saved) {
 export function r2InstallTokenValid(token, tokenFile, nowMs = Date.now()) {
   const saved = readTokenState(tokenFile);
   if (!saved || !token) return false;
-  if (Number(saved.expiresAt || 0) < nowMs || Number(saved.attemptsLeft ?? 5) <= 0) {
+  const expiresAt = Number(saved.expiresAt);
+  const attempts = Number(saved.attemptsLeft ?? 5);
+  if (!Number.isFinite(expiresAt) || expiresAt < nowMs || !Number.isSafeInteger(attempts) || attempts <= 0) {
     fs.rmSync(tokenFile, { force: true });
     return false;
   }
@@ -47,7 +49,7 @@ export function r2InstallTokenValid(token, tokenFile, nowMs = Date.now()) {
 
 // Counts one install attempt against the one time link. The token file is
 // removed when the link expires or the attempts run out.
-export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
+export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now(), onAccepted = () => {}) {
   if (!token || typeof token !== 'string') return false;
   let release;
   try {
@@ -59,7 +61,9 @@ export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
   if (!release) return false;
   try {
     const saved = readTokenState(tokenFile);
-    if (!saved || Number(saved.expiresAt || 0) < nowMs) {
+    const expiresAt = Number(saved?.expiresAt);
+    const attempts = Number(saved?.attemptsLeft ?? 5);
+    if (!saved || !Number.isFinite(expiresAt) || expiresAt < nowMs || !Number.isSafeInteger(attempts) || attempts <= 0) {
       fs.rmSync(tokenFile, { force: true });
       return false;
     }
@@ -67,10 +71,11 @@ export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
     // A wrong token never burns an attempt. Only the real link holder
     // can spend attempts, so guessing cannot kill a fresh link.
     if (!matches) return false;
-    const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
+    const attemptsLeft = attempts - 1;
     if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
     else writeTokenState(tokenFile, { ...saved, attemptsLeft });
-    return attemptsLeft >= 0;
+    onAccepted(attemptsLeft === 0);
+    return true;
   } finally {
     release();
   }
@@ -99,7 +104,7 @@ function setEnvLine(text, name, value) {
     : `${text.replace(/\n?$/, '\n')}${line}\n`;
 }
 
-function saveEnvValues(envFile, values) {
+function saveEnvValues(envFile, values, beforeCommit) {
   let env = '';
   try {
     env = fs.readFileSync(envFile, 'utf8');
@@ -113,6 +118,7 @@ function saveEnvValues(envFile, values) {
   const temporary = path.join(directory, `.env.tmp-${crypto.randomBytes(6).toString('hex')}`);
   try {
     fs.writeFileSync(temporary, env, { mode: 0o600 });
+    beforeCommit();
     fs.renameSync(temporary, envFile);
   } finally {
     // The temp holds secret values. Never leave it behind.
@@ -123,7 +129,7 @@ function saveEnvValues(envFile, values) {
 
 // Proves the values work with one tiny object. Upload then head then a
 // signed Range read then delete. Nothing is saved when any step fails.
-export async function installR2Credentials(input, { env = process.env, envFile, fetchImpl = fetch } = {}) {
+export async function installR2Credentials(input, { env = process.env, envFile, fetchImpl = fetch, beforeCommit = () => {} } = {}) {
   const checked = validateR2InstallInput(input);
   if (!checked.ok) return checked;
   const config = r2ConfigFromEnv({
@@ -164,6 +170,6 @@ export async function installR2Credentials(input, { env = process.env, envFile, 
     R2_BUCKET: checked.bucket,
     R2_ACCESS_KEY_ID: checked.accessKeyId,
     R2_SECRET_ACCESS_KEY: checked.secretAccessKey,
-  });
+  }, beforeCommit);
   return { ok: true, bucket: checked.bucket };
 }

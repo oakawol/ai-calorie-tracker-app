@@ -98,7 +98,7 @@ import {
 } from './server-round11.mjs';
 import {
   ControlFrameLimiter, OFF_ROWS_MAX, PROVIDER_ITEMS_MAX, WS_CONTROL_MAX_PAYLOAD,
-  diaryVersionEtag, linkPruneTargets, orphanNextToken, providerList,
+  acquireFileLock, diaryVersionEtag, linkPruneTargets, orphanNextToken, providerList,
   trimSavedMessages,
 } from './server-round12.mjs';
 import {
@@ -4655,7 +4655,7 @@ function updatesPublished() {
 function geminiInstallValid(token) {
   try {
     const saved = JSON.parse(fs.readFileSync(GEMINI_INSTALL_TOKEN_FILE, 'utf8'));
-    if (!token || saved.expiresAt < now()) return false;
+    if (!token || !Number.isFinite(Number(saved?.expiresAt)) || Number(saved.expiresAt) < now()) return false;
     const given = Buffer.from(sha(token));
     const expected = Buffer.from(String(saved.hash || ''));
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
@@ -4700,25 +4700,48 @@ document.getElementById('upload').addEventListener('click', async () => {
   if (fcmInstallInFlight) return json(res, 409, { error: 'Already installing. Wait a moment and check again.' });
   fcmInstallInFlight = true;
   try {
-    if (!consumeFcmUploadAttempt(token, FCM_INSTALL_TOKEN_FILE)) return json(res, 410, { error: 'This one time link is no longer valid. Ask for a fresh secure link.' });
+    let finalAttemptConsumed = false;
+    if (!consumeFcmUploadAttempt(token, FCM_INSTALL_TOKEN_FILE, now(), final => { finalAttemptConsumed = final; })) return json(res, 410, { error: 'This one time link is no longer valid. Ask for a fresh secure link.' });
     const chunks = []; let size = 0;
     for await (const chunk of req) { size += chunk.length; if (size > FCM_UPLOAD_MAX_BYTES) return json(res, 413, { error: 'File is too large.' }); chunks.push(chunk); }
-    const result = await withEnvWriteLock(() => installFcmServiceAccount(Buffer.concat(chunks), { targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE }));
+    const result = await withEnvWriteLock(() => installFcmServiceAccount(Buffer.concat(chunks), {
+      targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE,
+      beforeCommit: () => revokeInstallTokenFile(FCM_INSTALL_TOKEN_FILE, token, finalAttemptConsumed),
+    }));
     if (!result.ok) return json(res, 400, { error: result.error });
-    removeInstallTokenFile(FCM_INSTALL_TOKEN_FILE, 'FCM');
     json(res, 200, { ok: true });
     setTimeout(() => process.exit(0), 500);
   } finally {
     fcmInstallInFlight = false;
   }
 }
-function removeInstallTokenFile(filePath, label) {
+// Commit boundary: never persist credentials or report success before the
+// one-time link is durably revoked. The attempt counter can already have
+// removed the link on the final accepted FCM/R2 attempt. Only that caller
+// may proceed when the file is absent; everyone else must still own it.
+function revokeInstallTokenFile(filePath, token, finalAttemptConsumed = false) {
+  const release = acquireFileLock(`${path.resolve(filePath)}.lock`);
+  if (!release) throw new Error('Secure install link could not be revoked.');
   try {
-    fs.rmSync(filePath, { force: true });
-  } catch (error) {
-    if (error?.code !== 'ENOENT') {
-      console.warn(`[install] failed to remove ${label} token file (${error?.code || 'unknown error'})`);
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (error) {
+      if (error?.code === 'ENOENT' && finalAttemptConsumed) return;
+      throw new Error('Secure install link could not be revoked.');
     }
+    const expiresAt = Number(saved?.expiresAt);
+    const given = Buffer.from(sha(token));
+    const expected = Buffer.from(String(saved?.hash || ''));
+    if (!token || !Number.isFinite(expiresAt) || expiresAt < now()
+      || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      throw new Error('Secure install link expired or changed.');
+    }
+    // Do not ignore unlink errors. A failed removal aborts installation
+    // before its credential rename, so even a subsequent restart is safe.
+    fs.unlinkSync(filePath);
+  } finally {
+    release();
   }
 }
 let r2InstallInFlight = false;
@@ -4732,7 +4755,8 @@ async function handleR2Install(req, res, url) {
   if (r2InstallInFlight) return htmlPage(res, 409, 'Already installing', '<h1>Already installing</h1><p>Wait a moment and check again.</p>');
   r2InstallInFlight = true;
   try {
-    if (!consumeR2InstallAttempt(token, R2_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+    let finalAttemptConsumed = false;
+    if (!consumeR2InstallAttempt(token, R2_INSTALL_TOKEN_FILE, now(), final => { finalAttemptConsumed = final; })) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
     const chunks = []; let size = 0;
     for await (const chunk of req) { size += chunk.length; if (size > R2_INSTALL_MAX_BYTES) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
     const form = new URLSearchParams(Buffer.concat(chunks).toString());
@@ -4740,9 +4764,10 @@ async function handleR2Install(req, res, url) {
       bucket: form.get('bucket') || '',
       accessKeyId: form.get('accessKeyId') || '',
       secretAccessKey: form.get('secretAccessKey') || '',
-    }, { env: process.env, envFile: ENV_FILE }));
+    }, { env: process.env, envFile: ENV_FILE,
+      beforeCommit: () => revokeInstallTokenFile(R2_INSTALL_TOKEN_FILE, token, finalAttemptConsumed),
+    }));
     if (!result.ok) return htmlPage(res, 400, 'Values not accepted', `<h1>Values not accepted</h1><p>${result.error}</p><p>Go back and try again while this link is still valid.</p>`);
-    removeInstallTokenFile(R2_INSTALL_TOKEN_FILE, 'R2');
     htmlPage(res, 200, 'Video storage connected', '<h1>Done</h1><p>Video storage is connected and checked. Chat videos will now move to the private bucket. The server is restarting.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -4769,8 +4794,8 @@ async function handleGeminiInstall(req, res, url) {
   if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
   // One install at a time. The lock is taken before reading the body,
   // so two parallel posts with the same one time token cannot both
-  // write the env file. The token is consumed only after the env write
-  // succeeds so a transient read or write failure does not burn the link.
+  // write the env file. Stage the new contents first, then revoke the
+  // token immediately before committing the prepared env file.
   if (geminiInstallInFlight) return htmlPage(res, 409, 'Already installing', '<h1>Already installing</h1><p>Wait a moment and check again.</p>');
   geminiInstallInFlight = true;
   try {
@@ -4791,13 +4816,13 @@ async function handleGeminiInstall(req, res, url) {
       try {
         fs.writeFileSync(tempEnv, env, { mode: 0o600 });
         fs.chmodSync(tempEnv, 0o600);
+        revokeInstallTokenFile(GEMINI_INSTALL_TOKEN_FILE, token);
         fs.renameSync(tempEnv, ENV_FILE);
       } finally {
         // The temp holds the key. Never leave it behind.
         try { fs.unlinkSync(tempEnv); } catch {}
       }
     });
-    removeInstallTokenFile(GEMINI_INSTALL_TOKEN_FILE, 'Gemini');
     htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
