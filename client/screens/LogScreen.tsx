@@ -936,10 +936,16 @@ export default function LogScreen() {
   const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
   const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.000001, multiplier)), effectiveCookingStyle, Math.max(0.000001, multiplier)) : null;
-  previewFingerprintRef.current = JSON.stringify({
-    foodId: food?.id ?? null, editName, baseMacros, baseExtras, unit, qty,
-    cookingStyle: effectiveCookingStyle, favorite, saturatedTyped, packWeightChecked,
-  });
+  const previewFingerprint = useMemo(
+    () => (food
+      ? JSON.stringify({
+        foodId: food.id, editName, baseMacros, baseExtras, unit, qty,
+        cookingStyle: effectiveCookingStyle, favorite, saturatedTyped, packWeightChecked,
+      })
+      : ''),
+    [food, editName, baseMacros, baseExtras, unit, qty, effectiveCookingStyle, favorite, saturatedTyped, packWeightChecked],
+  );
+  previewFingerprintRef.current = previewFingerprint;
   previewStateRef.current = {
     food, editName, baseMacros, baseExtras, multiplier, unit,
     cookingStyle: effectiveCookingStyle, favorite, macroInputs, correction, qty, qtyText,
@@ -1638,11 +1644,21 @@ export default function LogScreen() {
   };
   const removePacketPhoto = (target: PacketPhotoTarget) => {
     void hapticStrongSelection();
+    const removedFrontUri = target === 'front' ? packetPhotos.front?.dataUri : undefined;
     setPacketPhotos(current => {
       const next = { ...current };
       delete next[target];
       return next;
     });
+    if (target === 'front') {
+      if (pendingPhotoOwnerRef.current === food?.id) {
+        setPendingPhoto(null);
+        pendingPhotoOwnerRef.current = null;
+      }
+      if (removedFrontUri) {
+        setFood(current => current && current.image === removedFrontUri ? { ...current, image: undefined } : current);
+      }
+    }
     setMessage(target === 'front' ? 'Front photo removed.' : 'Back label removed.', 'success');
   };
   const macroPreviewFromEstimate = (estimate: ScannerEstimate) => ({

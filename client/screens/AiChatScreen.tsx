@@ -98,6 +98,8 @@ function dayLabel(at: number): string {
 function listTimeLabel(at: number): string {
   return chatTimeLabel(at);
 }
+const memoryKeyExtractor = (memory: CoachMemory) => memory.id;
+const conversationKeyExtractor = (conversation: ChatConversation) => conversation.id;
 
 interface PendingSend {
   clientMessageId: string; content: string;
@@ -2355,6 +2357,40 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     ),
     [actionCards, renderMessageRow],
   );
+  const deleteMemoryRef = useRef(deleteMemory);
+  deleteMemoryRef.current = deleteMemory;
+  const openCoachMenuRef = useRef(openCoachMenu);
+  openCoachMenuRef.current = openCoachMenu;
+  const renderMemoryItem = useCallback(({ item: memory }: { item: CoachMemory }) => (
+    <View style={{ backgroundColor: isDarkUi ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)', borderColor: isDarkUi ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
+      <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { memoryDraftRevisionRef.current += 1; setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
+      <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => {
+        const ownerAtPrompt = ownerRef.current;
+        const epochAtPrompt = memoryOwnerEpochRef.current;
+        Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Delete', style: 'destructive', onPress: () => void deleteMemoryRef.current(memory, ownerAtPrompt, epochAtPrompt) },
+        ]);
+      }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></FeedbackPressable>
+    </View>
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [isDarkUi, themeMode]);
+  const renderConversationItem = useCallback(({ item: conversation }: { item: ChatConversation }) => (
+    <FeedbackPressable accessibilityLabel={`Open chat ${conversation.title}`}
+      onPress={() => void openConversation(conversation.id)}
+      style={{ backgroundColor: conversation.id === activeId ? C.cardInner : 'transparent', borderColor: conversation.id === activeId ? C.line : 'transparent', borderWidth: conversation.id === activeId ? 1.5 : 1, borderRadius: 18, padding: 13 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800', fontSize: 14, flex: 1 }}>{conversation.title}</Text>
+        <Text style={{ color: C.muted, fontSize: 10 }}>{listTimeLabel(conversation.updatedAt)}</Text>
+        <FeedbackPressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => openCoachMenuRef.current(conversation)} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
+          <MoreVertical size={17} color={C.muted} />
+        </FeedbackPressable>
+      </View>
+      {!!conversation.lastMessage && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{conversation.lastMessage}</Text>}
+    </FeedbackPressable>
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [activeId, openConversation, themeMode]);
 
   const handleCoachScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     edgeScroll(event);
@@ -2633,24 +2669,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             {editingMemory ? <FeedbackPressable accessibilityLabel="Cancel memory edit" onPress={() => { memoryDraftRevisionRef.current += 1; setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></FeedbackPressable> : null}
             <FlatList
               data={memories}
-              keyExtractor={memory => memory.id}
+              keyExtractor={memoryKeyExtractor}
+              initialNumToRender={8}
+              maxToRenderPerBatch={6}
+              windowSize={5}
+              updateCellsBatchingPeriod={32}
               style={{ flexGrow: 0 }}
               contentContainerStyle={{ gap: 9, paddingBottom: 12 }}
               ListEmptyComponent={<Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>}
-              renderItem={({ item: memory }) => (
-                <View style={{ backgroundColor: isDarkUi ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)', borderColor: isDarkUi ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
-                  <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { memoryDraftRevisionRef.current += 1; setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
-                  <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => {
-                    const ownerAtPrompt = ownerRef.current;
-                    const epochAtPrompt = memoryOwnerEpochRef.current;
-                    Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
-                      { text: 'Cancel', style: 'cancel' },
-                      { text: 'Delete', style: 'destructive', onPress: () => void deleteMemory(memory, ownerAtPrompt, epochAtPrompt) },
-                    ]);
-                  }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></FeedbackPressable>
-                </View>
-              )}
+              renderItem={renderMemoryItem}
             />
           </View>
         </KeyboardAvoidingView>
@@ -2727,7 +2754,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             </View>
             <FlatList
               data={visibleConversations}
-              keyExtractor={conversation => conversation.id}
+              keyExtractor={conversationKeyExtractor}
               onScroll={drawerScroll}
               scrollEventThrottle={64}
               bounces
@@ -2747,20 +2774,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                   <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>All previous chats stay here after the name changes to AI Coach.</Text>
                 </View>
               )}
-              renderItem={({ item: conversation }) => (
-                <FeedbackPressable accessibilityLabel={`Open chat ${conversation.title}`}
-                  onPress={() => void openConversation(conversation.id)}
-                  style={{ backgroundColor: conversation.id === activeId ? C.cardInner : 'transparent', borderColor: conversation.id === activeId ? C.line : 'transparent', borderWidth: conversation.id === activeId ? 1.5 : 1, borderRadius: 18, padding: 13 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800', fontSize: 14, flex: 1 }}>{conversation.title}</Text>
-                    <Text style={{ color: C.muted, fontSize: 10 }}>{listTimeLabel(conversation.updatedAt)}</Text>
-                    <FeedbackPressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => openCoachMenu(conversation)} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
-                      <MoreVertical size={17} color={C.muted} />
-                    </FeedbackPressable>
-                  </View>
-                  {!!conversation.lastMessage && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{conversation.lastMessage}</Text>}
-                </FeedbackPressable>
-              )}
+              renderItem={renderConversationItem}
             />
           </Animated.View>
           <FeedbackPressable feedback={false} accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} />

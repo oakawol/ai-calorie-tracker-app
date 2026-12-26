@@ -131,27 +131,43 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const n = useNutritionPick(['appSettings']);
   const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
-  const [detail, setDetail] = useState<StepsDetail | null>(null);
+  const [rawDetail, setDetail] = useState<StepsDetail | null>(null);
+  const [detailOwner, setDetailOwner] = useState<string | undefined>(owner);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
   const [reload, setReload] = useState(0);
   const loadRequestRef = useRef(0);
+  const previousOwnerRef = useRef<string | undefined>(owner);
+
+  useEffect(() => {
+    if (previousOwnerRef.current === owner) return;
+    previousOwnerRef.current = owner;
+    loadRequestRef.current += 1;
+    setDetail(null);
+    setDetailOwner(owner);
+    setLoaded(false);
+    setSelected(null);
+    setError('');
+  }, [owner]);
 
   const load = useCallback(async () => {
     // Range taps can race: only the latest request may publish, so a slow
     // week read never overwrites the month view (or the reverse).
     const request = ++loadRequestRef.current;
+    const requestedOwner = owner;
     setLoading(true); setError('');
     try {
-      const result = await readStepsDetail(range, owner);
+      const result = await readStepsDetail(range, requestedOwner);
       if (request !== loadRequestRef.current) return;
       setDetail(result);
+      setDetailOwner(requestedOwner);
       setSelected(null);
     } catch (e) {
       if (request !== loadRequestRef.current) return;
       setDetail(null);
+      setDetailOwner(requestedOwner);
       setError(e instanceof Error ? e.message : `${HEALTH_PROVIDER_NAME} steps could not load.`);
     } finally {
       if (request === loadRequestRef.current) {
@@ -162,8 +178,19 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   }, [range, owner]);
 
   useEffect(() => {
-    if (visible) void load();
+    if (!visible) {
+      loadRequestRef.current += 1;
+      return;
+    }
+    void load();
+    return () => {
+      loadRequestRef.current += 1;
+    };
   }, [visible, load, reload]);
+
+  const detail = detailOwner === owner ? rawDetail : null;
+  const visibleLoaded = detailOwner === owner && loaded;
+  const visibleError = detailOwner === owner ? error : '';
 
   const maxBucket = useMemo(
     () => Math.max(1, ...(detail?.buckets.map(b => b.steps ?? 0) ?? [1])),
@@ -223,12 +250,12 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               </View>
               <Text style={[s.sub, { textAlign: 'center', marginTop: 4 }]}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
             </View>
-          ) : error ? (
+          ) : visibleError ? (
             <View style={{ gap: 12 }}>
-              <Text accessibilityRole="alert" style={[s.sub, { lineHeight: 20 }]}>{error}</Text>
+              <Text accessibilityRole="alert" style={[s.sub, { lineHeight: 20 }]}>{visibleError}</Text>
               <Button title="Try again" secondary onPress={() => setReload(v => v + 1)} />
             </View>
-          ) : loaded && !detail ? (
+          ) : visibleLoaded && !detail ? (
             <Text style={[s.sub, { lineHeight: 20 }]}>
               {HEALTH_PROVIDER_NAME} is not connected yet. Connect it in Profile to see real hourly steps and walking sessions here. No numbers are invented.
             </Text>

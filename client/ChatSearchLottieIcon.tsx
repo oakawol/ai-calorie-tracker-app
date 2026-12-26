@@ -58,13 +58,19 @@ export default React.memo(function ChatSearchLottieIcon({
   const target = open ? 1 : 0;
   const value = useStableAnimatedValue(target);
   const previousOpen = useRef(open);
+  const lastProgressRef = useRef(target);
   const [progress, setProgress] = useState(target);
   const reducedMotion = useReducedMotion();
   const appActive = useMotionAppState() === 'active';
   const source = useMemo(() => recoloredSearchAnimation(color), [color]);
 
   useEffect(() => {
-    const listener = value.addListener(({ value: next }) => setProgress(next));
+    const listener = value.addListener(({ value: next }) => {
+      if (next === 0 || next === 1 || Math.abs(next - lastProgressRef.current) >= 0.033) {
+        lastProgressRef.current = next;
+        setProgress(next);
+      }
+    });
     return () => value.removeListener(listener);
   }, [value]);
 
@@ -76,6 +82,7 @@ export default React.memo(function ChatSearchLottieIcon({
       if (!alive) return;
       if (reducedMotion || !appActive) {
         value.setValue(target);
+        lastProgressRef.current = target;
         setProgress(target);
         return;
       }
@@ -86,7 +93,10 @@ export default React.memo(function ChatSearchLottieIcon({
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: false,
       }).start(({ finished }) => {
-        if (alive && finished) setProgress(target);
+        if (alive && finished) {
+          lastProgressRef.current = target;
+          setProgress(target);
+        }
       });
     });
     return () => { alive = false; value.stopAnimation(); };

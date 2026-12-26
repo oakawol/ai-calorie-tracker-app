@@ -102,20 +102,225 @@ export function parseSvgLength(value) {
   return amount * SVG_UNIT_PX[unit];
 }
 
-function decodeSvgCss(value) {
+function decodeCssCodePoint(hex) {
+  const code = Number.parseInt(hex, 16);
+  if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\uFFFD';
+  return String.fromCodePoint(code);
+}
+
+function decodeSvgXmlEntities(value) {
   return decodeSvgNumericEntities(value)
     .replace(/&colon;/gi, ':')
     .replace(/&tab;/gi, '\t')
     .replace(/&newline;/gi, '\n')
     .replace(/&sol;/gi, '/')
     .replace(/&bsol;/gi, '\\')
-    .replace(/&amp;/gi, '&')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/\\(.)/g, '$1');
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function preprocessSvgCss(value) {
+  return decodeSvgXmlEntities(value)
+    .replace(/\r\n|\r|\f/g, '\n')
+    .replace(/\u0000/g, '\uFFFD');
+}
+
+function decodeCssEscape(css, index, inString) {
+  const next = css[index + 1];
+  if (next === undefined) return { char: '\uFFFD', nextIndex: index + 1 };
+  if (next === '\n') {
+    return { char: inString ? '' : '\n', nextIndex: index + 2 };
+  }
+  if (/[0-9a-f]/i.test(next)) {
+    let end = index + 1;
+    while (end < css.length && end < index + 7 && /[0-9a-f]/i.test(css[end])) end += 1;
+    const hex = css.slice(index + 1, end);
+    if (end < css.length && (css[end] === ' ' || css[end] === '\t' || css[end] === '\n')) {
+      end += 1;
+    }
+    return { char: decodeCssCodePoint(hex), nextIndex: end };
+  }
+  return { char: next, nextIndex: index + 2 };
+}
+
+function parseCssDeclarations(input) {
+  const css = preprocessSvgCss(input);
+  const declarations = [];
+  let unclosed = false;
+  let quote = '';
+  let current = '';
+  let i = 0;
+
+  while (i < css.length) {
+    const ch = css[i];
+    if (quote) {
+      if (ch === '\\') {
+        if (i + 1 >= css.length) {
+          unclosed = true;
+          break;
+        }
+        const escaped = decodeCssEscape(css, i, true);
+        current += escaped.char;
+        i = escaped.nextIndex;
+        continue;
+      }
+      if (ch === '\n') {
+        unclosed = true;
+        break;
+      }
+      current += ch;
+      if (ch === quote) quote = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      if (end === -1) {
+        unclosed = true;
+        break;
+      }
+      current += ' ';
+      i = end + 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\\') {
+      const escaped = decodeCssEscape(css, i, false);
+      current += escaped.char;
+      i = escaped.nextIndex;
+      continue;
+    }
+
+    if (ch === ';') {
+      declarations.push(current);
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    current += ch;
+    i += 1;
+  }
+
+  if (quote) unclosed = true;
+  if (current.trim()) declarations.push(current);
+  return { declarations, unclosed };
+}
+
+function parseSvgStyleSheetRules(input) {
+  const css = preprocessSvgCss(input);
+  const rules = [];
+  const stack = [];
+  let quote = '';
+  let current = '';
+  let i = 0;
+
+  while (i < css.length) {
+    const ch = css[i];
+    if (quote) {
+      if (ch === '\\') {
+        if (i + 1 >= css.length) return { rules, unclosed: true };
+        const escaped = decodeCssEscape(css, i, true);
+        current += escaped.char;
+        i = escaped.nextIndex;
+        continue;
+      }
+      if (ch === '\n') return { rules, unclosed: true };
+      current += ch;
+      if (ch === quote) quote = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      if (end === -1) return { rules, unclosed: true };
+      current += ' ';
+      i = end + 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\\') {
+      const escaped = decodeCssEscape(css, i, false);
+      current += escaped.char;
+      i = escaped.nextIndex;
+      continue;
+    }
+
+    if (ch === '{') {
+      stack.push({ selector: current.trim(), declarations: [] });
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === ';') {
+      if (stack.length && current.trim()) {
+        stack[stack.length - 1].declarations.push(current);
+      }
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === '}') {
+      if (stack.length) {
+        const frame = stack.pop();
+        if (current.trim()) frame.declarations.push(current);
+        if (frame.declarations.length) rules.push(frame);
+      }
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    current += ch;
+    i += 1;
+  }
+
+  if (quote) return { rules, unclosed: true };
+  if (stack.length) {
+    if (current.trim()) stack[stack.length - 1].declarations.push(current);
+    while (stack.length) {
+      const frame = stack.pop();
+      if (frame.declarations.length) rules.push(frame);
+    }
+  }
+  return { rules, unclosed: false };
+}
+
+function selectorMayMatchSvg(selector) {
+  for (const branch of String(selector || '').split(',')) {
+    const parts = branch.trim().split(/[\s>+~]+/).filter(Boolean);
+    if (!parts.length) continue;
+    const subject = parts[parts.length - 1].toLowerCase();
+    if (subject.includes(':root')) return true;
+    const tagMatch = /^(?:[a-z_][\w.-]*\|)?([a-z_][\w.-]*)/.exec(subject);
+    if (tagMatch) {
+      if (tagMatch[1] === 'svg') return true;
+      continue;
+    }
+    if (/^[*#.[:&]/.test(subject)) return true;
+  }
+  return false;
 }
 
 function svgTagAttributes(tag) {
@@ -130,12 +335,11 @@ function svgTagAttributes(tag) {
   return attributes;
 }
 
-function svgStyleLength(style, property) {
-  if (!style) return undefined;
+function selectCssDeclarationValue(declarations, property) {
   const target = property.toLowerCase();
   let normalValue;
   let importantValue;
-  for (const declaration of decodeSvgCss(style).split(';')) {
+  for (const declaration of declarations) {
     const colonIndex = declaration.indexOf(':');
     if (colonIndex === -1) continue;
     const name = declaration.slice(0, colonIndex).trim().toLowerCase();
@@ -151,9 +355,53 @@ function svgStyleLength(style, property) {
   return importantValue !== undefined ? importantValue : normalValue;
 }
 
+function svgStyleBlocksMax(source) {
+  const styleBlockPattern = /<(?:[A-Za-z_][\w.-]*:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?style\s*>/gi;
+  let maxSvgStyleWidth = 0;
+  let maxSvgStyleHeight = 0;
+  const remaining = source.replace(styleBlockPattern, (_, body) => {
+    const cleanBody = body.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+    if (cleanBody.includes('<![CDATA[')) {
+      maxSvgStyleWidth = Infinity;
+      return ' ';
+    }
+    const { rules, unclosed } = parseSvgStyleSheetRules(cleanBody);
+    if (unclosed) {
+      maxSvgStyleWidth = Infinity;
+      return ' ';
+    }
+    for (const rule of rules) {
+      const width = parseSvgLength(selectCssDeclarationValue(rule.declarations, 'width'));
+      const height = parseSvgLength(selectCssDeclarationValue(rule.declarations, 'height'));
+      if ((width !== null && width > SVG_MAX_SIDE) || (height !== null && height > SVG_MAX_SIDE)) {
+        maxSvgStyleWidth = Infinity;
+        return ' ';
+      }
+      if (width !== null && height !== null && width * height > SVG_MAX_PIXELS) {
+        maxSvgStyleWidth = Infinity;
+        return ' ';
+      }
+      if (selectorMayMatchSvg(rule.selector)) {
+        if (width !== null && width > 0) maxSvgStyleWidth = Math.max(maxSvgStyleWidth, width);
+        if (height !== null && height > 0) maxSvgStyleHeight = Math.max(maxSvgStyleHeight, height);
+      }
+    }
+    return ' ';
+  });
+  if (!Number.isFinite(maxSvgStyleWidth)) return null;
+  if (/<(?:[A-Za-z_][\w.-]*:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>/i.test(remaining)) return null;
+  return { maxSvgStyleWidth, maxSvgStyleHeight };
+}
+
 export function svgCanvasDimensions(attributes) {
-  const styleWidth = svgStyleLength(attributes.style, 'width');
-  const styleHeight = svgStyleLength(attributes.style, 'height');
+  let styleWidth;
+  let styleHeight;
+  if (attributes.style) {
+    const parsedStyle = parseCssDeclarations(attributes.style);
+    if (parsedStyle.unclosed) return null;
+    styleWidth = selectCssDeclarationValue(parsedStyle.declarations, 'width');
+    styleHeight = selectCssDeclarationValue(parsedStyle.declarations, 'height');
+  }
   let width = parseSvgLength(styleWidth !== undefined ? styleWidth : attributes.width);
   let height = parseSvgLength(styleHeight !== undefined ? styleHeight : attributes.height);
   const explicitWidth = styleWidth !== undefined ? styleWidth : attributes.width;
@@ -201,6 +449,12 @@ export function svgCanvasDimensions(attributes) {
 
 export function svgDimensionsSafe(text) {
   const source = String(text || '');
+  const styleMax = svgStyleBlocksMax(source);
+  if (!styleMax) return false;
+  if (styleMax.maxSvgStyleWidth > 0 && styleMax.maxSvgStyleHeight > 0
+    && styleMax.maxSvgStyleWidth * styleMax.maxSvgStyleHeight > SVG_MAX_PIXELS) {
+    return false;
+  }
   // A namespace prefixed svg element is still an svg viewport.
   const tagPattern = /<(?:[A-Za-z_][\w.-]*:)?svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   let found = false;
@@ -208,8 +462,10 @@ export function svgDimensionsSafe(text) {
     found = true;
     const dimensions = svgCanvasDimensions(svgTagAttributes(match[0]));
     if (!dimensions) return false;
-    if (dimensions.width > SVG_MAX_SIDE || dimensions.height > SVG_MAX_SIDE) return false;
-    if (dimensions.width * dimensions.height > SVG_MAX_PIXELS) return false;
+    const width = Math.max(dimensions.width, styleMax.maxSvgStyleWidth);
+    const height = Math.max(dimensions.height, styleMax.maxSvgStyleHeight);
+    if (width > SVG_MAX_SIDE || height > SVG_MAX_SIDE) return false;
+    if (width * height > SVG_MAX_PIXELS) return false;
   }
   return found;
 }

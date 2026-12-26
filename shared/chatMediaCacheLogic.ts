@@ -269,14 +269,28 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
     available.set(message.id, message);
   }
   const unique = [...available.values()];
-  // Sequence names the newest row when times tie.
-  // It also wins when two server rows carry one.
+  // Strict 3-tier total order matching compareMessageOrder:
+  // rank 0 (!queued && finite seq), rank 1 (!queued && no finite seq), rank 2 (queued).
+  // Keep rank order 0, 1, 2 while inverting finite seq/createdAt for newest first.
+  const rankOf = (message: T): 0 | 1 | 2 => {
+    if (message.queued) return 2;
+    return typeof message.seq === 'number' && Number.isFinite(message.seq) ? 0 : 1;
+  };
+  const finiteTime = (value: number): number => (
+    typeof value === 'number' && Number.isFinite(value) ? value : 0
+  );
   const newestFirst = (a: T, b: T) => {
-    if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) {
-      return b.seq - a.seq;
+    const rankA = rankOf(a);
+    const rankB = rankOf(b);
+    if (rankA !== rankB) return rankA - rankB;
+    if (rankA === 0) {
+      const seqA = a.seq as number;
+      const seqB = b.seq as number;
+      if (seqA !== seqB) return seqA > seqB ? -1 : 1;
     }
-    if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
-    if (typeof a.seq === 'number' && typeof b.seq === 'number') return b.seq - a.seq;
+    const timeA = finiteTime(a.createdAt);
+    const timeB = finiteTime(b.createdAt);
+    if (timeA !== timeB) return timeA > timeB ? -1 : 1;
     return 0;
   };
   const photos = unique

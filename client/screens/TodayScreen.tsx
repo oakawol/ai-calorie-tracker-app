@@ -610,7 +610,7 @@ export default function TodayScreen() {
         <Text style={[s.sub, { textAlign: 'center' }]}>Beautiful work. This one is yours.</Text>
       </View>
     </View>}
-    <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
+    <StepsDetailModal key={owner ?? 'guest'} visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent statusBarTranslucent animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setSheet(null)}>
       <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>

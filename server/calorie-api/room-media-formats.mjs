@@ -223,13 +223,72 @@ function svgReferenceUnsafe(rawValue, strictReference = false) {
 // an escaped url, import or cursor reads the same as the
 // plain spelling: fill:\\75rl(x.png), @\\69mport and
 // cur\\73or:url(x.cur) are all the same fetch.
-function decodeSvgCss(text) {
-  return decodeSvgAttributeEntities(text)
+function decodeCssEscapes(text) {
+  return String(text || '')
+    .replace(/\\\n/g, '')
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex) => {
       const code = Number.parseInt(hex, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+        ? String.fromCodePoint(code)
+        : '\uFFFD';
     })
     .replace(/\\(.)/g, '$1');
+}
+
+function stripCssComments(input) {
+  const source = String(input || '');
+  let out = '';
+  let quote = '';
+  let unclosed = false;
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') {
+        if (i + 1 >= source.length) {
+          unclosed = true;
+          break;
+        }
+        out += ch + source[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '\n') {
+        unclosed = true;
+        break;
+      }
+      out += ch;
+      if (ch === quote) quote = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) {
+        unclosed = true;
+        break;
+      }
+      out += ' ';
+      i = end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  if (quote) unclosed = true;
+  return { text: out, unclosed };
+}
+
+function decodeSvgCss(text) {
+  return decodeCssEscapes(
+    decodeSvgAttributeEntities(text).replace(/\r\n|\r|\f/g, '\n')
+  );
 }
 
 // SMIL can rewrite an attribute after load. The attribute it
@@ -327,15 +386,43 @@ export function isSafeSvg(buffer) {
   for (const match of text.matchAll(attributePattern)) {
     if (svgReferenceUnsafe(match[1] ?? match[2] ?? match[3] ?? '', true)) return false;
   }
-  // CSS checks run on the escape decoded text, so an escaped
-  // url() or @import cannot slip past the plain spelling
-  // check. A cursor url is a url() like any other.
-  const cssText = decodeSvgCss(text);
-  const urlPattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/gi;
-  for (const match of cssText.matchAll(urlPattern)) {
-    if (svgReferenceUnsafe((match[1] ?? match[2] ?? match[3] ?? '').trim(), true)) return false;
+  // CSS checks run on quote-aware comment-stripped, escape-decoded
+  // text so escaped or commented url()/@import and unclosed url(
+  // cannot slip past. A cursor url is a url() like any other.
+  const urlPattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*(?:\)|(?=<\/style)|$)/gi;
+  const cssSegments = [];
+  let badCss = false;
+  const pushCssSegment = rawCss => {
+    const preprocessed = decodeSvgAttributeEntities(rawCss).replace(/\r\n|\r|\f/g, '\n');
+    const stripped = stripCssComments(preprocessed);
+    if (stripped.unclosed) {
+      badCss = true;
+      return;
+    }
+    cssSegments.push(decodeCssEscapes(stripped.text));
+  };
+  const styleBlockPattern = /<(?:[A-Za-z_][\w.-]*:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?style\s*>/gi;
+  let remaining = text.replace(styleBlockPattern, (_, body) => {
+    const cleanBody = body.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+    if (cleanBody.includes('<![CDATA[')) badCss = true;
+    else pushCssSegment(cleanBody);
+    return ' ';
+  });
+  if (badCss) return false;
+  if (/<(?:[A-Za-z_][\w.-]*:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>/i.test(remaining)) return false;
+  remaining = remaining.replace(/<[A-Za-z_][\w.:-]*\b(?:[^>"']|"[^"]*"|'[^']*')*>/g, tag =>
+    tag.replace(/(^|[\s/])(?:[A-Za-z_][\w.-]*:)?style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/gi, (_, prefix, dq, sq, uq) => {
+      pushCssSegment(dq ?? sq ?? uq ?? '');
+      return prefix;
+    }));
+  if (badCss) return false;
+  cssSegments.push(decodeSvgCss(remaining));
+  for (const cssText of cssSegments) {
+    for (const match of cssText.matchAll(urlPattern)) {
+      if (svgReferenceUnsafe((match[1] ?? match[2] ?? match[3] ?? '').trim(), true)) return false;
+    }
+    if (/@import\b/i.test(cssText)) return false;
   }
-  if (/@import\b/i.test(cssText)) return false;
   return true;
 }
 
@@ -390,7 +477,7 @@ function signatureKinds(buffer) {
   if (ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'AVI ') kinds.add('video/x-msvideo');
   if (startsWith(buffer, [0x00, 0x00, 0x01, 0xba]) || startsWith(buffer, [0x00, 0x00, 0x01, 0xb3])) kinds.add('video/mpeg');
   if (buffer.length >= 377 && buffer[0] === 0x47 && buffer[188] === 0x47 && buffer[376] === 0x47) kinds.add('video/mp2t');
-  if (buffer.length >= 385 && buffer[4] === 0x47 && buffer[196] === 0x47 && buffer[388 - 4] === 0x47) kinds.add('video/mp2t');
+  if (buffer.length >= 389 && buffer[4] === 0x47 && buffer[196] === 0x47 && buffer[388] === 0x47) kinds.add('video/mp2t');
 
   if (ascii(buffer, 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0 && (buffer[1] & 0x06) !== 0)) kinds.add('audio/mpeg');
   if (buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0) kinds.add('audio/aac');

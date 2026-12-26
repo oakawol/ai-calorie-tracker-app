@@ -33,6 +33,7 @@ export interface VideoUploadRecord {
   receivedParts: number[];
   partCount: number;
   attempts: number;
+  expiredSessionResets?: number;
   error?: string;
   messageId?: string;
   createdAt: number;
@@ -77,6 +78,9 @@ export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[]
       receivedParts: Array.isArray(record.receivedParts) ? record.receivedParts : [],
       partCount: record.partCount || videoUploadPartCount(record.sourceBytes),
       attempts: record.attempts || 0,
+      expiredSessionResets: typeof record.expiredSessionResets === 'number' && Number.isFinite(record.expiredSessionResets)
+        ? Math.max(0, Math.floor(record.expiredSessionResets))
+        : undefined,
       createdAt: record.createdAt || Date.now(),
       updatedAt: record.updatedAt || Date.now(),
     }));

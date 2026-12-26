@@ -504,6 +504,9 @@ const memoryRateLimiter = new MemoryRateLimiter(5000);
 function memoryRateLimit(key, limit, windowMs) {
   return memoryRateLimiter.allow(key, limit, windowMs);
 }
+function memoryRateLimitAll(entries) {
+  return memoryRateLimiter.allowAll(entries);
+}
 function rateLimitRefund(key, amount = 1) {
   const value = Math.max(0, Math.floor(Number(amount) || 0));
   if (!value) return;
@@ -4702,11 +4705,20 @@ document.getElementById('upload').addEventListener('click', async () => {
     for await (const chunk of req) { size += chunk.length; if (size > FCM_UPLOAD_MAX_BYTES) return json(res, 413, { error: 'File is too large.' }); chunks.push(chunk); }
     const result = await withEnvWriteLock(() => installFcmServiceAccount(Buffer.concat(chunks), { targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE }));
     if (!result.ok) return json(res, 400, { error: result.error });
-    fs.rmSync(FCM_INSTALL_TOKEN_FILE, { force: true });
+    removeInstallTokenFile(FCM_INSTALL_TOKEN_FILE, 'FCM');
     json(res, 200, { ok: true });
     setTimeout(() => process.exit(0), 500);
   } finally {
     fcmInstallInFlight = false;
+  }
+}
+function removeInstallTokenFile(filePath, label) {
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.warn(`[install] failed to remove ${label} token file (${error?.code || 'unknown error'})`);
+    }
   }
 }
 let r2InstallInFlight = false;
@@ -4730,7 +4742,7 @@ async function handleR2Install(req, res, url) {
       secretAccessKey: form.get('secretAccessKey') || '',
     }, { env: process.env, envFile: ENV_FILE }));
     if (!result.ok) return htmlPage(res, 400, 'Values not accepted', `<h1>Values not accepted</h1><p>${result.error}</p><p>Go back and try again while this link is still valid.</p>`);
-    fs.rmSync(R2_INSTALL_TOKEN_FILE, { force: true });
+    removeInstallTokenFile(R2_INSTALL_TOKEN_FILE, 'R2');
     htmlPage(res, 200, 'Video storage connected', '<h1>Done</h1><p>Video storage is connected and checked. Chat videos will now move to the private bucket. The server is restarting.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -4785,7 +4797,7 @@ async function handleGeminiInstall(req, res, url) {
         try { fs.unlinkSync(tempEnv); } catch {}
       }
     });
-    fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
+    removeInstallTokenFile(GEMINI_INSTALL_TOKEN_FILE, 'Gemini');
     htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
     setTimeout(() => process.exit(0), 500);
   } finally {
@@ -10237,8 +10249,10 @@ function handleRoomSocket(req, socket) {
       try {
       if (!user) {
         if (event?.type !== 'auth' || typeof event.token !== 'string' || event.token.length > 512) { socket.destroy(); return; }
-        if (!memoryRateLimit(`room-ws-auth-ip:${ip}`, 60, 60000)
-          || !memoryRateLimit(`room-ws-auth-token:${sha(event.token).slice(0, 24)}`, 30, 60000)) {
+        if (!memoryRateLimitAll([
+          [`room-ws-auth-ip:${ip}`, 60, 60000],
+          [`room-ws-auth-token:${sha(event.token).slice(0, 24)}`, 30, 60000],
+        ])) {
           socket.destroy();
           return;
         }
@@ -13170,8 +13184,10 @@ const server = http.createServer(async (req, res) => {
         // Coarse limit before buffering a large body. The strict
         // 120 per minute check stays after dedup below so a duplicate
         // resend is still deduped and legit sends keep their budget.
-        if (!memoryRateLimit(`room-message-body:${user.id}`, 240, 60000)
-          || !memoryRateLimit(`room-message-body-ip:${ip}`, 600, 60000)) {
+        if (!memoryRateLimitAll([
+          [`room-message-body:${user.id}`, 240, 60000],
+          [`room-message-body-ip:${ip}`, 600, 60000],
+        ])) {
           return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
         }
         // A large JSON body on this route is base64 media. Take an
@@ -14682,8 +14698,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/diary' && (req.method === 'GET' || req.method === 'PUT')) {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       if (req.method === 'GET') {
-        if (!memoryRateLimit(`diary-get:${user.id}`, 300, 3600000)
-          || !memoryRateLimit(`diary-get-ip:${ip}`, 600, 3600000)) {
+        if (!memoryRateLimitAll([
+          [`diary-get:${user.id}`, 300, 3600000],
+          [`diary-get-ip:${ip}`, 600, 3600000],
+        ])) {
           return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
         }
         const meta = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);

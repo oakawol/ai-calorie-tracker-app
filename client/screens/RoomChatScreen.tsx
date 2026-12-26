@@ -1,7 +1,7 @@
 import { compareMediaBatchOrder, createMediaBatchClientId, mediaBatchIdentity, sameMinuteChatRun } from '../../shared/mediaBatch';
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createPhotoViewerGestures, type PhotoGestureBridge, type PhotoGestureDiagnostics } from '../photoViewerGestures';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -375,14 +375,49 @@ function mergeRoomSnapshotFields(current: ChatRoom, snapshot: ChatRoom, fields: 
   return next as unknown as ChatRoom;
 }
 
+const roomKeyExtractor = (room: ChatRoom) => room.id;
+
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+const socialAppStateListeners = new Set<(active: boolean) => void>();
+let socialAppStateSub: ReturnType<typeof AppState.addEventListener> | null = null;
+let socialAppActive = AppState.currentState === 'active';
+
+function subscribeSocialAppActive(listener: (active: boolean) => void): () => void {
+  if (!socialAppStateSub) {
+    socialAppActive = AppState.currentState === 'active';
+    socialAppStateSub = AppState.addEventListener('change', next => {
+      const active = next === 'active';
+      if (active === socialAppActive) return;
+      socialAppActive = active;
+      socialAppStateListeners.forEach(fn => fn(active));
+    });
+  }
+  socialAppStateListeners.add(listener);
+  return () => {
+    socialAppStateListeners.delete(listener);
+    if (socialAppStateListeners.size === 0 && socialAppStateSub) {
+      socialAppStateSub.remove();
+      socialAppStateSub = null;
+    }
+  };
+}
+
 /** Social stays mounted behind other tabs, so its loops run only while
  *  the tab is focused and the app is active. */
 function useSocialAnimationActive(): boolean {
   const focused = useIsFocused();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
-    return () => sub.remove();
+    setAppActive(AppState.currentState === 'active');
+    return subscribeSocialAppActive(setAppActive);
   }, []);
   return focused && appActive;
 }
@@ -9290,10 +9325,17 @@ export default function RoomChatScreen() {
   // Game cards read current roster names.
   // A shared nickname sits outside the unique mention names.
   // Its change must still refresh game rows only.
-  const gameRosterNameKey = useMemo(
-    () => JSON.stringify((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
-    [activeRoom?.members],
-  );
+  const gameRosterNameKey = useMemo(() => {
+    const members = activeRoom?.members;
+    if (!members?.length) return '';
+    let key = '';
+    for (let i = 0; i < members.length; i += 1) {
+      const member = members[i]!;
+      const name = memberDisplayName(member);
+      key += `${member.userId.length}:${member.userId}:${name.length}:${name}|`;
+    }
+    return key;
+  }, [activeRoom?.members]);
   const namesByUserId = useMemo(
     () => Object.fromEntries((activeRoom?.members ?? []).map(member => [member.userId, memberDisplayName(member)])),
     [activeRoom?.members],
@@ -9833,7 +9875,49 @@ export default function RoomChatScreen() {
   }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIdSet, memberNames, namesByUserId, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyIds, handleGameAction, heavyChat, isLiveMessage, roomSearch]);
   const renderChatRowRef = useRef(renderChatRow);
   renderChatRowRef.current = renderChatRow;
-  const chatRowContextKey = [chatCalendarKey, activeRoomId ?? '', roomSearch.trim() ? 'search' : 'chat', me, activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0, activeRoom?.memberCount ?? 0, n.profile.profilePhotoUpdatedAt ?? '', n.profile.profilePhotoDataUri ? 1 : 0, memberNames.join('|')].join('|');
+  const hasRoomSearch = Boolean(roomSearch.trim());
+  const hasOwnProfilePhoto = Boolean(n.profile.profilePhotoDataUri);
+  const hasPresetWallpaper = Boolean(presetWallpaper);
+  const chatRowContextKey = useMemo(
+    () => [
+      chatCalendarKey,
+      activeRoomId ?? '',
+      hasRoomSearch ? 'search' : 'chat',
+      me,
+      activeTheme?.id ?? '',
+      colors.bg,
+      dm.own,
+      dm.other,
+      chatFontSize,
+      heavyChat ? 1 : 0,
+      showWallpaperPhoto ? 1 : 0,
+      wallpaperContrast,
+      hasPresetWallpaper ? 1 : 0,
+      activeRoom?.memberCount ?? 0,
+      n.profile.profilePhotoUpdatedAt ?? '',
+      hasOwnProfilePhoto ? 1 : 0,
+      memberNames.join('|'),
+    ].join('|'),
+    [
+      chatCalendarKey,
+      activeRoomId,
+      hasRoomSearch,
+      me,
+      activeTheme?.id,
+      colors.bg,
+      dm.own,
+      dm.other,
+      chatFontSize,
+      heavyChat,
+      showWallpaperPhoto,
+      wallpaperContrast,
+      hasPresetWallpaper,
+      activeRoom?.memberCount,
+      n.profile.profilePhotoUpdatedAt,
+      hasOwnProfilePhoto,
+      memberNames,
+    ],
+  );
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => (
       <MemoChatRow
@@ -9888,6 +9972,143 @@ export default function RoomChatScreen() {
     ),
     [busy, colors, dm, expandedRoomActionsId, me, notificationBusy, typersByRoom, voiceRecorders, chatCalendarKey],
   );
+  const socialListFooter = useMemo(() => {
+    if (secretRevealed) return null;
+    const isOled = colorScheme !== 'light';
+    const glassCardBg = dm.surfaceStrong;
+    return (
+      <View style={{ marginHorizontal: 16, marginTop: 16, marginBottom: 12 }}>
+        <View
+          style={{ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, backgroundColor: glassCardBg }}
+        >
+          <View style={{ padding: 14, gap: 10 }}>
+            <FeedbackPressable
+              accessibilityLabel={coachUnreadCount > 0 ? `Open AI Coach, ${coachUnreadCount} unread` : 'Open AI Coach focus today'}
+              onPress={() => openAiCoach()}
+              style={{ gap: 10 }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: colors.line, backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                  <FocusGatedCoachBot volume={coachVolume} reducedMotion={reducedMotion} size={50} />
+                  <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    <Text style={{ color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
+                    <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
+                      <Text style={{ color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 0.8 }}>COACH</Text>
+                    </View>
+                  </View>
+                  <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>Coach focus today</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
+                  {coachUnreadCount > 0 && (
+                    <View accessibilityLabel={`${coachUnreadCount} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{coachUnreadCount > 99 ? '99+' : coachUnreadCount}</Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+              <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
+                <ChatCoachInsight muted={colors.muted} />
+              </Text>
+            </FeedbackPressable>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+              {[
+                { label: 'Protein', color: '#EC4899', prompt: 'Help me hit my remaining protein target today with quick meal ideas.' },
+                { label: 'Water', color: '#38BDF8', prompt: 'Check my water intake today and suggest how to finish my hydration goal.' },
+                { label: 'Walk', color: '#22C55E', prompt: 'Give me a simple step and walk plan for the rest of today.' },
+              ].map(chip => (
+                <FeedbackPressable
+                  key={chip.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ask AI Coach about ${chip.label}`}
+                  onPress={event => {
+                    event.stopPropagation();
+                    void hapticButtonPress();
+                    openAiCoach(chip.prompt);
+                  }}
+                  style={{ borderColor: colors.line, backgroundColor: colors.cardInner, borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}
+                >
+                  <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>{chip.label}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  }, [aiPreview, coachUnreadCount, coachVolume, colorScheme, colors, dm.surfaceStrong, openAiCoach, reducedMotion, secretRevealed]);
+  const messageScrollRef = useRef(messageScroll);
+  messageScrollRef.current = messageScroll;
+  const handleChatScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current
+      || searchViewportRef.current?.restoring) return;
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    listOffsetYRef.current = contentOffset.y;
+    // A scroll echo may carry an older virtual content estimate.
+    // During composer following, authoritative onLayout and
+    // onContentSizeChange own the geometry; native scroll only reports
+    // observed offset/read visibility and cannot drive another scroll.
+    const composerFollowing = composerFollowRoomRef.current === activeRoomId;
+    if (!composerFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
+      listContentHeightRef.current = contentSize.height;
+      listLayoutHeightRef.current = layoutMeasurement.height;
+    }
+    if (revealedOpeningRef.current !== renderedOpeningToken) {
+      requestOpeningPosition(renderedOpeningToken);
+      return;
+    }
+    messageScrollRef.current(event);
+    if (!positionedKeyRef.current) return;
+    const wasAtBottom = atBottomRef.current;
+    atBottomRef.current = !heavyCappedRef.current
+      && chatDistanceFromEnd(
+        listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
+      ) < CHAT_AT_BOTTOM_DISTANCE_PX;
+    trulyAtEndRef.current = !heavyCappedRef.current
+      && chatDistanceFromEnd(
+        listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
+      ) < CHAT_TRULY_AT_END_DISTANCE_PX;
+    // Heavy window anchor: leaving the bottom pins the
+    // window start to the first viewable row with the
+    // shared display key, so arrivals while scrolled up
+    // grow below instead of dropping that row and jumping.
+    // Only while heavy and not searching: an anchor taken
+    // in a light chat or from search rows went stale and
+    // sliced the window when heavy latched on or search
+    // closed. Back at the real bottom the plain newest
+    // window takes over again. The capped end is not the
+    // real bottom: the anchor and new below count stay
+    // until navigation and actual viewability resolve them.
+    if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId) {
+      // Anchor at the first rendered row. The rendered
+      // rows are the newest window so this slice keeps
+      // every rendered row and the newest rows until
+      // the anchor clears at the real bottom. The
+      // first viewable row dropped rows above the
+      // viewport and the list wobbled on Android.
+      const anchor = heavyBottomExitAnchor(
+        displayItemsRef.current,
+        heavyChat,
+        hasRoomSearch,
+        chatDisplayItemKey,
+        displayItemMessageIds,
+      );
+      if (anchor) {
+        heavyAnchorIdentityRef.current = anchor.ids;
+        setHeavyAnchorKey(anchor.key);
+      }
+    } else if (!wasAtBottom && atBottomRef.current) {
+      heavyLatchAnchorRef.current = null;
+      setHeavyAnchorKey(null);
+      setHeavyDisplayLimit(25);
+    }
+    setChatAtBottom(current => (current === atBottomRef.current ? current : atBottomRef.current));
+    // Geometry is not evidence of visibility (particularly under a
+    // full-screen cover). applyViewedChange consumes only seen IDs.
+  }, [activeRoomId, hasRoomSearch, heavyChat, renderedOpeningToken, requestOpeningPosition, showRoomSearch]);
 
   if (!signedIn) {
     const openSignIn = () => {
@@ -10173,7 +10394,7 @@ export default function RoomChatScreen() {
           updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
           removeClippedSubviews={false}
           data={visibleRooms}
-          keyExtractor={room => room.id}
+          keyExtractor={roomKeyExtractor}
           contentContainerStyle={{ paddingBottom: 116 }}
           ListEmptyComponent={!loading ? (
             <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
@@ -10192,69 +10413,7 @@ export default function RoomChatScreen() {
               </Text>
             </View></EnterMotion>
           ) : null}
-          ListFooterComponent={!secretRevealed ? (
-        <View style={{ marginHorizontal: 16, marginTop: 16, marginBottom: 12 }}>
-            <View
-              style={{ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, backgroundColor: glassCardBg }}
-            >
-              <View style={{ padding: 14, gap: 10 }}>
-                <FeedbackPressable
-                  accessibilityLabel={coachUnreadCount > 0 ? `Open AI Coach, ${coachUnreadCount} unread` : 'Open AI Coach focus today'}
-                  onPress={() => openAiCoach()}
-                  style={{ gap: 10 }}
-                >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: colors.line, backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                    <FocusGatedCoachBot volume={coachVolume} reducedMotion={reducedMotion} size={50} />
-                    <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                      <Text style={{ color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
-                      <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
-                        <Text style={{ color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 0.8 }}>COACH</Text>
-                      </View>
-                    </View>
-                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>Coach focus today</Text>
-                  </View>
-                  <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                    <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
-                    {coachUnreadCount > 0 && (
-                      <View accessibilityLabel={`${coachUnreadCount} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
-                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{coachUnreadCount > 99 ? '99+' : coachUnreadCount}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
-                  <ChatCoachInsight muted={colors.muted} />
-                </Text>
-                </FeedbackPressable>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
-                  {[
-                    { label: 'Protein', color: '#EC4899', prompt: 'Help me hit my remaining protein target today with quick meal ideas.' },
-                    { label: 'Water', color: '#38BDF8', prompt: 'Check my water intake today and suggest how to finish my hydration goal.' },
-                    { label: 'Walk', color: '#22C55E', prompt: 'Give me a simple step and walk plan for the rest of today.' },
-                  ].map(chip => (
-                    <FeedbackPressable
-                      key={chip.label}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Ask AI Coach about ${chip.label}`}
-                      onPress={event => {
-                        event.stopPropagation();
-                        void hapticButtonPress();
-                        openAiCoach(chip.prompt);
-                      }}
-                      style={{ borderColor: colors.line, backgroundColor: colors.cardInner, borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}
-                    >
-                      <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>{chip.label}</Text>
-                    </FeedbackPressable>
-                  ))}
-                </View>
-              </View>
-            </View>
-        </View>
-        ) : null}
+          ListFooterComponent={socialListFooter}
           renderItem={renderSocialItem}
 
         />
@@ -10523,7 +10682,7 @@ export default function RoomChatScreen() {
     } catch (e) {
       if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
       if (pinSnapshotRevisionRef.current === pinRevision) {
-        setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+        setPinnedIds(current => stringArraysEqual(current, optimisticPinned) ? previousPinned : current);
         setPinCycle(previousPinCycle);
       }
       throw e;
@@ -10761,73 +10920,7 @@ export default function RoomChatScreen() {
         pointerEvents={openingHidden ? 'none' : 'auto'}
         accessibilityElementsHidden={openingHidden}
         importantForAccessibility={openingHidden ? 'no-hide-descendants' : 'auto'}
-        onScroll={event => {
-          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current
-            || searchViewportRef.current?.restoring) return;
-          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-          listOffsetYRef.current = contentOffset.y;
-          // A scroll echo may carry an older virtual content estimate.
-          // During composer following, authoritative onLayout and
-          // onContentSizeChange own the geometry; native scroll only reports
-          // observed offset/read visibility and cannot drive another scroll.
-          const composerFollowing = composerFollowRoomRef.current === activeRoomId;
-          if (!composerFollowing || revealedOpeningRef.current !== renderedOpeningToken) {
-            listContentHeightRef.current = contentSize.height;
-            listLayoutHeightRef.current = layoutMeasurement.height;
-          }
-          if (revealedOpeningRef.current !== renderedOpeningToken) {
-            requestOpeningPosition(renderedOpeningToken);
-            return;
-          }
-          messageScroll(event);
-          if (!positionedKeyRef.current) return;
-          const wasAtBottom = atBottomRef.current;
-          atBottomRef.current = !heavyCappedRef.current
-            && chatDistanceFromEnd(
-              listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
-            ) < CHAT_AT_BOTTOM_DISTANCE_PX;
-          trulyAtEndRef.current = !heavyCappedRef.current
-            && chatDistanceFromEnd(
-              listContentHeightRef.current, listLayoutHeightRef.current, contentOffset.y,
-            ) < CHAT_TRULY_AT_END_DISTANCE_PX;
-          // Heavy window anchor: leaving the bottom pins the
-          // window start to the first viewable row with the
-          // shared display key, so arrivals while scrolled up
-          // grow below instead of dropping that row and jumping.
-          // Only while heavy and not searching: an anchor taken
-          // in a light chat or from search rows went stale and
-          // sliced the window when heavy latched on or search
-          // closed. Back at the real bottom the plain newest
-          // window takes over again. The capped end is not the
-          // real bottom: the anchor and new below count stay
-          // until navigation and actual viewability resolve them.
-          if (wasAtBottom && !atBottomRef.current && composerFollowRoomRef.current !== activeRoomId) {
-            // Anchor at the first rendered row. The rendered
-            // rows are the newest window so this slice keeps
-            // every rendered row and the newest rows until
-            // the anchor clears at the real bottom. The
-            // first viewable row dropped rows above the
-            // viewport and the list wobbled on Android.
-            const anchor = heavyBottomExitAnchor(
-              displayItemsRef.current,
-              heavyChat,
-              !!roomSearch.trim(),
-              chatDisplayItemKey,
-              displayItemMessageIds,
-            );
-            if (anchor) {
-              heavyAnchorIdentityRef.current = anchor.ids;
-              setHeavyAnchorKey(anchor.key);
-            }
-          } else if (!wasAtBottom && atBottomRef.current) {
-            heavyLatchAnchorRef.current = null;
-            setHeavyAnchorKey(null);
-            setHeavyDisplayLimit(25);
-          }
-          setChatAtBottom(current => (current === atBottomRef.current ? current : atBottomRef.current));
-          // Geometry is not evidence of visibility (particularly under a
-          // full-screen cover). applyViewedChange consumes only seen IDs.
-        }}
+        onScroll={handleChatScroll}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => {
@@ -11605,7 +11698,7 @@ export default function RoomChatScreen() {
             .catch(e => {
               if (!isCapturedAccountCurrent(captured) || pinSeqRef.current !== seq || activeRoomRef.current !== roomId || openRoomTokenRef.current !== openToken) return;
               if (pinSnapshotRevisionRef.current === pinRevision) {
-                setPinnedIds(current => JSON.stringify(current) === JSON.stringify(optimisticPinned) ? previousPinned : current);
+                setPinnedIds(current => stringArraysEqual(current, optimisticPinned) ? previousPinned : current);
                 setPinCycle(previousPinCycle);
               }
               setError(e instanceof Error ? e.message : 'Pin could not be updated.');

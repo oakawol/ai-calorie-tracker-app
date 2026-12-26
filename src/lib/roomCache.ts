@@ -76,6 +76,7 @@ const pendingRoomsSave = new Map<string, {
 }>();
 
 const lastHashByKey = new Map<string, string>();
+const lastConfirmedAtByKey = new Map<string, number>();
 // Keep privacy invalidations until durable storage confirms them. A
 // transient disk error cannot resurrect a hidden message in this session.
 const pendingTombstonesByKey = new Map<string, string[]>();
@@ -124,10 +125,14 @@ async function readJson<T>(key: string): Promise<T | null> {
 async function writeJson(key: string, value: unknown): Promise<boolean> {
   const json = JSON.stringify(value) ?? '';
   const hash = jsonHash(json);
-  if (lastHashByKey.get(key) === hash) return true;
+  if (lastHashByKey.get(key) === hash) {
+    lastConfirmedAtByKey.set(key, Date.now());
+    return true;
+  }
   try {
     await AsyncStorage.setItem(key, json);
     lastHashByKey.set(key, hash);
+    lastConfirmedAtByKey.set(key, Date.now());
     return true;
   } catch {
     // Cache is best effort. The server copy stays the source of truth.
@@ -199,7 +204,9 @@ async function removePendingRoomCaches(userId: string, roomIds: readonly string[
   } catch { return false; }
   for (const roomId of roomIds) {
     lastHashByKey.delete(roomKey(userId, roomId));
+    lastConfirmedAtByKey.delete(roomKey(userId, roomId));
     lastHashByKey.delete(tombstoneKey(userId, roomId));
+    lastConfirmedAtByKey.delete(tombstoneKey(userId, roomId));
     overflowAtByRoom.delete(roomKey(userId, roomId));
     // A new hide received during storage IO is still queued and
     // must persist its pending markers rather than being cleared.
@@ -252,6 +259,7 @@ async function discardCachedPage(key: string): Promise<boolean> {
   try {
     await AsyncStorage.removeItem(key);
     lastHashByKey.delete(key);
+    lastConfirmedAtByKey.delete(key);
     return true;
   } catch { return false; }
 }
@@ -499,9 +507,9 @@ export function saveCachedRoomMessages(
       // message or an edit in that window is newer than the
       // page. Merge into that cache and keep its pinned set
       // and hasMore, which the stale page cannot know better.
-      const existing = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
+      const existing = await readJson<CachedRoomMessages>(storageKey);
       if (existing && Array.isArray(existing.messages)
-        && existing.savedAt >= options.prefetchStartedAt) {
+        && Math.max(existing.savedAt, lastConfirmedAtByKey.get(storageKey) ?? 0) >= options.prefetchStartedAt) {
         const existingOwn = validRoomMessages(existing.messages, roomId);
         clean = filterTombstonedMessages(
           cacheableMessages(mergePrefetchedRoomCache(existingOwn, own)),
@@ -565,6 +573,9 @@ export function clearRoomCache(userId: string): Promise<void> {
     knownIndexByUser.delete(userId);
     for (const key of [...lastHashByKey.keys()]) {
       if (key.startsWith(prefix)) lastHashByKey.delete(key);
+    }
+    for (const key of [...lastConfirmedAtByKey.keys()]) {
+      if (key.startsWith(prefix)) lastConfirmedAtByKey.delete(key);
     }
     // Scan this account prefix as well as the index. An index
     // write that failed, or an older build, could leave a room

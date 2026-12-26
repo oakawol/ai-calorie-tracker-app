@@ -526,6 +526,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           };
           onConversation(resultRef.current);
         }
+        setError('');
         setState('listening');
         void hapticStrongSelection();
         return;
@@ -1355,6 +1356,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
               {endingNotice}
             </Text>
           ) : null}
+
+          {Boolean(error) && (state === 'connecting' || state === 'reconnecting') && (
+            <View accessibilityLiveRegion="polite" style={{ backgroundColor: surface, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14, marginBottom: 12 }}>
+              <Text style={{ color: surfaceText, fontSize: 13.5, lineHeight: 19, textAlign: 'center' }}>{error}</Text>
+            </View>
+          )}
 
           {(state === 'error' || state === 'permission') && (
             <View style={{ backgroundColor: surface, borderRadius: 22, padding: 16, gap: 12, marginBottom: 14 }}>

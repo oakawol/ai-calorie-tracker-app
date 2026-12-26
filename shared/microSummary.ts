@@ -281,15 +281,38 @@ function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | un
 }
 
 interface IngredientClause { quantity: number; unit: string; phrase: string }
+const QUANTITY_PATTERN = '(?:(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))';
+const WEIGHT_VOLUME_UNIT_PATTERN = '(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l)';
+const WEIGHT_VOLUME_UNITS = new Set([
+  'g', 'gm', 'gms', 'gram', 'grams',
+  'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters',
+  'kg', 'kilogram', 'kilograms',
+  'l', 'litre', 'litres', 'liter', 'liters',
+]);
+const CLAUSE_REGEX = new RegExp(`^${QUANTITY_PATTERN}\\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?|servings?|portions?)?\\s+(.+)$`, 'i');
+const BARE_SERVING_REGEX = new RegExp(`^${QUANTITY_PATTERN}\\s*${WEIGHT_VOLUME_UNIT_PATTERN}$`, 'i');
+function parseClauseQuantity(match: RegExpMatchArray): number | null {
+  const quantity = match[1] && match[2] ? Number(match[1]) / Number(match[2])
+    : match[3] ? Number(match[3]) : NUMBER_WORDS[(match[4] ?? '').toLowerCase()] ?? NaN;
+  return Number.isFinite(quantity) && quantity > 0 && quantity <= 10000 ? quantity : null;
+}
 function parseClause(raw: string): IngredientClause | null {
   const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
   if (!text) return null;
-  const match = text.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?|servings?|portions?)?\s+(.+)$/i);
+  const match = text.match(CLAUSE_REGEX);
   if (!match) return null;
-  const quantity = match[1] && match[2] ? Number(match[1]) / Number(match[2])
-    : match[3] ? Number(match[3]) : NUMBER_WORDS[(match[4] ?? '').toLowerCase()] ?? NaN;
-  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 10000) return null;
+  const quantity = parseClauseQuantity(match);
+  if (quantity === null) return null;
   return { quantity, unit: (match[5] ?? '').toLowerCase(), phrase: match[6] ?? '' };
+}
+function parseBareWeightVolume(raw: string): IngredientClause | null {
+  const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
+  if (!text) return null;
+  const match = text.match(BARE_SERVING_REGEX);
+  if (!match) return null;
+  const quantity = parseClauseQuantity(match);
+  if (quantity === null) return null;
+  return { quantity, unit: (match[5] ?? '').toLowerCase(), phrase: '' };
 }
 function clauseGrams(clause: IngredientClause, food: IndianFood): number | null {
   const unit = clause.unit;
@@ -363,7 +386,8 @@ function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | n
   const clauses = useBreakdown
     ? breakdownClauses
     : textRaw.map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
-  const multiplier = useBreakdown ? 1 : servingMultiplier(entry);
+  const entryMultiplier = servingMultiplier(entry);
+  const multiplier = useBreakdown ? 1 : entryMultiplier;
   const parsed: { food: IndianFood; grams: number }[] = [];
   let totalGrams = 0;
   let unknownGrams = false;
@@ -376,11 +400,12 @@ function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | n
     totalGrams += grams * multiplier;
   }
   if (!parsed.length) {
-    const servingClause = parseClause(entry.serving.replace(/^\s*[\d.]+\s*[×x]\s*/i, ''));
+    const cleanedServing = entry.serving.replace(/^\s*[\d.]+\s*[×x]\s*/i, '');
+    const servingClause = parseBareWeightVolume(cleanedServing) ?? parseClause(cleanedServing);
     const food = matchIngredient(entry.name, index);
-    if (servingClause && food && ['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters', 'kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingClause.unit)) {
+    if (servingClause && food && WEIGHT_VOLUME_UNITS.has(servingClause.unit)) {
       const grams = clauseGrams({ ...servingClause, phrase: entry.name }, food);
-      if (grams) { parsed.push({ food, grams: grams * multiplier }); totalGrams = grams * multiplier; }
+      if (grams) { parsed.push({ food, grams: grams * entryMultiplier }); totalGrams = grams * entryMultiplier; }
     }
   }
   if (!parsed.length || totalGrams <= 0) {

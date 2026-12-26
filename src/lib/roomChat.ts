@@ -2658,8 +2658,10 @@ async function connectSharedSocket(gen: number): Promise<void> {
   const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
   const current = new WebSocket(url);
   socket = current;
+  let forceClosing = false;
   const forceCloseSocket = (target: WebSocket, onlyWhenNotReady: boolean) => {
     if (socket !== target || (onlyWhenNotReady && ready)) return;
+    forceClosing = true;
     try { target.close(); } catch { /* reconnect handles it */ }
     // Fallback cleanup/retry if a stalled native socket never emits onclose.
     if (stallFallbackTimer) clearTimeout(stallFallbackTimer);
@@ -2704,6 +2706,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
         lastPongAt = Date.now();
       }
       if (parsed.type === 'ready') {
+        if (forceClosing || current.readyState !== WebSocket.OPEN) return;
         if (authTimer) { clearTimeout(authTimer); authTimer = null; }
         if (stallFallbackTimer) { clearTimeout(stallFallbackTimer); stallFallbackTimer = null; }
         attempts = 0;

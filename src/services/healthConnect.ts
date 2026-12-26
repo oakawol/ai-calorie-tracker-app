@@ -652,13 +652,16 @@ export function seedHealthConnectPendingDeletes(accountId: string | undefined, r
   if (pendingDeleteCache.has(key)) return;
   try { pendingDeleteCache.set(key, parsePendingDeletes(raw)); } catch { /* Damaged outbox still errors on read. */ }
 }
-async function readPendingDeletes(accountId?: string): Promise<string[]> {
+async function readPendingDeletes(accountId?: string, expectedGen?: number): Promise<string[]> {
   const key = scope(accountId);
+  const gen = expectedGen ?? (cacheGeneration.get(key) ?? 0);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return [];
   const cached = pendingDeleteCache.get(key);
   if (cached) return [...cached];
+  const readGen = cacheGeneration.get(key) ?? 0;
   const loaded = await dedupeHealth(pendingDeleteInFlight, key, async current => {
     const value = parsePendingDeletes(await AsyncStorage.getItem(pendingDeleteKey(accountId)));
-    if (!current()) throw new Error('Pending Health Connect deletions read superseded.');
+    if (!current() || (cacheGeneration.get(key) ?? 0) !== readGen) throw new Error('Pending Health Connect deletions read superseded.');
     pendingDeleteCache.set(key, value);
     return value;
   });
@@ -672,28 +675,51 @@ async function storePendingDeletes(accountId: string | undefined, next: string[]
   if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   pendingDeleteCache.set(key, [...next]);
 }
-async function deleteMeal(module: HealthConnect, id: string, accountId?: string): Promise<void> {
-  await ensureWrite(module, 'Nutrition');
-  await module.deleteRecordsByUuids('Nutrition', [], [clientId('meal', id, accountId)]);
-}
-async function deleteWeightRecord(module: HealthConnect, date: string, accountId?: string): Promise<void> {
-  await ensureWrite(module, 'Weight');
-  await module.deleteRecordsByUuids('Weight', [], [clientId('weight', date, accountId)]);
-}
-async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
+async function deleteMeal(module: HealthConnect, id: string, accountId?: string, expectedGen?: number): Promise<boolean> {
   const key = scope(accountId);
-  const gen = cacheGeneration.get(key) ?? 0;
-  const pending = await readPendingDeletes(accountId);
+  const gen = expectedGen ?? (cacheGeneration.get(key) ?? 0);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+  await ensureWrite(module, 'Nutrition');
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+  await module.deleteRecordsByUuids('Nutrition', [], [clientId('meal', id, accountId)]);
+  return (cacheGeneration.get(key) ?? 0) === gen;
+}
+async function deleteWeightRecord(module: HealthConnect, date: string, accountId?: string, expectedGen?: number): Promise<boolean> {
+  const key = scope(accountId);
+  const gen = expectedGen ?? (cacheGeneration.get(key) ?? 0);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+  await ensureWrite(module, 'Weight');
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+  await module.deleteRecordsByUuids('Weight', [], [clientId('weight', date, accountId)]);
+  return (cacheGeneration.get(key) ?? 0) === gen;
+}
+async function clearPendingDelete(id: string, accountId?: string, expectedGen?: number): Promise<void> {
+  const key = scope(accountId);
+  const gen = expectedGen ?? (cacheGeneration.get(key) ?? 0);
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+  const pending = await readPendingDeletes(accountId, gen);
   if ((cacheGeneration.get(key) ?? 0) !== gen) return;
   if (!pending.includes(id)) return;
   await storePendingDeletes(accountId, pending.filter(item => item !== id), gen);
 }
 export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Promise<boolean> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   return ordered(async () => {
-    const module = await connected(accountId); if (!module) return false;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+    const module = await connected(accountId);
+    if (!module || (cacheGeneration.get(key) ?? 0) !== gen) return false;
     if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
-    if ((await readPendingDeletes(accountId)).includes(log.id)) { await deleteMeal(module, log.id, accountId); await clearPendingDelete(log.id, accountId); return true; }
+    const pending = await readPendingDeletes(accountId, gen);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+    if (pending.includes(log.id)) {
+      if (!await deleteMeal(module, log.id, accountId, gen)) return false;
+      if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+      await clearPendingDelete(log.id, accountId, gen);
+      return (cacheGeneration.get(key) ?? 0) === gen;
+    }
     await ensureWrite(module, 'Nutrition');
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
     const start = healthExportTimestamp(log); const end = new Date(start.getTime() + 60000);
     await module.insertRecords([{
       recordType: 'Nutrition', startTime: start.toISOString(), endTime: end.toISOString(), name: log.name,
@@ -705,7 +731,7 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
       ...healthConnectMealExtras(log),
       metadata: { clientRecordId: clientId('meal', log.id, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
-    return true;
+    return (cacheGeneration.get(key) ?? 0) === gen;
   });
 }
 export function removeMealFromHealthConnect(id: string, accountId?: string): Promise<void> {
@@ -714,13 +740,11 @@ export function removeMealFromHealthConnect(id: string, accountId?: string): Pro
   return ordered(async () => {
     if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
-    const pending = await readPendingDeletes(accountId);
+    const pending = await readPendingDeletes(accountId, gen);
     if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     if (!pending.includes(id)) {
-      const next = [...pending, id];
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      await storePendingDeletes(accountId, [...pending, id], gen);
       if ((cacheGeneration.get(key) ?? 0) !== gen) return;
-      pendingDeleteCache.set(key, next);
     }
     // Persist before the opt in check: deleting while disconnected
     // must still remove the old record when health connects again.
@@ -728,23 +752,33 @@ export function removeMealFromHealthConnect(id: string, accountId?: string): Pro
     if ((cacheGeneration.get(key) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
     if ((cacheGeneration.get(key) ?? 0) !== gen) return;
-    await deleteMeal(module, id, accountId);
+    if (!await deleteMeal(module, id, accountId, gen)) return;
     if ((cacheGeneration.get(key) ?? 0) !== gen) return;
-    await clearPendingDelete(id, accountId);
+    await clearPendingDelete(id, accountId, gen);
   });
 }
 export function flushHealthConnectDeletes(accountId?: string): Promise<void> {
+  const key = scope(accountId);
+  const gen = cacheGeneration.get(key) ?? 0;
   return ordered(async () => {
-    const module = await connected(accountId); if (!module) return;
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+    const module = await connected(accountId);
+    if (!module || (cacheGeneration.get(key) ?? 0) !== gen) return;
     const granted = await grantedPermissions(module, true, 10000).catch(() => []);
-    for (const id of await readPendingDeletes(accountId)) {
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+    const pending = await readPendingDeletes(accountId, gen);
+    if ((cacheGeneration.get(key) ?? 0) !== gen) return;
+    for (const id of pending) {
+      if ((cacheGeneration.get(key) ?? 0) !== gen) return;
       // A missing write part keeps its pending delete for later.
       // It must not block deletes for the allowed part.
       const recordType = id.startsWith('weight:') ? 'Weight' : 'Nutrition';
       if (!hasPermission(granted, 'write', recordType)) continue;
-      if (id.startsWith('weight:')) await deleteWeightRecord(module, id.slice(7), accountId);
-      else await deleteMeal(module, id, accountId);
-      await clearPendingDelete(id, accountId);
+      const deleted = id.startsWith('weight:')
+        ? await deleteWeightRecord(module, id.slice(7), accountId, gen)
+        : await deleteMeal(module, id, accountId, gen);
+      if (!deleted || (cacheGeneration.get(key) ?? 0) !== gen) return;
+      await clearPendingDelete(id, accountId, gen);
     }
   });
 }
@@ -758,48 +792,55 @@ export function removeWeightFromHealthConnect(date: string, accountId?: string):
   return ordered(async () => {
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     const pendingId = `weight:${date}`;
-    const pending = await readPendingDeletes(accountId);
+    const pending = await readPendingDeletes(accountId, gen);
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     if (!pending.includes(pendingId)) {
-      const next = [...pending, pendingId];
-      await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(next));
+      await storePendingDeletes(accountId, [...pending, pendingId], gen);
       if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
-      pendingDeleteCache.set(scopeKey, next);
     }
     if (!await optedIn(accountId)) return;
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     const module = await connected(accountId); if (!module) return;
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
-    await deleteWeightRecord(module, date, accountId);
+    if (!await deleteWeightRecord(module, date, accountId, gen)) return;
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
-    await clearPendingDelete(pendingId, accountId);
+    await clearPendingDelete(pendingId, accountId, gen);
   });
 }
 export function writeWeightToHealthConnect(log: WeightLog, accountId?: string): Promise<boolean> {
-  const key = `${scope(accountId)}:${log.date}`;
+  const scopeKey = scope(accountId);
+  const key = `${scopeKey}:${log.date}`;
+  const gen = cacheGeneration.get(scopeKey) ?? 0;
   bumpVersion(summaryVersion, key);
   summaryCache.delete(key);
   summaryInFlight.delete(key);
   return ordered(async () => {
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
     if (isImportedHealthWeight(log.note)) return true;
-    const module = await connected(accountId); if (!module) return false;
+    const module = await connected(accountId);
+    if (!module || (cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
     if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
     await ensureWrite(module, 'Weight');
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
     // The same calendar date is intentionally reused when the user
     // logs a new weigh-in after deleting the old one offline. Retire
     // the outstanding native deletion before saving the replacement;
     // otherwise the next automatic sync deletes the replacement and
     // its unchanged export fingerprint prevents it being restored.
     const pendingId = `weight:${log.date}`;
-    if ((await readPendingDeletes(accountId)).includes(pendingId)) {
-      await deleteWeightRecord(module, log.date, accountId);
-      await clearPendingDelete(pendingId, accountId);
+    const pending = await readPendingDeletes(accountId, gen);
+    if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
+    if (pending.includes(pendingId)) {
+      if (!await deleteWeightRecord(module, log.date, accountId, gen)) return false;
+      if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
+      await clearPendingDelete(pendingId, accountId, gen);
+      if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return false;
     }
     await module.insertRecords([{
       recordType: 'Weight', time: parseLocalDate(log.date).toISOString(),
       weight: { value: log.weight, unit: 'kilograms' },
       metadata: { clientRecordId: clientId('weight', log.date, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
-    return true;
+    return (cacheGeneration.get(scopeKey) ?? 0) === gen;
   });
 }

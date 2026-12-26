@@ -101,12 +101,30 @@ export function cacheableMessages<T extends CacheMessageLike>(messages: T[]): T[
   return tail.map(copyCacheable);
 }
 
-// Server sequence decides order when both rows carry one.
-// Time alone cannot order two rows from the same millisecond.
+function messageOrderRank(message: CacheMessageLike): 0 | 1 | 2 {
+  if (message.queued) return 2;
+  return typeof message.seq === 'number' && Number.isFinite(message.seq) ? 0 : 1;
+}
+
+function finiteTimestamp(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+// Strict 3-tier total order: server-sequenced (0), unsequenced server (1),
+// then queued (2). Compare rank, then finite seq, then finite createdAt
+// without subtraction so NaN/Infinity cannot break transitivity.
 export function compareMessageOrder(a: CacheMessageLike, b: CacheMessageLike): number {
-  if (typeof a.seq === 'number' && typeof b.seq === 'number' && a.seq !== b.seq) return a.seq - b.seq;
-  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-  if (typeof a.seq === 'number' && typeof b.seq === 'number') return a.seq - b.seq;
+  const rankA = messageOrderRank(a);
+  const rankB = messageOrderRank(b);
+  if (rankA !== rankB) return rankA - rankB;
+  if (rankA === 0) {
+    const seqA = a.seq as number;
+    const seqB = b.seq as number;
+    if (seqA !== seqB) return seqA < seqB ? -1 : 1;
+  }
+  const timeA = finiteTimestamp(a.createdAt);
+  const timeB = finiteTimestamp(b.createdAt);
+  if (timeA !== timeB) return timeA < timeB ? -1 : 1;
   return 0;
 }
 
@@ -377,13 +395,11 @@ export function updateHistoryGaps<T extends CacheMessageLike>(
     const successor = oldestMessage(
       loaded.filter(message => compareMessageOrder(message, pageNewest) > 0),
     );
-    const covered = (from: T, to: T) => next.some(gap => (
-      compareMessageOrder(gapAfterBoundary(gap), from) >= 0
-      && compareMessageOrder(gapBeforeBoundary(gap), to) <= 0
-    ) || gaps.some(gap => (
+    const covers = (gap: HistoryGap, from: T, to: T) =>
       compareMessageOrder(gapAfterBoundary(gap), from) <= 0
-      && compareMessageOrder(gapBeforeBoundary(gap), to) >= 0
-    )));
+      && compareMessageOrder(gapBeforeBoundary(gap), to) >= 0;
+    const covered = (from: T, to: T) =>
+      next.some(gap => covers(gap, from, to)) || gaps.some(gap => covers(gap, from, to));
     if (predecessor
       && options.hasMoreBefore !== false
       && options.connectsBeforeId !== predecessor.id

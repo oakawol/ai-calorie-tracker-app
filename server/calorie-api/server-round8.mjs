@@ -81,8 +81,7 @@ export class MemoryRateLimiter {
     this.buckets = new Map();
   }
 
-  allow(key, limit, windowMs) {
-    const at = this.now();
+  #allowAt(key, limit, windowMs, at) {
     const existing = this.buckets.get(key);
     if (existing && at - existing.start <= windowMs) {
       this.buckets.delete(key);
@@ -107,6 +106,27 @@ export class MemoryRateLimiter {
       if (!removed) this.buckets.delete(this.buckets.keys().next().value);
     }
     this.buckets.set(key, { count: 1, start: at, windowMs });
+    return true;
+  }
+
+  allow(key, limit, windowMs) {
+    return this.#allowAt(key, limit, windowMs, this.now());
+  }
+
+  allowAll(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    const at = this.now();
+    const planned = new Map();
+    for (const [key, limit, windowMs] of list) {
+      const existing = this.buckets.get(key);
+      const baseCount = existing && at - existing.start <= windowMs ? existing.count : 0;
+      const nextCount = (planned.has(key) ? planned.get(key) : baseCount) + 1;
+      if (nextCount > limit) return false;
+      planned.set(key, nextCount);
+    }
+    for (const [key, limit, windowMs] of list) {
+      this.#allowAt(key, limit, windowMs, at);
+    }
     return true;
   }
 }

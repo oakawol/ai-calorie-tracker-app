@@ -702,16 +702,39 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     const generation = generationRef.current;
     clearTimer();
     void hapticStrongSelection();
-    if (liveMode && liveFailedRef.current) {
+    const finishFailedLive = async () => {
       stopNative();
-      await transcribeRecorded(generation);
+      if (pcmChunksRef.current.length || recordedPayloadRef.current) {
+        await transcribeRecorded(generation);
+        return;
+      }
+      const heard = liveTranscriptText(finalRef.current, interimRef.current).trim();
+      if (heard) {
+        finalRef.current = heard;
+        interimRef.current = '';
+        setTranscript(heard);
+        setStage('check');
+        setBusy(false);
+        clearAudio();
+        void hapticStrongSelection();
+        return;
+      }
+      closeSocket();
+      generationRef.current += 1;
+      setRecordingState('starting');
+      recordingStateRef.current = 'starting';
+      setStage('idle');
+      setBusy(false);
+      setError('No meal was understood. Please record again.');
+    };
+    if (liveMode && liveFailedRef.current) {
+      await finishFailedLive();
       return;
     }
     if (liveMode) {
       flushMic();
       if (liveFailedRef.current) {
-        stopNative();
-        await transcribeRecorded(generation);
+        await finishFailedLive();
         return;
       }
       let endSent = false;
@@ -792,7 +815,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         setError(caught instanceof Error ? caught.message : 'The recording could not be read. Tap Retry.');
       }
     }
-  }, [clearTimer, discardRecordedUri, finishLive, flushMic, liveMode, stage, stopNative, transcribeRecorded]);
+  }, [clearAudio, clearTimer, closeSocket, discardRecordedUri, finishLive, flushMic, liveMode, stage, stopNative, transcribeRecorded]);
   const stopListeningRef = useRef(stopListening);
   stopListeningRef.current = stopListening;
 
