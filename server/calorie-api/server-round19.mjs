@@ -282,32 +282,24 @@ export const SECRET_UNREAD_SQL = `SELECT COUNT(*) AS count FROM (
   )`;
 
 // ------------------------------------------------------------------
-// Room summary aggregate. One query replaces the separate image
-// count, large album and first unread reads. Every predicate is the
-// same as before, including the delete for me exclusion, so secret
-// and hidden summaries keep their exact shape. The bare id and
-// created_at columns ride the MIN(rowid) row in SQLite.
-//
-// The large album scan only runs while the capped image count is
-// under 50. At 50 the summary is already a large album, so the
-// GROUP BY album scan over every image in the room would be pure
-// waste. SQLite CASE short circuits, so the ELSE subquery never
-// runs once the count reaches 50, and large_album reads 1 exactly
-// as the summary OR with image_count >= 50 produced before.
-export const ROOM_SUMMARY_AGGREGATE_SQL = `WITH image_totals AS MATERIALIZED (
-    SELECT COUNT(*) AS image_count FROM (
-      SELECT 1 FROM room_messages
-      WHERE room_id = ? AND kind = 'image' AND deleted = 0
-        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
-      LIMIT 50
-    )
+// Room summary aggregate: materialize at most 50 visible images once.
+// If the cap is reached the room is already heavy; otherwise those
+// rows are the complete visible image set and can answer the album
+// threshold without another scan of the room's text or media history.
+// The bare id and created_at columns ride SQLite's MIN(rowid) row.
+export const ROOM_SUMMARY_AGGREGATE_SQL = `WITH visible_images AS MATERIALIZED (
+    SELECT user_id, album_id FROM room_messages
+    WHERE room_id = ? AND kind = 'image' AND deleted = 0
+      AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
+    LIMIT 50
+  ), image_totals AS MATERIALIZED (
+    SELECT COUNT(*) AS image_count FROM visible_images
   )
   SELECT
     (SELECT image_count FROM image_totals) AS image_count,
     CASE WHEN (SELECT image_count FROM image_totals) >= 50 THEN 1
-      ELSE EXISTS (SELECT 1 FROM room_messages
-        WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND album_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)
+      ELSE EXISTS (SELECT 1 FROM visible_images
+        WHERE album_id IS NOT NULL
         GROUP BY user_id, album_id
         HAVING COUNT(*) >= 10
         LIMIT 1)

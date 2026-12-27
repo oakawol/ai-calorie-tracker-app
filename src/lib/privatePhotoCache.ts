@@ -52,7 +52,22 @@ const pendingRemovals = new Map<string, { cancelled: boolean }>();
  * Diary lists render many meal photos. Listing the folder for each one
  * blocked the render thread. Writes, prunes and clears refresh it.
  */
-const directoryIndex = new Map<string, File[]>();
+type IndexedPhoto = { file: File; storedAt: number };
+type PhotoIndex = Map<string, IndexedPhoto>;
+const directoryIndex = new Map<string, PhotoIndex>();
+
+function indexFiles(files: File[]): PhotoIndex {
+  const index: PhotoIndex = new Map();
+  for (const file of files) {
+    const parsed = parsePrivatePhotoCacheFileName(file.name);
+    if (!parsed) continue;
+    const previous = index.get(parsed.identity);
+    if (!previous || parsed.storedAt > previous.storedAt) {
+      index.set(parsed.identity, { file, storedAt: parsed.storedAt });
+    }
+  }
+  return index;
+}
 
 function setMemory(key: string, uri: string): void {
   misses.delete(key);
@@ -88,7 +103,10 @@ function addMiss(key: string): void {
 }
 
 export function setActivePrivatePhotoCacheAccount(accountId: string | null): void {
-  activeAccountId = accountId || null;
+  const next = accountId || null;
+  if (activeAccountId === next) return;
+  if (activeAccountId) cancelAccountDownloads(activeAccountId);
+  activeAccountId = next;
 }
 
 export function activePrivatePhotoCacheAccount(): string | null {
@@ -116,22 +134,34 @@ function ensureDirectory(directory: Directory): void {
   if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
 }
 
-function listRawFiles(directory: Directory | null): File[] {
-  if (!directory) return [];
+function tryListRawFiles(directory: Directory | null): File[] | null {
+  if (!directory) return Platform.OS === 'web' ? [] : null;
   try {
     if (!directory.exists) return [];
     return directory.list().filter((item): item is File => item instanceof File);
   } catch {
-    return [];
+    return null;
   }
 }
 
-function indexedFiles(accountId: string): File[] {
+function listRawFiles(directory: Directory | null): File[] {
+  return tryListRawFiles(directory) ?? [];
+}
+
+function indexedFiles(accountId: string): PhotoIndex | null {
   const cached = directoryIndex.get(accountId);
   if (cached) return cached;
-  const files = listRawFiles(accountDirectory(accountId)).filter(file => (file.size ?? 0) > 0);
-  directoryIndex.set(accountId, files);
-  return files;
+  const files = tryListRawFiles(accountDirectory(accountId));
+  if (!files) return null;
+  // A transient native listing/stat failure is not a confirmed cache miss.
+  // Only memoize a complete, valid listing.
+  try {
+    const index = indexFiles(files.filter(file => (file.size ?? 0) > 0));
+    directoryIndex.set(accountId, index);
+    return index;
+  } catch {
+    return null;
+  }
 }
 
 function deleteFile(file: File): void {
@@ -169,7 +199,9 @@ export function cachedPrivatePhotoUriSync(
   const remembered = rememberedUri(key);
   if (remembered) return remembered;
   if (misses.has(key)) return null;
-  const file = findPrivatePhotoCacheFile(indexedFiles(account), photoId);
+  const index = indexedFiles(account);
+  if (!index) return null;
+  const file = index.get(privatePhotoCacheIdentity(photoId))?.file;
   if (!file) {
     addMiss(key);
     return null;
@@ -182,13 +214,23 @@ export function cachedPrivatePhotoUriSync(
 // files a crash mid write can leave behind. Returns the survivors and
 // refreshes the directory index from the same single listing.
 function pruneAccount(accountId: string): File[] {
-  const rawFiles = listRawFiles(accountDirectory(accountId));
+  const rawFiles = tryListRawFiles(accountDirectory(accountId));
+  if (!rawFiles) {
+    directoryIndex.delete(accountId);
+    return [];
+  }
   const deleted = new Set<File>();
   const prunedIdentities = new Set<string>();
+  const positiveFiles: File[] = [];
   for (const file of rawFiles) {
     const tmp = file.name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
-    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { deleteFile(file); deleted.add(file); }
-    else if (file.size === 0) {
+    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) {
+      deleteFile(file);
+      deleted.add(file);
+      continue;
+    }
+    const size = file.size;
+    if (size === 0) {
       const parsed = parsePrivatePhotoCacheFileName(file.name);
       if (parsed) {
         deleteFile(file);
@@ -198,8 +240,9 @@ function pruneAccount(accountId: string): File[] {
         prunedIdentities.add(parsed.identity);
       }
     }
+    if (!deleted.has(file) && (size ?? 0) > 0) positiveFiles.push(file);
   }
-  const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
+  const files = positiveFiles;
   for (const file of privatePhotoCacheFilesToPrune(files)) {
     const parsed = parsePrivatePhotoCacheFileName(file.name);
     deleteFile(file);
@@ -216,7 +259,7 @@ function pruneAccount(accountId: string): File[] {
       }
     }
   }
-  directoryIndex.set(accountId, survivors);
+  directoryIndex.set(accountId, indexFiles(survivors));
   return survivors;
 }
 
@@ -290,7 +333,7 @@ export async function loadCachedPrivatePhotoUri(
   const key = privatePhotoCacheMemoryKey(account, photoId);
   const remembered = rememberedUri(key);
   if (remembered) return remembered;
-  const stored = findPrivatePhotoCacheFile(indexedFiles(account), photoId);
+  const stored = indexedFiles(account)?.get(privatePhotoCacheIdentity(photoId))?.file;
   if (stored) {
     setMemory(key, stored.uri);
     return stored.uri;
@@ -360,20 +403,31 @@ export function removeCachedPrivatePhoto(
   if (removed) directoryIndex.delete(account);
 }
 
+// Invalidate the request itself before dropping its dedupe entry.
+// Returning to the same owner must not join the abandoned request.
+function cancelAccountDownloads(accountId: string): void {
+  const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
+  for (const [key, removal] of pendingRemovals) {
+    if (key.startsWith(prefix)) {
+      removal.cancelled = true;
+      pendingRemovals.delete(key);
+      pending.delete(key);
+    }
+  }
+}
+
 // Logout, account switch and account deletion remove that account
 // folder, its memory entries and any download still in flight.
 export function clearPrivatePhotoCache(accountId: string | null | undefined): void {
   if (!accountId) return;
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
+  cancelAccountDownloads(accountId);
   const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
   for (const key of [...memory.keys()]) {
     if (key.startsWith(prefix)) forgetMemory(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(prefix)) misses.delete(key);
-  }
-  for (const key of [...pending.keys()]) {
-    if (key.startsWith(prefix)) pending.delete(key);
   }
   directoryIndex.delete(accountId);
   const directory = accountDirectory(accountId);

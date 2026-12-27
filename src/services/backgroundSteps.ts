@@ -364,10 +364,13 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
   goal = validGoal(goal);
   const epoch = configEpoch;
   if (Platform.OS === 'web') throw new Error('Background Steps works in the iOS and Android app.');
-  if (!await requestNotificationPermission()) {
+  const permission = await requestNotificationPermission();
+  if (!configStillCurrent(epoch)) return 'Background Steps is off.';
+  if (!permission) {
     throw new Error('Notification permission was not granted. Allow Oakawol notifications in phone Settings, then try again.');
   }
   const health = await getHealthStatus(accountId);
+  if (!configStillCurrent(epoch)) return 'Background Steps is off.';
   if (!health.enabled) {
     throw new Error(Platform.OS === 'android'
       ? 'Connect Health Connect first.'
@@ -379,10 +382,13 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
 
   if (Platform.OS === 'android') {
     const background = await getHealthConnectBackgroundStatus();
+    if (!configStillCurrent(epoch)) return 'Background Steps is off.';
     if (background.featureAvailable === false) {
       throw new Error('Background read is unavailable in this Health Connect version.');
     }
-    if (!await requestHealthConnectBackgroundAccess()) {
+    const granted = await requestHealthConnectBackgroundAccess();
+    if (!configStillCurrent(epoch)) return 'Background Steps is off.';
+    if (!granted) {
       throw new Error('Allow background read in Health Connect, then try again.');
     }
     const result = await enqueueAndroid(async () => {
@@ -444,7 +450,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     const subscription = iosSubscription as { remove: () => void } | null;
     try {
       const written = await writeConfig({ enabled: true, goal, accountId }, epoch);
-      if (!written.enabled) {
+      if (!written.enabled || !configStillCurrent(epoch)) {
         subscription?.remove();
         if (iosSubscription === subscription) iosSubscription = null;
         await module.clearBackgroundTypes().catch(() => false);
@@ -511,16 +517,20 @@ async function unregisterAndroidTask(): Promise<void> {
   } catch { /* already unregistered */ }
 }
 
-async function pauseBackgroundStepsMechanism(epoch: number = configEpoch, disableDelivery = false): Promise<void> {
+async function pauseBackgroundStepsMechanism(
+  epoch: number = configEpoch,
+  disableDelivery = false,
+  current: () => boolean = () => configStillCurrent(epoch),
+): Promise<void> {
   if (Platform.OS === 'android') {
     await enqueueAndroid(async () => {
-      if (!configStillCurrent(epoch)) return;
+      if (!current()) return;
       await unregisterAndroidTask();
     });
   }
   if (Platform.OS === 'ios') {
     await enqueueIos(async module => {
-      if (!configStillCurrent(epoch)) return;
+      if (!current()) return;
       iosSubscription?.remove();
       iosSubscription = null;
       await module.clearBackgroundTypes().catch(() => false);
@@ -529,33 +539,52 @@ async function pauseBackgroundStepsMechanism(epoch: number = configEpoch, disabl
   }
 }
 
+let backgroundSyncGeneration = 0;
+let pendingGoalWrites = 0;
+
 export async function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
   setBackgroundStepsAccount(accountId);
   goal = validGoal(goal);
   const epoch = configEpoch;
+  const generation = ++backgroundSyncGeneration;
+  const current = () => configStillCurrent(epoch) && backgroundSyncGeneration === generation;
+  const priorGoalWritePending = pendingGoalWrites > 0;
   if (Platform.OS === 'web') return;
   try {
     const config = await readConfig();
-    if (!config.enabled || !configStillCurrent(epoch)) return;
+    if (!config.enabled || !current()) return;
     // Background steps belong to the account that turned them on. A logout
     // or account switch must not inherit the opt-in, goal or step history.
     if (config.accountId !== accountId) {
-      await pauseBackgroundStepsMechanism(epoch);
+      await pauseBackgroundStepsMechanism(epoch, false, current);
       return;
     }
     const health = await getHealthStatus(accountId).catch(() => null);
-    if (!configStillCurrent(epoch)) return;
+    if (!current()) return;
     if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
-      await pauseBackgroundStepsMechanism(epoch);
+      await pauseBackgroundStepsMechanism(epoch, false, current);
       return;
     }
-    if (config.goal !== goal) {
-      await writeConfig({ goal, accountId }, epoch);
+    if (config.goal !== goal || priorGoalWritePending) {
+      // A slower health read from an earlier goal must not overwrite a
+      // newer tap. If an old native write already started, re-read in
+      // the same config queue even when the goal matches the earlier
+      // read, so a quick change back to the original goal still wins.
+      pendingGoalWrites += 1;
+      try {
+        await enqueueConfig(async () => {
+          const { config: latest } = await readConfigRaw();
+          if (!current() || !latest.enabled || latest.accountId !== accountId || latest.goal === goal) return;
+          await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify({ ...latest, goal }));
+        });
+      } finally {
+        pendingGoalWrites -= 1;
+      }
     }
-    if (!configStillCurrent(epoch)) return;
+    if (!current()) return;
     if (Platform.OS === 'android') {
       await enqueueAndroid(async () => {
-        if (!configStillCurrent(epoch) || await androidTaskRegistered() || !configStillCurrent(epoch)) return;
+        if (!current() || await androidTaskRegistered() || !current()) return;
         await registerAndroidTask().catch(() => undefined);
         if (!configStillCurrent(epoch)) {
           // A newer owner with an enabled config uses this same task and
@@ -571,9 +600,9 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
       // or the module-load subscribe raced): re-configure natively,
       // then subscribe so any queued wake event still flushes.
       await enqueueIos(async module => {
-        if (iosSubscription || !configStillCurrent(epoch)) return;
+        if (iosSubscription || !current()) return;
         await module.configureBackgroundTypes([STEP_TYPE], module.UpdateFrequency.hourly);
-        if (!configStillCurrent(epoch)) {
+        if (!current()) {
           await module.clearBackgroundTypes().catch(() => false);
           return;
         }

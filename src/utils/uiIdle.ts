@@ -11,40 +11,43 @@ export function scheduleAfterUiIdle(run: () => void, maxWaitMs = 4000): () => vo
   let task: ReturnType<typeof InteractionManager.runAfterInteractions> | null = null;
   let fallback: ReturnType<typeof setTimeout> | null = null;
   let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
-  const clear = () => {
+  let generation = 0;
+  const stopWindow = () => {
+    generation++;
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
     task?.cancel();
     task = null;
     if (fallback !== null) clearTimeout(fallback);
     fallback = null;
+  };
+  const clear = () => {
+    stopWindow();
     subscription?.remove();
     subscription = null;
   };
   const backgrounded = () => AppState.currentState === 'background' || AppState.currentState === 'inactive';
-  const fire = () => {
-    if (done) return;
-    clear();
-    if (backgrounded()) {
-      subscription = AppState.addEventListener('change', state => { if (state === 'active') start(); });
-      return;
-    }
-    done = true;
-    run();
-  };
   const start = () => {
-    if (done) return;
-    clear();
-    if (backgrounded()) {
-      subscription = AppState.addEventListener('change', state => { if (state === 'active') start(); });
-      return;
-    }
+    if (done || backgrounded() || fallback !== null) return;
+    const token = generation;
+    const fire = () => {
+      if (done || generation !== token) return;
+      if (backgrounded()) { stopWindow(); return; }
+      done = true;
+      clear();
+      run();
+    };
     frame = requestAnimationFrame(() => {
+      if (done || generation !== token) return;
       frame = null;
-      task = InteractionManager.runAfterInteractions(() => { task = null; fire(); });
+      task = InteractionManager.runAfterInteractions(fire);
     });
     fallback = setTimeout(fire, maxWaitMs);
   };
+  subscription = AppState.addEventListener('change', state => {
+    if (state === 'active') start();
+    else if (state === 'inactive' || state === 'background') stopWindow();
+  });
   start();
   return () => { done = true; clear(); };
 }
@@ -74,7 +77,12 @@ export function enqueueIdleWork(run: () => Promise<void>): () => void {
   idleQueue.push(job);
   drainIdleQueue();
   return () => {
+    if (job.cancelled) return;
     job.cancelled = true;
+    // A suspended app can hold the head job indefinitely. Release other
+    // cancelled route closures immediately instead of waiting for that job.
+    const queuedIndex = idleQueue.indexOf(job);
+    if (queuedIndex !== -1) idleQueue.splice(queuedIndex, 1);
     if (runningJob === job && job.cancelSchedule) {
       job.cancelSchedule();
       job.cancelSchedule = undefined;

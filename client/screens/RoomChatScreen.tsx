@@ -3892,6 +3892,13 @@ export default function RoomChatScreen() {
       if (!searchViewportRef.current || searchViewportRef.current.token !== renderedOpeningToken || searchViewportRef.current.restoring) {
         searchViewportRef.current = { roomId: activeRoomId, token: renderedOpeningToken, intent: manualJumpRequestRef.current,
           offset: listOffsetYRef.current, atEnd: trulyAtEndRef.current, limit: heavyDisplayLimit, restoring: false };
+        // A fling from history may never end after the list switches to
+        // search results. Search gestures must not pause the real chat.
+        if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
+        chatScrollResumeRef.current = null;
+        chatDraggingRef.current = false;
+        setChatScrolling(false);
+        cancelComposerFollow();
         // Never merge a new viewport with one source's old pre-search
         // coverage. Keep lastViewableRef as the last genuine history view.
         viewableBySourceRef.current = null;
@@ -11128,21 +11135,21 @@ export default function RoomChatScreen() {
           setChatScrolling(true);
         }}
         onScrollEndDrag={() => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
           // A fling continues as momentum after the finger lifts, so do
           // not resume the wallpaper yet. onMomentumScrollBegin cancels
           // this delayed resume; a slow drag with no momentum resumes
           // after the beat instead of staying paused.
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           chatScrollResumeRef.current = setTimeout(() => {
-            if (openRoomTokenRef.current !== renderedOpeningToken) return;
+            if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
             chatScrollResumeRef.current = null;
             chatDraggingRef.current = false;
             setChatScrolling(false);
           }, 120);
         }}
         onMomentumScrollBegin={() => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
           // A native programmatic text glide is not a user history drag.
           // onScrollBeginDrag cancels this flag before a real finger fling.
           if (Platform.OS === 'android' && androidProgrammaticFollowRef.current) return;
@@ -11151,7 +11158,7 @@ export default function RoomChatScreen() {
           setChatScrolling(true);
         }}
         onMomentumScrollEnd={() => {
-          if (openRoomTokenRef.current !== renderedOpeningToken) return;
+          if (openRoomTokenRef.current !== renderedOpeningToken || showRoomSearch || showRoomSearchRef.current) return;
           androidProgrammaticFollowRef.current = false;
           if (chatScrollResumeRef.current) clearTimeout(chatScrollResumeRef.current);
           chatScrollResumeRef.current = null;

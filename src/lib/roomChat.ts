@@ -2891,7 +2891,8 @@ export async function roomVideoSource(
   if (message && !options?.skipCache) {
     const saved = roomMediaCachedUriSync(roomId, message);
     if (saved) return { uri: saved, headers: {} };
-    if (options?.primeCache !== false && (message.previewBytes || message.bytes || 0) <= 50 * 1024 * 1024) {
+    const playbackBytes = message.previewBytes || message.bytes || 0;
+    if (options?.primeCache !== false && playbackBytes > 0 && playbackBytes <= 50 * 1024 * 1024) {
       // First open streams at once and saves the stored file in background.
       // Later opens play from the phone with no download.
       void roomVideoFileUri(roomId, message).catch(() => undefined);

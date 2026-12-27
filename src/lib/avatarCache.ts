@@ -8,7 +8,6 @@ import {
   avatarCacheFileName,
   avatarCacheIdentity,
   avatarCacheMemoryKey,
-  newestAvatarCacheFile,
   type AvatarCacheKind,
 } from '../../shared/avatarCacheLogic';
 
@@ -45,11 +44,18 @@ function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
  * Chat lists render many avatars. Listing the folder for each one blocked
  * the render thread. Writes and clears invalidate the index.
  */
-const directoryIndex = new Map<string, File[]>();
+type AvatarDirectoryIndex = {
+  byName: Map<string, File>;
+  newest: Map<string, { file: File; version: number }>;
+};
+const directoryIndex = new Map<string, AvatarDirectoryIndex>();
 const DIRECTORY_INDEX_ACCOUNT_LIMIT = 4;
 
 export function setActiveAvatarCacheAccount(accountId: string | null): void {
-  activeAccountId = accountId || null;
+  const next = accountId || null;
+  if (activeAccountId === next) return;
+  if (activeAccountId) invalidateAvatarDownloads(activeAccountId);
+  activeAccountId = next;
 }
 
 export function activeAvatarCacheAccount(): string | null {
@@ -69,7 +75,7 @@ function ensureDirectory(directory: Directory): void {
   if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
 }
 
-function indexedFiles(accountId: string): File[] {
+function indexedFiles(accountId: string): AvatarDirectoryIndex | null {
   const cached = directoryIndex.get(accountId);
   if (cached) {
     directoryIndex.delete(accountId);
@@ -77,35 +83,48 @@ function indexedFiles(accountId: string): File[] {
     return cached;
   }
   const directory = accountDirectory(accountId);
-  let files: File[] = [];
+  if (!directory && Platform.OS !== 'web') return null;
+  const index: AvatarDirectoryIndex = { byName: new Map(), newest: new Map() };
   try {
     if (directory?.exists) {
-      files = directory.list().filter((item): item is File => item instanceof File && (item.size ?? 0) > 0);
+      for (const item of directory.list()) {
+        if (!(item instanceof File) || !((item.size ?? 0) > 0)) continue;
+        const name = item.name;
+        index.byName.set(name, item);
+        const match = /^((?:profile|group)-[a-z0-9]+)-(.+)$/.exec(name);
+        if (!match) continue;
+        const version = Number.parseInt(match[2]!.split('.')[0] || '', 10);
+        if (!Number.isFinite(version) || version < 0) continue;
+        const identity = match[1]!;
+        const previous = index.newest.get(identity);
+        if (!previous || previous.version < version) index.newest.set(identity, { file: item, version });
+      }
     }
   } catch {
-    files = [];
+    // A transient native listing/stat failure is not an empty cache.
+    return null;
   }
-  directoryIndex.set(accountId, files);
+  directoryIndex.set(accountId, index);
   while (directoryIndex.size > DIRECTORY_INDEX_ACCOUNT_LIMIT) {
     const oldest = directoryIndex.keys().next().value;
     if (oldest === undefined) break;
     directoryIndex.delete(oldest);
   }
-  return files;
+  return index;
 }
 
-function exactFile(accountId: string, kind: AvatarCacheKind, id: string, version: number): File | null {
-  const files = indexedFiles(accountId);
+function exactFile(index: AvatarDirectoryIndex | null, kind: AvatarCacheKind, id: string, version: number): File | null {
+  if (!index) return null;
   for (const extension of AVATAR_CACHE_EXTENSIONS) {
     const name = avatarCacheFileName(kind, id, version, extension);
-    const file = files.find(item => item.name === name);
+    const file = index.byName.get(name);
     if (file) return file;
   }
   return null;
 }
 
-function newestStoredFile(accountId: string, kind: AvatarCacheKind, id: string): File | null {
-  return newestAvatarCacheFile(indexedFiles(accountId), kind, id);
+function newestStoredFile(index: AvatarDirectoryIndex | null, kind: AvatarCacheKind, id: string) {
+  return index?.newest.get(avatarCacheIdentity(kind, id)) ?? null;
 }
 
 function storedVersion(file: File, kind: AvatarCacheKind, id: string): number {
@@ -114,9 +133,9 @@ function storedVersion(file: File, kind: AvatarCacheKind, id: string): number {
 
 // Historical message references must not fetch/replace a newer profile
 // photo already available for this same identity.
-function currentStoredFile(accountId: string, kind: AvatarCacheKind, id: string, version: number): File | null {
-  const newest = newestStoredFile(accountId, kind, id);
-  return newest && storedVersion(newest, kind, id) >= version ? newest : null;
+function currentStoredFile(index: AvatarDirectoryIndex | null, kind: AvatarCacheKind, id: string, version: number): File | null {
+  const newest = newestStoredFile(index, kind, id);
+  return newest && newest.version >= version ? newest.file : null;
 }
 
 function forgetIdentity(accountId: string, kind: AvatarCacheKind, id: string): void {
@@ -133,7 +152,7 @@ export function cachedAvatarUriSync(
   version: number | null | undefined,
   accountId: string | null | undefined = activeAccountId,
 ): string | null {
-  if (!accountId || !id || !version) return null;
+  if (!accountId || activeAccountId !== accountId || !id || !version) return null;
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
   if (remembered) { setBounded(memory, key, remembered); return remembered; }
@@ -142,7 +161,10 @@ export function cachedAvatarUriSync(
     setBounded(fallbackMemory, key, fallback);
     return fallback;
   }
-  const file = currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version) ?? newestStoredFile(accountId, kind, id);
+  const index = indexedFiles(accountId);
+  if (!index) return null;
+  const file = currentStoredFile(index, kind, id, version) ?? exactFile(index, kind, id, version)
+    ?? newestStoredFile(index, kind, id)?.file;
   if (!file) {
     setBounded(fallbackMemory, key, null);
     return null;
@@ -161,9 +183,10 @@ export function hasExactCachedAvatar(
   version: number | null | undefined,
   accountId: string | null | undefined = activeAccountId,
 ): boolean {
-  if (!accountId || !id || !version) return false;
+  if (!accountId || activeAccountId !== accountId || !id || !version) return false;
   if (memory.has(avatarCacheMemoryKey(accountId, kind, id, version))) return true;
-  return Boolean(currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version));
+  const index = indexedFiles(accountId);
+  return Boolean(currentStoredFile(index, kind, id, version) ?? exactFile(index, kind, id, version));
 }
 
 function pruneOlderVersions(directory: Directory, kind: AvatarCacheKind, id: string, keepName: string, version: number): void {
@@ -188,11 +211,12 @@ export async function loadCachedAvatarUri(
   download: () => Promise<AvatarDownload>,
   accountId: string | null | undefined = activeAccountId,
 ): Promise<string> {
-  if (!accountId) throw new Error('Sign in again.');
+  if (!accountId || activeAccountId !== accountId) throw new Error('Sign in again.');
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
   if (remembered) { setBounded(memory, key, remembered); return remembered; }
-  const stored = currentStoredFile(accountId, kind, id, version) ?? exactFile(accountId, kind, id, version);
+  const index = indexedFiles(accountId);
+  const stored = currentStoredFile(index, kind, id, version) ?? exactFile(index, kind, id, version);
   if (stored) {
     setBounded(memory, key, stored.uri);
     fallbackMemory.delete(key);
@@ -203,9 +227,9 @@ export async function loadCachedAvatarUri(
   const generation = accountGeneration.get(accountId) ?? 0;
   const job = (async () => {
     const { bytes, mimeType } = await download();
-    if ((accountGeneration.get(accountId) ?? 0) !== generation) throw new Error('Account changed.');
+    if (activeAccountId !== accountId || (accountGeneration.get(accountId) ?? 0) !== generation) throw new Error('Account changed.');
     // A newer download may have completed while this older request waited.
-    const current = currentStoredFile(accountId, kind, id, version);
+    const current = currentStoredFile(indexedFiles(accountId), kind, id, version);
     if (current) return current.uri;
     if (!bytes.length) throw new Error('This photo is not available.');
     const directory = accountDirectory(accountId);
@@ -246,18 +270,22 @@ export async function loadCachedAvatarUri(
   }
 }
 
+function invalidateAvatarDownloads(accountId: string): void {
+  accountGeneration.set(accountId, (accountGeneration.get(accountId) ?? 0) + 1);
+  for (const key of pending.keys()) {
+    if (key.startsWith(`${accountId}|`)) pending.delete(key);
+  }
+}
+
 // Logout, account switch and account deletion remove that account folder.
 export function clearAvatarCache(accountId: string | null | undefined): void {
   if (!accountId) return;
-  accountGeneration.set(accountId, (accountGeneration.get(accountId) ?? 0) + 1);
+  invalidateAvatarDownloads(accountId);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|`)) memory.delete(key);
   }
   for (const key of [...fallbackMemory.keys()]) {
     if (key.startsWith(`${accountId}|`)) fallbackMemory.delete(key);
-  }
-  for (const key of [...pending.keys()]) {
-    if (key.startsWith(`${accountId}|`)) pending.delete(key);
   }
   directoryIndex.delete(accountId);
   const directory = accountDirectory(accountId);

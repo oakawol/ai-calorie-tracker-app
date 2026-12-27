@@ -88,6 +88,17 @@ const persistChains = new Map<string, Promise<void>>();
 // from an upload that was in flight must not recreate the
 // storage key after the clear removed it.
 const clearedVideoAccounts = new Set<string>();
+// Failed bridge writes can have committed before throwing. Keep an
+// uncertain copy out of the sending queue in this process and retain its
+// file for restart/recovery or account deletion, rather than deleting a
+// file that might already be referenced by durable metadata.
+const uncertainVideoRecords = new Map<string, Map<string, VideoUploadRecord>>();
+const preparingVideoStarts = new Set<string>();
+
+class VideoEnqueueCommitError extends Error {
+  constructor(readonly safeToDiscard: boolean, message: string) { super(message); }
+}
+
 async function persist(accountId: string): Promise<void> {
   const prev = persistChains.get(accountId) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(async () => {
@@ -101,10 +112,73 @@ async function persist(accountId: string): Promise<void> {
     // them and their queued bubble vanished. Records are small
     // metadata with the video in a file, so preserving them all
     // is safe.
-    await AsyncStorage.setItem(storageKey(accountId), JSON.stringify(records)).catch(() => undefined);
+    const uncertain = clearedVideoAccounts.has(accountId) ? [] : [...(uncertainVideoRecords.get(accountId)?.values() ?? [])];
+    const payload = uncertain.length
+      ? JSON.stringify([...records, ...uncertain.filter(item => !records.some(record => record.clientMessageId === item.clientMessageId))])
+      : JSON.stringify(records);
+    await AsyncStorage.setItem(storageKey(accountId), payload).catch(() => undefined);
   });
   persistChains.set(accountId, next);
   emit(accountId);
+  await next;
+}
+
+// Initial enqueue is stricter than periodic progress writes. Publish
+// the new record to the UI and network only after durable metadata is
+// proven saved. The same per-account chain serializes existing progress
+// and concurrent new enqueues.
+async function commitNewVideoRecord(record: VideoUploadRecord): Promise<void> {
+  const accountId = record.accountId;
+  const prev = persistChains.get(accountId) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(async () => {
+    if (!isCurrentAccount(accountId) || clearedVideoAccounts.has(accountId)) {
+      throw new VideoEnqueueCommitError(true, 'Sign in again.');
+    }
+    if (uncertainVideoRecords.get(accountId)?.size) {
+      throw new VideoEnqueueCommitError(true, 'An upload is awaiting storage confirmation. Restart the app and check pending uploads before retrying.');
+    }
+    const records = recordsByAccount.get(accountId) ?? [];
+    const payload = JSON.stringify([...records, record]);
+    try {
+      await AsyncStorage.setItem(storageKey(accountId), payload);
+    } catch {
+      let confirmedAbsent = false;
+      let confirmedSaved = false;
+      try {
+        const raw = await AsyncStorage.getItem(storageKey(accountId));
+        confirmedSaved = raw === payload;
+        const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+        confirmedAbsent = Array.isArray(parsed)
+          && parsed.every(item => item && typeof item === 'object' && typeof item.clientMessageId === 'string')
+          && !parsed.some(item => item.clientMessageId === record.clientMessageId);
+      } catch { /* an ambiguous storage failure is not proof of absence */ }
+      if (!confirmedSaved) {
+        if (!confirmedAbsent && !clearedVideoAccounts.has(accountId)) {
+          const uncertain = uncertainVideoRecords.get(accountId) ?? new Map<string, VideoUploadRecord>();
+          // If a later progress write succeeds, preserve the unconfirmed
+          // draft as paused rather than silently losing or sending it.
+          uncertain.set(record.clientMessageId, {
+            ...record, state: 'paused', pausedByUser: true, error: 'Storage confirmation was interrupted. Review and resume this upload.',
+          });
+          uncertainVideoRecords.set(accountId, uncertain);
+        }
+        throw new VideoEnqueueCommitError(
+          confirmedAbsent || clearedVideoAccounts.has(accountId),
+          confirmedAbsent
+            ? 'Video upload could not be saved. Please try again.'
+            : 'Could not confirm the video upload was saved. Restart the app and check pending uploads before retrying.',
+        );
+      }
+    }
+    if (clearedVideoAccounts.has(accountId)) throw new VideoEnqueueCommitError(true, 'Sign in again.');
+    // Other progress updates may have changed the in-memory list during
+    // the native write. Merge only this committed identity into the live
+    // list; any queued later progress write sees the merged list.
+    const latest = recordsByAccount.get(accountId) ?? [];
+    recordsByAccount.set(accountId, [...latest, record]);
+    emit(accountId);
+  });
+  persistChains.set(accountId, next);
   await next;
 }
 
@@ -197,6 +271,11 @@ function isCancelledRecord(record: VideoUploadRecord | null): boolean {
 export const VIDEO_API_TIMEOUT_MS = 30000;
 export const VIDEO_COMPLETE_TIMEOUT_MS = 20 * 60 * 1000;
 
+function videoResponseObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
 async function api(
   accountId: string,
   path: string,
@@ -210,25 +289,35 @@ async function api(
   let response: Response;
   let body: Record<string, unknown>;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Native fetch or JSON readers may ignore abort. Reject the
+      // caller independently so a hung response cannot hold a slot.
+      reject(new Error('Your video upload will resume automatically when internet returns.'));
+      try { controller.abort(); } catch { /* deadline already settled */ }
+    }, timeoutMs);
+  });
   try {
-    response = await fetch(`${CALORIE_API_URL}${path}`, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        ...(init.headers as Record<string, string> | undefined),
-      },
-    });
-    body = await response.json().catch(() => ({})) as Record<string, unknown>;
-    if (controller.signal.aborted) {
-      throw new Error('Your video upload will resume automatically when internet returns.');
-    }
+    ({ response, body } = await Promise.race([(async () => {
+      const result = await fetch(`${CALORIE_API_URL}${path}`, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      });
+      if (controller.signal.aborted) throw new Error('upload_aborted');
+      const parsed: unknown = await result.json().catch(() => ({}));
+      if (controller.signal.aborted) throw new Error('upload_aborted');
+      return { response: result, body: videoResponseObject(parsed) };
+    })(), deadline]));
   } catch {
     throw new Error('Your video upload will resume automatically when internet returns.');
   } finally {
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
   }
   if (!response.ok) {
     const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
@@ -656,67 +745,92 @@ function uploadVideoPart(
     const xhr = new XMLHttpRequest();
     let lastSavedAt = 0;
     let lastEmittedAt = 0;
-    const abort = () => xhr.abort();
-    controller.signal.addEventListener('abort', abort, { once: true });
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timeout !== undefined) clearTimeout(timeout);
       controller.signal.removeEventListener('abort', abort);
+      xhr.upload.onprogress = null;
+      xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
       callback();
     };
-    xhr.open('PUT', url);
-    xhr.timeout = 10 * 60 * 1000;
-    xhr.setRequestHeader('Content-Type', record.mimeType);
-    xhr.upload.onprogress = event => {
-      if (!event.lengthComputable || event.total <= 0 || controller.signal.aborted
-        || !isCurrentAccount(record.accountId)) return;
-      const now = Date.now();
-      if (now - lastEmittedAt < 120 && event.loaded < event.total) return;
-      const list = recordsByAccount.get(record.accountId);
-      if (!list) return;
-      const index = list.findIndex(item => item.clientMessageId === record.clientMessageId);
-      if (index < 0) return;
-      const current = list[index];
-      if (!current || current.pausedByUser || current.state === 'cancelled') return;
-      const updated: VideoUploadRecord = {
-        ...current,
-        bytesUploaded: Math.min(record.sourceBytes, Math.max(current.bytesUploaded, baseBytes + event.loaded)),
-        state: 'uploading',
-        updatedAt: Date.now(),
-      };
-      if (updated.bytesUploaded === current.bytesUploaded) return;
-      lastEmittedAt = now;
-      list[index] = updated;
-      if (now - lastSavedAt > 3000) {
-        lastSavedAt = now;
-        void persist(record.accountId); // persist emits once
-      } else emit(record.accountId);
+    const abort = () => {
+      finish(() => reject(new Error('upload_aborted')));
+      try { xhr.abort(); } catch { /* already settled */ }
     };
-    xhr.onload = () => finish(() => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
+    const partTimeoutMs = 10 * 60 * 1000;
+    try {
+      if (controller.signal.aborted) {
+        finish(() => reject(new Error('upload_aborted')));
         return;
       }
-      let body: Record<string, unknown> = {};
-      try { body = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain error body */ }
-      const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
-        status?: number;
-        code?: string;
-        retryable?: boolean;
-        receivedParts?: number[];
+      controller.signal.addEventListener('abort', abort, { once: true });
+      xhr.open('PUT', url);
+      xhr.timeout = partTimeoutMs;
+      xhr.setRequestHeader('Content-Type', record.mimeType);
+      xhr.upload.onprogress = event => {
+        if (settled || !event.lengthComputable || event.total <= 0 || controller.signal.aborted
+          || !isCurrentAccount(record.accountId)) return;
+        const now = Date.now();
+        if (now - lastEmittedAt < 120 && event.loaded < event.total) return;
+        const list = recordsByAccount.get(record.accountId);
+        if (!list) return;
+        const index = list.findIndex(item => item.clientMessageId === record.clientMessageId);
+        if (index < 0) return;
+        const current = list[index];
+        if (!current || current.pausedByUser || current.state === 'cancelled' || current.state === 'done') return;
+        const updated: VideoUploadRecord = {
+          ...current,
+          bytesUploaded: Math.min(record.sourceBytes, Math.max(current.bytesUploaded, baseBytes + event.loaded)),
+          state: 'uploading',
+          updatedAt: Date.now(),
+        };
+        if (updated.bytesUploaded === current.bytesUploaded) return;
+        lastEmittedAt = now;
+        list[index] = updated;
+        if (now - lastSavedAt > 3000) {
+          lastSavedAt = now;
+          void persist(record.accountId); // persist emits once
+        } else emit(record.accountId);
       };
-      error.status = xhr.status;
-      error.code = typeof body.code === 'string' ? body.code : undefined;
-      error.retryable = body.retryable === true ? true : undefined;
-      error.receivedParts = Array.isArray(body.receivedParts) ? body.receivedParts as number[] : undefined;
-      reject(error);
-    });
-    xhr.onerror = () => finish(() => reject(new Error('Video upload will resume automatically.')));
-    xhr.onabort = () => finish(() => reject(new Error('upload_aborted')));
-    xhr.ontimeout = () => finish(() => reject(new Error('Video upload will resume automatically.')));
-    if (controller.signal.aborted) {
-      finish(() => reject(new Error('upload_aborted')));
-      return;
+      xhr.onload = () => finish(() => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+          return;
+        }
+        let body: Record<string, unknown> = {};
+        try { body = videoResponseObject(JSON.parse(xhr.responseText)); } catch { /* plain error body */ }
+        const error = new Error(typeof body.error === 'string' ? body.error : 'Video upload could not continue.') as Error & {
+          status?: number;
+          code?: string;
+          retryable?: boolean;
+          receivedParts?: number[];
+        };
+        error.status = xhr.status;
+        error.code = typeof body.code === 'string' ? body.code : undefined;
+        error.retryable = body.retryable === true ? true : undefined;
+        error.receivedParts = Array.isArray(body.receivedParts) ? body.receivedParts as number[] : undefined;
+        reject(error);
+      });
+      xhr.onerror = () => finish(() => reject(new Error('Video upload will resume automatically.')));
+      xhr.onabort = () => finish(() => reject(new Error('upload_aborted')));
+      xhr.ontimeout = () => finish(() => reject(new Error('Video upload will resume automatically.')));
+      if (controller.signal.aborted) {
+        finish(() => reject(new Error('upload_aborted')));
+        return;
+      }
+      // Independent deadline: some native transports never deliver an
+      // ontimeout/onabort event, including after an explicit pause.
+      timeout = setTimeout(() => {
+        finish(() => reject(new Error('Video upload will resume automatically.')));
+        try { xhr.abort(); } catch { /* already settled */ }
+      }, partTimeoutMs);
+      xhr.send(bytes);
+    } catch (error) {
+      finish(() => reject(error));
     }
-    xhr.send(bytes);
   });
 }
 
@@ -902,28 +1016,64 @@ export interface StartVideoUploadInput {
 }
 
 export async function startVideoUpload(input: StartVideoUploadInput): Promise<VideoUploadRecord> {
+  const key = JSON.stringify([input.accountId, input.clientMessageId]);
+  if (preparingVideoStarts.has(key)) throw new Error('This video is already being prepared.');
+  preparingVideoStarts.add(key);
+  try { return await prepareNewVideoUpload(input); }
+  finally { preparingVideoStarts.delete(key); }
+}
+
+async function prepareNewVideoUpload(input: StartVideoUploadInput): Promise<VideoUploadRecord> {
   if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) throw new Error('Sign in again.');
   const { File, Paths } = await import('expo-file-system');
   const source = new File(input.fileUri);
-  const sourceBytes = Math.floor(input.fileSize || source.size || 0);
-  if (!sourceBytes) throw new Error('That video file could not be read safely.');
-  if (sourceBytes > VIDEO_UPLOAD_SOURCE_MAX_BYTES) throw new Error('This video is larger than 500 MB. Please send a smaller video.');
+  const validBytes = (value: unknown): number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+  let knownSourceBytes = 0;
+  try { knownSourceBytes = validBytes(source.size); } catch { /* content URI size may be unavailable */ }
+  const estimatedBytes = knownSourceBytes || validBytes(input.fileSize);
+  if (!estimatedBytes) throw new Error('That video file could not be read safely.');
+  if (estimatedBytes > VIDEO_UPLOAD_SOURCE_MAX_BYTES) throw new Error('This video is larger than 500 MB. Please send a smaller video.');
   const available = Number((Paths as unknown as { availableDiskSpace?: number }).availableDiskSpace || 0);
-  const needed = Platform.OS === 'ios' ? sourceBytes * 2 + 100 * 1024 * 1024 : sourceBytes + 100 * 1024 * 1024;
+  const needed = Platform.OS === 'ios' ? estimatedBytes * 2 + 100 * 1024 * 1024 : estimatedBytes + 100 * 1024 * 1024;
   if (available > 0 && available < needed) {
     throw new Error('Free some phone storage first. Large video upload needs safe working space.');
   }
   // Prove prior records readable before copying this draft. A
   // storage failure leaves both the previous queue and new draft alone.
-  await hydrateVideoUploads(input.accountId);
+  const prior = await hydrateVideoUploads(input.accountId);
   if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) throw new Error('Sign in again.');
+  // Do not recopy over a file that a recorded upload or an uncertain
+  // native commit may still own.
+  if (prior.some(record => record.clientMessageId === input.clientMessageId)) {
+    throw new Error('This video upload is already saved.');
+  }
+  if (uncertainVideoRecords.get(input.accountId)?.size) {
+    throw new Error('An upload is awaiting storage confirmation. Restart the app and check pending uploads before retrying.');
+  }
   const durableUri = await persistQueuedFile(input.fileUri, input.clientMessageId, input.fileName);
-  if (!isCurrentAccount(input.accountId)) {
-    await removeQueuedFile(durableUri);
+  const discardGeneratedCopy = async () => {
+    if (durableUri !== input.fileUri) await removeQueuedFile(durableUri);
+  };
+  if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) {
+    await discardGeneratedCopy();
     throw new Error('Sign in again.');
   }
-  if (!durableUri.includes('room-queue')) {
+  if (!durableUri.includes('/room-queue/')) {
     throw new Error('Video could not be saved for upload. Free some phone storage and try again.');
+  }
+  // The actual durable bytes (not picker metadata) define session length
+  // and part count. A stale hint used to make the final byte range fail
+  // on every retry, or let an oversized file enter the upload queue.
+  let sourceBytes = 0;
+  try { sourceBytes = validBytes(new File(durableUri).size); } catch { /* unreadable durable copy */ }
+  if (!sourceBytes || (knownSourceBytes && sourceBytes !== knownSourceBytes)) {
+    await discardGeneratedCopy();
+    throw new Error('That video file could not be saved safely. Please select it again.');
+  }
+  if (sourceBytes > VIDEO_UPLOAD_SOURCE_MAX_BYTES) {
+    await discardGeneratedCopy();
+    throw new Error('This video is larger than 500 MB. Please send a smaller video.');
   }
   const record: VideoUploadRecord = {
     accountId: input.accountId,
@@ -950,16 +1100,16 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
     updatedAt: Date.now(),
   };
   if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) {
-    await removeQueuedFile(durableUri);
+    await discardGeneratedCopy();
     throw new Error('Sign in again.');
   }
-  const records = recordsByAccount.get(input.accountId) ?? [];
-  recordsByAccount.set(input.accountId, [
-    ...records.filter(item => item.clientMessageId !== record.clientMessageId),
-    record,
-  ]);
-  await persist(input.accountId);
-  void startForegroundUpload(record);
+  try {
+    await commitNewVideoRecord(record);
+  } catch (error) {
+    if (error instanceof VideoEnqueueCommitError && error.safeToDiscard) await discardGeneratedCopy();
+    throw error;
+  }
+  if (isCurrentAccount(input.accountId)) void startForegroundUpload(record);
   return recordsByAccount.get(input.accountId)?.find(item => item.clientMessageId === record.clientMessageId) ?? record;
 }
 
@@ -1048,10 +1198,16 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
       if (record.pausedByUser) continue;
       if (activeUploads.has(record.clientMessageId)) continue;
       try {
+        // Hydration is a snapshot. A previous row's slow network
+        // operation may have let the user resume, pause or remove this
+        // row in the meantime. Do not reconcile an obsolete session.
+        if (cachedRecord(accountId, record.clientMessageId) !== record) continue;
         let current = record;
         if (record.uploadId) {
           const status = await api(record.accountId, `/rooms/${record.roomId}/video-uploads/${record.uploadId}`);
           if (!isCurrentAccount(accountId)) return;
+          if (cachedRecord(accountId, record.clientMessageId) !== record
+            || activeUploads.has(record.clientMessageId)) continue;
           if (status.state === 'complete') {
             const message = status.message as { id?: unknown } | undefined;
             const messageId = typeof message?.id === 'string' && message.id ? message.id
@@ -1059,7 +1215,6 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
             await finishRecord(record, messageId);
             continue;
           }
-          if (activeUploads.has(record.clientMessageId)) continue;
           const receivedParts = Array.isArray(status.receivedParts) ? status.receivedParts as number[] : [];
           const updated = await updateRecord(accountId, record.clientMessageId, {
             receivedParts,
@@ -1072,6 +1227,10 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
         if (activeUploads.has(record.clientMessageId)) continue;
         void startForegroundUpload(current);
       } catch (error) {
+        // An old status failure cannot mark a newer in-flight upload
+        // failed or schedule a retry over its current session.
+        if (cachedRecord(accountId, record.clientMessageId) !== record
+          || activeUploads.has(record.clientMessageId)) continue;
         if (error instanceof Error && error.message === 'already_complete') continue;
         if (isExpiredVideoSession(error)) {
           if ((record.expiredSessionResets ?? 0) >= MAX_TOTAL_EXPIRED_RESETS) {
@@ -1121,5 +1280,8 @@ export async function clearVideoUploadsForAccount(accountId: string): Promise<vo
   await Promise.all(records.map(record => activeUploads.get(record.clientMessageId)?.catch(() => undefined)));
   await persistChains.get(accountId)?.catch(() => undefined);
   await AsyncStorage.removeItem(storageKey(accountId)).catch(() => undefined);
-  await Promise.all(records.map(record => removeQueuedFile(record.sourceUri)));
+  const uncertain = uncertainVideoRecords.get(accountId);
+  uncertainVideoRecords.delete(accountId);
+  const sources = new Set([...records, ...(uncertain?.values() ?? [])].map(record => record.sourceUri));
+  await Promise.all([...sources].map(uri => removeQueuedFile(uri)));
 }

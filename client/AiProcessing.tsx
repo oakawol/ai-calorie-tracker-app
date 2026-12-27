@@ -598,19 +598,27 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       job.showTimer = setTimeout(() => {
         const current = jobsRef.current.get(id);
         if (!current || current.cancelled || current.status !== 'processing') return;
-        jobsRef.current.forEach(item => { item.foreground = item.id === id; });
+        // This automatic reveal must never displace a sheet the user is
+        // already using. The delayed job remains reachable from its pill.
+        for (const item of jobsRef.current.values()) if (item.foreground) return;
+        current.foreground = true;
         sync();
         void hapticTabSelect();
       }, options.showAfterMs);
     }
 
     void Promise.resolve()
-      .then(() => options.task(job.controller.signal, identity => {
-        const current = jobsRef.current.get(id);
-        if (!current || current.cancelled || current.consumed || current.status !== 'processing') return;
-        current.identity = identity;
-        sync();
-      }))
+      .then(() => {
+        // Unmount/account cleanup can run before this queued microtask.
+        // Do not even start file reads or native work for an abandoned job.
+        if (job.controller.signal.aborted) return;
+        return options.task(job.controller.signal, identity => {
+          const current = jobsRef.current.get(id);
+          if (!current || current.cancelled || current.consumed || current.status !== 'processing') return;
+          current.identity = identity;
+          sync();
+        });
+      })
       .then(result => {
         const current = jobsRef.current.get(id);
         if (!current || current.cancelled || current.consumed) return;

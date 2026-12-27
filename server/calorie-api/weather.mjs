@@ -98,7 +98,8 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
         if (cached) return { ...cached, stale: true };
         throw lastError || new Error('Weather source is resting.');
       }
-      pending = (async () => {
+      // Set pending before even a synchronously throwing transport can settle.
+      pending = Promise.resolve().then(async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
         try {
@@ -121,7 +122,7 @@ export function createIndoreWeatherCache({ fetchImpl = fetch, now = () => Date.n
           clearTimeout(timer);
           pending = null;
         }
-      })();
+      });
       return pending;
     },
     status() {

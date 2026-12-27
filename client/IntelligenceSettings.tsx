@@ -13,6 +13,8 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
   ownerRef.current = owner;
   const previousOwnerRef = useRef(owner);
   const runGenerationRef = useRef(0);
+  const activeRunRef = useRef<object | null>(null);
+  useEffect(() => () => { activeRunRef.current = null; }, []);
   const [mode, setMode] = useState<ScannerMode>('proxy');
   const [savedMode, setSavedMode] = useState<ScannerMode>('proxy');
   const [openAiKey, setOpenAiKey] = useState('');
@@ -41,6 +43,7 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
     if (previousOwnerRef.current === owner) return;
     previousOwnerRef.current = owner;
     runGenerationRef.current += 1;
+    activeRunRef.current = null;
     dirtyRef.current = { mode: false, baseUrl: false, model: false };
     setKey('');
     setOpenAiKey('');
@@ -77,9 +80,12 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
     }
   }, [n.completedDays, n.logs, n.profile, n.todayDate, n.weights]);
   const run = async (action: (isCurrent: () => boolean) => Promise<void>, success: string) => {
+    if (activeRunRef.current || ownerRef.current !== owner) return;
+    const runToken = {};
+    activeRunRef.current = runToken;
     const generation = runGenerationRef.current;
     const ownerAtStart = owner;
-    const isCurrent = () => generation === runGenerationRef.current && ownerRef.current === ownerAtStart;
+    const isCurrent = () => activeRunRef.current === runToken && generation === runGenerationRef.current && ownerRef.current === ownerAtStart;
     setBusy(true); setMessage('');
     try {
       await action(isCurrent);
@@ -87,7 +93,7 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
     } catch (e) {
       if (isCurrent()) setMessage(e instanceof Error ? e.message : 'Please try again.');
     } finally {
-      if (isCurrent()) setBusy(false);
+      if (isCurrent()) { activeRunRef.current = null; setBusy(false); }
     }
   };
   return <><Wrapper style={{ gap: 12 }}><Text style={s.label}>Adaptive energy estimate</Text><Text style={s.sub}>{adaptive.reason}</Text><Text style={s.sub}>{adaptive.days} days in your weight window · {adaptive.completeDays} complete diaries</Text>{adaptive.status === 'ready' && <><Text style={s.label}>{adaptive.tdee} kcal/day estimated maintenance</Text><Text style={s.sub}>Suggested daily target: {adaptive.suggestedGoals.calories} kcal. Review this estimate before applying.</Text><Button title="Apply adaptive goals" disabled={busy} onPress={() => void run(() => n.updateGoals(adaptive.suggestedGoals), 'Adaptive targets saved.')} /></>}</Wrapper>

@@ -10,7 +10,7 @@ import { useNutritionPick } from '../src/store';
 import { oracleCurrentUser, oracleDeleteProfilePhoto, oracleSessionToken, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
-import { prepareOrientedPhoto } from '../src/services/preparePhoto';
+import { discardManipulatedPhoto, prepareOrientedPhoto } from '../src/services/preparePhoto';
 import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
@@ -28,6 +28,9 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
     userRef.current = n.user?.id;
     workingRef.current = false;
   }
+  React.useEffect(() => () => { generationRef.current += 1; }, []);
+  const latestPhotoRef = useRef(n.profile);
+  latestPhotoRef.current = n.profile;
   const messageAccountRef = useRef(n.user?.id);
   React.useEffect(() => {
     if (messageAccountRef.current === n.user?.id) return;
@@ -39,34 +42,44 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
 
   const saveAsset = async (asset: ImagePicker.ImagePickerAsset, owner: string | undefined, token: string | undefined, current: () => boolean) => {
     if (!current()) return;
-    const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height });
-    const side = Math.min(oriented.width, oriented.height);
-    const cropped = await manipulateAsync(
-      oriented.uri,
-      [
-        { crop: { originX: Math.max(0, (oriented.width - side) / 2), originY: Math.max(0, (oriented.height - side) / 2), width: side, height: side } },
-        { resize: { width: 512, height: 512 } },
-      ],
-      { compress: 0.82, format: SaveFormat.JPEG, base64: true },
-    );
-    if (!current()) return;
-    if (!cropped.base64) throw new Error('That photo could not be prepared. Try another photo.');
-    if (owner) {
-      const updatedAt = await oracleUploadProfilePhoto(cropped.base64, token);
+    const generated = new Set<string>();
+    try {
+      const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height });
+      generated.add(oriented.uri);
       if (!current()) return;
-      await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
+      const side = Math.min(oriented.width, oriented.height);
+      const cropped = await manipulateAsync(
+        oriented.uri,
+        [
+          { crop: { originX: Math.max(0, (oriented.width - side) / 2), originY: Math.max(0, (oriented.height - side) / 2), width: side, height: side } },
+          { resize: { width: 512, height: 512 } },
+        ],
+        { compress: 0.82, format: SaveFormat.JPEG, base64: true },
+      );
+      generated.add(cropped.uri);
       if (!current()) return;
-      setMessage('Profile photo saved to your private account.');
-    } else {
-      if (!current()) return;
-      await n.updateProfile({
-        profilePhotoUpdatedAt: undefined,
-        profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
-      });
-      if (!current()) return;
-      setMessage('Profile photo saved on this device. It will sync to your account when you sign in.');
+      if (!cropped.base64) throw new Error('That photo could not be prepared. Try another photo.');
+      if (owner) {
+        const updatedAt = await oracleUploadProfilePhoto(cropped.base64, token);
+        if (!current()) return;
+        await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
+        if (!current()) return;
+        setMessage('Profile photo saved to your private account.');
+      } else {
+        if (!current()) return;
+        await n.updateProfile({
+          profilePhotoUpdatedAt: undefined,
+          profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
+        });
+        if (!current()) return;
+        setMessage('Profile photo saved on this device. It will sync to your account when you sign in.');
+      }
+      void hapticStrongSelection();
+    } finally {
+      // The upload/local data URI uses base64, not either generated cache JPEG.
+      // Release both on success, cancellation and failure, never the picker source.
+      for (const uri of generated) await discardManipulatedPhoto(uri, asset.uri);
     }
-    void hapticStrongSelection();
   };
 
   const choose = async (source: 'camera' | 'gallery') => {
@@ -83,11 +96,16 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       if (owner && !token) throw new Error('Sign in again.');
       if (owner && token && (await oracleCurrentUser(token))?.id !== owner) throw new Error('Your account changed. Please try again.');
       if (!current()) return;
-      const permission = source === 'camera'
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      // Android's system picker grants access to the selected photo URI;
+      // broad library permission is not needed for that single selection.
+      if (source === 'camera' || Platform.OS !== 'android') {
+        const permission = source === 'camera'
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!current()) return;
+        if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission is off.' : 'Photo permission is off.');
+      }
       if (!current()) return;
-      if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission is off.' : 'Photo permission is off.');
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -110,6 +128,9 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
     if (workingRef.current || !hasPhoto || userRef.current !== n.user?.id) return;
     const owner = n.user?.id;
     const generation = generationRef.current;
+    const photoAtStart = n.profile;
+    const samePhoto = () => latestPhotoRef.current.profilePhotoUpdatedAt === photoAtStart.profilePhotoUpdatedAt
+      && latestPhotoRef.current.profilePhotoDataUri === photoAtStart.profilePhotoDataUri;
     const current = () => generationRef.current === generation && userRef.current === owner;
     workingRef.current = true;
     setBusy(true);
@@ -120,9 +141,10 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         if (!current()) return;
         if (!token) throw new Error('Sign in again.');
         if ((await oracleCurrentUser(token))?.id !== owner || !current()) throw new Error('Your account changed. Please try again.');
+        if (!samePhoto()) throw new Error('Your profile photo changed. Please try again.');
         await oracleDeleteProfilePhoto(token);
       }
-      if (!current()) return;
+      if (!current() || !samePhoto()) return;
       await n.updateProfile({ profilePhotoUpdatedAt: undefined, profilePhotoDataUri: undefined });
       if (!current()) return;
       setMessage('Profile photo removed.');
@@ -139,9 +161,17 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       void remove();
       return;
     }
+    const generation = generationRef.current;
+    const { profilePhotoUpdatedAt, profilePhotoDataUri } = n.profile;
+    const removeConfirmedPhoto = () => {
+      const latest = latestPhotoRef.current;
+      if (generationRef.current !== generation || latest.profilePhotoUpdatedAt !== profilePhotoUpdatedAt
+        || latest.profilePhotoDataUri !== profilePhotoDataUri) return;
+      void remove();
+    };
     Alert.alert('Remove profile photo?', 'Your initials will show instead.', [
       { text: 'Keep photo', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => void remove() },
+      { text: 'Remove', style: 'destructive', onPress: removeConfirmedPhoto },
     ]);
   };
 

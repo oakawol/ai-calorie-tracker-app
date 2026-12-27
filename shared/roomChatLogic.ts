@@ -1283,7 +1283,9 @@ export function shouldFollowAppendedMessage(
   if (dragging) return false;
   const last = current[current.length - 1];
   const previousLast = previous[previous.length - 1];
-  if (!last) return false;
+  // When reading history a peer arrival never follows. Avoid scanning
+  // the entire history for confirmations or previously seen identities.
+  if (!last || (!trulyAtEnd && last.userId !== me)) return false;
   if (!previousLast) return trulyAtEnd || last.userId === me;
   const identity = (message: FollowMessageLike) => (message.clientMessageId
     ? `${message.userId}|client|${message.clientMessageId}`

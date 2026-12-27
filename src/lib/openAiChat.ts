@@ -74,13 +74,16 @@ export async function fetchOpenAiChatCompletions(input: {
   const maxOkChars = typeof input.maxChars === 'number' && Number.isFinite(input.maxChars) && input.maxChars > 0
     ? Math.floor(input.maxChars)
     : DEFAULT_MAX_RESPONSE_CHARS;
+  const assertActive = () => { if (input.signal?.aborted) throw new Error('Request cancelled.'); };
   const send = async (completionName: boolean): Promise<OpenAiChatResult> => {
+    assertActive();
     const response = await (input.fetchImpl ?? fetch)(`${input.baseUrl}/chat/completions`, {
       method: 'POST',
       signal: input.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${input.key}` },
       body: JSON.stringify(openAiBodyWithTokenLimit(input.body, input.tokenLimit, completionName)),
     });
+    assertActive();
     // Only a 400 body is read, and only to look for the token
     // field name. Other error bodies stay unread.
     const text = response.ok
@@ -88,6 +91,9 @@ export async function fetchOpenAiChatCompletions(input: {
       : response.status === 400
         ? await readBoundedText(response, MAX_ERROR_CHARS)
         : '';
+    // A transport that ignored abort while reading a body must not
+    // trigger a second billable request or return a cancelled result.
+    assertActive();
     return { ok: response.ok, status: response.status, text };
   };
   const first = await send(false);

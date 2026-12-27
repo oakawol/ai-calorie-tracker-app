@@ -71,6 +71,13 @@ const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
 const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
+// Invalidate on native completion, not when an export merely enters the queue:
+// a concurrent read may still observe the old native sample while a write awaits.
+function invalidateWrittenWeight(account: string, date: string): void {
+  const key = `${account}:${date}`;
+  summaryCache.delete(key);
+  summaryInFlight.delete(key);
+}
 const cacheGeneration = new Map<string, number>();
 function bumpVersion(map: Map<string, number>, key: string): number {
   const next = (map.get(key) ?? 0) + 1;
@@ -559,7 +566,9 @@ async function deleteWeightSamples(module: HealthKit, date: string, accountId?: 
   const type = READ_TYPES[2];
   ensureSharing(module, [type]);
   await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId('weight', date, accountId) } });
-  return (cacheGeneration.get(key) ?? 0) === gen;
+  if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
+  invalidateWrittenWeight(key, date);
+  return true;
 }
 async function clearPendingDelete(id: string, accountId?: string, expectedGen?: number): Promise<void> {
   const key = scope(accountId);
@@ -882,6 +891,7 @@ function writeWeightNow(log: WeightLog, accountId?: string, expectedGen?: number
     const result = await module.saveQuantitySample(type, 'kg', log.weight, timestamp, timestamp, { HKSyncIdentifier: syncId('weight', log.date, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
     if ((cacheGeneration.get(key) ?? 0) !== gen) return false;
     if (!result) throw new Error('Apple Health could not save this weight. Your weigh-in is saved in Oakawol Calorie Tracker.');
+    invalidateWrittenWeight(key, log.date);
     return true;
   });
 }
@@ -1044,10 +1054,6 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
 export function writeWeightToHealth(log: WeightLog, accountId?: string, options?: HealthExportOptions): Promise<void> {
   const scopeKey = scope(accountId);
   const gen = cacheGeneration.get(scopeKey) ?? 0;
-  const key = `${scopeKey}:${log.date}`;
-  bumpVersion(summaryVersion, key);
-  summaryCache.delete(key);
-  summaryInFlight.delete(key);
   return exportOrdered(() => writeWithFingerprint(
     'weight', log.date, weightExportFingerprint(log), accountId, options,
     () => writeWeightNow(log, accountId, gen),
@@ -1058,10 +1064,6 @@ export function writeWeightToHealth(log: WeightLog, accountId?: string, options?
 export function removeWeightFromHealth(date: string, weight: number | undefined, accountId?: string): Promise<void> {
   const scopeKey = scope(accountId);
   const gen = cacheGeneration.get(scopeKey) ?? 0;
-  const key = `${scopeKey}:${date}`;
-  bumpVersion(summaryVersion, key);
-  summaryCache.delete(key);
-  summaryInFlight.delete(key);
   return exportOrdered(async () => {
     if ((cacheGeneration.get(scopeKey) ?? 0) !== gen) return;
     await addWeightTombstone(date, weight, accountId, gen);

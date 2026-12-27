@@ -38,7 +38,7 @@ function distance(a: string, b: string): number {
   return row[b.length]!;
 }
 
-const SYNONYMS: Record<string, string[]> = {
+const SYNONYMS = new Map<string, string[]>(Object.entries({
   sabzi: ['curry','masala','gravy','vegetable','vegetarian'], sabji: ['curry','masala','gravy','vegetable','vegetarian'],
   sabjii: ['curry','masala','gravy','vegetable','vegetarian'], sabazi: ['curry','masala','gravy','vegetable','vegetarian'], curry: ['masala','gravy','sabzi'],
   dal: ['daal','lentil'], daal: ['dal','lentil'], roti: ['chapati','phulka'], chapati: ['roti','phulka'],
@@ -66,7 +66,7 @@ const SYNONYMS: Record<string, string[]> = {
   ber: ['jujube'], bel: ['bael'], kamrakh: ['star'], nariyal: ['coconut'],
   chikoo: ['sapota'], sitaphal: ['custard'], kathal: ['jackfruit'], aamla: ['amla'],
   chakotra: ['grapefruit'], strawberi: ['strawberry'], avacado: ['avocado'],
-};
+}));
 /** Light plural stemming so strawberries/cherries/grapes find the singular entry. */
 function stem(word: string): string {
   if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
@@ -119,7 +119,7 @@ function foodQueryContext(effective: string): FoodQueryContext {
   const variants = new Map<string, { variant: string; synonym: boolean; stemmedVariant: string }[]>();
   for (const term of terms) {
     if (!variants.has(term)) {
-      variants.set(term, [term, ...(SYNONYMS[term] ?? [])].map(variant => ({
+      variants.set(term, [term, ...(SYNONYMS.get(term) ?? [])].map(variant => ({
         variant, synonym: variant !== term, stemmedVariant: stemCached(variant),
       })));
     }
@@ -418,7 +418,7 @@ const CANDIDATE_MARKS_CACHE_MAX = 64;
 
 interface VariantShape { variant: string; stemmed: string; maxEdits: number }
 function variantShapes(term: string): VariantShape[] {
-  return [term, ...(SYNONYMS[term] ?? [])].map(variant => ({
+  return [term, ...(SYNONYMS.get(term) ?? [])].map(variant => ({
     variant,
     stemmed: stemCached(variant),
     maxEdits: variant.length >= 6 ? 2 : 1,

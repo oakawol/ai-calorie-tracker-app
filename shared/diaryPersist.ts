@@ -107,3 +107,11 @@ export class CoalescingPersistQueue {
     }
   }
 }
+
+// A failed native storage read is not evidence that the diary is clean.
+// Retry transient bridge errors once, then let the caller retain the local
+// diary and retry sync instead of adopting a cloud copy over unsaved edits.
+export async function readDiaryDirtyFlag(read: () => Promise<string | null>): Promise<boolean> {
+  try { return Boolean(await read()); }
+  catch { return Boolean(await read()); }
+}

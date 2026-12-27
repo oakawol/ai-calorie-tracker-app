@@ -701,7 +701,7 @@ export default function SettingsScreen() {
           {openSection === 'Chat Media' && (
             <>
               <Text style={{ color: C.text, fontWeight: '900', fontSize: 18, lineHeight: 23, includeFontPadding: true }}>Chat media on phone</Text>
-              <Text style={s.sub}>Recent chat photos and videos stay ready offline. Large originals download once when you open them.</Text>
+              <Text style={s.sub}>Cached photos and videos can open offline. Large videos normally stream instead of keeping a complete playback copy.</Text>
               {n.user ? (
                 <>
                   <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 5 }}>
@@ -715,9 +715,10 @@ export default function SettingsScreen() {
                     secondary
                     onPress={() => {
                       void hapticStrongSelection();
-                      clearChatMediaCache(n.user?.id);
+                      const cleared = clearChatMediaCache(n.user?.id);
                       setChatMediaStats(chatMediaCacheStats(n.user?.id));
-                      setMessage('Chat media cache cleared. Photos and videos will save again when you open a chat.', 'success');
+                      if (cleared) setMessage('Chat media cache cleared. Media can cache again when you open a chat.', 'success');
+                      else setMessage('Some cached files could not be cleared. Please try again.');
                     }}
                   />
                   <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 8 }}>
@@ -873,7 +874,7 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>Companion and profile photo</Text>
               <Text style={s.sub}>The companion sprite was generated for Oakawol Calorie Tracker and finished by Oakawol. Your profile photo is stored privately with your account and is shown only to you and members of chat rooms you join.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Chat media on phone</Text>
-              <Text style={s.sub}>Chat photos stay on the private server. Chat videos up to 500 MB upload in safe parts while the app stays open. The final video targets 100 MB with best quality kept when a long video needs more space. Final chat videos use private Cloudflare storage when it is connected and stay on the private server when it is not. Only room members can ask the server for a short signed video link. The last 10 photos and last 10 videos from every chat are saved in private app storage for your account so they open offline. Older media saves after you open it once. You can clear this cache in Settings. It also clears on logout, account switch and account deletion.</Text>
+              <Text style={s.sub}>Chat photos stay on the private server. Chat videos up to 500 MB upload in safe parts while the app stays open. The final video targets 100 MB with best quality kept when a long video needs more space. Final chat videos use private Cloudflare storage when it is connected and stay on the private server when it is not. Only room members can ask the server for a short signed video link. Private app storage can retain up to 30 photo groups and 30 video playback copies per chat, plus up to 200 thumbnails of each type. Recent items may preload, depending on size. Large videos usually stream; older media can cache when opened. You can clear this cache in Settings. It also clears on logout, account switch and account deletion.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
               <Text style={s.sub}>Barcode and packaged product data: Open Food Facts contributors. Database licence: Open Database License. Product page: world.openfoodfacts.org. Crowd sourced label data can be wrong or incomplete, so the app shows warnings and lets you correct it.</Text>
               <Text style={s.sub}>Generic food nutrition: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central. Data are public domain under CC0 1.0. Source: fdc.nal.usda.gov.</Text>

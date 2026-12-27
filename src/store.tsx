@@ -35,7 +35,7 @@ import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/so
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 import { pickNutritionFields } from './lib/nutritionPick';
 import { diaryValuesEqual, mergeDiaryData, normalizeCompletedDayData, withCompletedDayState, withoutFailedMeal, type DiarySectionEdits, type FailedMealRollback } from '../shared/diaryMerge';
-import { CoalescingPersistQueue } from '../shared/diaryPersist';
+import { CoalescingPersistQueue, readDiaryDirtyFlag } from '../shared/diaryPersist';
 import { clearAllScannerSettings } from './lib/scannerSettings';
 import { clearWidgetSnapshot } from './services/widgetSync';
 import { companionSeenKey } from '../shared/companionEvents';
@@ -419,7 +419,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     ancestor: AccountData | null; ancestorAlreadyStored?: boolean;
     localEdited: boolean | DiarySectionEdits | ((local: AccountData) => boolean | DiarySectionEdits);
   }): Promise<AccountData | null> => {
+    const isCurrent = () => input.turn === revision.current
+      && (input.loadGen === undefined || input.loadGen === loadGenerationRef.current)
+      && userRef.current?.id === input.owner;
+    const superseded = () => diaryUpdatedAtRef.current !== null
+      && diaryUpdatedAtRef.current > input.remoteUpdatedAt;
     for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (!isCurrent()) return null;
+      if (superseded()) return dataRef.current;
       const local = dataRef.current;
       const localRevision = dataRevisionRef.current;
       const merged = mergeDiaryData(local, input.remote, {
@@ -429,8 +436,25 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       // Dirty first: if the app dies after the merged cache lands but
       // before upload, the next open must merge again, not adopt cloud.
       await AsyncStorage.setItem(dirtyKey(input.owner), String(Date.now())).catch(() => undefined);
+      // The dirty write crosses the native bridge. A newer local edit
+      // may already have registered its snapshot, or deletion/switch
+      // may have invalidated this owner. Do not enqueue a stale write
+      // after that newer snapshot or the account cleanup barrier.
+      if (!isCurrent()) return null;
+      if (superseded()) return dataRef.current;
+      if (dataRevisionRef.current !== localRevision || dataRef.current !== local) continue;
       await persist(merged, accountKey(input.owner));
-      if (input.turn !== revision.current || (input.loadGen !== undefined && input.loadGen !== loadGenerationRef.current) || userRef.current?.id !== input.owner) return null;
+      if (!isCurrent()) return null;
+      if (superseded()) {
+        // A newer shared base advanced during the native cache write.
+        // Keep the newer in-memory diary and put it last on the same
+        // persist queue, rather than leaving the older merge on disk.
+        const latest = dataRef.current;
+        await persist(latest, accountKey(input.owner));
+        if (!isCurrent()) return null;
+        if (dataRef.current === latest) recordLastPersisted(input.owner, input.turn, latest);
+        return dataRef.current;
+      }
       if (dataRevisionRef.current !== localRevision || dataRef.current !== local) continue;
       recordLastPersisted(input.owner, input.turn, merged);
       apply(merged);
@@ -454,9 +478,24 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     owner: string; turn: number; loadGen?: number; remote: AccountData; remoteUpdatedAt: number;
     cleanLocal: AccountData; ancestor: AccountData | null; ancestorAlreadyStored?: boolean;
   }): Promise<{ data: AccountData; mergedLocalEdits: boolean } | null> => {
+    const isCurrent = () => input.turn === revision.current
+      && (input.loadGen === undefined || input.loadGen === loadGenerationRef.current)
+      && userRef.current?.id === input.owner;
+    const superseded = () => diaryUpdatedAtRef.current !== null
+      && diaryUpdatedAtRef.current > input.remoteUpdatedAt;
+    const currentResult = () => ({ data: dataRef.current, mergedLocalEdits: dataRef.current !== diaryAncestorRef.current });
+    if (!isCurrent()) return null;
+    if (superseded()) return currentResult();
     const localRevision = dataRevisionRef.current;
     await persist(input.remote, accountKey(input.owner));
-    if (input.turn !== revision.current || (input.loadGen !== undefined && input.loadGen !== loadGenerationRef.current) || userRef.current?.id !== input.owner) return null;
+    if (!isCurrent()) return null;
+    if (superseded()) {
+      const latest = dataRef.current;
+      await persist(latest, accountKey(input.owner));
+      if (!isCurrent()) return null;
+      if (dataRef.current === latest) recordLastPersisted(input.owner, input.turn, latest);
+      return currentResult();
+    }
     if (dataRevisionRef.current !== localRevision || dataRef.current !== input.cleanLocal) {
       const merged = await mergeAndAdoptDiary({
         owner: input.owner, turn: input.turn, loadGen: input.loadGen, remote: input.remote,
@@ -521,7 +560,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (authKind.current !== 'oracle' || !userRef.current) return;
     const owner = userRef.current.id;
     const turn = revision.current;
-    const isCurrent = () => authKind.current === 'oracle' && userRef.current?.id === owner && revision.current === turn;
+    const loadGen = loadGenerationRef.current;
+    const isCurrent = () => authKind.current === 'oracle' && userRef.current?.id === owner
+      && revision.current === turn && loadGenerationRef.current === loadGen;
     const pending = { owner, turn };
     const seq = ++oracleSyncSeq.current;
     if (!retry) setSyncStatus('syncing');
@@ -594,10 +635,27 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             scheduleOracleSync(dataRef.current, 0, attempt, true);
             return;
           }
+          const baseToSave = diaryUpdatedAtRef.current;
           const activeToken = await oracleSessionToken();
           if (!isCurrent() || activeToken !== token) return;
-          const savedUpdatedAt = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current, diaryJson(dataToSave), token);
+          // Token verification crosses the native bridge. A local edit
+          // or newer cloud adoption can land meanwhile. Never attach
+          // the newer base version to an older prepared diary snapshot.
+          if (!diaryBaseKnownRef.current || dataRef.current !== dataToSave
+              || diaryUpdatedAtRef.current !== baseToSave) {
+            oracleSyncPending.current = pending;
+            return;
+          }
+          const savedUpdatedAt = await oracleSaveDiary(dataToSave, baseToSave, diaryJson(dataToSave), token);
           if (!isCurrent()) return;
+          if (savedUpdatedAt === null) throw new Error('The cloud diary save version could not be confirmed.');
+          // A refresh may already have established a newer server
+          // version while this successful PUT response was in flight.
+          // Its old acknowledgement cannot move the shared base back.
+          if (diaryUpdatedAtRef.current !== null && savedUpdatedAt < diaryUpdatedAtRef.current) {
+            if (dataRef.current !== diaryAncestorRef.current) oracleSyncPending.current = pending;
+            return;
+          }
           diaryUpdatedAtRef.current = savedUpdatedAt;
           diaryAncestorRef.current = dataToSave;
           diaryRemoteExistsRef.current = true;
@@ -638,7 +696,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
                   throw new Error('Cloud sync could not confirm the diary version. Your diary is safe on this device.');
                 } else {
                   const merged = await mergeAndAdoptDiary({
-                    owner, turn: revision.current, remote: parsed,
+                    owner, turn: revision.current, loadGen, remote: parsed,
                     remoteUpdatedAt: remoteResult.updatedAt,
                     ancestor: diaryAncestorRef.current, localEdited: true,
                   });
@@ -833,14 +891,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       accountSessionRef.current = { owner: oracleUser.id, token: sessionToken };
       void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(verifiedUser)).catch(() => undefined);
       setSyncStatus('syncing');
-      const [remoteResult, dirtyRaw, ancestorMeta] = await Promise.all([
+      const [remoteResult, dirty, ancestorMeta] = await Promise.all([
         oracleLoadDiary<AccountData>(sessionToken),
-        AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null),
+        readDiaryDirtyFlag(() => AsyncStorage.getItem(dirtyKey(oracleUser.id))),
         readAncestorMeta(oracleUser.id),
       ]);
       if (!isCurrentLoad()) return;
       const remote = remoteResult.data;
-      const dirty = Boolean(dirtyRaw);
       const localDiffersFromCache = Boolean(preserveLocal && cached && localBaseline && !diaryValuesEqual(localBaseline, cached));
       const editedWhileSyncing = Boolean(localBaseline && (dataRef.current !== localBaseline || localDiffersFromCache));
       const metaMatchesRemote = Boolean(remote && remoteResult.updatedAt !== null && ancestorMeta !== null && ancestorMeta === remoteResult.updatedAt);
@@ -1379,6 +1436,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     }
     const owner = userRef.current?.id;
     const turn = revision.current;
+    const loadGen = loadGenerationRef.current;
+    const isCurrentRefresh = () => turn === revision.current && loadGen === loadGenerationRef.current
+      && userRef.current?.id === owner && authKind.current === 'oracle';
     if (authKind.current === 'oracle' && owner) {
       if (!diaryBaseKnownRef.current) {
         // No known cloud base yet: reload and merge local edits with the
@@ -1391,14 +1451,21 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const localAtStart = dataRef.current;
         try {
           const sessionToken = accountSessionRef.current?.owner === owner ? accountSessionRef.current.token : null;
-          if (turn !== revision.current || userRef.current?.id !== owner) return;
+          if (!isCurrentRefresh()) return;
           if (!sessionToken) throw new Error('Sign in again.');
-          const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
-          if (turn !== revision.current || userRef.current?.id !== owner) return;
+          const storedDirty = await readDiaryDirtyFlag(() => AsyncStorage.getItem(dirtyKey(owner)));
+          if (!isCurrentRefresh()) return;
+          // A tap is applied before its native dirty-marker write lands.
+          // The known shared ancestor also detects a missing marker
+          // after a native write failure, so a refresh cannot treat an
+          // already-visible edit as a clean local snapshot.
+          const ancestorAtRead = diaryAncestorRef.current;
+          const dirty = storedDirty || (ancestorAtRead !== null
+            && !diaryValuesEqual(localAtStart, ancestorAtRead));
           setSyncStatus('syncing');
           const baseAtRead = diaryUpdatedAtRef.current;
           const remoteResult = await oracleLoadDiary<AccountData>(sessionToken);
-          if (turn !== revision.current || userRef.current?.id !== owner) return;
+          if (!isCurrentRefresh()) return;
           // An earlier GET may return after a concurrent save or a more
           // recent refresh has already advanced our cloud base. Never
           // merge that stale response against the newer ancestor: the
@@ -1449,10 +1516,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             // Clean local, newer cloud: adopt, revision guarded so an
             // edit landing mid persist merges instead of being replaced.
             const adopted = await adoptRemoteDiary({
-              owner, turn, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
+              owner, turn, loadGen, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
               cleanLocal: localAtStart, ancestor: diaryAncestorRef.current,
             });
-            if (turn !== revision.current || userRef.current?.id !== owner) return;
+            if (!isCurrentRefresh()) return;
             if (!adopted) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); }
             else if (adopted.mergedLocalEdits) scheduleOracleSync(dataRef.current, 0);
             else { setSyncStatus('synced'); setError(null); }
@@ -1460,7 +1527,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             // Dirty local or edits during refresh: merge latest local
             // with the cloud copy, then upload on the cloud base.
             const merged = await mergeAndAdoptDiary({
-              owner, turn, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
+              owner, turn, loadGen, remote: parsed, remoteUpdatedAt: remoteResult.updatedAt,
               ancestor: diaryAncestorRef.current ?? (dirty ? null : localAtStart),
               localEdited: dirty ? true : (local: AccountData) => ({
                 profile: !diaryValuesEqual(local.profile, localAtStart.profile),
@@ -1468,13 +1535,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
                 appSettings: !diaryValuesEqual(local.appSettings, localAtStart.appSettings),
               }),
             });
-            if (turn !== revision.current || userRef.current?.id !== owner) return;
+            if (!isCurrentRefresh()) return;
             if (!merged) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not finish merging right now.'); }
             else scheduleOracleSync(dataRef.current, 0);
           }
         } catch (refreshError) {
-          if (turn === revision.current && userRef.current?.id === owner && isSessionExpiredError(refreshError)) await handleSessionExpired(owner);
-          else if (turn === revision.current && userRef.current?.id === owner) setSyncStatus('error');
+          if (isCurrentRefresh() && isSessionExpiredError(refreshError)) await handleSessionExpired(owner);
+          else if (isCurrentRefresh()) setSyncStatus('error');
         }
       }
     }

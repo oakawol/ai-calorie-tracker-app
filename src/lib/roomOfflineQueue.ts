@@ -472,6 +472,20 @@ export function commitRoomQueueEntries(
     row.clientId === entry.clientId && row.roomId === entry.roomId
     && row.kind === entry.kind && row.fileUri === entry.fileUri
     && row.lensOverlayUri === entry.lensOverlayUri;
+  const countMatches = (rows: readonly QueuedRoomEntry[]) => {
+    // Both merged and parsed storage rows are unique by client id.
+    // Single-message sends need no allocation; an album should not
+    // scan the whole offline queue for each photo or video.
+    if (entries.length === 1) return rows.some(row => sameEntry(row, entries[0]!)) ? 1 : 0;
+    const byId = new Map<string, QueuedRoomEntry>();
+    for (const row of rows) byId.set(row.clientId, row);
+    let count = 0;
+    for (const entry of entries) {
+      const row = byId.get(entry.clientId);
+      if (row && sameEntry(row, entry)) count += 1;
+    }
+    return count;
+  };
   return enqueueQueueOperation(async () => {
     if (!entries.length || !current()) return 'invalidated';
     let stored: QueuedRoomEntry[];
@@ -481,7 +495,7 @@ export function commitRoomQueueEntries(
     const failed = failedQueueSaves.get(key);
     const base = failed ? mergePendingQueue(stored, failed) : stored;
     const merged = mergeQueuedSnapshots(base, entries);
-    if (!entries.every(entry => merged.some(row => sameEntry(row, entry)))) return 'invalidated';
+    if (countMatches(merged) !== entries.length) return 'invalidated';
     try {
       await AsyncStorage.setItem(key, JSON.stringify(merged));
     } catch {
@@ -492,7 +506,7 @@ export function commitRoomQueueEntries(
       try {
         const readBack = await readQueueForMutation(key);
         if (!valid()) return 'invalidated';
-        const count = entries.filter(entry => readBack.some(row => sameEntry(row, entry))).length;
+        const count = countMatches(readBack);
         if (count === entries.length) return 'committed';
         return count === 0 ? 'failed' : 'uncertain';
       } catch {
@@ -879,21 +893,35 @@ function safeClientId(clientId: string): string {
 export async function persistQueuedFile(uri: string, clientId: string, fileName?: string): Promise<string> {
   const { Directory, File, Paths } = await import('expo-file-system');
   let target: InstanceType<typeof File> | null = null;
+  let ownsCopyTarget = false;
   try {
     const dir = new Directory(Paths.document, 'room-queue');
     if (!dir.exists) dir.create({ intermediates: true });
     const safeName = (fileName || uri.split('/').pop() || 'media.bin').replace(/[^\w. -]/g, '_').slice(-80);
     target = new File(dir, `${safeClientId(clientId)}-${safeName}`);
     // Re-persisting an already queued file must not delete the source.
-    if (uri === target.uri) return uri;
+    if (uri === target.uri) {
+      if (!target.exists || !((target.size ?? 0) > 0)) throw new Error('Queued source is empty.');
+      return uri;
+    }
+    ownsCopyTarget = true;
     if (target.exists) target.delete();
     const source = new File(uri);
+    // Some content URIs cannot report a size until copied. When the
+    // source size is known, reject short/partial copies, not merely
+    // zero-byte copies, before the durable queue accepts the draft.
+    let sourceBytes: number | null = null;
+    try { sourceBytes = source.size; } catch { /* size unavailable */ }
     source.copy(target);
-    if (!target.exists || !((target.size ?? 0) > 0)) {
-      throw new Error('Queued file copy was empty.');
+    const copiedBytes = target.size ?? 0;
+    if (!target.exists || !Number.isFinite(copiedBytes) || copiedBytes <= 0
+      || (sourceBytes !== null && Number.isFinite(sourceBytes) && sourceBytes > 0 && copiedBytes !== sourceBytes)) {
+      throw new Error('Queued file copy was incomplete.');
     }
   } catch {
-    try { if (target?.exists) target.delete(); } catch { /* partial copy cleanup */ }
+    if (ownsCopyTarget) {
+      try { if (target?.exists) target.delete(); } catch { /* partial copy cleanup */ }
+    }
     throw new Error('That file could not be saved for sending. Free some phone storage and try again.');
   }
   return target.uri;

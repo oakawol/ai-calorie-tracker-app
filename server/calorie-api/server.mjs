@@ -6419,8 +6419,9 @@ function unreadInfo(roomId, userId) {
   const lastReadSeq = me?.last_read_seq ?? 0;
   const first = db.prepare('SELECT rowid AS seq, id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid ASC LIMIT 1')
     .get(roomId, userId, lastReadSeq, userId);
-  const count = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
-    .get(roomId, userId, lastReadSeq, userId).count;
+  // No matching first row proves the same predicate has count zero.
+  const count = first ? db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(roomId, userId, lastReadSeq, userId).count : 0;
   return {
     unread: count,
     firstUnreadId: first?.id ?? null,
@@ -6458,7 +6459,7 @@ function roomSummary(room, userId, onlineIds, prefetch = null) {
   // the delete for me exclusion, so secret and hidden summaries
   // keep their exact shape.
   const aggregate = db.prepare(ROOM_SUMMARY_AGGREGATE_SQL)
-    .get(room.id, userId, room.id, userId, room.id, userId, lastReadSeq, userId);
+    .get(room.id, userId, room.id, userId, lastReadSeq, userId);
   const imageCount = aggregate?.image_count ?? 0;
   const firstUnread = unread > 0 && aggregate?.first_unread_id
     ? { id: aggregate.first_unread_id, created_at: aggregate.first_unread_at, seq: aggregate.first_unread_seq }
@@ -6475,9 +6476,9 @@ function roomSummary(room, userId, onlineIds, prefetch = null) {
   const pinnedRows = recentPinIds
     .map(id => pinnedRowById.get(id))
     .filter(row => row && row.room_id === room.id);
-  const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId, prefetch?.avatarMap ?? null);
-  const largeAlbumExists = imageCount >= 50 || aggregate?.large_album === 1;
   const avatarMap = prefetch?.avatarMap ?? avatarMapForMembers(members);
+  const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId, avatarMap);
+  const largeAlbumExists = imageCount >= 50 || aggregate?.large_album === 1;
   return {
     id: room.id, name: room.name, inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
@@ -7387,19 +7388,25 @@ async function deleteNtfyUserWithRetry(username) {
   else recordNtfyCleanupRetry(username);
   return ok;
 }
+let ntfyCleanupRunning = false;
 async function runNtfyCleanupRetries() {
-  if (!NTFY_CONFIG.configured) return;
-  const rows = db.prepare('SELECT username, attempts FROM ntfy_cleanup_retries WHERE next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 50').all(now());
-  for (const row of rows) {
-    const ok = await deleteNtfyUser(NTFY_CONFIG, row.username).catch(() => false);
-    if (ok) {
-      db.prepare('DELETE FROM ntfy_cleanup_retries WHERE username = ?').run(row.username);
-    } else {
-      const attempts = (row.attempts || 0) + 1;
-      const delay = Math.min(86400000, 60000 * 2 ** Math.min(10, attempts));
-      db.prepare('UPDATE ntfy_cleanup_retries SET attempts = ?, next_attempt_at = ?, updated_at = ? WHERE username = ?')
-        .run(attempts, now() + delay, now(), row.username);
+  if (!NTFY_CONFIG.configured || ntfyCleanupRunning) return;
+  ntfyCleanupRunning = true;
+  try {
+    const rows = db.prepare('SELECT username, attempts FROM ntfy_cleanup_retries WHERE next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 50').all(now());
+    for (const row of rows) {
+      const ok = await deleteNtfyUser(NTFY_CONFIG, row.username).catch(() => false);
+      if (ok) {
+        db.prepare('DELETE FROM ntfy_cleanup_retries WHERE username = ?').run(row.username);
+      } else {
+        const attempts = (row.attempts || 0) + 1;
+        const delay = Math.min(86400000, 60000 * 2 ** Math.min(10, attempts));
+        db.prepare('UPDATE ntfy_cleanup_retries SET attempts = ?, next_attempt_at = ?, updated_at = ? WHERE username = ?')
+          .run(attempts, now() + delay, now(), row.username);
+      }
     }
+  } finally {
+    ntfyCleanupRunning = false;
   }
 }
 function ntfyCompanionStatus(userId) {

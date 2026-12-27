@@ -185,16 +185,33 @@ async function writeSecureEntriesWithRollback(entries: SecureEntry[], failureMes
   }
 }
 
+// Waiting for the current write before a read is not enough: a new write
+// can enter the queue while native SecureStore resolves the six fields.
+// Never return a mixed provider/key snapshot or a key that was cleared
+// during that read. Keep retries bounded if settings keep changing.
+async function readStableConfiguration(): Promise<Awaited<ReturnType<typeof readConfiguration>>> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const writes = pendingWrite;
+    await writes;
+    if (writes !== pendingWrite) continue;
+    try {
+      const config = await readConfiguration();
+      if (writes === pendingWrite) return config;
+    } catch (error) {
+      if (writes === pendingWrite) throw error;
+    }
+  }
+  throw new Error('Scanner settings changed. Please try again.');
+}
+
 export async function getScannerSettings(): Promise<ScannerSettings> {
-  await pendingWrite;
-  const config = await readConfiguration();
+  const config = await readStableConfiguration();
   return { mode: config.mode, hasApiKey: config.apiKey !== null, hasOpenAiKey: config.openAiKey !== null, openAiBaseUrl: config.openAiBaseUrl, openAiModel: config.openAiModel };
 }
 
 /** Used only by the scanner transport. Never render or log this value. */
 export async function getScannerCredentials(): Promise<{ mode: ScannerMode; apiKey: string | null; openAiKey: string | null; openAiBaseUrl: string; openAiModel: string }> {
-  await pendingWrite;
-  return readConfiguration();
+  return readStableConfiguration();
 }
 
 /** A blank key preserves a previously stored key; clearing is an explicit action. */
@@ -290,6 +307,28 @@ export const KEY_TEST_TIMEOUT_MS = 15000;
 // The read callback runs inside the deadline. Returning the raw
 // response used to clear the timer at headers and a stalled body
 // then left the settings screen busy forever.
+async function keyTestDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>, timeoutMessage: string, reachMessage: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(timeoutMessage));
+    }, KEY_TEST_TIMEOUT_MS);
+  });
+  try {
+    // Some native body readers do not settle immediately on AbortSignal.
+    // Race the entire operation so the settings UI always unlocks on time.
+    return await Promise.race([Promise.resolve().then(() => run(controller.signal)), deadline]);
+  } catch {
+    throw new Error(controller.signal.aborted ? timeoutMessage : reachMessage);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function fetchKeyTest<T>(
   url: string,
   init: RequestInit,
@@ -297,16 +336,11 @@ async function fetchKeyTest<T>(
   reachMessage: string,
   read: (response: Response, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
-    return await read(response, controller.signal);
-  } catch {
-    throw new Error(controller.signal.aborted ? timeoutMessage : reachMessage);
-  } finally {
-    clearTimeout(timer);
-  }
+  return keyTestDeadline(async signal => {
+    const response = await fetch(url, { ...init, signal });
+    if (signal.aborted) throw new Error(timeoutMessage);
+    return read(response, signal);
+  }, timeoutMessage, reachMessage);
 }
 
 export const GEMINI_KEY_TEST_SUCCESS = 'Gemini key works for a text reply. Photo scanning uses this same key and still needs Gemini quota for the photo.';
@@ -389,28 +423,15 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   // Room for thinking tokens plus the short reply, and the body
   // text decides the pass. An empty reply that ran out of room
   // is not a working connection.
-  let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
-  // One deadline covers the whole test. The provider helper reads
-  // the body itself and may send one retry with the other token
-  // field name. A timer per fetch used to clear at headers and a
-  // stalled body then hung the test with no deadline.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
-  try {
-    response = await fetchOpenAiChatCompletions({
-      baseUrl: base,
-      key,
-      body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }] },
-      tokenLimit: 512,
-      signal: controller.signal,
-    });
-  } catch {
-    throw new Error(controller.signal.aborted
-      ? 'Provider test timed out. Check the base URL and internet.'
-      : 'Could not reach that provider. Check the base URL and internet.');
-  } finally {
-    clearTimeout(timer);
-  }
+  // One hard deadline covers headers, body and the optional compatibility retry.
+  const response = await keyTestDeadline(signal => fetchOpenAiChatCompletions({
+    baseUrl: base,
+    key,
+    body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }] },
+    tokenLimit: 512,
+    signal,
+  }), 'Provider test timed out. Check the base URL and internet.',
+  'Could not reach that provider. Check the base URL and internet.');
   if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
   if (!response.ok) throw new Error('Provider test failed. Please try again later.');

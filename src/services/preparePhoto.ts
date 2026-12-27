@@ -72,7 +72,7 @@ function orientedDimensions(width: number, height: number, orientation: number |
 // Manipulator writes a new cache JPEG even when callers only request base64.
 // Only remove a distinct output we created, never the user's source or the
 // URI that is handed to a display component.
-async function discardManipulatedPhoto(uri: string, source: string, keep?: string) {
+export async function discardManipulatedPhoto(uri: string, source: string, keep?: string) {
   if (Platform.OS === 'web' || !uri.startsWith('file://') || uri === source || uri === keep) return;
   try {
     const { File } = await import('expo-file-system');

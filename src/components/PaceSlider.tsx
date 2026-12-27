@@ -142,7 +142,10 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     animation.current = requestAnimationFrame(tick);
   };
 
-  const adjust = (direction: 1 | -1) => applyRate(rateRef.current + direction * 0.05);
+  const adjust = (direction: 1 | -1) => {
+    cancelAnimation();
+    applyRate(rateRef.current + direction * 0.05);
+  };
 
   return (
     <View style={{ gap: 12 }}>

@@ -189,45 +189,92 @@ try {
     tokenReadInFlight = null;
   });
 } catch { /* No app state in this runtime. Cache still updates on writes. */ }
+class TransportInterrupted extends Error {
+  constructor(readonly reason: 'timeout' | 'cancelled') { super(reason); }
+}
+
+// Some native fetch implementations do not settle when AbortController
+// fires, particularly after receiving headers. Race an independent stop
+// promise against token lookup, fetch and body processing, and never
+// dispatch or consume a late response after cancellation.
+async function boundedTransport<T>(
+  run: (signal: AbortSignal | undefined, check: () => void) => Promise<T>,
+  timeoutMs?: number,
+  caller?: AbortSignal | null,
+): Promise<T> {
+  if (caller?.aborted) throw new TransportInterrupted('cancelled');
+  if (timeoutMs === undefined && !caller) return run(undefined, () => undefined);
+  const controller = new AbortController();
+  let stopped: TransportInterrupted | undefined;
+  let rejectStop!: (error: TransportInterrupted) => void;
+  const stopPromise = new Promise<never>((_, reject) => { rejectStop = reject; });
+  const stop = (reason: 'timeout' | 'cancelled') => {
+    if (stopped) return;
+    stopped = new TransportInterrupted(reason);
+    rejectStop(stopped);
+    try { controller.abort(); } catch { /* the caller is already settled */ }
+  };
+  const check = () => { if (stopped) throw stopped; };
+  const abortFromCaller = () => stop('cancelled');
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), timeoutMs);
+  caller?.addEventListener('abort', abortFromCaller, { once: true });
+  try {
+    if (caller?.aborted) abortFromCaller();
+    return await Promise.race([stopPromise, (async () => {
+      check();
+      const result = await run(controller.signal, check);
+      check();
+      return result;
+    })()]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    caller?.removeEventListener('abort', abortFromCaller);
+  }
+}
+
 async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }, knownToken?: string): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
   let usedToken: string | null = null;
-  if (auth) {
-    usedToken = knownToken ?? await getToken();
-    if (!usedToken) throw new Error('Sign in again.');
-    headers.Authorization = `Bearer ${usedToken}`;
-  }
-  let response: Response;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const abortFromCaller = () => controller.abort();
-  if (init.signal?.aborted) controller.abort();
-  else init.signal?.addEventListener('abort', abortFromCaller, { once: true });
-  let body: Record<string, unknown> = {};
-  let validBody = false;
+  let result: { response: Response; body: Record<string, unknown>; validBody: boolean };
   try {
-    response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal });
-    // The timer stays armed through the body read. Headers alone
-    // arriving fast used to disarm it and a stalled body then hung
-    // the caller with no deadline at all.
-    try {
-      if (response.status === 204) validBody = true;
-      else {
-        const value: unknown = await response.json();
-        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-          body = value as Record<string, unknown>;
-          validBody = true;
-        }
+    result = await boundedTransport(async (signal, check) => {
+      if (auth) {
+        usedToken = knownToken ?? await getToken();
+        check();
+        if (!usedToken) throw new Error('Sign in again.');
+        headers.Authorization = `Bearer ${usedToken}`;
       }
-    } catch (error) {
-      if (init.signal?.aborted || controller.signal.aborted) throw error;
-      /* empty */
+      let response: Response;
+      try {
+        response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal });
+        check();
+      } catch {
+        check();
+        throw new Error(messages?.network ?? 'Your message could not reach the Oakawol server. Check your internet and tap Send again.');
+      }
+      let body: Record<string, unknown> = {};
+      let validBody = false;
+      try {
+        if (response.status === 204) validBody = true;
+        else {
+          const value: unknown = await response.json();
+          check();
+          if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+            body = value as Record<string, unknown>;
+            validBody = true;
+          }
+        }
+      } catch { check(); /* malformed JSON is handled below */ }
+      return { response, body, validBody };
+    }, timeoutMs, init.signal);
+  } catch (error) {
+    if (error instanceof TransportInterrupted) {
+      if (error.reason === 'cancelled') throw new Error('AI processing cancelled.');
+      throw new Error(messages?.timeout ?? 'AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
     }
-  } catch {
-    if (init.signal?.aborted) throw new Error('AI processing cancelled.');
-    if (controller.signal.aborted) throw new Error(messages?.timeout ?? 'AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
-    throw new Error(messages?.network ?? 'Your message could not reach the Oakawol server. Check your internet and tap Send again.');
-  } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
+    throw error;
+  }
+  const { response, body, validBody } = result;
   if (!response.ok) {
     if (auth && response.status === 401) {
       await expireToken(usedToken);
@@ -363,17 +410,16 @@ function bytesToBase64(bytes: Uint8Array): string {
 async function fetchWithTimeout<T>(
   url: string,
   init: RequestInit,
-  read: (response: Response) => Promise<T>,
+  read: (response: Response, check: () => void) => Promise<T>,
   timeoutMs = 20000,
 ): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
-    return await read(response);
-  } finally {
-    clearTimeout(timer);
-  }
+  return boundedTransport(async (signal, check) => {
+    const response = await fetch(url, { ...init, signal });
+    check();
+    const value = await read(response, check);
+    check();
+    return value;
+  }, timeoutMs, init.signal);
 }
 export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await getToken();
@@ -382,9 +428,10 @@ export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes
     return await fetchWithTimeout(
       `${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`,
       { headers: { Authorization: `Bearer ${token}` } },
-      async response => {
+      async (response, check) => {
         if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This meal photo is not available.'); }
         const bytes = new Uint8Array(await response.arrayBuffer());
+        check();
         return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
       },
     );
@@ -435,10 +482,11 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
     return await fetchWithTimeout(
       `${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`,
       { headers: { Authorization: `Bearer ${token}` } },
-      async response => {
+      async (response, check) => {
         if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This food image is not available.'); }
         const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
         const bytes = new Uint8Array(await response.arrayBuffer());
+        check();
         return `data:${mime};base64,${bytesToBase64(bytes)}`;
       },
     );
@@ -457,56 +505,45 @@ export async function oracleScannerRequest(
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
-  const token = await getToken();
-  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
-  if (!token) {
-    throw new Error('Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.');
-  }
-  let response: Response;
+  let token: string | null = null;
+  let result: { response: Response; payload: Record<string, unknown>; validPayload: boolean };
   try {
-    response = await fetch(`${CALORIE_API_URL}${path}`, {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error(signal?.aborted
-      ? 'Meal scanning timed out. Please try again.'
-      : 'Could not reach the Oakawol server scanner. Check your internet and try again.');
+    result = await boundedTransport(async (requestSignal, check) => {
+      token = await getToken();
+      check();
+      if (!token) {
+        throw new Error('Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.');
+      }
+      let response: Response;
+      try {
+        response = await fetch(`${CALORIE_API_URL}${path}`, {
+          method: 'POST',
+          signal: requestSignal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+        });
+        check();
+      } catch {
+        check();
+        throw new Error('Could not reach the Oakawol server scanner. Check your internet and try again.');
+      }
+      let payload: Record<string, unknown> = {};
+      let validPayload = false;
+      try {
+        const value: unknown = await response.json();
+        check();
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+          payload = value as Record<string, unknown>;
+          validPayload = true;
+        }
+      } catch { check(); /* handled below */ }
+      return { response, payload, validPayload };
+    }, undefined, signal);
+  } catch (error) {
+    if (error instanceof TransportInterrupted) throw new Error('Meal scanning timed out. Please try again.');
+    throw error;
   }
-  let payload: Record<string, unknown> = {};
-  let validPayload = false;
-  let onAbort: (() => void) | undefined;
-  try {
-    const jsonPromise = response.json();
-    let value: unknown;
-    if (signal) {
-      jsonPromise.catch(() => undefined);
-      value = await Promise.race([
-        jsonPromise,
-        new Promise<never>((_, reject) => {
-          onAbort = () => reject(new Error('Meal scanning timed out. Please try again.'));
-          if (signal.aborted) {
-            onAbort();
-            return;
-          }
-          signal.addEventListener('abort', onAbort, { once: true });
-        }),
-      ]);
-    } else {
-      value = await jsonPromise;
-    }
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      payload = value as Record<string, unknown>;
-      validPayload = true;
-    }
-  } catch { /* handled below */ }
-  finally {
-    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-  }
-  if (signal?.aborted) throw new Error('Meal scanning timed out. Please try again.');
+  const { response, payload, validPayload } = result;
   if (!response.ok) {
     if (response.status === 401) await expireToken(token);
     const error = new Error(typeof payload.error === 'string' && payload.error
@@ -856,9 +893,10 @@ export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt:
     return await fetchWithTimeout(
       `${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`,
       { headers: { Authorization: `Bearer ${token}` } },
-      async response => {
+      async (response, check) => {
         if (!response.ok) { if (response.status === 401) await expireToken(token); throw new Error('This profile photo is not available.'); }
         const bytes = new Uint8Array(await response.arrayBuffer());
+        check();
         return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
       },
     );
