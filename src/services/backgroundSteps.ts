@@ -206,14 +206,14 @@ export function runBackgroundStepCheck(): Promise<string | null> {
     if (!config.enabled || !current()) return null;
     if (foregroundOwnerKnown && foregroundOwner !== config.accountId) return null;
     const health = await getHealthStatus(config.accountId).catch(() => null);
-    if (!current() || !health) return null;
+    if (!current() || !health || health.available === false) return null;
     if (!health.enabled || health.missing?.includes('steps reading')) {
       await pauseBackgroundStepsMechanism(epoch);
       return null;
     }
     const summary = Platform.OS === 'android'
-      ? await readHealthConnectSummary(day, config.accountId)
-      : await readHealthSummary(day, config.accountId);
+      ? await readHealthConnectSummary(day, config.accountId, { stepsOnly: true })
+      : await readHealthSummary(day, config.accountId, { stepsOnly: true });
     // Off, logout, owner switch or a local date change during the native
     // read wins. Never consume the next day’s notification with yesterday’s steps.
     if (!current()) return null;
@@ -561,7 +561,9 @@ export async function syncBackgroundSteps(goal: number, accountId?: string): Pro
     }
     const health = await getHealthStatus(accountId).catch(() => null);
     if (!current()) return;
-    if (health && (!health.enabled || health.missing?.includes('steps reading'))) {
+    // An unavailable native bridge does not prove that the saved user
+    // opted out. Keep (or restore) the OS wake so it can retry.
+    if (health && health.available !== false && (!health.enabled || health.missing?.includes('steps reading'))) {
       await pauseBackgroundStepsMechanism(epoch, false, current);
       return;
     }

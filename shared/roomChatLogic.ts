@@ -1287,19 +1287,23 @@ export function shouldFollowAppendedMessage(
   // the entire history for confirmations or previously seen identities.
   if (!last || (!trulyAtEnd && last.userId !== me)) return false;
   if (!previousLast) return trulyAtEnd || last.userId === me;
-  const identity = (message: FollowMessageLike) => (message.clientMessageId
-    ? `${message.userId}|client|${message.clientMessageId}`
-    : `${message.userId}|id|${message.id}`);
-  if (identity(last) === identity(previousLast)) return false;
-  const confirmation = last.userId === me && !last.queued && !!last.clientMessageId
-    && previous.some(message => message.queued && message.userId === me
-      && message.clientMessageId === last.clientMessageId);
-  if (confirmation) return trulyAtEnd;
-  // A deletion of the newest row can expose an older own message
-  // as the last one. Do not classify that removal (or an existing
-  // row moving in a reconciliation) as an outgoing append.
-  if (previous.some(message => identity(message) === identity(last))) return false;
-  return trulyAtEnd || last.userId === me;
+  const { userId, clientMessageId, id } = last;
+  const sameIdentity = (message: FollowMessageLike) => message.userId === userId
+    && (clientMessageId ? message.clientMessageId === clientMessageId
+      : !message.clientMessageId && message.id === id);
+  if (sameIdentity(previousLast)) return false;
+  // Check confirmations and deletions/reorders in one history pass, without
+  // building two compound strings for each row on the message-send path.
+  const confirmationCanFollow = trulyAtEnd && userId === me && !last.queued && !!clientMessageId;
+  let known = false;
+  for (let index = previous.length - 2; index >= 0; index -= 1) {
+    const message = previous[index]!;
+    if (!sameIdentity(message)) continue;
+    if (!confirmationCanFollow) return false;
+    if (message.queued) return true;
+    known = true;
+  }
+  return !known && (trulyAtEnd || userId === me);
 }
 
 export interface QueuedRoomEntry {

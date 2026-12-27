@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { hapticWheelTick } from '../utils/haptics';
-import { isOffWheelStep, wheelValueIndex, wheelValues } from '../../shared/wheel';
+import { isOffWheelStep, sortedWheelValueIndex, wheelValues } from '../../shared/wheel';
+
+import { useReducedMotion } from '../../client/motionEnvironment';
 
 const ITEM_HEIGHT = 40;
 const VISIBLE = 5;
@@ -31,7 +33,8 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     () => wheelValues(min, max, step, preservedValue ?? undefined),
     [max, min, preservedValue, step],
   );
-  const index = wheelValueIndex(values, value);
+  const index = useMemo(() => sortedWheelValueIndex(values, value), [values, value]);
+  const reduced = useReducedMotion();
   const scrollRef = useRef<ScrollView>(null);
   const lastIndex = useRef(index);
   const dragging = useRef(false);
@@ -72,11 +75,11 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
   useEffect(() => {
     const needsInitialScroll = !mounted.current;
     if (!dragging.current && (needsInitialScroll || lastIndex.current !== index)) {
-      scrollToIndex(index, mounted.current);
+      scrollToIndex(index, mounted.current && !reduced);
     }
     mounted.current = true;
     lastIndex.current = index;
-  }, [index, scrollToIndex]);
+  }, [index, reduced, scrollToIndex]);
 
   const chooseIndex = (nextIndex: number, haptic = true) => {
     const clamped = Math.max(0, Math.min(values.length - 1, nextIndex));
@@ -96,8 +99,9 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     dragging.current = false;
     onFocus?.();
     const next = Math.max(0, Math.min(values.length - 1, lastIndex.current + direction));
+    if (next === lastIndex.current) return;
     chooseIndex(next);
-    scrollToIndex(next, true);
+    scrollToIndex(next, !reduced);
   };
 
   const display = useCallback(
@@ -118,7 +122,10 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
         accessibilityHint="Scroll the wheel to choose a value"
         accessibilityValue={{ min, max, now: value, text: `${display(value)} ${unit}` }}
         accessibilityActions={[{ name: 'increment', label: `Increase ${label}` }, { name: 'decrement', label: `Decrease ${label}` }]}
-        onAccessibilityAction={event => nudge(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+          if (actionName === 'increment') nudge(1);
+          else if (actionName === 'decrement') nudge(-1);
+        }}
         style={{ height: ITEM_HEIGHT * VISIBLE, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.cardInner, borderWidth: 1.5, borderColor: colors.line }}
       >
         <View
@@ -147,12 +154,12 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
           onScrollEndDrag={event => {
             fromScroll(event);
             clearDragEndTimer();
-            const y = event.nativeEvent.contentOffset.y;
             dragEndTimer.current = setTimeout(() => {
               dragEndTimer.current = null;
               if (programmatic.current || !dragging.current) return;
               dragging.current = false;
-              chooseIndex(Math.round(y / ITEM_HEIGHT));
+              // onScroll may already have delivered a later native snap position.
+              // The timer ends the gesture, it must never restore its release row.
             }, Platform.OS === 'web' ? 120 : 100);
           }}
           onMomentumScrollBegin={clearDragEndTimer}

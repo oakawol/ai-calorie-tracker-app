@@ -133,13 +133,21 @@ export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message:
   const shake = useStableAnimatedValue(0);
   const enter = useStableAnimatedValue(0);
   const reduced = useReducedMotion();
+  const staticFeedback = useRef<{ kind: FeedbackKind; message: string } | null>(null);
   useEffect(() => {
-    enter.setValue(reduced ? 1 : 0);
-    if (!reduced) Animated.spring(enter, { toValue: 1, speed: 24, bounciness: 5, useNativeDriver: true }).start();
-    if (kind === 'error' && !reduced) {
-      shake.setValue(0);
-      Animated.sequence([1, -1, 0.65, -0.65, 0].map(toValue => Animated.timing(shake, { toValue, duration: 55, easing: Easing.inOut(Easing.quad), useNativeDriver: true }))).start();
-    }
+    // A success, info or reduced-motion banner must not inherit a previous error shake.
+    shake.setValue(0);
+    const alreadyVisible = staticFeedback.current?.kind === kind && staticFeedback.current.message === message;
+    staticFeedback.current = reduced ? { kind, message } : null;
+    if (reduced || alreadyVisible) { enter.setValue(1); return; }
+    enter.setValue(0);
+    const entrance = Animated.spring(enter, { toValue: 1, speed: 24, bounciness: 5, useNativeDriver: true });
+    const errorShake = kind === 'error' ? Animated.sequence(
+      [1, -1, 0.65, -0.65, 0].map(toValue => Animated.timing(shake, { toValue, duration: 55, easing: Easing.inOut(Easing.quad), useNativeDriver: true })),
+    ) : null;
+    entrance.start();
+    errorShake?.start();
+    return () => { entrance.stop(); errorShake?.stop(); };
   }, [enter, kind, message, reduced, shake]);
   const color = kind === 'success' ? colors.green : kind === 'info' ? colors.blue : colors.danger;
   const transform = useMemo(() => [
@@ -216,12 +224,15 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
 export function PopValue({ children, trigger, style, fromScale = 0.72 }: { children: React.ReactNode; trigger: string | number; style?: object; fromScale?: number }) {
   const scale = useStableAnimatedValue(1);
   const reduced = useReducedMotion();
-  const first = useRef(true);
+  const previous = useRef(trigger);
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    if (reduced) return;
+    const changed = !Object.is(previous.current, trigger);
+    previous.current = trigger;
+    if (reduced || !changed) { scale.setValue(1); return; }
     scale.setValue(fromScale);
-    Animated.spring(scale, { toValue: 1, speed: 28, bounciness: 9, useNativeDriver: true }).start();
+    const pop = Animated.spring(scale, { toValue: 1, speed: 28, bounciness: 9, useNativeDriver: true });
+    pop.start();
+    return () => pop.stop();
   }, [fromScale, reduced, scale, trigger]);
   const animatedStyle = useMemo(() => [style, { transform: [{ scale }] }], [scale, style]);
   return <Animated.View style={animatedStyle}>{children}</Animated.View>;

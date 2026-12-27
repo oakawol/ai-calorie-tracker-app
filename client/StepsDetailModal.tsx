@@ -16,11 +16,13 @@ import { useNutritionPick } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
-// Built once. The toLocale calls they replace built a fresh Intl
-// formatter for every label, bar and session row on every render.
-const TIME_FORMAT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const DAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const WEEKDAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
+// Keep one formatter per style, but do not freeze the device's zone when
+// this module is imported. Shift each instant by its *own* local offset
+// (including DST) and render that wall clock through a fixed UTC formatter.
+const TIME_FORMAT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const WEEKDAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
+function wallTime(date: Date) { return date.getTime() - date.getTimezoneOffset() * 60000; }
 const NUMBER_FORMAT = new Intl.NumberFormat();
 
 const RANGES: { id: StepsRange; label: string }[] = [
@@ -43,13 +45,14 @@ function sourceLine(detail: StepsDetail): string {
   return names.length ? `${names.join(', ')} via ${HEALTH_PROVIDER_NAME}` : HEALTH_PROVIDER_NAME;
 }
 function timeLabel(iso: string): string {
-  return TIME_FORMAT.format(new Date(iso));
+  return TIME_FORMAT.format(wallTime(new Date(iso)));
 }
 function dayLabel(iso: string): string {
-  const date = localDate(new Date(iso));
+  const t = new Date(iso);
+  const date = localDate(t);
   if (date === localDate()) return 'Today';
   if (date === shiftDate(localDate(), -1)) return 'Yesterday';
-  return DAY_FORMAT.format(new Date(iso));
+  return DAY_FORMAT.format(wallTime(t));
 }
 function durationLabel(minutes: number): string {
   const total = Math.max(1, Math.round(minutes));
@@ -84,7 +87,8 @@ function axisLabel(detail: StepsDetail, index: number): string {
     return hour === 0 ? '12a' : hour === 12 ? '12p' : hour < 12 ? `${hour}a` : `${hour - 12}p`;
   }
   if (detail.range === 'week') {
-    return WEEKDAY_FORMAT.format(new Date(detail.buckets[index]?.start ?? '')).slice(0, 2);
+    const bucket = detail.buckets[index];
+    return bucket ? WEEKDAY_FORMAT.format(wallTime(new Date(bucket.start))).slice(0, 2) : '';
   }
   return index % 5 === 0 || index === detail.buckets.length - 1
     ? String(new Date(detail.buckets[index]?.start ?? '').getDate()) : '';
@@ -133,7 +137,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const [range, setRange] = useState<StepsRange>('day');
   const [rawDetail, setDetail] = useState<StepsDetail | null>(null);
   const [detailOwner, setDetailOwner] = useState<string | undefined>(owner);
-  const [loaded, setLoaded] = useState(false);
+  const [settledRange, setSettledRange] = useState<StepsRange | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
@@ -149,7 +153,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
     loadRequestRef.current += 1;
     setDetail(null);
     setDetailOwner(owner);
-    setLoaded(false);
+    setSettledRange(null);
     setSelected(null);
     setError('');
   }, [owner]);
@@ -173,7 +177,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
       setError(e instanceof Error ? e.message : `${HEALTH_PROVIDER_NAME} steps could not load.`);
     } finally {
       if (request === loadRequestRef.current) {
-        setLoaded(true);
+        setSettledRange(range);
         setLoading(false);
       }
     }
@@ -190,9 +194,11 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
     };
   }, [visible, load, reload]);
 
-  const detail = detailOwner === owner ? rawDetail : null;
-  const visibleLoaded = detailOwner === owner && loaded;
-  const visibleError = detailOwner === owner ? error : '';
+  // The picker updates before its effect starts the new read. Never paint
+  // another range's chart, disconnected message, or error under that label.
+  const visibleLoaded = detailOwner === owner && settledRange === range;
+  const detail = visibleLoaded && rawDetail?.range === range ? rawDetail : null;
+  const visibleError = visibleLoaded ? error : '';
 
   const maxBucket = useMemo(
     () => Math.max(1, ...(detail?.buckets.map(b => b.steps ?? 0) ?? [1])),
@@ -241,7 +247,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
         </View>
 
         <ScrollView contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
-          {loading && !detail ? (
+          {!detail && (loading || !visibleLoaded) ? (
             <View style={{ gap: 12, paddingVertical: 14 }}>
               <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: glass.inner }} />
               <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: glass.inner }} />
@@ -291,7 +297,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                     const value = bucket.steps ?? 0;
                     const isSelected = selected === index;
                     return <FeedbackPressable key={bucket.start} accessibilityRole="button"
-                      accessibilityLabel={`${bucketLabel(detail, index)}: ${NUMBER_FORMAT.format(value)} steps`}
+                      accessibilityLabel={`${bucketLabel(detail, index)}: ${bucket.steps === null ? 'Steps unknown' : `${NUMBER_FORMAT.format(value)} steps`}`}
+                      accessibilityState={{ selected: isSelected }}
                       onPress={() => { void hapticTabSelect(); setSelected(isSelected ? null : index); }}
                       style={{ flex: 1, height: 118, justifyContent: 'flex-end', alignItems: 'stretch' }}>
                       <View style={{

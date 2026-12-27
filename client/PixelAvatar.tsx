@@ -1,12 +1,11 @@
-import React, { useEffect, useSyncExternalStore } from 'react';
-import { AppState, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { View, type ImageSourcePropType, type ViewStyle } from 'react-native';
 import Animated, {
   type AnimatedStyle,
   cancelAnimation,
   Easing,
   interpolate,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -32,6 +31,7 @@ import {
 } from '../src/data/pixelSprites';
 import { hapticGoalCelebration } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
+import { useMotionAppState, useReducedMotion } from './motionEnvironment';
 
 export {
   ALL_PIXEL_SPRITES,
@@ -49,30 +49,6 @@ export {
   type PixelSpriteId,
   type PixelSpriteMeta,
 };
-
-/**
- * One shared app state subscription for every avatar. Each avatar used to
- * add its own AppState listener and rerender on every change.
- */
-let appActiveSnapshot = AppState.currentState === 'active';
-const appActiveListeners = new Set<() => void>();
-let appActiveStarted = false;
-function subscribeAppActive(listener: () => void): () => void {
-  if (!appActiveStarted) {
-    appActiveStarted = true;
-    AppState.addEventListener('change', state => {
-      const next = state === 'active';
-      if (next === appActiveSnapshot) return;
-      appActiveSnapshot = next;
-      appActiveListeners.forEach(item => item());
-    });
-  }
-  appActiveListeners.add(listener);
-  return () => { appActiveListeners.delete(listener); };
-}
-function useAppActive(): boolean {
-  return useSyncExternalStore(subscribeAppActive, () => appActiveSnapshot, () => appActiveSnapshot);
-}
 
 export type PixelAvatarPose = 'idle' | 'sitting' | 'standing' | 'walking' | 'running';
 export type PixelAvatarActivity =
@@ -186,8 +162,9 @@ function PhotoPixelAvatar({
   const scale = useSharedValue(1);
   const progress = useSharedValue(0);
   const motion = activityMotion(activity, realRow !== undefined);
-  const reducedMotion = useReducedMotion();
-  const appActive = useAppActive();
+  const reducedMotion = useReducedMotion(true);
+  const appActive = useMotionAppState() === 'active';
+  const feedbackAllowed = animated && !reducedMotion && appActive;
   const live = animated && breathing && !reducedMotion && appActive;
   const frameLive = live && size >= 44;
 
@@ -220,13 +197,19 @@ function PhotoPixelAvatar({
     return () => cancelAnimation(progress);
   }, [activity, live, progress, spriteId]);
 
+  const previousSelection = useRef<AvatarSpriteId | null>(null);
   useEffect(() => {
-    if (!selected) return;
-    scale.value = withSequence(
-      withSpring(1.04, { damping: 12, stiffness: 240 }),
-      withSpring(1, { damping: 14, stiffness: 210 }),
-    );
-  }, [scale, selected, spriteId]);
+    const next = selected ? spriteId : null;
+    const changed = previousSelection.current !== next;
+    previousSelection.current = next;
+    if (feedbackAllowed && next && changed) {
+      scale.value = withSequence(
+        withSpring(1.04, { damping: 12, stiffness: 240 }),
+        withSpring(1, { damping: 14, stiffness: 210 }),
+      );
+    }
+    return () => { cancelAnimation(scale); scale.value = 1; };
+  }, [feedbackAllowed, scale, selected, spriteId]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [
@@ -296,7 +279,7 @@ function PhotoPixelAvatar({
       accessibilityLabel="Pixel avatar"
       onPress={() => {
         void hapticGoalCelebration();
-        scale.value = withSequence(withSpring(1.16, { damping: 8, stiffness: 260 }), withSpring(1, { damping: 12, stiffness: 200 }));
+        if (feedbackAllowed) scale.value = withSequence(withSpring(1.16, { damping: 8, stiffness: 260 }), withSpring(1, { damping: 12, stiffness: 200 }));
         onPress?.();
       }}
     >

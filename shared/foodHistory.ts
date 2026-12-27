@@ -1,3 +1,4 @@
+import { canonicalBarcode } from './barcodeIdentity';
 import type { Food, FoodHistoryEntry, FoodLog, SavedFood } from './types';
 import { estimateCapsForGrams } from './nutrition';
 import { sha256 } from './sha256';
@@ -27,13 +28,10 @@ export function foodHistoryKey(food: Food): string {
 function normalizeServing(value: string): string {
   return normalize(value).replace(/\s+/g, '');
 }
-function normalizeBarcode(value: string | undefined): string {
-  return (value ?? '').replace(/[\s-]/g, '').trim();
-}
 
 export function sameSavedFood(a: Food, b: Food): boolean {
-  const barcodeA = normalizeBarcode(a.barcode);
-  const barcodeB = normalizeBarcode(b.barcode);
+  const barcodeA = canonicalBarcode(a.barcode);
+  const barcodeB = canonicalBarcode(b.barcode);
   if (barcodeA && barcodeB) {
     return barcodeA === barcodeB && normalizeServing(a.serving) === normalizeServing(b.serving);
   }
@@ -78,7 +76,7 @@ export function sameGeneratedFoodIdentity(a: Food, b: Food): boolean {
   return normalize(a.name) === normalize(b.name)
     && normalize(a.brand ?? '') === normalize(b.brand ?? '')
     && normalize(a.foodId ?? '') === normalize(b.foodId ?? '')
-    && normalizeBarcode(a.barcode) === normalizeBarcode(b.barcode)
+    && canonicalBarcode(a.barcode) === canonicalBarcode(b.barcode)
     && normalizeServing(a.serving) === normalizeServing(b.serving)
     && normalize(a.quantity ?? '') === normalize(b.quantity ?? '')
     && sameOptionalNumber(a.servingGrams, b.servingGrams)
@@ -126,7 +124,7 @@ export function findSavedFoodRoutine(savedFoods: readonly SavedFood[], food: Foo
  * then history identity/name) and the lowest original order wins. */
 function savedLookupKeys(food: Food): string[] {
   const serving = normalizeServing(food.serving);
-  const barcode = normalizeBarcode(food.barcode);
+  const barcode = canonicalBarcode(food.barcode);
   const foodId = normalize(food.foodId ?? '');
   const macros = [food.macros.calories, food.macros.protein, food.macros.carbs, food.macros.fat];
   const brand = normalize(food.brand ?? '');

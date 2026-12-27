@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { PanResponder, Text, View, type LayoutChangeEvent } from 'react-native';
 import AlertTriangle from 'lucide-react-native/icons/alert-triangle';
 import Check from 'lucide-react-native/icons/check';
@@ -7,6 +7,8 @@ import type { TrainingExperience } from '../../shared/types';
 import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 import { FeedbackPressable } from '../../client/Motion';
+
+import { usePresetTween } from './usePresetTween';
 
 type Goal = 'lose' | 'maintain' | 'gain';
 
@@ -48,7 +50,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const originRef = useRef(0);
   const rateRef = useRef(rate);
   rateRef.current = rate;
-  const animation = useRef<number | null>(null);
+  const { display, start, interrupt } = usePresetTween(rate, goal, 380);
   const warning = paceWarning(goal, rate);
   const color = paceColor(rate, goal);
   const minRate = paceMin(goal);
@@ -59,22 +61,9 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   maxRateRef.current = maxRate;
   const paceLabel = paceDifficulty(rate, goal);
   const chips = goal === 'gain' ? GAIN_CHIPS : LOSE_CHIPS;
-  const fraction = Math.min(1, Math.max(0, (rate - minRate) / (maxRate - minRate)));
+  const fraction = Math.min(1, Math.max(0, (display - minRate) / (maxRate - minRate)));
   const pacePlan = effectivePacePlan({ goal, selectedRateKg: rate, weightKg, experience, maintenanceKcal, calorieFloorKcal });
   const dailyChange = goal === 'gain' ? pacePlan.surplusKcal : pacePlan.deficitKcal;
-
-  const cancelAnimation = () => {
-    if (animation.current !== null) {
-      cancelAnimationFrame(animation.current);
-      animation.current = null;
-    }
-  };
-
-  useEffect(() => cancelAnimation, []);
-
-  useEffect(() => {
-    cancelAnimation();
-  }, [goal]);
 
   const applyRate = (next: number, strong = false) => {
     const clamped = snapPace(next, goal);
@@ -96,10 +85,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     const setFromX = (x: number) => {
       const w = widthRef.current;
       if (!w || !Number.isFinite(x)) return;
-      if (animation.current !== null) {
-        cancelAnimationFrame(animation.current);
-        animation.current = null;
-      }
+      interrupt();
       const min = minRateRef.current;
       const max = maxRateRef.current;
       applyRef.current(min + Math.min(1, Math.max(0, x / w)) * (max - min));
@@ -121,29 +107,16 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
       onPanResponderTerminate: () => { void hapticTabSelect(); },
       onPanResponderTerminationRequest: () => false,
     });
-  }, []);
+  }, [interrupt]);
 
-  const animateTo = (target: number) => {
-    cancelAnimation();
-    void hapticStrongSelection();
-    const start = rateRef.current;
-    const startedAt = Date.now();
-    const tick = () => {
-      const progress = Math.min(1, (Date.now() - startedAt) / 380);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      applyRef.current(start + (target - start) * eased);
-      if (progress < 1) {
-        animation.current = requestAnimationFrame(tick);
-      } else {
-        animation.current = null;
-        if (target >= 0.9) void hapticDelete();
-      }
-    };
-    animation.current = requestAnimationFrame(tick);
+  const selectPreset = (target: number) => {
+    if (target === rateRef.current) return;
+    start(target);
+    applyRate(target, true);
   };
 
   const adjust = (direction: 1 | -1) => {
-    cancelAnimation();
+    interrupt();
     applyRate(rateRef.current + direction * 0.05);
   };
 
@@ -165,7 +138,10 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         accessibilityHint="Swipe to change the weekly rate"
         accessibilityValue={{ min: minRate, max: maxRate, now: rate, text: `${rate.toFixed(2)} kilograms per week` }}
         accessibilityActions={[{ name: 'increment', label: 'Increase weekly rate' }, { name: 'decrement', label: 'Decrease weekly rate' }]}
-        onAccessibilityAction={event => adjust(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+          if (actionName === 'increment') adjust(1);
+          else if (actionName === 'decrement') adjust(-1);
+        }}
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
         style={{ height: 48, justifyContent: 'center' }}
       >
@@ -184,7 +160,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
               accessibilityRole="radio"
               accessibilityLabel={`${chip.label} pace`}
               accessibilityState={{ checked: active }}
-              onPress={() => animateTo(chip.target)}
+              onPress={() => selectPreset(chip.target)}
               style={{ flexGrow: 1, flexBasis: goal === 'gain' ? '30%' : '46%', minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 11, paddingHorizontal: 6, borderRadius: 14, borderWidth: active ? 2 : 1, borderColor: active ? chip.color : colors.line, backgroundColor: active ? `${chip.color}26` : colors.cardInner }}
             >
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ width: '100%', color: active ? chip.color : colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{chip.label}</Text>

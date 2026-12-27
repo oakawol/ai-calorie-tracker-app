@@ -5955,7 +5955,13 @@ async function sweepOrphanProfilePhotos(at = now()) {
     try {
       const stat = await fs.promises.stat(fullPath);
       if (at - stat.mtimeMs <= 24 * 60 * 60 * 1000) continue;
-      await fs.promises.unlink(fullPath);
+      // The async stat may describe an orphan that a new upload has
+      // since replaced. Recheck immediately before unlink, with no JS
+      // yield between the check and removal (uploads publish by rename).
+      const current = fs.lstatSync(fullPath);
+      if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino
+        || current.mtimeMs !== stat.mtimeMs || current.ctimeMs !== stat.ctimeMs) continue;
+      fs.unlinkSync(fullPath);
       removed += 1;
     } catch {}
   }
@@ -6064,50 +6070,47 @@ function albumStatesForRoom(roomId, albumIds, viewerId = null) {
   const hiddenHead = viewerId
     ? `AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = head.room_id AND room_message_hidden.message_id = head.id AND room_message_hidden.user_id = ?)`
     : '';
-  const headColumn = column => `(SELECT head.${column} FROM room_messages head
-      WHERE head.room_id = room_messages.room_id AND head.user_id = room_messages.user_id
-        AND head.album_id = room_messages.album_id AND head.kind = 'image' AND head.deleted = 0
-        ${hiddenHead}
-      ORDER BY head.album_index ASC, head.created_at ASC, head.rowid ASC LIMIT 1)`;
-  // My reaction on the album, for the viewer only. A partial
-  // page may not load the photo holding it, so every album row
-  // carries the state and the client toggle reads it instead
-  // of sending the same emoji again. The viewer id rides in
-  // the payload because broadcast rows are shared: only the
-  // named user may read it as their own.
-  const myReactionColumn = column => viewerId
-    ? `(SELECT ${column} FROM room_reactions
-        JOIN room_messages reacted ON reacted.id = room_reactions.message_id
-        WHERE reacted.room_id = room_messages.room_id
-          AND reacted.user_id = room_messages.user_id
-          AND reacted.album_id = room_messages.album_id
-          AND reacted.kind = 'image' AND reacted.deleted = 0
+  // Resolve each head once. Fetching its id, index, and caption via three
+  // independent ordered subqueries repeats the same lookup. A reaction row
+  // likewise supplies both its emoji and the message which owns it.
+  const reactionSelect = viewerId
+    ? 'mine.emoji AS my_reaction_emoji, mine.message_id AS my_reaction_message_id'
+    : 'NULL AS my_reaction_emoji, NULL AS my_reaction_message_id';
+  const reactionJoin = viewerId
+    ? `LEFT JOIN room_reactions mine ON mine.rowid = (
+        SELECT r.rowid FROM room_messages reacted
+        JOIN room_reactions r ON r.message_id = reacted.id AND r.user_id = ?
+        WHERE reacted.room_id = ? AND reacted.user_id = albums.user_id
+          AND reacted.album_id = albums.album_id AND reacted.kind = 'image' AND reacted.deleted = 0
           AND NOT EXISTS (SELECT 1 FROM room_message_hidden
             WHERE room_message_hidden.room_id = reacted.room_id
               AND room_message_hidden.message_id = reacted.id
               AND room_message_hidden.user_id = ?)
-          AND room_reactions.user_id = ?
         ORDER BY reacted.album_index ASC, reacted.created_at ASC, reacted.rowid ASC LIMIT 1)`
-    : 'NULL';
-  const params = [];
-  if (viewerId) params.push(viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId, viewerId);
-  params.push(roomId, ...ids);
-  for (const row of db.prepare(`SELECT user_id, album_id,
-      MAX(album_count) AS declared,
-      SUM(CASE WHEN deleted = 1 THEN 1 ELSE 0 END) AS deleted_count,
-      SUM(CASE WHEN deleted = 0 AND ${hiddenMain} THEN 1 ELSE 0 END) AS hidden_count,
-      SUM(CASE WHEN deleted = 0 AND NOT ${hiddenMain} THEN 1 ELSE 0 END) AS visible_count,
-      ${headColumn('id')} AS canonical_id,
-      ${headColumn('album_index')} AS canonical_index,
-      ${headColumn('text')} AS canonical_text,
-      ${myReactionColumn('room_reactions.emoji')} AS my_reaction_emoji,
-      ${myReactionColumn('room_reactions.message_id')} AS my_reaction_message_id
-    FROM room_messages
-    WHERE room_id = ? AND album_id IN (${placeholders}) AND kind = 'image'
-    GROUP BY user_id, album_id`).all(...params)) {
-    const declared = Number.isInteger(row.declared) ? row.declared : row.visible_count;
+    : '';
+  const params = viewerId
+    ? [viewerId, roomId, ...ids, roomId, viewerId, viewerId, roomId, viewerId]
+    : [roomId, ...ids, roomId];
+  for (const row of db.prepare(`WITH albums AS (
+      SELECT user_id, album_id, MAX(album_count) AS declared,
+        SUM(CASE WHEN deleted = 1 THEN 1 ELSE 0 END) AS deleted_count,
+        SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END) AS live_count,
+        SUM(CASE WHEN deleted = 0 AND ${hiddenMain} THEN 1 ELSE 0 END) AS hidden_count
+      FROM room_messages WHERE room_id = ? AND album_id IN (${placeholders}) AND kind = 'image'
+      GROUP BY user_id, album_id
+    )
+    SELECT albums.*, head.id AS canonical_id, head.album_index AS canonical_index,
+      head.text AS canonical_text, ${reactionSelect}
+    FROM albums
+    LEFT JOIN room_messages head ON head.rowid = (
+      SELECT head.rowid FROM room_messages head WHERE head.room_id = ? AND head.user_id = albums.user_id
+        AND head.album_id = albums.album_id AND head.kind = 'image' AND head.deleted = 0 ${hiddenHead}
+      ORDER BY head.album_index ASC, head.created_at ASC, head.rowid ASC LIMIT 1)
+    ${reactionJoin}`).all(...params)) {
+    const visible = row.live_count - row.hidden_count;
+    const declared = Number.isInteger(row.declared) ? row.declared : visible;
     const count = Math.max(
-      row.visible_count || 0,
+      visible,
       declared - (row.deleted_count || 0) - (row.hidden_count || 0),
     );
     states.set(`${row.user_id}|${row.album_id}`, {
@@ -6149,9 +6152,24 @@ function albumActualUpdate(row, viewerId = null) {
     albumMyReaction: viewerId ? state?.myReaction ?? { userId: viewerId, emoji: '', messageId: '' } : undefined,
   };
 }
-function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarMap = null) {
+// Scope this cache to one synchronous response. Inbox summaries share the
+// batch even when a room's newest message is also pinned.
+function reactionsForMessageIds(ids, byMessage = new Map()) {
+  const unique = [...new Set(ids)];
+  for (const id of unique) byMessage.set(id, null);
+  for (let i = 0; i < unique.length; i += 400) {
+    const chunk = unique.slice(i, i + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    for (const r of db.prepare(`SELECT message_id, user_id, emoji FROM room_reactions WHERE message_id IN (${placeholders})`).all(...chunk)) {
+      let list = byMessage.get(r.message_id);
+      if (!list) { list = []; byMessage.set(r.message_id, list); }
+      list.push({ userId: r.user_id, emoji: r.emoji });
+    }
+  }
+  return byMessage;
+}
+function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarMap = null, prefetchedReactions = null) {
   const memberById = new Map(members.map(member => [member.user_id, member]));
-  const reactionsByMessageId = new Map();
   const repliesById = new Map();
   const avatarsByUserId = new Map();
   const msgIds = [];
@@ -6159,18 +6177,11 @@ function buildRoomMessageContext(roomId, rows, members, viewerId = null, avatarM
   const userIds = new Set();
   for (const row of rows) {
     if (!row) continue;
-    msgIds.push(row.id);
+    if (!row.deleted && !prefetchedReactions?.has(row.id)) msgIds.push(row.id);
     if (row.user_id) userIds.add(row.user_id);
     if (!row.deleted && row.reply_to) replyIds.add(row.reply_to);
   }
-  if (msgIds.length) {
-    const placeholders = msgIds.map(() => '?').join(',');
-    for (const r of db.prepare(`SELECT message_id, user_id, emoji FROM room_reactions WHERE message_id IN (${placeholders})`).all(...msgIds)) {
-      let list = reactionsByMessageId.get(r.message_id);
-      if (!list) { list = []; reactionsByMessageId.set(r.message_id, list); }
-      list.push({ userId: r.user_id, emoji: r.emoji });
-    }
-  }
+  const reactionsByMessageId = msgIds.length ? reactionsForMessageIds(msgIds, prefetchedReactions ?? undefined) : prefetchedReactions ?? new Map();
   if (replyIds.size) {
     const list = [...replyIds];
     const placeholders = list.map(() => '?').join(',');
@@ -6364,6 +6375,24 @@ function pinnedRowsByIdForRooms(pinnedByRoom) {
   }
   return byId;
 }
+// The room-list sort already resolves its latest visible rowid. Read those
+// rows in bounded primary-key batches instead of redoing the per-room seeks.
+function lastVisibleRowsByRoom(rooms, viewerId) {
+  const byRoom = new Map();
+  const expected = new Map();
+  for (const room of rooms) if (room._last_visible_seq > 0) expected.set(room._last_visible_seq, room.id);
+  const seqs = [...expected.keys()];
+  for (let i = 0; i < seqs.length; i += 400) {
+    const chunk = seqs.slice(i, i + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    for (const row of db.prepare(`SELECT rowid AS _seq, * FROM room_messages
+      WHERE rowid IN (${placeholders})
+        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`).all(...chunk, viewerId)) {
+      if (expected.get(row._seq) === row.room_id) byRoom.set(row.room_id, row);
+    }
+  }
+  return byRoom;
+}
 function roomWallpaperPath(roomId, mimeType) {
   return path.join(CHAT_MEDIA_DIR, `wallpaper-${roomId}.${ROOM_ASSET_IMAGE_TYPES[mimeType] || 'bin'}`);
 }
@@ -6434,12 +6463,15 @@ function unreadInfo(roomId, userId) {
 function roomSummary(room, userId, onlineIds, prefetch = null) {
   const members = prefetch?.membersByRoom.get(room.id) ?? roomMembers(room.id);
   const me = members.find(member => member.user_id === userId);
-  const last = db.prepare('SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid DESC LIMIT 1').get(room.id, userId);
+  const last = prefetch?.lastByRoom && room._last_visible_seq === 0 ? null :
+    prefetch?.lastByRoom?.get(room.id) ?? db.prepare('SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid DESC LIMIT 1').get(room.id, userId);
   const lastReadSeq = me?.last_read_seq ?? 0;
   // The unread scan stops one row past the cap. Counts stay exact
   // up to the cap and a huge backlog never makes the room list
   // count every unread row in every room.
-  const counts = db.prepare(`SELECT
+  // No visible row beyond the read cursor means there can be no unread
+  // message. This also avoids a count for brand-new or fully hidden rooms.
+  const counts = !last || last._seq <= lastReadSeq ? null : db.prepare(`SELECT
       COUNT(*) AS unread,
       SUM(CASE WHEN mentions_json LIKE ? THEN 1 ELSE 0 END) AS mentionUnread
     FROM (
@@ -6477,7 +6509,7 @@ function roomSummary(room, userId, onlineIds, prefetch = null) {
     .map(id => pinnedRowById.get(id))
     .filter(row => row && row.room_id === room.id);
   const avatarMap = prefetch?.avatarMap ?? avatarMapForMembers(members);
-  const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId, avatarMap);
+  const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members, userId, avatarMap, prefetch?.reactionsByMessageId);
   const largeAlbumExists = imageCount >= 50 || aggregate?.large_album === 1;
   return {
     id: room.id, name: room.name, inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, ownerId: room.owner_id,
@@ -6506,8 +6538,20 @@ function roomSummary(room, userId, onlineIds, prefetch = null) {
 // app needs no new native module and rooms arrive by OTA. Auth happens in
 // the first message so the session token never sits in a URL.
 const roomSockets = new Map();
+// Callers only test membership during one synchronous serialization. Resolve
+// the requested users, not every connection on the server. Each new payload
+// gets a fresh lookup; members shared by several rooms are tested once.
+function roomPresenceLookup(test) {
+  const known = new Map();
+  return {
+    has(userId) {
+      if (!known.has(userId)) known.set(userId, test(userId));
+      return known.get(userId);
+    },
+  };
+}
 function onlineUserIds() {
-  return new Set([...roomSockets.entries()].filter(([, sockets]) => sockets.size > 0).map(([userId]) => userId));
+  return roomPresenceLookup(userId => (roomSockets.get(userId)?.size || 0) > 0);
 }
 // Active now means the app is in front of the person, and only an
 // explicit foreground report proves it. A socket that reported
@@ -6523,11 +6567,7 @@ function hasExplicitForeground(userId) {
   return false;
 }
 function foregroundUserIds() {
-  const ids = new Set();
-  for (const userId of roomSockets.keys()) {
-    if (hasExplicitForeground(userId)) ids.add(userId);
-  }
-  return ids;
+  return roomPresenceLookup(hasExplicitForeground);
 }
 // Explicit background needs every socket to have said so. Unknown
 // state is neither foreground nor background.
@@ -6669,8 +6709,7 @@ function broadcastRoomMessage(roomId, message, senderId) {
   for (const socket of roomSockets.get(senderId) || []) wsSendRaw(socket, frame);
   return reached;
 }
-function broadcastToRoom(roomId, payload, exceptUserId = null) {
-  const members = roomMembers(roomId);
+function broadcastToRoom(roomId, payload, exceptUserId = null, members = roomMembers(roomId)) {
   // Silent send must also stop the local banner on a phone with no
   // push token. The flag rides only on this live event. It is never
   // stored and never appears in history or the room list.
@@ -6813,8 +6852,8 @@ function broadcastPresenceAllRooms(userId) {
 function touchLastSeen(userId, at = now()) {
   db.prepare('UPDATE room_members SET last_seen_at = MAX(last_seen_at, ?) WHERE user_id = ?').run(at, userId);
 }
-function roomReceipts(roomId) {
-  return roomMembers(roomId).map(member => ({
+function roomReceipts(roomId, members = roomMembers(roomId)) {
+  return members.map(member => ({
     userId: member.user_id,
     deliveredAt: Math.max(member.last_delivered_at || 0, member.last_read_at || 0),
     readAt: member.last_read_at || 0,
@@ -6830,40 +6869,43 @@ function latestRoomSeqAt(roomId, excludeUserId = null, onlyNotDeleted = false) {
   const atRow = db.prepare(`SELECT created_at AS at FROM room_messages WHERE ${where} ORDER BY created_at DESC LIMIT 1`).get(...args);
   return { seq: seqRow?.seq || 0, at: atRow?.at || 0 };
 }
+// A receipt can arrive after the viewed message was removed. SQLite rowids
+// are global, so a missing exact row must never borrow the latest room time.
+function roomReceiptAtOrBeforeSeq(roomId, seq) {
+  return db.prepare('SELECT rowid AS seq, created_at AS at FROM room_messages WHERE room_id = ? AND rowid <= ? ORDER BY rowid DESC LIMIT 1')
+    .get(roomId, Math.floor(seq));
+}
 function markRoomDelivered(roomId, userId, at, seq = null) {
   const member = roomMember(roomId, userId);
   if (!member) return null;
-  const latest = latestRoomSeqAt(roomId);
-  const latestSeq = latest?.seq || 0;
-  const latestAt = latest?.at || 0;
-  if (!latestSeq) return null;
-  // Exact seq wins. A legacy timestamp maps to the newest message at
-  // or before it, which is the best an old client can say.
-  let wantedSeq = Number.isFinite(Number(seq)) && Number(seq) > 0
-    ? Math.min(Math.floor(Number(seq)), latestSeq)
-    : null;
-  let wantedAt = Number.isFinite(Number(at)) && Number(at) > 0
-    ? Math.min(Math.floor(Number(at)), latestAt)
-    : null;
-  if (wantedSeq === null && wantedAt !== null) {
+  let wantedSeq, wantedAt;
+  if (Number.isFinite(Number(seq)) && Number(seq) > 0) {
+    const target = roomReceiptAtOrBeforeSeq(roomId, Number(seq));
+    if (!target) return null;
+    wantedSeq = target.seq;
+    wantedAt = target.at;
+  } else if (Number.isFinite(Number(at)) && Number(at) > 0) {
+    const latest = latestRoomSeqAt(roomId);
+    wantedAt = Math.min(Math.floor(Number(at)), latest.at);
     wantedSeq = db.prepare('SELECT MAX(rowid) AS seq FROM room_messages WHERE room_id = ? AND created_at <= ?')
       .get(roomId, wantedAt)?.seq || 0;
-  }
-  if (!wantedSeq) return null;
-  if (wantedAt === null) {
-    wantedAt = db.prepare('SELECT created_at FROM room_messages WHERE room_id = ? AND rowid = ?')
-      .get(roomId, wantedSeq)?.created_at || latestAt;
+    if (!wantedSeq) return null;
+  } else {
+    return null;
   }
   const storedAt = Math.max(member.last_delivered_at || 0, member.last_read_at || 0, wantedAt);
   const storedSeq = Math.max(member.last_delivered_seq || 0, member.last_read_seq || 0, wantedSeq);
+  let receipts;
   if (storedAt !== (member.last_delivered_at || 0) || storedSeq !== (member.last_delivered_seq || 0)) {
     // Delivered is not seen. A background wake that only acks the
     // message must not move last seen to that moment.
     db.prepare('UPDATE room_members SET last_delivered_at = ?, last_delivered_seq = ? WHERE room_id = ? AND user_id = ?')
       .run(storedAt, storedSeq, roomId, userId);
-    broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: storedAt, seq: storedSeq, receipts: roomReceipts(roomId) }, userId);
+    const members = roomMembers(roomId);
+    receipts = roomReceipts(roomId, members);
+    broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: storedAt, seq: storedSeq, receipts }, userId, members);
   }
-  return { at: storedAt, seq: storedSeq };
+  return { at: storedAt, seq: storedSeq, receipts };
 }
 
 // Voice recording presence is only a name and a live flag. Audio never
@@ -7334,15 +7376,37 @@ async function sendPush(messages) {
     },
   });
 }
+// Walk a fixed eligible cohort so a pending first page cannot starve later
+// tickets. The cursor is only a scheduling hint: after restart all unexpired
+// tickets remain in SQLite, and a complete sweep retries unresolved tickets.
+let expoReceiptSweepCursor = null;
+let expoReceiptSweepRunning = false;
 async function runExpoReceiptCleanup() {
-  const rows = db.prepare(`SELECT ticket_id AS ticketId, token FROM expo_push_receipts
-    WHERE created_at <= ? ORDER BY created_at ASC LIMIT 1000`).all(now() - 15 * 60 * 1000);
-  if (!rows.length) return;
-  const done = await checkExpoReceipts(rows, {
-    deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
-  });
-  for (const ticketId of done) db.prepare('DELETE FROM expo_push_receipts WHERE ticket_id = ?').run(ticketId);
-  db.prepare('DELETE FROM expo_push_receipts WHERE created_at <= ?').run(now() - 7 * 86400000);
+  if (expoReceiptSweepRunning) return;
+  expoReceiptSweepRunning = true;
+  try {
+    const at = now();
+    db.prepare('DELETE FROM expo_push_receipts WHERE created_at <= ?').run(at - 7 * 86400000);
+    const cursor = expoReceiptSweepCursor;
+    const until = cursor?.until ?? at - 15 * 60 * 1000;
+    const rows = cursor
+      ? db.prepare(`SELECT ticket_id AS ticketId, token, created_at, rowid AS seq FROM expo_push_receipts
+          WHERE created_at <= ? AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT 1001`).all(until, cursor.createdAt, cursor.seq)
+      : db.prepare(`SELECT ticket_id AS ticketId, token, created_at, rowid AS seq FROM expo_push_receipts
+          WHERE created_at <= ? ORDER BY created_at, rowid LIMIT 1001`).all(until);
+    // One lookahead row avoids an empty extra tick after an exact full page.
+    const hasMore = rows.length > 1000;
+    if (hasMore) rows.pop();
+    const last = rows[rows.length - 1];
+    expoReceiptSweepCursor = hasMore ? { until, createdAt: last.created_at, seq: last.seq } : null;
+    if (!rows.length) return;
+    const done = await checkExpoReceipts(rows, {
+      deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
+    });
+    for (const ticketId of done) db.prepare('DELETE FROM expo_push_receipts WHERE ticket_id = ?').run(ticketId);
+  } finally {
+    expoReceiptSweepRunning = false;
+  }
 }
 // Aggregate counts only for health diagnostics. No token values or users.
 function pushTokenCounts() {
@@ -8180,9 +8244,25 @@ async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, source
     if (!latestStat || assetVariantFileName(prefix, roomId, latestStat, extension) !== path.basename(variantPath)) continue;
     if (normalized.buffer.length > 0 && normalized.mimeType === normalizedMimeType) {
       const tempPath = `${variantPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-      await fs.promises.writeFile(tempPath, normalized.buffer, { mode: 0o600 });
-      await fs.promises.rename(tempPath, variantPath);
-      try { await fs.promises.chmod(variantPath, 0o600); } catch {}
+      let temp;
+      let owned = false;
+      try {
+        temp = await fs.promises.open(tempPath, 'wx', 0o600);
+        owned = true;
+        await temp.writeFile(normalized.buffer);
+        await temp.close();
+        temp = null;
+        await fs.promises.rename(tempPath, variantPath);
+        owned = false;
+      } catch (error) {
+        // A cache write failing does not mean the chosen wallpaper is missing.
+        // We already have the bytes for this response; do not lose the source.
+        if (normalized.metadataReject) throw error;
+        return { buffer: normalized.buffer, mimeType: normalizedMimeType };
+      } finally {
+        if (temp) { try { await temp.close(); } catch {} }
+        if (owned) { try { await fs.promises.unlink(tempPath); } catch {} }
+      }
       try {
         for (const name of await fs.promises.readdir(CHAT_MEDIA_DIR)) {
           if (name.startsWith(`${prefix}-${roomId}.oriented`) && path.join(CHAT_MEDIA_DIR, name) !== variantPath) {
@@ -8190,7 +8270,7 @@ async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, source
           }
         }
       } catch {}
-      return { filePath: variantPath, mimeType: normalizedMimeType };
+      return { buffer: normalized.buffer, mimeType: normalizedMimeType };
     }
     return { filePath: sourcePath, mimeType };
   }
@@ -8512,12 +8592,15 @@ async function makeRoomAudioPreview(messageId, sourcePath, probe, cleaned = null
         '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
       ], 600000);
     }
+    // Publishing can fail even after a clean encode. Preserve the previous
+    // preview and release the unswapped file on the same failure path.
+    const bytes = fs.statSync(tempPath).size;
+    fs.renameSync(tempPath, outputPath);
+    return { outputPath, bytes };
   } catch (error) {
-    try { fs.unlinkSync(tempPath); } catch { /* encode failed */ }
+    try { fs.unlinkSync(tempPath); } catch { /* no partial file */ }
     throw error;
   }
-  fs.renameSync(tempPath, outputPath);
-  return { outputPath, bytes: fs.statSync(outputPath).size };
 }
 const voiceCleanQueue = new BoundedSerialQueue({
   maxWaiting: VOICE_CLEAN_QUEUE_MAX,
@@ -8558,6 +8641,8 @@ async function roomAudioWaveform(sourcePath, durationMs) {
 }
 async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options = {}) {
   let cleaned = null;
+  let cleanedTempPath = null;
+  let cleanedReaders = null;
   try {
     if (!mediaFinishStillValid(row)) throw new Error('media target gone');
     const probe = await probeRoomMedia(sourcePath);
@@ -8592,10 +8677,15 @@ async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options
     let waveform = null;
     if (cleaned) {
       try {
-        [preview, waveform] = await Promise.all([
-          makeRoomAudioPreview(row.id, sourcePath, probe, { path: cleaned.cleanedPath, durationMs }),
-          roomAudioWaveform(cleaned.cleanedPath, durationMs),
-        ]);
+        cleanedTempPath = cleaned.cleanedPath;
+        // Fall back immediately if either reader fails; the other may
+        // still have the temporary WAV open. Cleanup waits, delivery does not.
+        cleanedReaders = [
+          makeRoomAudioPreview(row.id, sourcePath, probe, { path: cleanedTempPath, durationMs }),
+          roomAudioWaveform(cleanedTempPath, durationMs),
+        ];
+        [preview, waveform] = await Promise.all(cleanedReaders);
+        cleanedReaders = null;
       } catch (error) {
         console.log(`room voice clean encode fallback id=${row.id} reason=${error?.message || 'unknown'}`);
         preview = null;
@@ -8618,7 +8708,6 @@ async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options
       .run(preview.bytes, durationMs, metadataVersion, strippedOriginal.stripped ? strippedOriginal.bytes : (row.media_original_bytes || preview.bytes), preview.bytes, waveform ? JSON.stringify(waveform) : row.waveform_json || null, formatLabel, cleaned ? 1 : 0, cleaned?.engine || null, row.id);
     if (!finishResult.changes) {
       deleteRoomMediaFiles(row);
-      if (cleaned?.cleanedPath) { try { fs.unlinkSync(cleaned.cleanedPath); } catch {} }
       return;
     }
     if (cleaned) console.log(`room voice cleaned id=${row.id} engine=${cleaned.engine}`);
@@ -8626,13 +8715,15 @@ async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options
     console.log(`room audio failed id=${row.id} reason=${error?.message || 'unknown'}`);
     if (!mediaFinishStillValid(row)) {
       deleteRoomMediaFiles(row);
-      if (cleaned?.cleanedPath) { try { fs.unlinkSync(cleaned.cleanedPath); } catch {} }
       return;
     }
     db.prepare('UPDATE room_messages SET media_status = ? WHERE id = ? AND deleted = 0').run('failed', row.id);
-  }
-  if (cleaned?.cleanedPath) {
-    try { fs.unlinkSync(cleaned.cleanedPath); } catch { /* temp already gone */ }
+  } finally {
+    if (cleanedTempPath) {
+      const release = () => { try { fs.unlinkSync(cleanedTempPath); } catch { /* temp already gone */ } };
+      if (cleanedReaders) void Promise.allSettled(cleanedReaders).then(release);
+      else release();
+    }
   }
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ? AND deleted = 0').get(row.id);
   if (updated && mediaFinishStillValid(row)) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
@@ -8682,6 +8773,18 @@ function recoverProcessingMedia() {
   } catch {
     setTimeout(recoverProcessingMedia, 30000).unref?.();
   }
+}
+// The bounded, oldest-first scans must yield a slot even when a worker
+// returns false (missing local file, blocked metadata, no quota) rather
+// than throwing. Do not replace a later retry set by the metadata worker.
+function deferStorageJobRetry(row, baseMs) {
+  const current = now();
+  const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
+  const delay = Math.min(6 * 60 * 60 * 1000, baseMs * 2 ** Math.min(6, attempts - 1));
+  db.prepare(`UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ?
+    WHERE id = ? AND kind = ? AND deleted = 0 AND media_status = 'ready'
+      AND media_storage IS ? AND media_r2_next_attempt <= ?`)
+    .run(attempts, current + delay, row.id, row.kind, row.media_storage, current);
 }
 let videoStorageJobRunning = false;
 async function migrateOneVideoToR2(row, localGraceMs) {
@@ -8796,14 +8899,15 @@ async function runVideoStorageJobs() {
         AND media_r2_next_attempt <= ?
       ORDER BY created_at ASC, rowid ASC LIMIT 2`).all(now());
     for (const row of rows) {
-      if (!r2CanStore(r2UsedBytes(), r2ReservedTotal(), row.bytes)) break;
-      await migrateOneVideoToR2(row, VIDEO_R2_MIGRATION_GRACE_MS).catch(error => {
-        const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
-        const delay = Math.min(6 * 60 * 60 * 1000, 5 * 60 * 1000 * 2 ** Math.min(6, attempts - 1));
-        db.prepare('UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ? WHERE id = ?')
-          .run(attempts, now() + delay, row.id);
+      if (!r2CanStore(r2UsedBytes(), r2ReservedTotal(), row.bytes)) {
+        deferStorageJobRetry(row, 5 * 60000);
+        continue;
+      }
+      const migrated = await migrateOneVideoToR2(row, VIDEO_R2_MIGRATION_GRACE_MS).catch(error => {
         console.log(`room video migration deferred id=${row.id} reason=${error?.message || 'unknown'}`);
+        return false;
       });
+      if (!migrated) deferStorageJobRetry(row, 5 * 60000);
     }
     noteR2StorageAlert();
   } finally {
@@ -9067,10 +9171,13 @@ async function runImageStorageJobs() {
         AND media_r2_next_attempt <= ?
         AND (json_extract(media_r2_image_json, '$.thumb.version') IS NOT 4
           OR json_extract(media_r2_image_json, '$.preview.version') IS NOT 4)
-      ORDER BY created_at ASC, rowid ASC LIMIT 2`).all(now())
-      .filter(row => { const objects = parseR2ImageObjects(row); return objects && (objects.thumb.version !== 4 || objects.preview.version !== 4); });
+      ORDER BY created_at ASC, rowid ASC LIMIT 2`).all(now());
     for (const row of sharpRows) {
       const objects = parseR2ImageObjects(row);
+      if (!objects) {
+        deferStorageJobRetry(row, 60000);
+        continue;
+      }
       let upgraded = true;
       for (const variant of ['thumb', 'preview']) {
         if (objects[variant].version === 4) continue;
@@ -9078,10 +9185,7 @@ async function runImageStorageJobs() {
       }
       const latest = parseR2ImageObjects(db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id));
       if (!upgraded || !latest || latest.thumb.version !== 4 || latest.preview.version !== 4) {
-        const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
-        const delay = Math.min(6 * 60 * 60 * 1000, 60 * 1000 * 2 ** Math.min(6, attempts - 1));
-        db.prepare('UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ? WHERE id = ?')
-          .run(attempts, now() + delay, row.id);
+        deferStorageJobRetry(row, 60000);
       }
     }
     const rows = db.prepare(`
@@ -9091,13 +9195,11 @@ async function runImageStorageJobs() {
         AND media_r2_next_attempt <= ?
       ORDER BY created_at ASC, rowid ASC LIMIT 10`).all(now());
     for (const row of rows) {
-      await migrateOneImageToR2(row).catch(error => {
-        const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
-        const delay = Math.min(6 * 60 * 60 * 1000, 60 * 1000 * 2 ** Math.min(6, attempts - 1));
-        db.prepare('UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ? WHERE id = ?')
-          .run(attempts, now() + delay, row.id);
+      const migrated = await migrateOneImageToR2(row).catch(error => {
         console.log(`room image migration deferred id=${row.id} reason=${error?.message || 'unknown'}`);
+        return false;
       });
+      if (!migrated) deferStorageJobRetry(row, 60000);
     }
     noteR2StorageAlert();
   } finally {
@@ -11003,12 +11105,22 @@ function reconcileVideoUploadParts(row, allowProcessing = false) {
       const stat = fs.statSync(filePath);
       if (stat.isFile() && stat.size === expected) return true;
       if (stat.isFile()) fs.unlinkSync(filePath);
-    } catch {}
+    } catch (cause) {
+      // An inaccessible part is not evidence that its bytes disappeared.
+      // Keep its durable receipt and hash; a later retry can establish the truth.
+      if (cause?.code !== 'ENOENT') {
+        const error = new Error('Video upload storage is temporarily unavailable. Please try again shortly.', { cause });
+        error.code = 'upload_storage_unavailable';
+        error.retryable = true;
+        throw error;
+      }
+    }
     return false;
   });
   if (received.length === old.length) return row;
   const hashes = videoUploadPartHashes(row);
-  for (const part of old) if (!received.includes(part)) delete hashes[String(part)];
+  const kept = new Set(received);
+  for (const part of old) if (!kept.has(part)) delete hashes[String(part)];
   const receivedJson = JSON.stringify(received);
   const hashesJson = JSON.stringify(hashes);
   db.prepare('UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ? WHERE id = ?')
@@ -11128,6 +11240,7 @@ async function completeVideoUploadInternal(row, user) {
     // A writable error (disk full, permission, I/O) must reject the
     // entire assembly even while a source stream is paused for backpressure.
     // The pipeline destroys both sides and closes their file descriptors.
+    const verifiedHashes = videoUploadPartHashes(row);
     await pipeline(async function* ({ signal }) {
       for (let part = 1; part <= row.part_count; part += 1) {
         const partPath = videoUploadPartPath(row.id, part);
@@ -11149,10 +11262,10 @@ async function completeVideoUploadInternal(row, user) {
           if (partBytes > expected) break;
           yield chunk;
         }
-        const expectedHash = videoUploadPartHashes(row)[String(part)];
+        const expectedHash = verifiedHashes[String(part)];
         if (partBytes !== expected || (expectedHash && partHash.digest('hex') !== expectedHash)) {
           try { fs.unlinkSync(partPath); } catch {}
-          const hashes = videoUploadPartHashes(row);
+          const hashes = { ...verifiedHashes };
           delete hashes[String(part)];
           const receivedParts = videoUploadReceived(row).filter(value => value !== part);
           db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ? AND token_hash = ? AND state = 'processing'")
@@ -11631,7 +11744,6 @@ const server = http.createServer(async (req, res) => {
     const user = sessionUser(req);
     if (url.pathname === '/rooms' || url.pathname.startsWith('/rooms/')) {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
-      const online = foregroundUserIds();
       if (req.method === 'GET' && url.pathname === '/rooms/unread-total') {
         if (!memoryRateLimit(`room-unread-total:${user.id}`, ROOM_UNREAD_TOTAL_RATE_LIMIT, 60000)) return json(res, 429, { error: 'Too many unread checks. Please wait a moment.' });
         // Badge poll. One capped count query instead of a full room
@@ -11666,10 +11778,11 @@ const server = http.createServer(async (req, res) => {
         // unknown presence proves nothing either. Only an explicit
         // foreground socket stamps last seen here.
         if (hasExplicitForeground(user.id)) touchLastSeen(user.id);
-        const rooms = db.prepare(`SELECT rooms.* FROM rooms JOIN room_members ON room_members.room_id = rooms.id
-          WHERE room_members.user_id = ? ORDER BY room_members.pinned DESC,
+        const rooms = db.prepare(`SELECT rooms.*,
             COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = rooms.id
-              AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)), 0) DESC,
+              AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)), 0) AS _last_visible_seq
+          FROM rooms JOIN room_members ON room_members.room_id = rooms.id
+          WHERE room_members.user_id = ? ORDER BY room_members.pinned DESC, _last_visible_seq DESC,
             rooms.created_at DESC`).all(user.id, user.id);
         // Members and avatars for every room in two batched reads
         // instead of two queries per room.
@@ -11678,10 +11791,16 @@ const server = http.createServer(async (req, res) => {
           [...membersGrouped.values()].flatMap(members => members.map(member => member.user_id)),
         );
         const pinnedByRoom = pinnedMessageIdsByRoom(rooms.map(room => room.id), user.id);
+        const lastByRoom = lastVisibleRowsByRoom(rooms, user.id);
+        const pinnedRowsById = pinnedRowsByIdForRooms(pinnedByRoom);
+        const reactionIds = [];
+        for (const row of lastByRoom.values()) if (!row.deleted) reactionIds.push(row.id);
+        for (const row of pinnedRowsById.values()) if (!row.deleted) reactionIds.push(row.id);
         const prefetch = {
-          membersByRoom: membersGrouped, avatarMap,
-          pinnedByRoom, pinnedRowsById: pinnedRowsByIdForRooms(pinnedByRoom),
+          membersByRoom: membersGrouped, avatarMap, lastByRoom, pinnedByRoom, pinnedRowsById,
+          reactionsByMessageId: reactionsForMessageIds(reactionIds),
         };
+        const online = foregroundUserIds();
         return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online, prefetch)), me: { userId: user.id } });
       }
       if (req.method === 'POST' && url.pathname === '/rooms') {
@@ -11705,7 +11824,7 @@ const server = http.createServer(async (req, res) => {
         const creatorName = cleanDisplayName(body.displayName, user.email);
         db.prepare('INSERT INTO room_members (room_id, user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
           .run(room.id, user.id, creatorName, joinNicknameFallback(creatorName, []), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
-        return json(res, 201, { room: roomSummary(room, user.id, online) });
+        return json(res, 201, { room: roomSummary(room, user.id, foregroundUserIds()) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
         if (!rateLimitAll([[`room-join:${user.id}`, 30, 3600000], [`room-join-ip:${ip}`, 60, 3600000]])) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
@@ -12287,6 +12406,7 @@ const server = http.createServer(async (req, res) => {
             });
           } catch (error) {
             if (error?.code === 'session_gone') return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+            if (error?.code === 'upload_storage_unavailable') throw error;
             if (error?.code === 'upload_expired') return json(res, 410, { error: error.message, code: 'upload_expired' });
             if (error?.code === 'upload_incomplete' || videoCompleteRetryable(error)) {
               return json(res, 409, { error: error.message, receivedParts: error.receivedParts || videoUploadReceived(upload), retryable: true });
@@ -12413,7 +12533,13 @@ const server = http.createServer(async (req, res) => {
           return json(res, videoQuotaNow.status, { error: videoQuotaNow.error });
         }
         const sourcePath = roomOriginalMediaPath(row);
-        fs.renameSync(tempPath, sourcePath);
+        try {
+          fs.renameSync(tempPath, sourcePath);
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+          throw error;
+        }
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format, media_source_temporary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format);
@@ -12526,7 +12652,12 @@ const server = http.createServer(async (req, res) => {
           return json(res, audioQuotaNow.status, { error: audioQuotaNow.error });
         }
         const sourcePath = roomOriginalMediaPath(row);
-        fs.renameSync(tempPath, sourcePath);
+        try {
+          fs.renameSync(tempPath, sourcePath);
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          throw error;
+        }
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format, media_voice_note, waveform_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format, row.media_voice_note || 0, row.waveform_json || null);
@@ -12826,7 +12957,7 @@ const server = http.createServer(async (req, res) => {
           let contentType = freshRoom.wallpaper_mime;
           try {
             const oriented = await ensureOrientedRoomAsset('wallpaper', roomId, freshRoom.wallpaper_mime, 1600, roomWallpaperPath(roomId, freshRoom.wallpaper_mime));
-            buffer = await fs.promises.readFile(oriented.filePath);
+            buffer = oriented.buffer ?? await fs.promises.readFile(oriented.filePath);
             contentType = oriented.mimeType;
           } catch { return json(res, 404, { error: 'Background photo not found.' }); }
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Background photo not found.' });
@@ -12900,7 +13031,7 @@ const server = http.createServer(async (req, res) => {
           let contentType = freshRoom.icon_mime;
           try {
             const oriented = await ensureOrientedRoomAsset('icon', roomId, freshRoom.icon_mime, 512, roomIconPath(roomId, freshRoom.icon_mime));
-            buffer = await fs.promises.readFile(oriented.filePath);
+            buffer = oriented.buffer ?? await fs.promises.readFile(oriented.filePath);
             contentType = oriented.mimeType;
           } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
           if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Group icon photo not found.' });
@@ -12935,8 +13066,8 @@ const server = http.createServer(async (req, res) => {
         const limit = safeLimit(url.searchParams.get('limit'), 30, 60);
         const cursor = String(url.searchParams.get('cursor') || '');
         const cursorMatch = cursor.match(/^(\d+):(\d+)$/);
-        const cursorSql = cursorMatch ? ' AND (created_at < ? OR (created_at = ? AND rowid < ?))' : '';
-        const cursorArgs = cursorMatch ? [Number(cursorMatch[1]), Number(cursorMatch[1]), Number(cursorMatch[2])] : [];
+        const cursorSql = cursorMatch ? ' AND (created_at, rowid) < (?, ?)' : '';
+        const cursorArgs = cursorMatch ? [Number(cursorMatch[1]), Number(cursorMatch[2])] : [];
         let where = 'room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)';
         if (kind === 'documents') where += " AND kind = 'document'";
         if (kind === 'media') where += " AND kind IN ('image', 'video')";
@@ -12946,7 +13077,7 @@ const server = http.createServer(async (req, res) => {
         // album link still appears once.
         if (kind === 'links') where += " AND ((kind = 'text' AND (link_preview_json IS NOT NULL OR lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')) OR (kind IN ('image', 'video') AND (lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')))";
         const scanLimit = kind === 'links' ? limit * 4 + 1 : limit + 1;
-        const rows = db.prepare(`SELECT rowid AS library_rowid, * FROM room_messages WHERE ${where}${cursorSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+        const rows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE ${where}${cursorSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
           .all(roomId, user.id, ...cursorArgs, scanLimit);
         const members = roomMembers(roomId);
         let selected = rows;
@@ -12964,7 +13095,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           items: pageRows.map(row => serializeRoomMessage(row, members, null, libraryCtx)),
           hasMore,
-          nextCursor: cursorRow ? `${cursorRow.created_at}:${cursorRow.library_rowid}` : null,
+          nextCursor: cursorRow ? `${cursorRow.created_at}:${cursorRow._seq}` : null,
         });
       }
       if (section === 'pin-room' && !messageId && !action && req.method === 'POST') {
@@ -13042,7 +13173,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && section === 'members' && !messageId) {
         if (!memoryRateLimit(`room-members:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many member checks. Please wait a moment.' });
-        return json(res, 200, { members: serializeMembers(roomMembers(roomId), online), inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, name: room.name });
+        return json(res, 200, { members: serializeMembers(roomMembers(roomId), foregroundUserIds()), inviteCode: room.invite_enabled === 0 ? null : room.invite_code, inviteEnabled: room.invite_enabled !== 0, name: room.name });
       }
       if (req.method === 'POST' && section === 'delivered' && !messageId) {
         if (!memoryRateLimit(`room-delivered:${user.id}`, 600, 60000)) return json(res, 429, { error: 'Too many delivery updates. Please wait a moment.' });
@@ -13050,7 +13181,7 @@ const server = http.createServer(async (req, res) => {
         if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
         const delivered = markRoomDelivered(roomId, user.id, Number(body.at), Number(body.seq ?? body.deliveredSeq));
         if (!delivered) return json(res, 400, { error: 'That delivery time is not valid.' });
-        return json(res, 200, { ok: true, at: delivered.at, seq: delivered.seq, receipts: roomReceipts(roomId) });
+        return json(res, 200, { ok: true, at: delivered.at, seq: delivered.seq, receipts: delivered.receipts ?? roomReceipts(roomId) });
       }
       if (req.method === 'POST' && section === 'read' && !messageId) {
         if (!memoryRateLimit(`room-read:${user.id}`, 600, 60000)) return json(res, 429, { error: 'Too many read updates. Please wait a moment.' });
@@ -13059,32 +13190,26 @@ const server = http.createServer(async (req, res) => {
         // whole room counts as read. It never moves backwards and
         // never passes the newest message in the room.
         const body = await readBody(req);
-        if (!sessionStillExists(user) || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
-        const member = roomMember(roomId, user.id);
-        const latestRow = latestRoomSeqAt(roomId);
-        const latestSeq = latestRow?.seq || 0;
-        const latest = latestRow?.at || 0;
-        if (!latestSeq) {
+        const member = sessionStillExists(user) ? roomMember(roomId, user.id) : null;
+        if (!member) return json(res, 404, { error: 'Room not found.' });
+        const wantedSeq = Number(body.seq ?? body.readSeq);
+        const wantedAt = Number(body.at);
+        const exact = Number.isFinite(wantedSeq) && wantedSeq > 0;
+        // Exact acks need a single indexed seek, not separate room-wide
+        // maxima for timestamp and rowid before looking up the same row.
+        const target = exact ? roomReceiptAtOrBeforeSeq(roomId, wantedSeq) : latestRoomSeqAt(roomId);
+        if (!target?.seq) {
           return json(res, 200, {
-            ok: true, at: member?.last_read_at || 0, seq: member?.last_read_seq || 0,
+            ok: true, at: member.last_read_at || 0, seq: member.last_read_seq || 0,
             receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id),
           });
         }
-        const wantedSeq = Number(body.seq ?? body.readSeq);
-        const wantedAt = Number(body.at);
-        let seq;
-        let at;
-        if (Number.isFinite(wantedSeq) && wantedSeq > 0) {
-          seq = Math.min(Math.floor(wantedSeq), latestSeq);
-          at = db.prepare('SELECT created_at FROM room_messages WHERE room_id = ? AND rowid = ?')
-            .get(roomId, seq)?.created_at || latest;
-        } else if (Number.isFinite(wantedAt) && wantedAt > 0) {
-          at = Math.min(Math.floor(wantedAt), latest);
+        let seq = target.seq;
+        let at = target.at;
+        if (!exact && Number.isFinite(wantedAt) && wantedAt > 0) {
+          at = Math.min(Math.floor(wantedAt), at);
           seq = db.prepare('SELECT MAX(rowid) AS seq FROM room_messages WHERE room_id = ? AND created_at <= ?')
             .get(roomId, at)?.seq || 0;
-        } else {
-          seq = latestSeq;
-          at = latest;
         }
         seq = Math.max(member?.last_read_seq || 0, seq);
         at = Math.max(member?.last_read_at || 0, at);
@@ -13093,13 +13218,15 @@ const server = http.createServer(async (req, res) => {
           SET last_read_at = ?, last_read_seq = ?,
               last_delivered_at = MAX(last_delivered_at, ?),
               last_delivered_seq = MAX(last_delivered_seq, ?),
-              last_seen_at = ?
+              last_seen_at = MAX(last_seen_at, ?)
           WHERE room_id = ? AND user_id = ?`)
           .run(at, seq, at, seq, now(), roomId, user.id);
+        const members = roomMembers(roomId);
+        const receipts = roomReceipts(roomId, members);
         if (readChanged) {
-          broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, seq, receipts: roomReceipts(roomId) }, user.id);
+          broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, seq, receipts }, user.id, members);
         }
-        return json(res, 200, { ok: true, at, seq, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
+        return json(res, 200, { ok: true, at, seq, receipts, ...unreadInfo(roomId, user.id) });
       }
       if (section === 'games' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-game-create:${user.id}`, 30, 60000)) return json(res, 429, { error: 'Too many game invites too quickly. Please wait a minute.' });
@@ -13146,8 +13273,8 @@ const server = http.createServer(async (req, res) => {
         if (/^[0-9a-f-]{36}$/i.test(around)) {
           const target = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE id = ? AND room_id = ? AND ${hiddenClause}`).get(around, roomId, user.id);
           if (!target) return json(res, 404, { error: 'Message not found.' });
-          const beforeRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at < ? OR (created_at = ? AND rowid <= ?)) ORDER BY created_at DESC, rowid DESC LIMIT 51`).all(roomId, user.id, target.created_at, target.created_at, target._seq);
-          const afterRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at ASC, rowid ASC LIMIT 51`).all(roomId, user.id, target.created_at, target.created_at, target._seq);
+          const beforeRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) <= (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT 51`).all(roomId, user.id, target.created_at, target._seq);
+          const afterRows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at, rowid) > (?, ?) ORDER BY created_at ASC, rowid ASC LIMIT 51`).all(roomId, user.id, target.created_at, target._seq);
           const hasMoreBefore = beforeRows.length > 50;
           const hasMoreAfter = afterRows.length > 50;
           let rows = [...beforeRows.slice(0, 50).reverse(), ...afterRows.slice(0, 50)];
@@ -13180,20 +13307,22 @@ const server = http.createServer(async (req, res) => {
             OR room_messages.media_name LIKE ? ESCAPE '\\'
             OR sender_member.nickname LIKE ? ESCAPE '\\' OR sender_member.display_name LIKE ? ESCAPE '\\')`;
         const searchJoin = 'LEFT JOIN room_members AS sender_member ON sender_member.room_id = room_messages.room_id AND sender_member.user_id = room_messages.user_id';
-        const searchCursor = before > 0
-          ? ' AND (room_messages.created_at < ? OR (? > 0 AND room_messages.created_at = ? AND room_messages.rowid < ?))'
+        // Tuple ranges seek into the room's time index, then use rowid to
+        // disambiguate equal timestamps. Legacy timestamp-only cursors
+        // must skip the whole matching timestamp, as older clients expect.
+        const historyCursor = before > 0
+          ? beforeSeq > 0 ? ' AND (room_messages.created_at, room_messages.rowid) < (?, ?)' : ' AND room_messages.created_at < ?'
           : '';
-        const searchCursorArgs = before > 0 ? [before, beforeSeq, before, beforeSeq] : [];
-        const searchTotal = query
-          ? db.prepare(`SELECT COUNT(*) AS count FROM room_messages ${searchJoin} WHERE ${searchWhere}`)
-            .get(roomId, user.id, like, like, like, like, like).count
-          : undefined;
+        const cursorArgs = before > 0 ? (beforeSeq > 0 ? [before, beforeSeq] : [before]) : [];
         const rows = query
-          ? db.prepare(`SELECT room_messages.rowid AS _seq, room_messages.* FROM room_messages ${searchJoin} WHERE ${searchWhere}${searchCursor} ORDER BY room_messages.created_at DESC, room_messages.rowid DESC LIMIT ?`).all(roomId, user.id, like, like, like, like, like, ...searchCursorArgs, fetchLimit)
-          : before > 0
-            ? db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} AND (created_at < ? OR (? > 0 AND created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, before, beforeSeq, before, beforeSeq, fetchLimit)
-            : db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, fetchLimit);
+          ? db.prepare(`SELECT room_messages.rowid AS _seq, room_messages.* FROM room_messages ${searchJoin} WHERE ${searchWhere}${historyCursor} ORDER BY room_messages.created_at DESC, room_messages.rowid DESC LIMIT ?`).all(roomId, user.id, like, like, like, like, like, ...cursorArgs, fetchLimit)
+          : db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause}${historyCursor} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, ...cursorArgs, fetchLimit);
         const hasMore = rows.length > limit;
+        // An unpaged search that did not fill the extra row already contains
+        // every match. Later pages still report the room-wide total.
+        const searchTotal = !query ? undefined : before === 0 && !hasMore ? rows.length
+          : db.prepare(`SELECT COUNT(*) AS count FROM room_messages ${searchJoin} WHERE ${searchWhere}`)
+            .get(roomId, user.id, like, like, like, like, like).count;
         if (!query && before === 0) {
           const latestOther = latestRoomSeqAt(roomId, user.id, true);
           if (latestOther?.seq) markRoomDelivered(roomId, user.id, latestOther.at, latestOther.seq);
@@ -14736,15 +14865,23 @@ const server = http.createServer(async (req, res) => {
         ])) {
           return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
         }
-        const meta = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);
-        const etag = diaryVersionEtag(meta?.updated_at);
         res.setHeader('Cache-Control', 'private, no-cache');
-        if (String(req.headers['if-none-match'] || '').split(',').map(value => value.trim()).includes(etag)) {
-          res.setHeader('ETag', etag);
-          res.writeHead(304);
-          return res.end();
+        const validator = String(req.headers['if-none-match'] || '').trim();
+        let hasDiary = true;
+        if (validator) {
+          // Conditional refreshes can answer from metadata without reading
+          // the diary JSON. An initial, unconditional fetch needs the body
+          // anyway, so do not make a separate existence/version lookup.
+          const meta = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);
+          const etag = diaryVersionEtag(meta?.updated_at);
+          if (validator.split(',').some(value => value.trim() === etag)) {
+            res.setHeader('ETag', etag);
+            res.writeHead(304);
+            return res.end();
+          }
+          hasDiary = Boolean(meta);
         }
-        const row = meta ? db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id) : null;
+        const row = hasDiary ? db.prepare('SELECT json, updated_at FROM diary WHERE user_id = ?').get(user.id) : null;
         res.setHeader('ETag', diaryVersionEtag(row?.updated_at));
         return jsonText(res, 200, diaryPayloadText(row?.json, row?.updated_at));
       }
@@ -14812,8 +14949,15 @@ const server = http.createServer(async (req, res) => {
           const result = await profilePhotoLock.run(user.id, () => {
             if (!sessionStillExists(user)) return sessionGone;
             if (!mutation.current()) return superseded;
-            db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
-            db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
+            db.exec('BEGIN IMMEDIATE');
+            try {
+              db.prepare('DELETE FROM profile_photos WHERE user_id = ?').run(user.id);
+              db.prepare('UPDATE room_members SET avatar_id = NULL WHERE user_id = ?').run(user.id);
+              db.exec('COMMIT');
+            } catch (error) {
+              try { db.exec('ROLLBACK'); } catch {}
+              throw error;
+            }
             try { fs.unlinkSync(profilePhotoPath(user.id)); } catch {}
             return { status: 200, body: { ok: true } };
           });
@@ -14859,18 +15003,46 @@ const server = http.createServer(async (req, res) => {
           }
           const prior = db.prepare('SELECT updated_at FROM profile_photos WHERE user_id = ?').get(user.id);
           const updatedAt = Math.max(now(), (prior?.updated_at || 0) + 1);
-          // Temp bytes are already synced and private. Rename and metadata
-          // publication are synchronous in this single server process so
-          // logout cannot interleave after replacing the old avatar.
+          // Keep the old avatar readable if metadata, room avatar refs,
+          // rename or commit fails. Filesystem and SQLite do not share
+          // a transaction; retain the old inode until SQLite commits.
+          const previousPath = `${tempPath}.previous.jpg`;
+          let backup = false, published = false, began = false;
           try {
+            db.exec('BEGIN IMMEDIATE');
+            began = true;
+            db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
+              .run(user.id, buffer.length, info.width, info.height, updatedAt);
+            db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
+            if (prior) {
+              try { fs.linkSync(finalPath, previousPath); backup = true; }
+              catch (error) {
+                if (['EPERM', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EMLINK'].includes(error?.code)) {
+                  // A local mount without hard links can still protect the
+                  // bounded (at most 512 KiB) previous avatar by copying it.
+                  fs.copyFileSync(finalPath, previousPath, fs.constants.COPYFILE_EXCL);
+                  backup = true;
+                } else if (error?.code !== 'ENOENT') throw error;
+              }
+            }
             fs.renameSync(tempPath, finalPath);
+            published = true;
+            db.exec('COMMIT');
           } catch (error) {
-            try { fs.unlinkSync(tempPath); } catch {}
+            if (began) { try { db.exec('ROLLBACK'); } catch {} }
+            if (published && backup) {
+              // Leave the backup intact if the filesystem cannot restore
+              // it; never destroy the only remaining previous copy.
+              fs.renameSync(previousPath, finalPath);
+            } else if (published) {
+              try { fs.unlinkSync(finalPath); } catch {}
+            } else {
+              try { fs.unlinkSync(tempPath); } catch {}
+              if (backup) { try { fs.unlinkSync(previousPath); } catch {} }
+            }
             throw error;
           }
-          db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
-            .run(user.id, buffer.length, info.width, info.height, updatedAt);
-          db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
+          if (backup) { try { fs.unlinkSync(previousPath); } catch {} }
           return { status: 201, body: { ok: true, updatedAt } };
         });
         if (profileOutcome.status === 201) broadcastPresenceAllRooms(user.id);
@@ -14915,12 +15087,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 429, { error: 'Too many photo uploads. Wait a few minutes.' });
       }
       const body = await readBody(req, 12 * 1024 * 1024);
+      if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
       if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a compressed JPEG meal photo.' });
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The meal photo could not be read.' });
       let buffer = Buffer.from(body.imageBase64, 'base64');
       if (buffer.length < 1024 || buffer.length > 8 * 1024 * 1024) return json(res, 413, { error: 'The meal photo is too large after compression.' });
       for (const [side, quality] of [[1280, 2], [1280, 5], [1024, 7], [800, 10], [640, 12]]) {
         buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', side, quality)).buffer;
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
         if (buffer.length <= PHOTO_MAX_BYTES) break;
       }
       // Meal and progress photos share this route. Strip metadata here too
@@ -14948,44 +15122,42 @@ const server = http.createServer(async (req, res) => {
       const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       const handle = await fs.promises.open(tempPath, 'wx', 0o600);
       try {
-        await handle.writeFile(buffer);
-        await handle.sync();
+        try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
+        if (!sessionStillExists(user)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        }
+        // The exclusive temporary file already has mode 0600. A rename within
+        // this directory preserves it, without a fallible post-publication chmod.
+        await fs.promises.rename(tempPath, finalPath);
       } catch (error) {
         try { fs.unlinkSync(tempPath); } catch {}
         throw error;
-      } finally {
-        await handle.close();
       }
-      if (!sessionStillExists(user)) {
-        try { fs.unlinkSync(tempPath); } catch {}
-        return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
-      }
-      await fs.promises.rename(tempPath, finalPath);
-      await fs.promises.chmod(finalPath, 0o600);
-      if (!sessionStillExists(user)) {
-        try { fs.unlinkSync(finalPath); } catch {}
-        return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
-      }
-      const duplicateNow = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
-      if (duplicateNow) {
-        try { fs.unlinkSync(finalPath); } catch {}
-        return json(res, 200, { photo: photoMetadata(duplicateNow), duplicate: true });
-      }
-      const usageNow = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM photos WHERE user_id = ?').get(user.id);
-      if (usageNow.count >= PHOTO_USER_MAX_COUNT || usageNow.bytes + buffer.length > PHOTO_USER_MAX_BYTES) {
-        try { fs.unlinkSync(finalPath); } catch {}
-        return json(res, 413, { error: 'Your private photo storage is full. Delete old meal photos and try again.', code: 'photo_quota_full' });
-      }
+      let committed = false;
       try {
-        db.prepare('INSERT INTO photos (id, user_id, sha256, mime_type, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(photo.id, user.id, digest, photo.mime_type, photo.bytes, photo.width, photo.height, photo.created_at);
-      } catch (error) {
-        try { fs.unlinkSync(finalPath); } catch {}
-        const duplicateAfter = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
-        if (duplicateAfter) return json(res, 200, { photo: photoMetadata(duplicateAfter), duplicate: true });
-        throw error;
+        if (!sessionStillExists(user)) return json(res, 401, { error: 'Sign in again.', code: 'session_gone' });
+        const duplicateNow = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
+        if (duplicateNow) return json(res, 200, { photo: photoMetadata(duplicateNow), duplicate: true });
+        const usageNow = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM photos WHERE user_id = ?').get(user.id);
+        if (usageNow.count >= PHOTO_USER_MAX_COUNT || usageNow.bytes + buffer.length > PHOTO_USER_MAX_BYTES) {
+          return json(res, 413, { error: 'Your private photo storage is full. Delete old meal photos and try again.', code: 'photo_quota_full' });
+        }
+        try {
+          db.prepare('INSERT INTO photos (id, user_id, sha256, mime_type, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(photo.id, user.id, digest, photo.mime_type, photo.bytes, photo.width, photo.height, photo.created_at);
+          committed = true;
+        } catch (error) {
+          const duplicateAfter = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
+          if (duplicateAfter) return json(res, 200, { photo: photoMetadata(duplicateAfter), duplicate: true });
+          throw error;
+        }
+        return json(res, 201, { photo: photoMetadata(photo) });
+      } finally {
+        // This UUID belongs exclusively to the current upload. Any failed or
+        // duplicate metadata publication must discard its unreferenced copy.
+        if (!committed) { try { fs.unlinkSync(finalPath); } catch {} }
       }
-      return json(res, 201, { photo: photoMetadata(photo) });
     }
     const photoMatch = url.pathname.match(/^\/photos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
     if (photoMatch && (req.method === 'GET' || req.method === 'DELETE')) {
@@ -15157,6 +15329,10 @@ const server = http.createServer(async (req, res) => {
     return json(res, 404, { error: 'Not found.' });
   } catch (error) {
     if (res.headersSent) { res.destroy(); return; }
+    if (error?.code === 'upload_storage_unavailable') {
+      res.setHeader('Retry-After', '2');
+      return json(res, 503, { error: error.message, code: error.code, retryable: true });
+    }
     if (error?.code === 'ffmpeg_busy') {
       res.setHeader('Retry-After', '5');
       return json(res, 503, { error: 'Media processing is busy. Please try again shortly.', code: 'ffmpeg_busy' });

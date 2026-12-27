@@ -107,11 +107,15 @@ function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
   const effectiveBusy = busy || pending;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setNow(Date.now());
-    if (game.status !== 'invited' || game.expiresAt <= Date.now()) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(game.expiresAt - Date.now() + 50, 2147483647));
+    // Move/score versions don't change the invite deadline. Rewriting this
+    // clock on every active move rendered the complete board a second time.
+    if (game.status !== 'invited') return undefined;
+    const current = Date.now();
+    setNow(current);
+    if (game.expiresAt <= 0 || game.expiresAt < current) return undefined;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(game.expiresAt - current + 50, 2147483647));
     return () => clearTimeout(timer);
-  }, [game.expiresAt, game.status, game.version]);
+  }, [game.expiresAt, game.status]);
   const status = isChatGameInviteExpired(game, now) ? 'expired' : game.status;
   const hostName = namesByUserId?.[game.hostId]?.trim() || game.hostName;
   const guestName = game.guestId ? namesByUserId?.[game.guestId]?.trim() || game.guestName : game.guestName;

@@ -39,11 +39,22 @@ export function weeklyWaterIsFloor(input: {
   waterLogs: readonly { date: string; amountMl: number }[];
   entriesByDate: ReadonlyMap<string, readonly { waterMl?: number }[]>;
 }): boolean {
+  let withoutFood: Set<string> | undefined;
   for (const date of input.dates) {
     if (date > input.today) continue;
     const entries = input.entriesByDate.get(date) ?? [];
     if (waterIsFloor(entries)) return true;
-    if (!waterDayIsKnown(input.waterLogs, entries, date)) return true;
+    // Every food on this date has known water (including zero). Only
+    // empty dates need an independent hydration record.
+    if (!entries.length) (withoutFood ??= new Set()).add(date);
   }
-  return false;
+  if (!withoutFood) return false;
+  for (const log of input.waterLogs) {
+    const date = log.date;
+    if (withoutFood.has(date) && validWaterMl(log.amountMl)) {
+      withoutFood.delete(date);
+      if (!withoutFood.size) return false;
+    }
+  }
+  return true;
 }

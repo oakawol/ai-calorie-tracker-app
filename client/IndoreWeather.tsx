@@ -1,5 +1,6 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
 import { useFocusEffect } from 'expo-router';
+import { useMotionAppState } from './motionEnvironment';
 import Cloud from 'lucide-react-native/icons/cloud';
 import CloudFog from 'lucide-react-native/icons/cloud-fog';
 import CloudLightning from 'lucide-react-native/icons/cloud-lightning';
@@ -75,6 +76,9 @@ export default React.memo(function IndoreWeather() {
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
+  const foreground = useMotionAppState() === 'active';
+  const visibleRef = useRef(false);
+  const refreshSequence = useRef(0);
   const mounted = useRef(true);
   const scale = useStableAnimatedValue(0.92);
   const opacity = useStableAnimatedValue(0);
@@ -85,16 +89,19 @@ export default React.memo(function IndoreWeather() {
   }, []);
 
   const refresh = useCallback(async (force = false) => {
+    if (!visibleRef.current) return;
+    const sequence = ++refreshSequence.current;
+    const current = () => mounted.current && visibleRef.current && sequence === refreshSequence.current;
     if (force) setRefreshing(true);
     try {
       const body = await getIndoreWeather(force);
-      if (!mounted.current) return;
+      if (!current()) return;
       setWeather(body);
       setOffline(Boolean(body.stale));
     } catch {
-      if (mounted.current) setOffline(true);
+      if (current()) setOffline(true);
     } finally {
-      if (mounted.current) {
+      if (current()) {
         setLoading(false);
         setRefreshing(false);
       }
@@ -102,7 +109,9 @@ export default React.memo(function IndoreWeather() {
   }, []);
 
   useFocusEffect(useCallback(() => {
+    if (!foreground) return;
     let active = true;
+    visibleRef.current = true;
     setFocused(true);
     void loadCachedIndoreWeather().then(cached => {
       if (!active || !cached) return;
@@ -113,10 +122,13 @@ export default React.memo(function IndoreWeather() {
     const timer = setInterval(() => { void refresh(false); }, REFRESH_MS);
     return () => {
       active = false;
+      visibleRef.current = false;
+      ++refreshSequence.current;
+      setRefreshing(false);
       setFocused(false);
       clearInterval(timer);
     };
-  }, [refresh]));
+  }, [foreground, refresh]));
 
   const showDetail = () => {
     void hapticStrongSelection();

@@ -1731,10 +1731,22 @@ export default function LogScreen() {
   ) => async (signal: AbortSignal, reportIdentity: (identity: { foodName: string; description: string }) => void): Promise<T> => {
     // Stage one names the food on this same screen. Stage two keeps running
     // behind it for OCR, exact search and macros. Identity failure is silent.
-    void identifyMealPhoto(base64, 'image/jpeg', signal)
-      .then(identity => { if (identity) reportIdentity(identity); })
-      .catch(() => undefined);
-    return task(signal);
+    // The identity is only a temporary label while macros are pending.
+    // Give it its own child signal so finishing the meal cannot leave an
+    // optional image request running (or dispatch one after a slow key read).
+    const identityController = new AbortController();
+    const stopIdentity = () => identityController.abort();
+    if (signal.aborted) stopIdentity();
+    else signal.addEventListener('abort', stopIdentity, { once: true });
+    try {
+      void identifyMealPhoto(base64, 'image/jpeg', identityController.signal)
+        .then(identity => { if (identity && !identityController.signal.aborted) reportIdentity(identity); })
+        .catch(() => undefined);
+      return await task(signal);
+    } finally {
+      signal.removeEventListener('abort', stopIdentity);
+      stopIdentity();
+    }
   };
 
   const analyzePacketPhotos = () => {

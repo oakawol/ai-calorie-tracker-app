@@ -542,11 +542,13 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], f
     if (effective) {
       const primary = relevance(names[0]!, effective, context);
       match = primary ? primary + 6 : 0;
-      for (let nameIndex = 1; nameIndex < names.length - 1; nameIndex++) {
+      // No alias can beat an exact match (120), and category text is
+      // capped at 74. Skip only scores that cannot change this maximum.
+      for (let nameIndex = 1; match < 120 && nameIndex < names.length - 1; nameIndex++) {
         match = Math.max(match, relevance(names[nameIndex]!, effective, context));
       }
       // Category text may surface a dish but never outrank a real name match.
-      match = Math.max(match, Math.min(relevance(names[names.length - 1]!, effective, context), 74));
+      if (match < 74) match = Math.max(match, Math.min(relevance(names[names.length - 1]!, effective, context), 74));
     }
     if (effective && match > 0) {
       const plainFruit = isPlainFruit(food, names);

@@ -13,7 +13,7 @@ import type { FoodLog, WeightLog } from '../../shared/types';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import { isImportedHealthWeight } from '../../shared/healthExport';
 import { healthConnectMealExtras, healthConnectMealType } from '../../shared/healthConnectMeal';
-import { sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
+import { sleepContinuationEnd, sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
 import { healthConnectPermissionState } from '../../shared/healthStatus';
 
 type HealthConnect = typeof import('react-native-health-connect');
@@ -56,13 +56,11 @@ const optInCache = new Map<string, { value: boolean; at: number }>();
 const optInInFlight = new Map<string, Promise<boolean>>();
 const statusInFlight = new Map<string, Promise<HealthConnectStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthConnectSummary>>();
-const summaryVersion = new Map<string, number>();
 // Short owner and date keyed summary cache. Tab switches and focus
 // returns inside the window reuse one native read instead of five.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthConnectSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
-const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
 // Invalidate on native completion, not when an export merely enters the queue:
 // a concurrent read may still observe the old native sample while a write awaits.
@@ -172,9 +170,12 @@ async function getHealthConnectStatusOnce(accountId?: string): Promise<HealthCon
   if (!module) return { available: false, enabled: false, requiresDevelopmentBuild: Platform.OS === 'android', message: 'Health Connect is not available on this Android phone yet. Install or update Health Connect, then try again. Google Fit data can arrive through Health Connect.' };
   // Fresh permission read for status. A cached grant hid a
   // permission change made in Health Connect settings.
-  const granted = await grantedPermissions(module, true).catch(() => []);
-  const permission = healthConnectPermissionState(granted);
+  const granted = await grantedPermissions(module, true).catch(() => null);
   const opted = await optedIn(accountId);
+  // A failed bridge read is not a revocation. Reporting it as an empty
+  // grant list makes the background checker unregister its own next wake.
+  if (opted && granted === null) throw new Error('Health Connect permissions could not be checked. Please try again.');
+  const permission = healthConnectPermissionState(granted ?? []);
   // Steps reading off is a partial setup, not a disconnect.
   // Weight, sleep, active calories and saving still sync when
   // those parts are allowed. Steps stay unknown, never zero.
@@ -302,20 +303,44 @@ export function knownAggregateValue(
   if (known > 0) return known;
   return dataOrigins?.length ? 0 : null;
 }
-export function readHealthConnectSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthConnectSummary> {
+/** Positive totals and sourced zeros already prove a reading. Touch the
+ * raw-record bridge only for an otherwise ambiguous zero; a missing or
+ * failed aggregate cannot be reconstructed from a single record. */
+async function readStepTotal(module: HealthConnect, start: Date, end: Date, onFailure?: () => void): Promise<number | null> {
+  const timeRangeFilter = between(start, end);
+  const steps = await module.aggregateRecord({ recordType: 'Steps', timeRangeFilter }).catch(() => { onFailure?.(); return null; });
+  const known = knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins);
+  if (known !== null || steps?.COUNT_TOTAL !== 0) return known;
+  const records = await module.readRecords('Steps', { timeRangeFilter, ascendingOrder: false, pageSize: 1 }).catch(() => { onFailure?.(); return null; });
+  return records?.records.length ? 0 : null;
+}
+export function readHealthConnectSummary(date: string, accountId?: string, options?: { fresh?: boolean; stepsOnly?: boolean }): Promise<HealthConnectSummary> {
   const key = `${scope(accountId)}:${date}`;
+  // A step-milestone wake does not need weight, sleep or active energy.
+  // Reuse a foreground summary if available. Otherwise use the scoped
+  // steps cache without publishing a partial result as a complete day.
+  if (options?.stepsOnly) {
+    const pending = summaryInFlight.get(key);
+    if (!options.fresh && pending) return pending;
+    const known = summaryCache.get(key);
+    if (!options.fresh && known && Date.now() - known.at < SUMMARY_CACHE_MS) return Promise.resolve(known.value);
+    const { start, end } = range(date);
+    return readHealthConnectStepsWindow(start, end, accountId, options).then(steps => ({ date, steps, activeCalories: null, weightKg: null, sleepMinutes: null }));
+  }
   if (options?.fresh) {
-    bumpVersion(summaryVersion, key);
+    // Removing the old promise revokes its ability to publish, even if
+    // it finishes after this replacement has already cleared itself.
     summaryCache.delete(key);
     summaryInFlight.delete(key);
   }
   const cached = summaryCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  const version = summaryVersion.get(key) ?? 0;
   return dedupeHealth(summaryInFlight, key, async current => {
-    const value = await readHealthConnectSummaryOnce(date, accountId);
-    if (!current() || (summaryVersion.get(key) ?? 0) !== version) throw new Error('Health summary read superseded');
-    summaryCache.set(key, { value, at: Date.now() });
+    const read: { complete: boolean; stepsAt?: number } = { complete: true };
+    const value = await readHealthConnectSummaryOnce(date, accountId, !options?.fresh, read);
+    if (!current()) throw new Error('Health summary read superseded');
+    if (!read.complete) return value; // A transient bridge error is not a cached missing reading.
+    summaryCache.set(key, { value, at: read.stepsAt ?? Date.now() });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
       if (oldest === undefined) break;
@@ -324,7 +349,8 @@ export function readHealthConnectSummary(date: string, accountId?: string, optio
     return value;
   });
 }
-async function readHealthConnectSummaryOnce(date: string, accountId?: string): Promise<HealthConnectSummary> {
+async function readHealthConnectSummaryOnce(date: string, accountId: string | undefined, reuseSteps: boolean, read: { complete: boolean; stepsAt?: number }): Promise<HealthConnectSummary> {
+  const onFailure = () => { read.complete = false; };
   const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   const { start, end } = range(date);
@@ -332,16 +358,27 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
   // time in the shared helper so a full day sleep after a night
   // shift and a full early evening sleep both count whole.
   const sleepStart = new Date(start.getTime() - 2 * 24 * 60 * 60 * 1000);
-  const sleepEnd = end;
-  const granted = await grantedPermissions(module, true, 10000).catch(() => []);
+  const sleepEnd = sleepContinuationEnd(end);
+  const granted = await grantedPermissions(module, true, 10000).catch(() => { onFailure(); return []; });
   const can = (recordType: string) => hasPermission(granted, 'read', recordType);
   const emptyRecords = { records: [] as never[] };
-  const [steps, stepRecords, energy, weights, sleep] = await Promise.all([
-    can('Steps') ? module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null) : Promise.resolve(null),
-    can('Steps') ? module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null) : Promise.resolve(null),
-    can('ActiveCaloriesBurned') ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(start, end) }).catch(() => null) : Promise.resolve(null),
-    can('Weight') ? module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => emptyRecords) : Promise.resolve(emptyRecords),
-    can('SleepSession') ? module.readRecords('SleepSession', { timeRangeFilter: between(sleepStart, sleepEnd), ascendingOrder: true, pageSize: 100 }).catch(() => emptyRecords) : Promise.resolve(emptyRecords),
+  const stepKey = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
+  const knownSteps = reuseSteps && can('Steps') ? stepsWindowCache.get(stepKey) : undefined;
+  const recentSteps = knownSteps && Date.now() - knownSteps.at < SUMMARY_CACHE_MS ? knownSteps : undefined;
+  read.stepsAt = recentSteps?.at; // Composing the fuller result must not renew the steps TTL.
+  const [steps, energy, weights, sleep] = await Promise.all([
+    !can('Steps') ? Promise.resolve(null)
+      : recentSteps ? Promise.resolve(recentSteps.value)
+      : readStepTotal(module, start, end, onFailure),
+    can('ActiveCaloriesBurned') ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(start, end) }).catch(() => { onFailure(); return null; }) : Promise.resolve(null),
+    can('Weight') ? module.readRecords('Weight', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => { onFailure(); return emptyRecords; }) : Promise.resolve(emptyRecords),
+    // A short native page may carry a continuation. Never present a
+    // partial set as the complete sleep for a day; other metrics survive
+    // a failure or a bounded-out sleep stream independently.
+    can('SleepSession')
+      ? readAllRecords(module, 'SleepSession', sleepStart, sleepEnd, 1000)
+        .then(page => page.truncated ? emptyRecords : page).catch(() => { onFailure(); return emptyRecords; })
+      : Promise.resolve(emptyRecords),
   ]);
   const asleepStages = new Set([2, 4, 5, 6]);
   const raw = (from: string, to: string) => ({
@@ -360,8 +397,7 @@ async function readHealthConnectSummaryOnce(date: string, accountId?: string): P
     .map(record => raw(record.startTime, record.endTime));
   return {
     date,
-    steps: knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
-      ?? (stepRecords?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null),
+    steps,
     activeCalories: knownAggregateValue(energy?.ACTIVE_CALORIES_TOTAL?.inKilocalories, energy?.dataOrigins),
     weightKg: nonnegative(weights.records[0]?.weight.inKilograms),
     sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, unstagedIntervals, start.getTime(), end.getTime()),
@@ -375,25 +411,20 @@ export function readHealthConnectStepsWindow(
 ): Promise<number | null> {
   const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
   if (options?.fresh) {
-    bumpVersion(stepsWindowVersion, key);
     stepsWindowCache.delete(key);
     stepsWindowInFlight.delete(key);
   }
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  const version = stepsWindowVersion.get(key) ?? 0;
   return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
     const granted = await grantedPermissions(module, true, 10000).catch(() => []);
     if (!hasPermission(granted, 'read', 'Steps')) return null;
-    const [steps, records] = await Promise.all([
-      module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(start, end) }).catch(() => null),
-      module.readRecords('Steps', { timeRangeFilter: between(start, end), ascendingOrder: false, pageSize: 1 }).catch(() => null),
-    ]);
-    const value = knownAggregateValue(steps?.COUNT_TOTAL, steps?.dataOrigins)
-      ?? (records?.records.length ? nonnegative(steps?.COUNT_TOTAL) : null);
-    if (!current() || (stepsWindowVersion.get(key) ?? 0) !== version) return null;
+    let complete = true;
+    const value = await readStepTotal(module, start, end, () => { complete = false; });
+    if (!current()) return null;
+    if (!complete) return value;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
@@ -408,7 +439,8 @@ export async function readHealthConnectWeights(days = 90, accountId?: string): P
   const module = await connected(accountId); if (!module) return [];
   const granted = await grantedPermissions(module, true, 10000).catch(() => []);
   if (!hasPermission(granted, 'read', 'Weight')) return [];
-  const end = range(localDate()).end; const start = range(shiftDate(localDate(), 1 - days)).start;
+  const today = localDate();
+  const end = range(today).end; const start = range(shiftDate(today, 1 - days)).start;
   // Health Connect can return a continuation even for a short page.
   // Use the bounded paginator so older dates are not silently skipped
   // when many samples were recorded by a connected scale or phone.
@@ -422,7 +454,7 @@ export async function readHealthConnectWeights(days = 90, accountId?: string): P
     const weight = record.weight.inKilograms;
     if (!Number.isFinite(weight) || weight < 30 || weight > 400) continue;
     const date = localDate(new Date(record.time));
-    if (date > localDate() || dates.has(date)) continue;
+    if (date > today || dates.has(date)) continue;
     dates.set(date, { id: `health-${sha256(record.metadata?.id || `${record.time}:${weight}`).slice(0, 32)}`, date, weight: Math.round(weight * 1000) / 1000, note: `Imported from Health Connect (${record.metadata?.id || record.time})` });
   }
   return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date));

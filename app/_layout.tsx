@@ -6,12 +6,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { AccessibilityInfo, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider, useNutritionPick } from '../src/store';
 import { enqueueIdleWork, scheduleAfterUiIdle } from '../src/utils/uiIdle';
+import { useForegroundMotionAllowed } from '../client/motionEnvironment';
 import { StartupWarmContext } from '../client/StartupWarmContext';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import ThemeLogo from '../client/ThemeLogo';
@@ -70,8 +71,12 @@ function SplashOverlay({ ready, onDismiss }: { ready: boolean; onDismiss: () => 
   const fadeAnimation = useRef<Animated.CompositeAnimation | null>(null);
   const fadeFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fadingRef = useRef(false);
+  const fadeTurn = useRef(0);
   const dismissed = useRef(false);
-  const reducedMotionRef = useRef(false);
+  const allowMotion = useForegroundMotionAllowed();
+  const motionRef = useRef(allowMotion);
+  motionRef.current = allowMotion;
+  const introStarted = useRef(false);
 
   const finish = useCallback(() => {
     if (dismissed.current) return;
@@ -90,12 +95,14 @@ function SplashOverlay({ ready, onDismiss }: { ready: boolean; onDismiss: () => 
   const dismiss = useCallback(() => {
     if (fadingRef.current || dismissed.current) return;
     fadingRef.current = true;
+    const turn = ++fadeTurn.current;
+    const finishCurrent = () => { if (fadeTurn.current === turn) finish(); };
     setFading(true);
     stopIntro();
-    if (reducedMotionRef.current) { finish(); return; }
-    fadeFallback.current = setTimeout(finish, SPLASH_FADE_MS + 250);
+    if (!motionRef.current) { finish(); return; }
+    fadeFallback.current = setTimeout(finishCurrent, SPLASH_FADE_MS + 250);
     fadeAnimation.current = Animated.timing(fade, { toValue: 0, duration: SPLASH_FADE_MS, easing: Easing.inOut(Easing.quad), useNativeDriver: true });
-    fadeAnimation.current.start(({ finished }) => { if (finished) finish(); });
+    fadeAnimation.current.start(({ finished }) => { if (finished) finishCurrent(); });
   }, [fade, finish, stopIntro]);
 
   useEffect(() => {
@@ -103,30 +110,17 @@ function SplashOverlay({ ready, onDismiss }: { ready: boolean; onDismiss: () => 
     // Safety cap only: the existing diary loading screen can take over
     // if storage/network recovery takes longer than the branded splash.
     const safety = setTimeout(dismiss, SPLASH_MAX_WAIT_MS);
-    const run = async () => {
-      const [splashIcon, reducedMotion] = await Promise.all([
-        getSplashAppIconSlug().catch(() => 'winter' as AppIconSlug),
-        AccessibilityInfo.isReduceMotionEnabled().catch(() => false),
-      ]);
-      if (cancelled) return;
-      reducedMotionRef.current = reducedMotion;
-      if (fadingRef.current) return;
-      setIconSlug(splashIcon);
-      if (reducedMotion) return;
-      // Show the brand immediately. Animate only while hydration is pending.
-      logo.setValue(0.72);
-      const intro = Animated.spring(logo, { toValue: 1, damping: 11, stiffness: 150, mass: 0.82, useNativeDriver: true, isInteraction: false });
-      const driftLoop = Animated.loop(Animated.sequence([
-        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-      ]));
-      animations.current.push(intro, driftLoop);
-      intro.start();
-      driftLoop.start();
-    };
-    void run();
+    // Reading a custom icon must never delay honoring Reduce Motion.
+    void getSplashAppIconSlug().then(slug => {
+      if (!cancelled && !fadingRef.current) setIconSlug(slug);
+    }).catch(() => undefined);
     return () => {
       cancelled = true;
+      // Disarm a late native completion. A development StrictMode remount
+      // can now start a fresh fade rather than leaving the overlay stuck.
+      fadeTurn.current += 1;
+      fadingRef.current = false;
+      introStarted.current = false;
       clearTimeout(safety);
       if (fadeFallback.current) clearTimeout(fadeFallback.current);
       fadeFallback.current = null;
@@ -134,7 +128,26 @@ function SplashOverlay({ ready, onDismiss }: { ready: boolean; onDismiss: () => 
       fadeAnimation.current?.stop();
       fadeAnimation.current = null;
     };
-  }, [dismiss, drift, logo, stopIntro]);
+  }, [dismiss, stopIntro]);
+  useEffect(() => {
+    if (!allowMotion) {
+      if (fadingRef.current) finish();
+      else { logo.setValue(1); drift.setValue(0); }
+      return;
+    }
+    if (ready || fadingRef.current || introStarted.current) return;
+    introStarted.current = true;
+    logo.setValue(0.72);
+    const intro = Animated.spring(logo, { toValue: 1, damping: 11, stiffness: 150, mass: 0.82, useNativeDriver: true, isInteraction: false });
+    const driftLoop = Animated.loop(Animated.sequence([
+      Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
+    ]));
+    animations.current.push(intro, driftLoop);
+    intro.start();
+    driftLoop.start();
+    return stopIntro;
+  }, [allowMotion, drift, finish, logo, ready, stopIntro]);
   useEffect(() => { if (ready) dismiss(); }, [ready, dismiss]);
 
   const logoScale = logo.interpolate({ inputRange: [0, 0.72, 1], outputRange: [0.78, 1.045, 1] });
@@ -223,29 +236,43 @@ function AppOpenHapticBridge() {
   // must still consume the OTA suppression marker exactly once.
   useEffect(() => {
     let alive = true;
-    void AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null).then(suppressOpenHaptic => {
-      if (!alive) return;
-      if (suppressOpenHaptic) void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
-      const openHapticSuppressed = isAppOpenHapticSuppressed(suppressOpenHaptic);
-      if (Platform.OS === 'android') {
-        if (!openHapticSuppressed) void hapticAppOpenStrong();
-      } else if (!openHapticSuppressed) {
+    let coldPending = false;
+    let warmAlreadyPlayed = false;
+    let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
+    const fireColdIfActive = (state: string | null) => {
+      if (!alive || !coldPending || warmAlreadyPlayed || state !== 'active') return;
+      coldPending = false;
+      if (Platform.OS === 'android') void hapticAppOpenStrong();
+      else {
+        subscription?.remove();
+        subscription = undefined;
         void hapticWheelTick();
       }
-    });
-    return () => { alive = false; };
-  }, []);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') return undefined;
-    const subscription = AppState.addEventListener('change', nextState => {
+    };
+    if (Platform.OS === 'android') subscription = AppState.addEventListener('change', nextState => {
       if (shouldFireWarmOpenHaptic(previousState.current, nextState, hasBeenActive.current)) {
+        warmAlreadyPlayed = true;
+        coldPending = false;
         void hapticAppOpenStrong();
+      } else {
+        fireColdIfActive(nextState);
       }
       if (nextState === 'active') hasBeenActive.current = true;
       previousState.current = nextState;
     });
-    return () => subscription.remove();
+    void AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null).then(suppressOpenHaptic => {
+      if (!alive) return;
+      if (suppressOpenHaptic) void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
+      coldPending = !isAppOpenHapticSuppressed(suppressOpenHaptic);
+      // iOS has no warm-open pulse. Only listen if the one pending cold-open
+      // pulse is waiting for foreground, then detach immediately after it fires.
+      if (coldPending && Platform.OS !== 'android' && AppState.currentState !== 'active') {
+        subscription = AppState.addEventListener('change', fireColdIfActive);
+      }
+      // Storage can resolve after backgrounding or after a real warm-open pulse.
+      fireColdIfActive(AppState.currentState);
+    });
+    return () => { alive = false; subscription?.remove(); };
   }, []);
 
   return null;

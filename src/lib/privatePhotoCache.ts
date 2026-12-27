@@ -250,16 +250,21 @@ function pruneAccount(accountId: string): File[] {
     if (parsed) prunedIdentities.add(parsed.identity);
   }
   const survivors = files.filter(file => !deleted.has(file));
+  const index = indexFiles(survivors);
   if (prunedIdentities.size) {
     const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
     for (const key of [...memory.keys()]) {
       if (key.startsWith(prefix) && prunedIdentities.has(key.slice(prefix.length))) {
-        forgetMemory(key);
-        addMiss(key);
+        const kept = index.get(key.slice(prefix.length));
+        if (kept) setMemory(key, kept.file.uri);
+        else {
+          forgetMemory(key);
+          addMiss(key);
+        }
       }
     }
   }
-  directoryIndex.set(accountId, indexFiles(survivors));
+  directoryIndex.set(accountId, index);
   return survivors;
 }
 
@@ -283,6 +288,7 @@ function storePhotoBytes(
   const key = privatePhotoCacheMemoryKey(accountId, photoId);
   const directory = accountDirectory(accountId);
   if (!directory) {
+    if (Platform.OS !== 'web') throw new Error('This photo could not be saved on this phone. Please try again.');
     // Web has no private document folder. Keep the bytes in memory only.
     const uri = bytesToDataUri(download.bytes, download.mimeType);
     setMemory(key, uri);
@@ -290,11 +296,20 @@ function storePhotoBytes(
   }
   ensureDirectory(directory);
   const identity = privatePhotoCacheIdentity(photoId);
-  for (const candidate of listRawFiles(directory)) {
-    if (candidate.name.startsWith(`.tmp-${identity}-`)) deleteFile(candidate);
+  // Always publish to a fresh sibling before the existing prune pass. Failed
+  // publication (including same-tick refreshes) must leave the offline copy intact.
+  const prior = tryListRawFiles(directory);
+  if (!prior) throw new Error('This photo could not be saved on this phone. Please try again.');
+  let stamp = Date.now();
+  for (const candidate of prior) {
+    const name = candidate.name;
+    if (name.startsWith(`.tmp-${identity}-`)) { deleteFile(candidate); continue; }
+    const parsed = parsePrivatePhotoCacheFileName(name);
+    if (parsed?.identity === identity) stamp = Math.max(stamp, parsed.storedAt + 1);
   }
+  if (!Number.isSafeInteger(stamp)) throw new Error('This photo could not be saved on this phone. Please try again.');
   const extension = privatePhotoCacheExtensionForMime(download.mimeType);
-  const finalName = privatePhotoCacheFileName(photoId, Date.now(), extension);
+  const finalName = privatePhotoCacheFileName(photoId, stamp, extension);
   const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
   try {
     tempFile.create();
@@ -305,9 +320,6 @@ function storePhotoBytes(
     // Recheck right before rename. A logout, switch or orphan delete
     // during the write must not resurrect the file at the final name.
     if (!stillCurrent()) throw new Error('Account changed.');
-    for (const candidate of listRawFiles(directory)) {
-      if (parsePrivatePhotoCacheFileName(candidate.name)?.identity === identity) deleteFile(candidate);
-    }
     tempFile.rename(finalName);
   } catch (error) {
     deleteFile(tempFile);
@@ -388,7 +400,12 @@ export function removeCachedPrivatePhoto(
   if (!account || !photoId) return;
   const key = privatePhotoCacheMemoryKey(account, photoId);
   const removal = pendingRemovals.get(key);
-  if (removal) removal.cancelled = true;
+  if (removal) {
+    removal.cancelled = true;
+    // A restored reference can fetch immediately, not join this cancelled job.
+    pending.delete(key);
+    pendingRemovals.delete(key);
+  }
   forgetMemory(key);
   addMiss(key);
   const identity = privatePhotoCacheIdentity(photoId);

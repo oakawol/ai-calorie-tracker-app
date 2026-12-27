@@ -9,10 +9,17 @@ import { APP_LOGO_PDF } from './app-logo.mjs';
 import { reportFiberGoalG, signedJourneyPercent } from './server-round22.mjs';
 import { pdfNameFit } from './server-round24.mjs';
 
-let MICRO_CATALOGUE = { keys: [], foods: {} };
-try {
-  MICRO_CATALOGUE = JSON.parse(fs.readFileSync(new URL('./micro-catalogue.json', import.meta.url), 'utf8'));
-} catch { /* micronutrient estimates simply stay empty without the catalogue */ }
+let cachedMicroCatalogue;
+function reportMicroCatalogue() {
+  // Chat, scanner requests and empty reports need no food index. Keep the
+  // catalogue readable synchronously by this renderer but load it once,
+  // only when an estimate actually requires a catalogue fallback.
+  if (!cachedMicroCatalogue) {
+    try { cachedMicroCatalogue = JSON.parse(fs.readFileSync(new URL('./micro-catalogue.json', import.meta.url), 'utf8')); }
+    catch { cachedMicroCatalogue = { keys: [], foods: {} }; }
+  }
+  return cachedMicroCatalogue;
+}
 
 export const MICRO_TARGETS = [
   { key: 'vitamin_a_mcg', label: 'Vitamin A', unit: 'mcg', rda: 900, group: 'vitamins' },
@@ -80,6 +87,18 @@ const INGREDIENT_PROFILES = {
   chia: { gramsPerTablespoon: 12, values: { fiber_g: 34.4, sugar_g: 0, sodium_mg: 16, saturated_fat_g: 3.33, vitamin_c_mg: 1.6, vitamin_d_mcg: 0, vitamin_e_mg: 0.5, vitamin_b1_mg: 0.62, vitamin_b2_mg: 0.17, vitamin_b3_mg: 8.83, vitamin_b12_mcg: 0, folate_mcg: 49, iron_mg: 7.72, calcium_mg: 631, potassium_mg: 407, magnesium_mg: 335, zinc_mg: 4.58 } },
 };
 const INGREDIENT_ALIASES = { banana: 'banana', bananas: 'banana', kela: 'banana', kelas: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
+// Keep the weekly PDF renderer in step with mobile quantity parsing. Only
+// the leading quantity is normalized; numbers inside a food name stay put.
+function normalizeIngredientQuantity(text) {
+  return String(text || '').trim()
+    .replace(/^(?:(\d+)\s*)?([¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/, (_match, whole, glyph) => {
+      const [top, bottom] = glyph.normalize('NFKC').split('⁄').map(Number);
+      return String(Number(whole || 0) + top / bottom);
+    })
+    .replace(/^(\d+)\s+(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/, (_match, whole, top, bottom) =>
+      Number(bottom) > 0 ? String(Number(whole) + Number(top) / Number(bottom)) : '?')
+    .replace(/^\.(?=\d)/, '0.');
+}
 function parseIngredientClauses(text, log) {
   // A composite serving joins its parts with and, with or &
   // as often as with a comma: 2 bananas and 1 glass milk is
@@ -103,7 +122,7 @@ function parseIngredientClauses(text, log) {
     'coffee', 'curry', 'tea', 'chai', 'soup', 'salad', 'sabzi', 'juice',
   ]);
   for (const clause of clauses) {
-    const match = clause.trim().match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
+    const match = normalizeIngredientQuantity(clause).match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|servings?|portions?)?\s+(.+)$/i);
     if (!match) { unmatchedClause = true; continue; }
     // A fraction amount is a fraction, never its denominator:
     // 1/2 banana is half a banana. Plural bananas and kelas
@@ -139,6 +158,9 @@ function parseIngredientClauses(text, log) {
     else if (['teaspoon', 'teaspoons', 'tsp'].includes(unit)) grams = quantity * (profile.gramsPerTablespoon || 15) / 3;
     else if (['cup', 'cups', 'glass', 'glasses', 'bowl', 'bowls', 'katori'].includes(unit)) grams = quantity * 240;
     else if (['handful', 'handfuls'].includes(unit)) grams = quantity * 25;
+    // The six explicit ingredient profiles above mirror the USDA rows
+    // whose catalogue serving is 100 g. A labelled portion is not one nut.
+    else if (['serving', 'servings', 'portion', 'portions'].includes(unit)) grams = quantity * 100;
     else if (profile.gramsPerPiece) grams = quantity * profile.gramsPerPiece;
     if (grams) parsed.push({ profile, grams: grams * servingMultiplier(log) });
     // Only an explicit piece count with no known piece weight is
@@ -206,7 +228,8 @@ function ingredientMicroFor(log) {
 function microFor(log) {
   if (!isObject(log)) return null;
   const ingredient = ingredientMicroFor(log);
-  const values = ingredient ? null : MICRO_CATALOGUE.foods?.[log.foodId] || MICRO_CATALOGUE.foods?.[String(log.name || '').toLowerCase()];
+  const catalogue = ingredient ? null : reportMicroCatalogue();
+  const values = catalogue?.foods?.[log.foodId] || catalogue?.foods?.[String(log.name || '').toLowerCase()];
   const scale = servingMultiplier(log);
   const out = { ...(ingredient?.values || {}) };
   const coverage = { ...(ingredient?.coverage || {}) };
@@ -215,7 +238,7 @@ function microFor(log) {
   const knownNumber = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0)
     || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0)
     ? Number(value) : undefined;
-  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => {
+  if (values) catalogue.keys.forEach((key, i) => {
     const amount = knownNumber(values[i]);
     if (amount !== undefined) { out[key] = amount * scale; coverage[key] = 1; }
   });
@@ -283,10 +306,10 @@ function microFor(log) {
       const weight = calories && calories > 0 ? calories : 1;
       totalWeight += weight;
       const name = String(item.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      const values = MICRO_CATALOGUE.foods?.[name]
-        || MICRO_CATALOGUE.foods?.[name.replace(/s$/, '')];
+      const values = catalogue.foods?.[name]
+        || catalogue.foods?.[name.replace(/s$/, '')];
       if (!values) continue;
-      const quantity = String(item.quantity || '').trim().toLowerCase();
+      const quantity = normalizeIngredientQuantity(item.quantity).toLowerCase();
       const amount = quantity.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*([a-z]+)?/);
       if (!amount) continue;
       const count = amount[1] && amount[2]
@@ -298,7 +321,7 @@ function microFor(log) {
       matched.push({ values, count, weight });
     }
     if (matched.length && totalWeight > 0) {
-      MICRO_CATALOGUE.keys.forEach((key, index) => {
+      catalogue.keys.forEach((key, index) => {
         if (out[key] !== undefined) return;
         let sum = 0;
         let knownWeight = 0;

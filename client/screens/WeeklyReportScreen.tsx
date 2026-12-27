@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +9,7 @@ import Sprout from 'lucide-react-native/icons/sprout';
 import Star from 'lucide-react-native/icons/star';
 import X from 'lucide-react-native/icons/x';
 import { useNutritionPick } from '../../src/store';
-import { localDate, weekDates } from '../../shared/dates';
+import { weekDates } from '../../shared/dates';
 import { routineWeekScore } from '../../shared/routines';
 import { calculateTdee, resolveFiberGoalG, resolveWaterGoalMl, sumMacros, weeklyCompletedMessage, weeklyGoalMessage } from '../../shared/nutrition';
 import { getLoadedBundledFoods } from '../../src/services/indianFoods';
@@ -47,9 +47,19 @@ const MICRO_TARGETS = [
 ] as const;
 
 export default function WeeklyReportScreen() {
+  const n = useWeeklyReportData();
+  // Reset the whole report before painting a different account or week.
+  // Effect-based clearing lets the old steps, feedback or share modal paint once.
+  return <WeeklyReportBody key={JSON.stringify([n.user?.id ?? null, n.todayDate])} n={n} />;
+}
+
+function useWeeklyReportData() {
+  return useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'completedDays', 'goals', 'goalsForDate', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
+}
+
+function WeeklyReportBody({ n }: { n: ReturnType<typeof useWeeklyReportData> }) {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const insets = useSafeAreaInsets();
-  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'completedDays', 'goals', 'goalsForDate', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
   const today = n.todayDate;
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
@@ -57,7 +67,12 @@ export default function WeeklyReportScreen() {
   const owner = n.user?.id;
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
-  const previousOwnerRef = useRef(owner);
+  const live = useRef(true);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  const [nutritionRequested, setNutritionRequested] = useState(false);
   const [tab, setTab] = useState<ReportTab>('Summary');
   const [stepsByDay, setStepsByDay] = useState<Record<string, number | null>>({});
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
@@ -70,6 +85,8 @@ export default function WeeklyReportScreen() {
   const feedbackDraftRef = useRef({ rating, feedback });
   feedbackDraftRef.current = { rating, feedback };
   const feedbackEditVersionRef = useRef(0);
+  const writeInFlight = useRef(false);
+  const [savingFeedback, setSavingFeedback] = useState(false);
 
   const weekLogs = useMemo(() => n.logs.filter((log) => log.date >= days[0]! && log.date <= today), [n.logs, days, today]);
   const weekLogsByDate = useMemo(() => {
@@ -140,14 +157,16 @@ export default function WeeklyReportScreen() {
     ? Math.max(0, ((completedAvgCalories - maintenance) * completedWeekDays.length) / 7700)
     : null;
 
-  const catalogueReady = useFoodCatalogueReady();
+  const catalogueReady = useFoodCatalogueReady(nutritionRequested && weekLogs.length > 0);
   const microTotals = useMemo(() => {
     const catalogue = catalogueReady ? getLoadedBundledFoods() : [];
-    const summary = microSummary(weekLogs, catalogue);
+    const summary = nutritionRequested
+      ? microSummary(weekLogs, catalogue)
+      : { rows: [], matched: 0, totalEntries: 0, coveragePct: 0 };
     const acc: Record<string, number> = {};
     for (const row of summary.rows) acc[row.key] = row.value;
     return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])), coverage: Object.fromEntries(summary.rows.map(row => [row.key, row.coveragePct])) };
-  }, [weekLogs, catalogueReady]);
+  }, [weekLogs, catalogueReady, nutritionRequested]);
   const dailyFiber = !loggedDays.length || !microTotals.known.fiber_g
     ? null
     : (microTotals.acc.fiber_g ?? 0) / loggedDays.length;
@@ -157,9 +176,14 @@ export default function WeeklyReportScreen() {
   // Fiber uses the user goal, never the hard coded table value.
   const microTargets = MICRO_TARGETS.map((item) => item.key === 'fiber_g' ? { ...item, target: fiberGoal } : item);
   const lowMicros = microTargets.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.coverage[item.key] ?? 0) >= 100 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
+  // Known values in partially described meals are lower bounds. They can prove
+  // a target was reached, but cannot establish that no targets were met.
+  const completeMicroCoverage = microTargets.every(item =>
+    microTotals.known[item.key] && (microTotals.coverage[item.key] ?? 0) >= 100);
   const quietWins = microTargets.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
   const methodSplit = useMemo(() => {
+    if (!nutritionRequested) return { photo: 0, textVoice: 0, search: 0, repeat: 0 };
     const weekNames = new Set(weekLogs.map((log) => log.name.toLowerCase()));
     const earlierNames = new Set<string>();
     for (const log of n.logs) {
@@ -179,21 +203,13 @@ export default function WeeklyReportScreen() {
       else textVoice += 1;
     }
     return { photo, textVoice, search, repeat };
-  }, [weekLogs, n.logs, days]);
-
-  useEffect(() => {
-    if (previousOwnerRef.current === owner) return;
-    previousOwnerRef.current = owner;
-    setTab('Summary');
-    setReportOpen(false);
-    setShareError('');
-  }, [owner]);
+  }, [weekLogs, n.logs, days, nutritionRequested]);
 
   const stepsRequestRef = useRef(0);
   const loadWeeklySteps = useCallback(async (fresh = false) => {
     const request = stepsRequestRef.current + 1;
     stepsRequestRef.current = request;
-    const isCurrent = () => stepsRequestRef.current === request && ownerRef.current === owner;
+    const isCurrent = () => live.current && stepsRequestRef.current === request && ownerRef.current === owner;
     if (!fresh) {
       setStepsByDay({});
       setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
@@ -242,13 +258,15 @@ export default function WeeklyReportScreen() {
     setFeedbackError('');
     void AsyncStorage.removeItem(OLD_FEEDBACK_KEY).catch(() => undefined);
     void AsyncStorage.getItem(feedbackKey(owner)).then((raw) => {
-      if (!active || feedbackEditVersionRef.current !== versionAtStart || !raw) return;
+      if (!active || !live.current || feedbackEditVersionRef.current !== versionAtStart || !raw) return;
       try {
         const parsed = JSON.parse(raw) as { rating?: number; feedback?: string; weekEnd?: string };
-        if (parsed.weekEnd === today) {
-          setRating(parsed.rating ?? 0);
+        if (parsed && parsed.weekEnd === today && typeof parsed.rating === 'number'
+          && Number.isInteger(parsed.rating) && parsed.rating >= 1 && parsed.rating <= 5
+          && (parsed.feedback === undefined || typeof parsed.feedback === 'string')) {
+          setRating(parsed.rating);
           setFeedback(parsed.feedback ?? '');
-          setFeedbackSaved(!!parsed.rating);
+          setFeedbackSaved(true);
         }
       } catch {
         return;
@@ -275,10 +293,11 @@ export default function WeeklyReportScreen() {
   ], [dayMacrosByDate, n.goalsForDate, n.profile.dailyStepsGoal, stepsByDay, today, waterByDay, waterGoal, weekLogsByDate, weekWaterLogs]);
   const heatColor = (ratio: number | null, atLeast: boolean) => {
     const tone = weeklyTrendTone(ratio, atLeast);
-    if (tone === null) return C.cardInner;
-    if (tone === 'green') return C.green;
-    if (tone === 'yellow') return C.yellow;
-    return C.coral;
+    return {
+      tone,
+      color: tone === null ? C.cardInner : tone === 'green' ? C.green : tone === 'yellow' ? C.yellow : C.coral,
+      label: tone === null ? 'Not recorded' : tone === 'green' ? 'On target' : tone === 'yellow' ? 'Near target' : 'Off target',
+    };
   };
 
   const whatMattered = [
@@ -296,7 +315,16 @@ export default function WeeklyReportScreen() {
     averageSteps && averageSteps >= (n.profile.dailyStepsGoal ?? 8000) ? 'Keep steps steady and keep water close on busy days.' : 'Add a short walk after one meal each day to lift real steps.',
   ];
   const confidence = loggedDays.length >= 6 ? 'High' : loggedDays.length >= 4 ? 'Medium' : loggedDays.length >= 1 ? 'Low' : 'No data yet';
-  const mealMoments = useMemo(() => weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse(), [weekLogs]);
+  const mealMoments = useMemo(() => {
+    const photos: typeof weekLogs = [];
+    if (nutritionRequested) {
+      for (let i = weekLogs.length - 1; i >= 0 && photos.length < 6; --i) {
+        const log = weekLogs[i]!;
+        if (log.image || log.photoId) photos.push(log);
+      }
+    }
+    return photos;
+  }, [weekLogs, nutritionRequested]);
   const routineScore = useMemo(() => routineWeekScore(n.routines, days), [days, n.routines]);
   const routineDone = routineScore.done;
   const routinePossible = routineScore.possible;
@@ -332,7 +360,7 @@ export default function WeeklyReportScreen() {
       </Card>
       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
         {TABS.map((item) => (
-          <FeedbackPressable key={item} accessibilityLabel={`Report tab ${item}`} accessibilityState={{ selected: tab === item }} onPress={() => { void hapticTabSelect(); setTab(item); }} style={[s.pill, tab === item && { backgroundColor: C.coral }]}>
+          <FeedbackPressable key={item} accessibilityLabel={`Report tab ${item}`} accessibilityState={{ selected: tab === item }} onPress={() => { if (item === 'Nutrition') setNutritionRequested(true); void hapticTabSelect(); setTab(item); }} style={[s.pill, tab === item && { backgroundColor: C.coral }]}>
             <Text style={[s.pillText, tab === item && { color: C.onAccent }]}>{item}</Text>
           </FeedbackPressable>
         ))}
@@ -404,7 +432,7 @@ export default function WeeklyReportScreen() {
           <Card>
             <Text style={s.label}>Micronutrient focus</Text>
             <Text style={s.sub}>Estimated from {microTotals.matched} of {microTotals.totalEntries} logged foods. Coverage {microTotals.coveragePct} percent. Unknown nutrients stay blank.</Text>
-            {lowMicros.length === 0 && <Text style={s.sub}>{loggedDays.length ? 'Nothing sits far below target in matched foods. Lovely balance.' : 'Log meals to see micronutrient focus areas.'}</Text>}
+            {lowMicros.length === 0 && <Text style={s.sub}>{!loggedDays.length ? 'Log meals to see micronutrient focus areas.' : completeMicroCoverage ? 'No tracked nutrient averaged below 70% of its target.' : 'Some nutrient details are missing, so not every target can be compared.'}</Text>}
             {lowMicros.map((item) => (
               <View key={item.key} style={s.row}>
                 <Text style={s.sub}>{item.label}</Text>
@@ -412,7 +440,7 @@ export default function WeeklyReportScreen() {
               </View>
             ))}
             <Text style={s.label}>Quiet wins</Text>
-            <Text style={s.sub}>{quietWins.length ? quietWins.map((item) => item.label).join(' · ') + ' reached daily target on average.' : loggedDays.length ? 'No micronutrient fully reached target yet in matched foods. Small additions count.' : 'Micronutrient wins are Unknown until meals are logged.'}</Text>
+            <Text style={s.sub}>{quietWins.length ? quietWins.map((item) => item.label).join(' · ') + ' reached daily target on average.' : !loggedDays.length ? 'Log meals to see which targets you reached.' : completeMicroCoverage ? 'No tracked nutrient reached its daily target on average.' : 'Not enough information to tell which targets you reached.'}</Text>
           </Card>
           <Card>
             <Text style={s.label}>Meal moments</Text>
@@ -450,15 +478,19 @@ export default function WeeklyReportScreen() {
             <View style={{ flexDirection: 'row', gap: 6, marginLeft: 76 }}>
               {days.map((date) => <Text key={date} style={[s.sub, { flex: 1, textAlign: 'center', fontSize: 10 }]}>{date.slice(8)}</Text>)}
             </View>
-            {heatRows.map((row) => (
-              <View key={row.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {heatRows.map((row) => {
+              const cells = days.map(date => {
+                const ratio = row.ratio(date);
+                return { date, ...heatColor(ratio, row.atLeast) };
+              });
+              const spoken = cells.map(({ date, label }) => `${date}: ${label}`).join('; ');
+              return <View key={row.label} accessible accessibilityRole="text" accessibilityLabel={`${row.label}. ${spoken}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text style={[s.sub, { width: 70 }]}>{row.label}</Text>
-                {days.map((date) => {
-                  const ratio = row.ratio(date);
-                  return <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: heatColor(ratio, row.atLeast), opacity: ratio === null ? 0.55 : 0.9 }} />;
-                })}
-              </View>
-            ))}
+                {cells.map(({ date, tone, color }) => (
+                  <View key={`${row.label}-${date}`} style={{ flex: 1, height: 30, borderRadius: 8, backgroundColor: color, opacity: tone === null ? 0.55 : 0.9 }} />
+                ))}
+              </View>;
+            })}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
               {[[C.green, 'On target'], [C.yellow, 'Near'], [C.coral, 'Off'], [C.cardInner, 'Not recorded']].map(([color, label]) => (
                 <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -497,8 +529,9 @@ export default function WeeklyReportScreen() {
               <>
                 <Text style={s.sub}>{routineDone} of {routinePossible} routine checks done this week.</Text>
                 <Progress value={routinePossible ? routineDone / routinePossible : 0} color={C.green} />
-                {n.routines.map((routine) => {
-                  const score = routineScore.perRoutine.find((item) => item.id === routine.id);
+                {n.routines.map((routine, index) => {
+                  // routineWeekScore maps these same routines, in input order.
+                  const score = routineScore.perRoutine[index];
                   return (
                   <View key={routine.id} style={s.row}>
                     <Text style={{ color: C.text, fontWeight: '700', flex: 1 }}>{routine.name}{routine.time ? ` · ${routine.time}` : ''}</Text>
@@ -545,7 +578,11 @@ export default function WeeklyReportScreen() {
               style={[s.input, { minHeight: 76, textAlignVertical: 'top' }]}
             />
             <Text style={s.sub}>Your rating and feedback stay on this device. They are not sent anywhere.</Text>
-            <Button title={feedbackSaved ? 'Feedback saved on this device' : 'Save feedback on this device'} disabled={!rating || feedbackSaved} onPress={() => {
+            <Button title={feedbackSaved ? 'Feedback saved on this device' : 'Save feedback on this device'} disabled={!rating || feedbackSaved || savingFeedback} onPress={() => {
+              if (!live.current || writeInFlight.current || !rating || feedbackSaved) return;
+              writeInFlight.current = true;
+              setSavingFeedback(true);
+              const editVersion = feedbackEditVersionRef.current;
               const ownerAtTap = owner;
               const ratingAtTap = rating;
               const feedbackAtTap = feedback;
@@ -553,9 +590,13 @@ export default function WeeklyReportScreen() {
               void AsyncStorage.setItem(feedbackKey(ownerAtTap), JSON.stringify({ rating: ratingAtTap, feedback: feedbackAtTap, weekEnd: today }))
                 .then(() => {
                   const draft = feedbackDraftRef.current;
-                  if (ownerRef.current === ownerAtTap && draft.rating === ratingAtTap && draft.feedback === feedbackAtTap) setFeedbackSaved(true);
+                  if (live.current && feedbackEditVersionRef.current === editVersion && ownerRef.current === ownerAtTap && draft.rating === ratingAtTap && draft.feedback === feedbackAtTap) setFeedbackSaved(true);
                 })
-                .catch(() => { if (ownerRef.current === ownerAtTap) setFeedbackError('Feedback could not save on this device. Please try again.'); });
+                .catch(() => { if (live.current && feedbackEditVersionRef.current === editVersion) setFeedbackError('Feedback could not save on this device. Please try again.'); })
+                .finally(() => {
+                  writeInFlight.current = false;
+                  if (live.current) setSavingFeedback(false);
+                });
             }} />
             {!!feedbackError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{feedbackError}</Text>}
             {feedbackSaved && <Text style={s.sub}>Thanks. Your rating stays on this device with this weekly report.</Text>}
@@ -589,7 +630,9 @@ export default function WeeklyReportScreen() {
             {!!shareError && <Text accessibilityRole="alert" style={[s.sub, { color: C.coral }]}>{shareError}</Text>}
             <Button title="Share report summary" onPress={() => {
               setShareError('');
+              if (!live.current) return;
               void Share.share({ message: reportText }).catch((error) => {
+                if (!live.current) return;
                 setShareError(error instanceof Error ? error.message : 'Could not share the report summary. Please try again.');
               });
             }} />

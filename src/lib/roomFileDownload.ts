@@ -1,3 +1,5 @@
+import { runUntilInterrupted } from './requestDeadline';
+
 // Streaming download for chat media files.
 // The native task writes straight to a temp file so a large
 // video or original photo never sits whole in JavaScript
@@ -30,6 +32,18 @@ interface LegacyFileSystem {
     options?: { headers?: Record<string, string> },
   ) => LegacyDownloadTask;
   deleteAsync?: (uri: string, options?: { idempotent?: boolean }) => Promise<void>;
+}
+
+// These callers request a complete media file, never a byte range. A proxy
+// may still send 206. Accept it only when the range covers the whole object,
+// and verify the downloaded byte length below before publishing a cache URI.
+function fullRangeSize(value: string | null | undefined, unavailableMessage: string): number {
+  const match = /^bytes\s+0-(\d+)\/(\d+)$/i.exec(value?.trim() || '');
+  const total = Number(match?.[2]);
+  if (!match || !Number.isSafeInteger(total) || total <= 0 || Number(match[1]) !== total - 1) {
+    throw new Error(unavailableMessage);
+  }
+  return total;
 }
 
 let roomDownloadSequence = 0;
@@ -68,9 +82,13 @@ export async function downloadRoomFile(
       if (!result || result.status < 200 || result.status >= 300) {
         throw new Error(unavailableMessage);
       }
+      const required = result.status === 206
+        ? fullRangeSize(Object.entries(result.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-range')?.[1], unavailableMessage)
+        : null;
       const { File } = await import('expo-file-system');
       const file = new File(fileUri);
       const byteLength = file.size ?? 0;
+      if (required !== null && byteLength !== required) throw new Error(unavailableMessage);
       let header = new Uint8Array();
       try {
         const handle = file.open();
@@ -97,20 +115,31 @@ export async function downloadRoomFile(
       if (timer) clearTimeout(timer);
     }
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    if (!response.ok) throw new Error(unavailableMessage);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const contentType = response.headers.get('content-type');
-    return {
-      bytes,
-      byteLength: bytes.length,
-      header: bytes.slice(0, 4096),
-      mimeType: contentType ? contentType.split(';')[0] || null : null,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  return runUntilInterrupted(async (signal, check) => {
+    const response = await fetch(url, { headers, signal });
+    let consumed = false;
+    try {
+      // A bridge can resolve headers or an in-flight read even after abort.
+      // Never start reading an obsolete large video or return its bytes.
+      check();
+      if (!response.ok) throw new Error(unavailableMessage);
+      const required = response.status === 206 ? fullRangeSize(response.headers.get('content-range'), unavailableMessage) : null;
+      const body = await response.arrayBuffer();
+      consumed = true;
+      check();
+      const bytes = new Uint8Array(body);
+      if (required !== null && bytes.byteLength !== required) throw new Error(unavailableMessage);
+      const contentType = response.headers.get('content-type');
+      return {
+        bytes,
+        byteLength: bytes.length,
+        header: bytes.slice(0, 4096),
+        mimeType: contentType ? contentType.split(';')[0] || null : null,
+      };
+    } finally {
+      if (!consumed) {
+        try { void response.body?.cancel().catch(() => undefined); } catch { /* bridge may already have closed its stream */ }
+      }
+    }
+  }, timeoutMs, undefined, unavailableMessage);
 }

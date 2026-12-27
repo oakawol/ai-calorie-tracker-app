@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { PanResponder, Text, View, type LayoutChangeEvent } from 'react-native';
 import { STEPS_MAX, STEPS_MIN, STEPS_STEP, snapSteps, stepsDifficulty } from '../../shared/steps';
 import { hapticDelete, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 import { FeedbackPressable } from '../../client/Motion';
+
+import { usePresetTween } from './usePresetTween';
 
 const CHIPS = [
   { label: 'Gentle', range: '4k to 6k', target: 5000, color: '#22C55E' },
@@ -28,58 +30,14 @@ export function StepsSlider({ value, onChange, colors }: {
   const widthRef = useRef(width);
   widthRef.current = width;
   const originRef = useRef(0);
-  const [display, setDisplay] = useState(value);
   const valueRef = useRef(value);
   valueRef.current = value;
-  const displayRef = useRef(value);
-  const chipFrame = useRef<number | null>(null);
-  const rollFrame = useRef<number | null>(null);
-  const chipAnimating = useRef(false);
+  const { display, start, interrupt } = usePresetTween(value, 'steps', 420);
   const label = stepsDifficulty(value);
   const color = stepsColor(value);
-  const fraction = Math.min(1, Math.max(0, (value - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)));
+  const fraction = Math.min(1, Math.max(0, (display - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)));
 
-  const cancelChip = () => {
-    if (chipFrame.current !== null) {
-      cancelAnimationFrame(chipFrame.current);
-      chipFrame.current = null;
-    }
-    chipAnimating.current = false;
-  };
-  const cancelRoll = () => {
-    if (rollFrame.current !== null) {
-      cancelAnimationFrame(rollFrame.current);
-      rollFrame.current = null;
-    }
-  };
-
-  useEffect(() => {
-    if (chipAnimating.current) return;
-    const start = displayRef.current;
-    if (start === value) return;
-    cancelRoll();
-    const startedAt = Date.now();
-    const tick = () => {
-      const progress = Math.min(1, (Date.now() - startedAt) / 260);
-      const next = Math.round(start + (value - start) * progress);
-      displayRef.current = next;
-      setDisplay(next);
-      if (progress < 1) {
-        rollFrame.current = requestAnimationFrame(tick);
-      } else {
-        rollFrame.current = null;
-      }
-    };
-    rollFrame.current = requestAnimationFrame(tick);
-    return cancelRoll;
-  }, [value]);
-
-  useEffect(() => () => {
-    cancelChip();
-    cancelRoll();
-  }, []);
-
-  const applyValue = (next: number) => {
+  const applyValue = (next: number, preset = false) => {
     const snapped = snapSteps(next);
     if (snapped === valueRef.current) return;
     const crossedVeryHard = valueRef.current < 12500 && snapped >= 12500;
@@ -87,7 +45,7 @@ export function StepsSlider({ value, onChange, colors }: {
     valueRef.current = snapped;
     onChange(snapped);
     if (crossedVeryHard) void hapticDelete();
-    else if (crossedSection) void hapticStrongSelection();
+    else if (preset || crossedSection) void hapticStrongSelection();
     else void hapticStrongSnap();
   };
   const applyRef = useRef(applyValue);
@@ -97,7 +55,7 @@ export function StepsSlider({ value, onChange, colors }: {
     const setFromX = (x: number) => {
       const w = widthRef.current;
       if (!w || !Number.isFinite(x)) return;
-      cancelChip();
+      interrupt();
       applyRef.current(STEPS_MIN + Math.min(1, Math.max(0, x / w)) * (STEPS_MAX - STEPS_MIN));
     };
     return PanResponder.create({
@@ -117,48 +75,25 @@ export function StepsSlider({ value, onChange, colors }: {
       onPanResponderTerminate: () => { void hapticTabSelect(); },
       onPanResponderTerminationRequest: () => false,
     });
-  }, []);
+  }, [interrupt]);
 
-  const animateTo = (target: number) => {
-    cancelRoll();
-    cancelChip();
-    chipAnimating.current = true;
-    void hapticStrongSelection();
-    const start = valueRef.current;
-    const startedAt = Date.now();
-    const tick = () => {
-      const progress = Math.min(1, (Date.now() - startedAt) / 420);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const current = start + (target - start) * eased;
-      const nextDisplay = Math.round(current);
-      if (nextDisplay !== displayRef.current) {
-        displayRef.current = nextDisplay;
-        setDisplay(nextDisplay);
-      }
-      applyRef.current(current);
-      if (progress < 1) {
-        chipFrame.current = requestAnimationFrame(tick);
-      } else {
-        chipFrame.current = null;
-        chipAnimating.current = false;
-        const snapped = snapSteps(target);
-        displayRef.current = snapped;
-        setDisplay(snapped);
-        applyRef.current(snapped);
-        if (target >= 12500) void hapticDelete();
-      }
-    };
-    chipFrame.current = requestAnimationFrame(tick);
+  const selectPreset = (target: number) => {
+    if (target === valueRef.current) return;
+    start(target);
+    applyValue(target, true);
   };
 
-  const adjust = (direction: 1 | -1) => applyValue(valueRef.current + direction * STEPS_STEP);
+  const adjust = (direction: 1 | -1) => {
+    interrupt();
+    applyValue(valueRef.current + direction * STEPS_STEP);
+  };
 
   return (
     <View style={{ gap: 12 }}>
       <View style={s.row}>
         <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Daily step goal</Text>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color, fontSize: 22, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{display.toLocaleString()} steps</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color, fontSize: 22, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{Math.round(display).toLocaleString()} steps</Text>
           <Text numberOfLines={1} style={{ color, fontSize: 11, lineHeight: 16, fontWeight: '900', letterSpacing: 0.8, includeFontPadding: true }}>{label.toUpperCase()}</Text>
         </View>
       </View>
@@ -170,7 +105,10 @@ export function StepsSlider({ value, onChange, colors }: {
         accessibilityHint="Swipe to change your daily step goal"
         accessibilityValue={{ min: STEPS_MIN, max: STEPS_MAX, now: value, text: `${value} steps per day` }}
         accessibilityActions={[{ name: 'increment', label: 'Increase daily steps' }, { name: 'decrement', label: 'Decrease daily steps' }]}
-        onAccessibilityAction={event => adjust(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+          if (actionName === 'increment') adjust(1);
+          else if (actionName === 'decrement') adjust(-1);
+        }}
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
         style={{ height: 48, justifyContent: 'center' }}
       >
@@ -188,7 +126,7 @@ export function StepsSlider({ value, onChange, colors }: {
               accessibilityRole="radio"
               accessibilityLabel={`${chip.label} step goal`}
               accessibilityState={{ checked: active }}
-              onPress={() => animateTo(chip.target)}
+              onPress={() => selectPreset(chip.target)}
               style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 11, paddingHorizontal: 6, borderRadius: 14, borderWidth: active ? 2 : 1, borderColor: active ? chip.color : colors.line, backgroundColor: active ? `${chip.color}26` : colors.cardInner }}
             >
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ width: '100%', color: active ? chip.color : colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{chip.label}</Text>

@@ -1,5 +1,5 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Modal, Share, StyleSheet, Text, View } from 'react-native';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
@@ -14,6 +14,7 @@ import PixelAvatar from './PixelAvatar';
 import { useNutritionPick } from '../src/store';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
+import { useForegroundMotionAllowed } from './motionEnvironment';
 
 interface WeeklyWrappedModalProps {
   visible: boolean;
@@ -30,11 +31,20 @@ interface WeeklyWrappedModalProps {
 }
 
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
+  const motionAllowed = useForegroundMotionAllowed();
+  return <Modal visible={props.visible} transparent statusBarTranslucent animationType={motionAllowed ? 'fade' : 'none'} onRequestClose={props.onClose}>
+    {props.visible && <WrappedStory {...props} motionAllowed={motionAllowed} />}
+  </Modal>;
+}
+
+function WrappedStory(props: WeeklyWrappedModalProps & {motionAllowed: boolean}) {
   useAppTheme();
-  const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
+  const { onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
   const n = useNutritionPick(['appSettings']);
   const [slide, setSlide] = useState(0);
   const fade = useStableAnimatedValue(1);
+  const intent = useRef(0);
+  const turn = useRef(0);
   const validDelta = weightDeltaKg !== null && Number.isFinite(weightDeltaKg) && Math.abs(weightDeltaKg) <= 370 ? weightDeltaKg : null;
   const deltaLabel = validDelta === null
     ? 'Unknown'
@@ -51,20 +61,29 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: validWaterLitres !== null ? `${props.waterIsFloor ? '≥' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')}` : 'Unknown', unit: 'logged water and known food water', note: validWaterLitres !== null ? `Logged water plus known food water came to ${props.waterIsFloor ? 'at least ' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')} across the week.` : 'Water Unknown. Log water to see this part.', color: C.green },
     { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: partialLabel ?? 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
   ];
-  useEffect(() => {
-    if (visible) {
-      setSlide(0);
+  useLayoutEffect(() => {
+    // Settle the last requested slide when reduced motion or background
+    // interrupts a fade; native completion callbacks can arrive after stop().
+    if (!props.motionAllowed) {
+      setSlide(intent.current);
       fade.setValue(1);
     }
-    return () => fade.stopAnimation();
-  }, [visible, fade]);
-  const go = (next: number) => {
-    const target = Math.max(0, Math.min(slides.length - 1, next));
-    if (target === slide) return;
+    return () => { ++turn.current; fade.stopAnimation(); };
+  }, [fade, props.motionAllowed]);
+  const go = (direction: -1 | 1) => {
+    const target = Math.max(0, Math.min(slides.length - 1, intent.current + direction));
+    if (target === intent.current) return;
+    intent.current = target;
+    const version = ++turn.current;
     void hapticTabSelect();
     fade.stopAnimation();
+    if (!props.motionAllowed) {
+      setSlide(target);
+      fade.setValue(1);
+      return;
+    }
     Animated.timing(fade, { toValue: 0, duration: 120, useNativeDriver: true }).start(({ finished }) => {
-      if (!finished) return;
+      if (!finished || turn.current !== version) return;
       setSlide(target);
       Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     });
@@ -78,8 +97,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
       await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals${proteinPart}, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.${partialPart}` });
     } catch { /* cancelled or unavailable */ }
   };
-  return <Modal visible={visible} transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
-    {visible && <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
+  return <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
       <View style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderColor: current.color, borderWidth: 1, borderRadius: 28, width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%', padding: 20, gap: 16, minHeight: 460 }}>
         <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
         <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -100,12 +118,12 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
           <Text style={[s.sub, { fontSize: 15, lineHeight: 23 }]}>{current.note}</Text>
         </Animated.View>
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <FeedbackPressable accessibilityLabel="Previous Wrapped slide" disabled={slide === 0} onPress={() => go(slide - 1)}
+          <FeedbackPressable accessibilityLabel="Previous Wrapped slide" disabled={slide === 0} onPress={() => go(-1)}
             style={{ width: 52, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, opacity: slide === 0 ? 0.4 : 1 }}>
             <ChevronLeft color={C.text} size={24} />
           </FeedbackPressable>
           {slide < slides.length - 1
-            ? <FeedbackPressable accessibilityLabel="Next Wrapped slide" onPress={() => go(slide + 1)}
+            ? <FeedbackPressable accessibilityLabel="Next Wrapped slide" onPress={() => go(1)}
                 style={{ flex: 1, height: 52, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: current.color }}>
                 <Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 15 }}>Next</Text><ChevronRight color={C.onAccent} size={20} />
               </FeedbackPressable>
@@ -116,6 +134,5 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
         </View>
         <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{slide + 1} of {slides.length} · Tap Next to keep unwrapping</Text>
       </View>
-    </View>}
-  </Modal>;
+    </View>;
 }

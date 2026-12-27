@@ -33,21 +33,30 @@ export function applyTypingEvent(
   return next;
 }
 
-export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoom {
-  let expired = false;
-  for (const typers of Object.values(current)) {
-    for (const typer of Object.values(typers)) {
-      if (typer.expiresAt <= at) { expired = true; break; }
+// Keep untouched room objects identical. MemoSocialRow compares these by
+// reference; expiring a typer in one DM must not invalidate every other DM.
+export function pruneRoomPresence<T extends { expiresAt: number }>(
+  current: Record<string, Record<string, T>>,
+  at: number,
+): Record<string, Record<string, T>> {
+  let next = current;
+  for (const [roomId, participants] of Object.entries(current)) {
+    let remaining = participants;
+    for (const [userId, entry] of Object.entries(participants)) {
+      if (entry.expiresAt > at) continue;
+      if (remaining === participants) remaining = { ...participants };
+      delete remaining[userId];
     }
-    if (expired) break;
-  }
-  if (!expired) return current;
-  const next: TypersByRoom = {};
-  for (const [roomId, typers] of Object.entries(current)) {
-    const alive = Object.fromEntries(Object.entries(typers).filter(([, typer]) => typer.expiresAt > at));
-    if (Object.keys(alive).length) next[roomId] = alive;
+    if (remaining === participants) continue;
+    if (next === current) next = { ...current };
+    if (Object.keys(remaining).length) next[roomId] = remaining;
+    else delete next[roomId];
   }
   return next;
+}
+
+export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoom {
+  return pruneRoomPresence(current, at);
 }
 
 export function nextPresenceExpiryAt(

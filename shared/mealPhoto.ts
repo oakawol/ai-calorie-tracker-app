@@ -39,6 +39,27 @@ export function orphanedPhotoIds(before: PhotoCollections, after: PhotoCollectio
   return [...referencedPhotoIds(before)].filter(id => !stillUsed.has(id));
 }
 
+/** Recheck between awaited deletes. A subsequent edit can make any pending
+ * photo live again; a sign-out must stop inspection of the prior owner's data. */
+export function* currentOrphanedPhotoIds(
+  before: PhotoCollections,
+  after: PhotoCollections,
+  read: () => PhotoCollections | null,
+): Generator<string> {
+  const candidates = orphanedPhotoIds(before, after);
+  let seen = after;
+  let used: ReadonlySet<string> | undefined;
+  for (const id of candidates) {
+    const current = read();
+    if (!current) return;
+    if (current !== seen) {
+      seen = current;
+      used = current === after ? undefined : referencedPhotoIds(current);
+    }
+    if (!used?.has(id)) yield id;
+  }
+}
+
 export function hasInlineMealPhoto(data: PhotoCollections): boolean {
   const check = (food: Food) => inlinePhotoBase64(food.image) !== null;
   return data.logs.some(check) || data.foodHistory.some(check) || data.savedFoods.some(r => r.foods.some(check)) || (data.progressPhotos?.some(photo => inlinePhotoBase64(photo.image) !== null) ?? false);

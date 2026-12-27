@@ -27,7 +27,7 @@ import {
   COACH_VOICE_START_FAILED_MESSAGE, cleanCoachVoiceConversation, cleanCoachVoiceMessages, isCoachVoiceState,
   type CoachVoiceAudioMode, type CoachVoiceState,
 } from '../shared/coachVoice';
-import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
+import { CALORIE_API_URL, oracleSessionToken as readStoredSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
@@ -37,6 +37,7 @@ import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { beginLiveVoiceCapture, type LiveVoiceCapture } from '../shared/liveVoiceCapture';
 import { registerCoachVoiceListener } from '../shared/coachVoiceListeners';
 import { waitForRoomRecordingForeground } from '../shared/roomRecording';
+import { runUntilInterrupted } from '../src/lib/requestDeadline';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -185,10 +186,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const volume = useStableAnimatedValue(0);
   const contextRef = useRef(context);
   contextRef.current = context;
+  // These are the applied session choices. Sheet edits stay drafts until Apply.
   const voiceRef = useRef(voiceName);
-  voiceRef.current = voiceName;
   const languageRef = useRef(language);
-  languageRef.current = language;
   const transcriptCallbackRef = useRef(onUserTranscript);
   transcriptCallbackRef.current = onUserTranscript;
   const lastActionTranscriptRef = useRef('');
@@ -207,6 +207,19 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tokenReadRef = useRef<AbortController | null>(null);
+  const oracleSessionToken = useCallback(async () => {
+    tokenReadRef.current?.abort();
+    const controller = new AbortController();
+    tokenReadRef.current = controller;
+    try {
+      // Recording has already started here. Do not keep the capture or a
+      // later opening waiting forever on a stalled native session lookup.
+      return await runUntilInterrupted(() => readStoredSessionToken(), 12000, controller.signal);
+    } finally {
+      if (tokenReadRef.current === controller) tokenReadRef.current = null;
+    }
+  }, []);
 
 
   useEffect(() => {
@@ -350,7 +363,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     const final = pendingUserFinalRef.current;
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
-    if (!candidate || isEchoCaption(candidate, lastAssistantCaptionRef.current)) return;
+    if (manualCloseRef.current || !candidate || isEchoCaption(candidate, lastAssistantCaptionRef.current)) return;
     userCaptionRef.current = candidate;
     userTurnClosedRef.current = final;
     captionRef.current = candidate;
@@ -366,6 +379,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   }, []);
 
   const stopNative = useCallback(() => {
+    tokenReadRef.current?.abort();
+    tokenReadRef.current = null;
     if (pendingUserTimerRef.current) clearTimeout(pendingUserTimerRef.current);
     pendingUserTimerRef.current = null;
     pendingUserCaptionRef.current = '';
@@ -382,6 +397,10 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     readyRef.current = false;
     micBufferRef.current = [];
     micBytesRef.current = 0;
+    echoReferenceRef.current = [];
+    playbackEndRef.current = 0;
+    speakingUntilRef.current = 0;
+    echoTailUntilRef.current = 0;
     if (capture) liveCleanupRef.current = capture.close();
   }, []);
 
@@ -420,6 +439,17 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     const generation = socketGenerationRef.current + 1;
     socketGenerationRef.current = generation;
     const ownerAtConnect = accountRef.current;
+    // Revoke ownership before native close can deliver its queued callbacks.
+    const retireSocket = () => {
+      const previousSocket = socketRef.current;
+      socketRef.current = null;
+      readyRef.current = false;
+      if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+      try { previousSocket?.close(); } catch { /* gone */ }
+    };
+    retireSocket();
+    scheduleReconnectRef.current = null;
     let token: string | null;
     try { token = await oracleSessionToken(); }
     catch {
@@ -438,7 +468,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       return;
     }
     const scheduleReconnect = () => {
-      if (manualCloseRef.current || fatalRef.current || !canRunVoice()) return false;
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect
+        || manualCloseRef.current || fatalRef.current || !canRunVoice()) return false;
+      retireSocket();
       if (reconnectTimerRef.current) return true;
       if (reconnectsRef.current >= 10) return false;
       reconnectsRef.current += 1;
@@ -453,19 +485,14 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       }, delay);
       return true;
     };
-    scheduleReconnectRef.current = scheduleReconnect;
+    scheduleReconnectRef.current = () => {
+      const retrying = scheduleReconnect();
+      if (!retrying && generation === socketGenerationRef.current && canRunVoice()) stopNative();
+      return retrying;
+    };
     setState(reconnecting ? 'reconnecting' : 'connecting');
     setError('');
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/chat/voice/socket`;
-    // A reconnect or settings apply must never leave the previous
-    // socket open beside the new one. Its handlers are already stale
-    // by generation, so closing it here cannot disturb the new call.
-    const previousSocket = socketRef.current;
-    socketRef.current = null;
-    readyRef.current = false;
-    try { previousSocket?.close(); } catch { /* gone */ }
-    if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
-    connectTimerRef.current = null;
     let socket: WebSocket;
     try { socket = new WebSocket(url); }
     catch {
@@ -479,8 +506,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     }
     socketRef.current = socket;
     connectTimerRef.current = setTimeout(() => {
-      if (generation !== socketGenerationRef.current || readyRef.current || manualCloseRef.current) return;
-      try { socket.close(); } catch { /* gone */ }
+      if (generation !== socketGenerationRef.current || socketRef.current !== socket || readyRef.current || manualCloseRef.current) return;
       if (scheduleReconnect()) return;
       stopNative();
       setState('error');
@@ -507,9 +533,12 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       const payload = decoded as Record<string, unknown>;
       const type = String(payload.type || '');
       if (type === 'connecting' && typeof payload.conversationId === 'string') {
+        if (manualCloseRef.current) return;
         activeConversationRef.current = payload.conversationId;
         return;
       }
+      // During the graceful end handshake only the final persisted result is useful.
+      if (manualCloseRef.current && type !== 'ended' && type !== 'error') return;
       if (type === 'ready') {
         readyRef.current = true;
         reconnectsRef.current = 0;
@@ -692,10 +721,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         const code = String(payload.code || '');
         if (!manualCloseRef.current && code === 'reconnect' && scheduleReconnect()) return;
         fatalRef.current = true;
-        if (connectTimerRef.current) {
-          clearTimeout(connectTimerRef.current);
-          connectTimerRef.current = null;
-        }
+        retireSocket();
         if (!manualCloseRef.current) {
           stopNative();
           setState('error');
@@ -710,7 +736,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       try { socket.close(); } catch { /* gone */ }
     };
     socket.onclose = () => {
-      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect) return;
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || socketRef.current !== socket) return;
       if (connectTimerRef.current) {
         clearTimeout(connectTimerRef.current);
         connectTimerRef.current = null;
@@ -726,7 +752,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         ? 'Voice chat lost connection. Tap Retry to talk again.'
         : 'Voice chat could not connect. Check your internet and tap Retry.');
     };
-  }, [canRunVoice, finishClose, onConversation, releasePendingUserCaption, rememberTranscript, stopNative]);
+  }, [canRunVoice, finishClose, onConversation, oracleSessionToken, releasePendingUserCaption, rememberTranscript, stopNative]);
 
   const start = useCallback(async () => {
     if (!canRunVoice()) return;
@@ -841,32 +867,39 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         }
         // Mic always listens. Only AI speaker echo is subtracted. Any normal
         // words in one clear chunk interrupt. No wake word is needed.
-        const originalLevel = pcm16Level(bytes);
-        let reference = new Uint8Array();
-        if (echoWindow) {
+        let outgoing = bytes;
+        let bargeIn = false;
+        // With no speaker playback there is nothing to subtract. Pass the original
+        // bytes straight through instead of scanning every listening frame in JS.
+        if (actualPlayback) {
+          const originalLevel = pcm16Level(bytes);
           const windowMs = Platform.OS === 'android' ? 900 : 1800;
           const referenceChunks = echoReferenceRef.current.filter(chunk =>
             chunk.startMs <= nowMs + 100 && chunk.endMs >= nowMs - windowMs);
           echoReferenceRef.current = echoReferenceRef.current.filter(chunk => chunk.endMs >= nowMs - 4000);
-          const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);
-          reference = new Uint8Array(referenceBytes);
-          let referenceOffset = 0;
-          for (const chunk of referenceChunks) {
-            reference.set(chunk.bytes, referenceOffset);
-            referenceOffset += chunk.bytes.length;
+          let reference = referenceChunks[0]?.bytes;
+          if (referenceChunks.length > 1) {
+            const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);
+            reference = new Uint8Array(referenceBytes);
+            let referenceOffset = 0;
+            for (const chunk of referenceChunks) {
+              reference.set(chunk.bytes, referenceOffset);
+              referenceOffset += chunk.bytes.length;
+            }
           }
+          const cleaned = reference?.length
+            ? subtractEchoReference(bytes, reference, Platform.OS === 'android')
+            : { bytes, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
+          bargeIn = shouldLocalBargeIn(cleaned, originalLevel);
+          if (!bargeIn) {
+            micBufferRef.current = [];
+            micBytesRef.current = 0;
+            return;
+          }
+          outgoing = cleaned.bytes;
         }
-        const cleaned = echoWindow && reference.length
-          ? subtractEchoReference(bytes, reference, Platform.OS === 'android')
-          : { bytes, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
-        const bargeIn = actualPlayback && shouldLocalBargeIn(cleaned, originalLevel);
-        if (echoWindow && !bargeIn) {
-          micBufferRef.current = [];
-          micBytesRef.current = 0;
-          return;
-        }
-        micBufferRef.current.push(cleaned.bytes);
-        micBytesRef.current += cleaned.bytes.length;
+        micBufferRef.current.push(outgoing);
+        micBytesRef.current += outgoing.length;
         while (micBytesRef.current > 9600 && micBufferRef.current.length > 1) {
           micBytesRef.current -= micBufferRef.current.shift()?.length ?? 0;
         }
@@ -952,6 +985,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
+    const preferencesRead = new AbortController();
     photoOpeningRef.current += 1;
     photoPickerIntentRef.current = null;
     clearPendingPhoto();
@@ -967,7 +1001,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     transcriptRef.current = [];
     void (async () => {
       try {
-        const raw = await AsyncStorage.getItem(voiceSettingsKey(accountId));
+        // Preferences are optional. A stalled native store must not prevent a call opening.
+        const raw = await runUntilInterrupted(() => AsyncStorage.getItem(voiceSettingsKey(accountId)), 2000, preferencesRead.signal);
         if (cancelled || openingGeneration !== startGenerationRef.current || !canRunVoice()) return;
         const saved = raw ? JSON.parse(raw) as { voiceName?: string; language?: string } : null;
         if (saved?.voiceName && VOICES.some(item => item.value === saved.voiceName)) {
@@ -986,6 +1021,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     })();
     return () => {
       cancelled = true;
+      preferencesRead.abort();
       photoOpeningRef.current += 1;
       photoPickerIntentRef.current = null;
       pendingPhotoRef.current = null;
@@ -1241,6 +1277,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
     if (!currentOpening()) return;
     await startRunRef.current?.promise.catch(() => undefined);
     if (!currentOpening()) return;
+    voiceRef.current = voiceName;
+    languageRef.current = language;
     manualCloseRef.current = false;
     fatalRef.current = false;
     reconnectsRef.current = 0;
@@ -1316,7 +1354,11 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
             </View>
             <FeedbackPressable
               accessibilityLabel="Voice settings"
-              onPress={() => setSettingsOpen(true)}
+              onPress={() => {
+                setVoiceName(voiceRef.current);
+                setLanguage(languageRef.current);
+                setSettingsOpen(true);
+              }}
               style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, zIndex: 2 }}
             >
               <Settings2 size={21} color={surfaceText} />

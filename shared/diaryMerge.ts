@@ -204,8 +204,20 @@ export function withCompletedDayState(
   date: string,
   completed: boolean,
 ): { completedDays: string[]; completedDayStates: CompletedDayState[] } {
+  // A log/edit normally reopens an already-open day. The visible list
+  // is authoritative for a valid requested date, and the existing
+  // state array is returned verbatim on no-op; don't rebuild or sort
+  // the whole completion-history index just to discard it.
+  const validDate = isCompletedDayDate(date);
+  if (Array.isArray(current.completedDays) && current.completedDayStates != null
+    && (!validDate || current.completedDays.includes(date) === completed)) {
+    return {
+      completedDays: current.completedDays as string[],
+      completedDayStates: current.completedDayStates as CompletedDayState[],
+    };
+  }
   const normalized = normalizeCompletedDayData(current.completedDays, current.completedDayStates);
-  if (!isCompletedDayDate(date) || normalized.completedDays.includes(date) === completed) {
+  if (!validDate || normalized.completedDays.includes(date) === completed) {
     return {
       completedDays: current.completedDays as string[],
       completedDayStates: (current.completedDayStates as CompletedDayState[] | undefined)
@@ -370,38 +382,28 @@ function mergeCollection<T>(
   const localByKey = indexBy(local, keyOf);
   const remoteByKey = indexBy(remote, keyOf);
   const ancestorByKey = indexBy(ancestor, keyOf);
-  const orderedKeys: string[] = [];
-  const seenKeys = new Set<string>();
-  const addKeys = (items: readonly T[] | undefined, byKey: Map<string, T>): void => {
-    for (const item of items ?? []) {
-      const key = item && typeof item === 'object' ? keyOf(item) : '';
-      if (key && byKey.has(key) && !seenKeys.has(key)) {
-        seenKeys.add(key);
-        orderedKeys.push(key);
-      }
-    }
-  };
-  addKeys(remote, remoteByKey);
-  addKeys(local, localByKey);
-
+  // Map preserves the first position of a repeated key and its last
+  // value. Walk the indexes directly: no repeat scans of raw diary
+  // rows, ordered-key array, or extra seen-key set during offline sync.
   const merged: T[] = [];
-  for (const key of orderedKeys) {
+  for (const [key, remoteItem] of remoteByKey) {
     const localItem = localByKey.get(key);
-    const remoteItem = remoteByKey.get(key);
     const ancestorItem = ancestorByKey.get(key);
-    if (localItem && remoteItem) {
+    if (localItem) {
       if (diaryValuesEqual(localItem, remoteItem)) merged.push(localItem);
       else if (ancestorItem && diaryValuesEqual(localItem, ancestorItem)) merged.push(remoteItem);
       else if (ancestorItem && diaryValuesEqual(remoteItem, ancestorItem)) merged.push(localItem);
       else merged.push(mergeSame(localItem, remoteItem, ancestorItem));
-    } else if (localItem) {
-      // Missing remotely: a local addition, or a remote deletion. Honour
-      // the deletion only when the local copy is untouched since ancestor;
-      // a local edit against a remote deletion is kept, never lost.
-      if (!ancestorItem || !diaryValuesEqual(localItem, ancestorItem)) merged.push(localItem);
-    } else if (remoteItem) {
-      if (!ancestorItem || !diaryValuesEqual(remoteItem, ancestorItem)) merged.push(remoteItem);
+    } else if (!ancestorItem || !diaryValuesEqual(remoteItem, ancestorItem)) {
+      merged.push(remoteItem);
     }
+  }
+  for (const [key, localItem] of localByKey) {
+    if (remoteByKey.has(key)) continue;
+    // Keep a new or edited local row; honour a remote deletion when
+    // the local row is untouched since the common ancestor.
+    const ancestorItem = ancestorByKey.get(key);
+    if (!ancestorItem || !diaryValuesEqual(localItem, ancestorItem)) merged.push(localItem);
   }
   return merged;
 }
@@ -445,7 +447,9 @@ function mergeRoutine(local: Routine, remote: Routine, ancestor?: Routine): Rout
 }
 
 function mergeFoodHistory(local: FoodHistoryEntry, remote: FoodHistoryEntry): FoodHistoryEntry {
-  const newer = (remote.lastLoggedAt ?? '') > (local.lastLoggedAt ?? '') ? remote : local;
+  // Offset timestamps and differing fractional-second precision cannot be
+  // compared as text. Other history readers already rank by instant.
+  const newer = Date.parse(remote.lastLoggedAt) > Date.parse(local.lastLoggedAt) ? remote : local;
   return { ...newer, logCount: Math.max(local.logCount ?? 0, remote.logCount ?? 0) };
 }
 

@@ -76,6 +76,7 @@ import { applyVoicePlaybackRate, chatVoiceMode, claimActiveVoiceNote, reconcileV
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
+import RoomKeyboardFrame from '../RoomKeyboardFrame';
 import PixelAvatar from '../PixelAvatar';
 import OrbitCoachBot from '../OrbitCoachBot';
 import { ChatCamera } from '../ChatCamera';
@@ -3543,7 +3544,10 @@ export default function RoomChatScreen() {
   const openingFrameRef = useRef<number | null>(null);
   const openingRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unreadHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const openingWatchRef = useRef<{ token: number; started: number; requested: string | null } | null>(null);
+  const openingWatchRef = useRef<{
+    token: number; started: number; requested: string | null;
+    anchorIndices?: WeakMap<readonly ChatDisplayItem[], { id: string; index: number; length: number }>;
+  } | null>(null);
   const openingVisibleRef = useRef<{ token: number; keys: Set<string> } | null>(null);
   const openingLatestRef = useRef({ token: 0, ready: false, warmCache: false, loading: true, awaitingUnread: false, anchorId: null as string | null });
   const warmCacheOpeningRef = useRef<number | null>(null);
@@ -3551,9 +3555,11 @@ export default function RoomChatScreen() {
   const clearOpeningWork = useCallback(() => {
     if (openingFrameRef.current !== null) cancelAnimationFrame(openingFrameRef.current);
     if (openingRetryRef.current !== null) clearTimeout(openingRetryRef.current);
-    if (unreadHighlightTimerRef.current !== null) clearTimeout(unreadHighlightTimerRef.current);
     openingFrameRef.current = null;
     openingRetryRef.current = null;
+  }, []);
+  const clearUnreadHighlightTimer = useCallback(() => {
+    if (unreadHighlightTimerRef.current !== null) clearTimeout(unreadHighlightTimerRef.current);
     unreadHighlightTimerRef.current = null;
   }, []);
   const revealOpeningPosition = useCallback((token: number) => {
@@ -3563,7 +3569,10 @@ export default function RoomChatScreen() {
     revealedOpeningRef.current = token;
     setRevealedOpeningToken(token);
   }, [clearOpeningWork]);
-  useEffect(() => clearOpeningWork, [clearOpeningWork]);
+  useEffect(() => () => {
+    clearOpeningWork();
+    clearUnreadHighlightTimer();
+  }, [clearOpeningWork, clearUnreadHighlightTimer]);
   const scrollToIndexRetryRef = useRef(0);
   const anchorRef = useRef<(UnreadAnchor & { roomId: string; unloadedCount?: number }) | null>(null);
   const messagesRef = useRef<RoomMessage[]>([]);
@@ -3814,7 +3823,7 @@ export default function RoomChatScreen() {
     return () => { show.remove(); frame.remove(); hide.remove(); };
   }, [androidComposerFollower, cancelComposerFollow]);
   const recordStartRef = useRef(0);
-  const primedMediaSignatureRef = useRef('');
+  const pendingMediaPrimeRef = useRef<{ signature: string; cancel?: () => void } | null>(null);
   const typingActiveRef = useRef(false);
   const typingRoomRef = useRef<string | null>(null);
   const lastTypingSentAtRef = useRef(0);
@@ -3890,6 +3899,9 @@ export default function RoomChatScreen() {
   useLayoutEffect(() => {
     if (showRoomSearch && activeRoomId) {
       if (!searchViewportRef.current || searchViewportRef.current.token !== renderedOpeningToken || searchViewportRef.current.restoring) {
+        // Delayed pin/reply jumps belong to history, not the new search.
+        manualJumpRequestRef.current += 1;
+        manualJumpTargetRef.current = null;
         searchViewportRef.current = { roomId: activeRoomId, token: renderedOpeningToken, intent: manualJumpRequestRef.current,
           offset: listOffsetYRef.current, atEnd: trulyAtEndRef.current, limit: heavyDisplayLimit, restoring: false };
         // A fling from history may never end after the list switches to
@@ -4664,6 +4676,7 @@ export default function RoomChatScreen() {
     lastMarkedReadSeqRef.current = room.lastReadSeq;
     positionedKeyRef.current = '';
     clearOpeningWork();
+    clearUnreadHighlightTimer();
     openingWatchRef.current = null;
     openingVisibleRef.current = null;
     chatCoveredRef.current = true;
@@ -4838,7 +4851,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token && isCapturedAccountCurrent(captured)) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork, safeHistoryPage, capturePinPage, applyPinPage, deleteVoiceFile, setVoicePreviewBoth, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, resetSwipeScrollLock, queuedToMessage, captureAccount, isCapturedAccountCurrent, clearSecretHideTimer, scheduleSecretHide, recordHistoryGaps, flushRoomMessageCache, resetChatViewport, clearOpeningWork, clearUnreadHighlightTimer, safeHistoryPage, capturePinPage, applyPinPage, deleteVoiceFile, setVoicePreviewBoth, setAlbumDraft, setNotificationRoomId, setExpandedRoomActionsId]);
   // Layout effect so old account rooms and messages and music and
   // replies and camera clear before the new account paints.
   useLayoutEffect(() => {
@@ -4855,7 +4868,6 @@ export default function RoomChatScreen() {
       fullImageRequestRef.current += 1;
       cameraContextRef.current = null;
       musicExpandFetchRef.current = '';
-      primedMediaSignatureRef.current = '';
       roomsRef.current = [];
       meRef.current = '';
       messagesRef.current = [];
@@ -5234,7 +5246,13 @@ export default function RoomChatScreen() {
         if (clean !== event.message) event = { ...event, message: clean };
       }
       if (event.type === 'message') {
-        if (activeRoomRef.current === event.roomId && ['document', 'image', 'video', 'text'].includes(event.message.kind)) setLibraryRevision(value => value + 1);
+        // Refreshing a loaded library tab resets its pagination. A plain
+        // text arrival cannot add an item to Media, Documents or Links.
+        // Do retain server-provided previews and explicit http(s) links.
+        if (activeRoomRef.current === event.roomId && (
+          event.message.kind === 'document' || event.message.kind === 'image' || event.message.kind === 'video'
+          || (event.message.kind === 'text' && (!!event.message.linkPreview?.url || /https?:\/\//i.test(event.message.text || '')))
+        )) setLibraryRevision(value => value + 1);
         const seenKey = `${event.roomId}:${event.message.id}`;
         const duplicateSocket = seenSocketMessageRef.current.has(seenKey);
         seenSocketMessageRef.current.add(seenKey);
@@ -5251,15 +5269,12 @@ export default function RoomChatScreen() {
           && knownRoom.lastMessage.id !== event.message.id,
         );
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt, event.message.seq);
-        if (activeRoomRef.current !== event.roomId && !roomsRef.current.some(room => room.id === event.roomId)) {
+        if (activeRoomRef.current !== event.roomId && !knownRoom) {
           refreshForUnknownRoom();
         }
-        if (!duplicateSocket && !staleSocket && !event.message.deleted && !isHeavyRoom(roomsRef.current.find(room => room.id === event.roomId))) primeRoomMediaCache(event.roomId, [event.message], { media: false });
+        if (!duplicateSocket && !staleSocket && !event.message.deleted && !isHeavyRoom(knownRoom)) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
-          const isNewArrival = !messagesRef.current.some(item => item.id === event.message.id)
-            && !(event.message.clientMessageId && messagesRef.current.some(item => item.queued
-              && item.clientMessageId === event.message.clientMessageId
-              && item.userId === event.message.userId));
+          const messagesBeforeArrival = messagesRef.current;
           setMessages(current => {
             const existingIndex = current.findIndex(item => item.id === event.message.id);
             if (existingIndex >= 0) {
@@ -5300,16 +5315,6 @@ export default function RoomChatScreen() {
           // photos included, is never cleared on the server by
           // marking the newest message read.
           const anchor = anchorRef.current?.roomId === event.roomId ? anchorRef.current : null;
-          const anchorIds = anchor ? unreadMessageIds(messagesRef.current, meRef.current, anchor) : [];
-          const hole = anchor
-            ? countNotViewed(anchorIds, viewedIdsRef.current)
-              + (anchor.unloadedCount ?? Math.max(0, anchor.count - anchorIds.length))
-            : 0;
-          const hasUnviewedHole = hole > 0 || messagesRef.current.some(message => (
-            message.id !== event.message.id
-            && !viewedIdsRef.current.has(message.id)
-            && isUnreadMessage(message, meRef.current, lastMarkedReadRef.current, lastMarkedReadSeqRef.current)
-          ));
           const arrivalShown = true; // Album bubble seen counts the whole album, hidden tiles included.
           // Album and system arrivals join an existing grouped
           // row wherever it sits. At the bottom alone never
@@ -5328,17 +5333,17 @@ export default function RoomChatScreen() {
           );
           const joinsSystemStack = event.message.kind === 'system'
             && previousMessage?.kind === 'system';
-          const viewableItems = lastViewableRef.current?.roomId === event.roomId
-            ? lastViewableRef.current.info.viewableItems.map(entry => entry.item)
+          const viewableItems = (joinsAlbumRow || joinsSystemStack) && lastViewableRef.current?.roomId === event.roomId
+            ? lastViewableRef.current.info.viewableItems
             : [];
           const lastDisplayItem = displayItemsRef.current[displayItemsRef.current.length - 1];
           const arrivalRowViewable = joinsAlbumRow
-            ? viewableItems.some(item => item.kind === 'album'
+            ? viewableItems.some(({ item }) => item.kind === 'album'
                 && (mediaBatchIdentity(item.message) ?? albumIdentity(item.message)) === arrivalAlbumIdentity)
               || (trulyAtEndRef.current && !chatDraggingRef.current && lastDisplayItem?.kind === 'album'
                 && (mediaBatchIdentity(lastDisplayItem.message) ?? albumIdentity(lastDisplayItem.message)) === arrivalAlbumIdentity)
             : joinsSystemStack
-              ? viewableItems.some(item => item.kind === 'stack'
+              ? viewableItems.some(({ item }) => item.kind === 'stack'
                   && item.messages.some(message => message.id === previousMessage?.id))
                 || (trulyAtEndRef.current && !chatDraggingRef.current && lastDisplayItem?.kind === 'stack'
                   && lastDisplayItem.messages.some(message => message.id === previousMessage?.id))
@@ -5359,7 +5364,31 @@ export default function RoomChatScreen() {
           const countableSeen = seenAtBottom
             && event.message.userId !== meRef.current
             && !event.message.deleted;
-          if (!countableSeen && isNewArrival && shouldCountNewBelow({
+          // Only a seen arrival can clear room unread. Off-bottom, covered and
+          // duplicate deliveries never need an O(history) read-hole walk.
+          let hasUnviewedHole = false;
+          if (seenAtBottom) {
+            const anchorIds = anchor ? unreadMessageIds(messagesRef.current, meRef.current, anchor) : [];
+            const hole = anchor
+              ? countNotViewed(anchorIds, viewedIdsRef.current)
+                + (anchor.unloadedCount ?? Math.max(0, anchor.count - anchorIds.length))
+              : 0;
+            hasUnviewedHole = hole > 0 || messagesRef.current.some(message => (
+              message.id !== event.message.id
+              && !viewedIdsRef.current.has(message.id)
+              && isUnreadMessage(message, meRef.current, lastMarkedReadRef.current, lastMarkedReadSeqRef.current)
+            ));
+          }
+          // Badges are incremented only for a new, unseen, non-deleted peer
+          // message. Check both identities in one pass on the pre-insert snapshot.
+          const isNewArrival = !countableSeen && !duplicateSocket && !staleSocket
+            && !event.message.deleted && event.message.userId !== meRef.current
+            && !messagesBeforeArrival.some(item => item.id === event.message.id || (
+              event.message.clientMessageId && item.queued
+              && item.clientMessageId === event.message.clientMessageId
+              && item.userId === event.message.userId
+            ));
+          if (isNewArrival && shouldCountNewBelow({
             atBottom: atBottomRef.current,
             appActive: AppState.currentState === 'active',
             searchOpen: showRoomSearchRef.current,
@@ -5373,8 +5402,7 @@ export default function RoomChatScreen() {
             newBelowIdsRef.current.add(event.message.id);
             setNewBelowCount(newBelowIdsRef.current.size);
           }
-          if (isNewArrival && !duplicateSocket && !staleSocket && !countableSeen
-            && event.message.userId !== meRef.current && !event.message.deleted) {
+          if (isNewArrival) {
             if (!anchor) noAnchorUnreadRoomRef.current = event.roomId;
             setUnreadRemaining(count => count + 1);
           }
@@ -5860,8 +5888,19 @@ export default function RoomChatScreen() {
     cacheSaveTimerRef.current = setTimeout(flushRoomMessageCache, Math.min(600, Math.max(0, firstAt + 3000 - Date.now())));
   }, [messages, activeRoomId, hasMore, pinnedIds, accountId, captureAccount, flushRoomMessageCache, safeHistoryPage, searchDeletedIds]);
 
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  // Only replacement media, a different opening/account, or unmount owns
+  // this task. A text/receipt render during its deferred frame does not.
+  useEffect(() => () => {
+    pendingMediaPrimeRef.current?.cancel?.();
+    pendingMediaPrimeRef.current = null;
+  }, [accountId, activeRoomId, renderedOpeningToken]);
   useEffect(() => {
-    if (!activeRoomId || !messages.length) return;
+    if (!activeRoomId || !messages.length) {
+      pendingMediaPrimeRef.current?.cancel?.();
+      pendingMediaPrimeRef.current = null;
+      return;
+    }
     // Incremental hash over media rows only. No filtered or mapped
     // arrays and no long joined string on every message change.
     let first = 0x811c9dc5;
@@ -5896,20 +5935,26 @@ export default function RoomChatScreen() {
       }
     }
     const signature = `${mediaCount}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
-    if (signature === primedMediaSignatureRef.current) return;
-    primedMediaSignatureRef.current = signature;
+    if (pendingMediaPrimeRef.current?.signature === signature) return;
+    pendingMediaPrimeRef.current?.cancel?.();
+    const task: { signature: string; cancel?: () => void } = { signature };
+    pendingMediaPrimeRef.current = task;
     for (const message of messages) {
       if (message.deleted) removeCachedRoomMedia(activeRoomId, message);
     }
     if (isHeavyRoom(roomsRef.current.find(room => room.id === activeRoomId))) return undefined;
     const captured = captureAccount();
     // Thumbnail and media priming never compete with the open frame.
-    return runAfterInteractions(() => {
-      if (isCapturedAccountCurrent(captured) && activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-8));
+    task.cancel = runAfterInteractions(() => {
+      task.cancel = undefined;
+      if (pendingMediaPrimeRef.current !== task || !isCapturedAccountCurrent(captured) || activeRoomRef.current !== activeRoomId
+        || openRoomTokenRef.current !== renderedOpeningToken) return;
+      // Use the latest committed window; a plain text arrival or receipt
+      // during the transition must not cancel or stale this media task.
+      const messages = messagesRef.current;
+      primeRoomMediaCache(activeRoomId, messages.slice(-8));
     });
-  }, [activeRoomId, messages, captureAccount, isCapturedAccountCurrent]);
-
-  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  }, [accountId, activeRoomId, messages, renderedOpeningToken, captureAccount, isCapturedAccountCurrent]);
 
   useEffect(() => {
     if (!activeRoomId) return;
@@ -6064,13 +6109,15 @@ export default function RoomChatScreen() {
       const rows = displayItemsRef.current;
       const roomId = activeRoomRef.current;
       if (!roomId) return;
+      // Wall-clock corrections cannot postpone or prematurely expose a chat.
+      const now = globalThis.performance?.now?.() ?? Date.now();
       let watch = openingWatchRef.current;
       if (!watch || watch.token !== token) {
         if (!rows.length && latest.loading) return;
-        watch = { token, started: Date.now(), requested: null };
+        watch = { token, started: now, requested: null };
         openingWatchRef.current = watch;
       }
-      const elapsed = Date.now() - watch.started;
+      const elapsed = now - watch.started;
       // If an unread anchor is not locally available and history cannot
       // be reached promptly, show the measured cached end. Unread badge
       // and manual jump remain; never pretend the missing row was seen.
@@ -6083,7 +6130,18 @@ export default function RoomChatScreen() {
       // read receipts. A separate 1%-viewport probe confirms placement
       // without changing what is considered actually read.
       const keys = openingVisibleRef.current?.token === token ? openingVisibleRef.current.keys : readKeys;
-      const anchorIndex = latest.anchorId ? rows.findIndex(item => displayItemMessageIds(item).includes(latest.anchorId!)) : -1;
+      let anchorIndex = -1;
+      if (latest.anchorId) {
+        // A native measurement or 32ms retry does not change immutable rows.
+        // Cache missing anchors as well, without retaining an old room's array.
+        const lookup = watch.anchorIndices ??= new WeakMap();
+        const cached = lookup.get(rows);
+        if (cached?.id === latest.anchorId && cached.length === rows.length) anchorIndex = cached.index;
+        else {
+          anchorIndex = rows.findIndex(item => displayItemMessageIds(item).includes(latest.anchorId!));
+          lookup.set(rows, { id: latest.anchorId, index: anchorIndex, length: rows.length });
+        }
+      }
       const latestRow = rows.at(-1);
       const missingUnreadTarget = (latest.awaitingUnread && !latest.anchorId) || (!!latest.anchorId && anchorIndex < 0);
       const fallback = elapsed >= (latest.warmCache && missingUnreadTarget ? 350 : 1600);
@@ -6206,8 +6264,9 @@ export default function RoomChatScreen() {
     }
     setNewBelowCount(newBelowIdsRef.current.size);
     const anchor = anchorRef.current;
-    const anchorUnloaded = anchor && anchor.roomId === roomId
-      ? anchor.unloadedCount ?? Math.max(0, anchor.count - unreadMessageIds(viewedMessages, meRef.current, anchor).length)
+    const ids = anchor?.roomId === roomId ? unreadMessageIds(viewedMessages, meRef.current, anchor) : null;
+    const anchorUnloaded = anchor && ids
+      ? anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length)
       : 0;
     // Unloaded unread is an unseen hole before the loaded page. The
     // read mark must not jump it, and a pending mark queued before
@@ -6218,22 +6277,27 @@ export default function RoomChatScreen() {
     const mark = gatedViewedReadMark(
       viewedMessages, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current, lastMarkedReadSeqRef.current, anchorUnloaded,
     );
-    if (anchor && anchor.roomId === roomId) {
-      const ids = unreadMessageIds(viewedMessages, meRef.current, anchor);
-      const unloadedCount = anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length);
-      const remaining = countNotViewed(ids, viewedIdsRef.current) + unloadedCount;
+    // Viewing an outgoing or already-read row can move the receipt cursor
+    // without changing either badge. Preserve the native badge refresh, but
+    // skip reconciling every conversation when this room did not change.
+    const roomIndex = ids || noAnchorUnreadRoomRef.current === roomId
+      ? roomsRef.current.findIndex(room => room.id === roomId) : -1;
+    const currentRoom = roomsRef.current[roomIndex];
+    const updateBadges = (unread: number, mentionUnread: number) => {
+      if (!currentRoom || (currentRoom.unread === unread && currentRoom.mentionUnread === mentionUnread)) {
+        setSocialUnread(socialUnreadTotal(roomsRef.current), undefined, secretUnreadCount(roomsRef.current));
+        return;
+      }
+      const next = roomsRef.current.slice();
+      next[roomIndex] = { ...currentRoom, unread, mentionUnread };
+      applyRoomsRef.current(next, undefined, { unread: 'local' });
+    };
+    if (ids) {
+      const remaining = countNotViewed(ids, viewedIdsRef.current) + anchorUnloaded;
       setUnreadRemaining(remaining);
-      applyRoomsRef.current(
-        roomsRef.current.map(room => (room.id === roomId ? {
-          ...room,
-          unread: remaining,
-          mentionUnread: remainingMentionUnread(
-            viewedMessages, ids, viewedIdsRef.current, meRef.current, room.mentionUnread ?? 0, unloadedCount,
-          ),
-        } : room)),
-        undefined,
-        { unread: 'local' },
-      );
+      updateBadges(remaining, currentRoom ? remainingMentionUnread(
+        viewedMessages, ids, viewedIdsRef.current, meRef.current, currentRoom.mentionUnread ?? 0, anchorUnloaded,
+      ) : 0);
     } else if (noAnchorUnreadRoomRef.current === roomId) {
       // No opening anchor: arrivals while scrolled up raised the
       // badge, and viewing them clears it again. Without a counted
@@ -6242,15 +6306,7 @@ export default function RoomChatScreen() {
         viewedMessages, meRef.current, viewedIdsRef.current, mark.at, mark.seq,
       );
       setUnreadRemaining(remaining.count);
-      applyRoomsRef.current(
-        roomsRef.current.map(room => (room.id === roomId ? {
-          ...room,
-          unread: remaining.count,
-          mentionUnread: remaining.mentions,
-        } : room)),
-        undefined,
-        { unread: 'local' },
-      );
+      updateBadges(remaining.count, remaining.mentions);
     }
     queuePendingRead(roomId, mark.at, mark.seq);
   }, [queuePendingRead, setNewBelowCount]);
@@ -6279,7 +6335,7 @@ export default function RoomChatScreen() {
   } | null>(null);
   const handleViewableItems = useRef((
     info: { viewableItems: { item: ChatDisplayItem }[] },
-    source = 'item',
+    source: 'item' | 'tall' | 'replay' = 'replay',
   ) => {
     const roomId = activeRoomRef.current;
     if (!roomId || showRoomSearchRef.current || searchViewportRef.current?.restoring) return;
@@ -6287,7 +6343,9 @@ export default function RoomChatScreen() {
     if (viewableBySourceRef.current?.roomId !== roomId || viewableBySourceRef.current.token !== token) {
       viewableBySourceRef.current = { roomId, token, bySource: new Map() };
     }
-    viewableBySourceRef.current.bySource.set(source, info.viewableItems);
+    // A replay is the previous union, not a new native item observation.
+    // Writing it into either source leaves rows stuck after the other one empties.
+    if (source !== 'replay') viewableBySourceRef.current.bySource.set(source, info.viewableItems);
     const unionByKey = new Map<string, { item: ChatDisplayItem }>();
     for (const entries of viewableBySourceRef.current.bySource.values()) {
       for (const entry of entries) unionByKey.set(chatDisplayItemKey(entry.item), entry);
@@ -6320,10 +6378,9 @@ export default function RoomChatScreen() {
     let changed = false;
     const viewableMessages: RoomMessage[] = [];
     // Album grid shows only the first tiles (4 in heavy safe mode).
-    // Only shown photos count as viewed; hidden album photos stay
-    // unread instead of clearing with the row. The latched heavy
-    // value matches the rendered grid, even after deletions drop
-    // the room back under the threshold.
+    // A visible album counts as one conversation row for receipts, but
+    // prime only its visible tiles. The latched heavy value matches the
+    // rendered grid even after deletions drop below the threshold.
     const heavy = heavyChatRef.current;
     for (const entry of info.viewableItems) {
       const item = entry.item;
@@ -7433,6 +7490,13 @@ export default function RoomChatScreen() {
     setStickerMode(false);
   });
 
+  // Do not rerender the music party on every keystroke, or let a delayed
+  // party reply update a conversation the user left and reopened.
+  const onPartyMusic = useCallback((next: RoomMusicState) => {
+    if (generationAccountRef.current === accountId && accountGenerationRef.current === renderedAccountGeneration
+      && openRoomTokenRef.current === renderedOpeningToken && activeRoomRef.current === next.roomId) applyMusic(next);
+  }, [accountId, renderedAccountGeneration, renderedOpeningToken, applyMusic]);
+
   const sendSteps = () => act(async () => {
     if (!activeRoom) return;
     const captured = captureAccount();
@@ -8494,50 +8558,9 @@ export default function RoomChatScreen() {
     if (!opening) revealOpeningPosition(jumpToken);
     cancelComposerFollow();
     scrollToIndexRetryRef.current = 0;
-    const scrollTo = (list: RoomMessage[]) => {
-      let displayIndex = -1;
-      let cursor = -1;
-      let inStack = false;
-      let dividerPlaced = false;
-      // The divider goes before the grouped row holding the
-      // first unread message, not after an album row that
-      // started with read photos or inside a system stack.
-      const dividerGroup = unreadAnchor && unreadAnchor.roomId === activeRoomRef.current && !roomSearch.trim()
-        ? unreadDividerGroup(list, me, unreadAnchor)
-        : null;
-      const albumCursor = new Map<string, number>();
-      let i = 0;
-      while (i < list.length) {
-        const item = list[i]!;
-        if (!dividerPlaced && unreadAnchor && unreadAnchor.roomId === activeRoomRef.current && !roomSearch.trim()
-          && (messageStartsUnreadDividerGroup(item, dividerGroup)
-            || (item.userId !== me && !item.deleted && isAtOrAfterUnreadAnchor(item, unreadAnchor)))) {
-          cursor += 1;
-          dividerPlaced = true;
-          inStack = false;
-        }
-        if (item.kind === 'system') {
-          if (!inStack) { cursor += 1; inStack = true; }
-          if (item.id === messageId) { displayIndex = cursor; break; }
-          i += 1;
-          continue;
-        }
-        inStack = false;
-        if (mediaBatchIdentity(item) || (item.kind === 'image' && item.albumId && !item.deleted && (item.albumCount ?? 0) > 1)) {
-          const identity = mediaBatchIdentity(item) ?? albumIdentity(item) ?? item.albumId!;
-          if (!albumCursor.has(identity)) {
-            cursor += 1;
-            albumCursor.set(identity, cursor);
-          }
-          if (item.id === messageId) { displayIndex = albumCursor.get(identity)!; break; }
-          i += 1;
-          continue;
-        }
-        cursor += 1;
-        if (item.id === messageId) { displayIndex = cursor; break; }
-        i += 1;
-      }
-      if (displayIndex < 0) return false;
+    const scrollTo = () => {
+      // The measured FlatList below owns the actual grouped index. The
+      // caller already found the target; do not group the full history twice.
       if (opening) return true;
       setHighlightId(messageId);
       if (jumpTimerRef.current) { clearTimeout(jumpTimerRef.current); jumpTimerRef.current = null; }
@@ -8551,8 +8574,8 @@ export default function RoomChatScreen() {
           if (!jumpCurrent()) return;
           jumpTimerRef.current = null;
           const visibleIndex = displayItemsRef.current.findIndex(item =>
-            item.kind === 'message' ? item.message.id === messageId
-            : item.kind === 'album' || item.kind === 'stack' ? item.messages.some(entry => entry.id === messageId)
+            item.kind === 'message' ? item.message.id === messageId && !item.message.deleted
+            : item.kind === 'album' || item.kind === 'stack' ? item.messages.some(entry => entry.id === messageId && !entry.deleted)
             : false);
           if (visibleIndex < 0) return;
           if (jumpRequest !== null) manualJumpTargetRef.current = { token: jumpToken, request: jumpRequest, messageId };
@@ -8568,10 +8591,15 @@ export default function RoomChatScreen() {
     if (!opening && (showRoomSearchRef.current || roomSearch)) { setRoomSearch(''); setShowRoomSearch(false); }
     const targetIndex = messages.findIndex(item => item.id === messageId);
     if (targetIndex >= 0) {
+      if (messages[targetIndex]!.deleted && !opening) {
+        setError('That message is no longer available.');
+        return;
+      }
       setHeavyAnchorKey(null);
       setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
+      scrollTo();
+      return;
     }
-    if (scrollTo(messages)) return;
     const roomId = activeRoomRef.current;
     if (!roomId) return;
     const captured = captureAccount();
@@ -8593,9 +8621,9 @@ export default function RoomChatScreen() {
         setHeavyAnchorKey(null);
         setHeavyDisplayLimit(current => Math.max(current, merged.length - mergedIndex + 30));
       }
-      if (!opening) setTimeout(() => { if (jumpCurrent()) scrollTo(merged); }, 120);
+      if (!opening) setTimeout(() => { if (jumpCurrent()) scrollTo(); }, 120);
     }).catch(() => { if (!opening && jumpCurrent()) setError('That message has not loaded yet.'); });
-  }, [me, messages, roomSearch, unreadAnchor, captureAccount, isCapturedAccountCurrent, applyAroundMessages, cancelComposerFollow, revealOpeningPosition, safeHistoryPage, capturePinPage, applyPinPage]);
+  }, [messages, roomSearch, captureAccount, isCapturedAccountCurrent, applyAroundMessages, cancelComposerFollow, revealOpeningPosition, safeHistoryPage, capturePinPage, applyPinPage]);
 
   jumpToMessageRef.current = jumpToMessage;
 
@@ -9487,6 +9515,9 @@ export default function RoomChatScreen() {
   const roomLargeAlbum = Boolean(activeRoom?.largeAlbum);
   const roomImageCount = activeRoom?.imageCount ?? 0;
   const heavyChat = useMemo(() => {
+    // Once latched, edits, receipts, new text, and deleted media cannot
+    // turn this room light. Do not rescan its history on every update.
+    if (activeRoomId && heavyLatchRef.current.roomId === activeRoomId && heavyLatchRef.current.heavy) return true;
     let computed = roomLargeAlbum || roomImageCount >= 50;
     if (!computed) {
       let images = 0;
@@ -10184,6 +10215,13 @@ export default function RoomChatScreen() {
     ) : null
   ), [colors.line, colors.muted, colors.text, dm.accent, dm.line, dm.surfaceStrong, hasRoomSearchText, loading, roomFilter, secretRevealed]);
 
+  // A→B→A and close→reopen are new searches even when their text and
+  // page cursor are identical. Late pages must not widen the history window.
+  const searchPageSession = useMemo(() => ({ room: activeRoomId, query: roomSearch, visible: showRoomSearch, token: renderedOpeningToken }),
+    [activeRoomId, roomSearch, showRoomSearch, renderedOpeningToken]);
+  const searchPageSessionRef = useRef(searchPageSession);
+  useLayoutEffect(() => { searchPageSessionRef.current = searchPageSession; }, [searchPageSession]);
+
   // A jump can leave missing pages between two already loaded
   // segments even when there are no rows older than the first one.
   // Offer a separate gap fetch before ordinary oldest-page history.
@@ -10235,11 +10273,15 @@ export default function RoomChatScreen() {
           const query = roomSearch.trim();
           const token = openRoomTokenRef.current;
           const cursor = searchResults.nextCursor;
-          if (!cursor) return;
-          const result = await roomMessages(roomId, cursor, query);
-          if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId || openRoomTokenRef.current !== token) return;
+          const pageCurrent = () => isCapturedAccountCurrent(captured) && activeRoomRef.current === roomId
+            && openRoomTokenRef.current === token && searchPageSessionRef.current === searchPageSession;
+          if (!cursor || !pageCurrent()) return;
+          let result;
+          try { result = await roomMessages(roomId, cursor, query); }
+          catch (error) { if (pageCurrent()) throw error; return; }
+          if (!pageCurrent()) return;
           setSearchResults(current => {
-            if (!current || current.roomId !== roomId || current.query !== query.toLowerCase()) return current;
+            if (!current || current.roomId !== roomId || current.query !== query.toLowerCase() || current.nextCursor !== cursor) return current;
             const known = new Set(current.messages.map(item => item.id));
             return { ...current, messages: filterDeletedChatSearchRows([...result.messages.filter(item => !known.has(item.id)), ...current.messages], searchAuthoritativeRows(roomId, messagesRef.current), roomId, searchDeletedIds(roomId), query.toLowerCase()), total: result.searchTotal ?? current.total, hasMore: result.hasMore, nextCursor: result.nextCursor };
           });
@@ -10318,7 +10360,7 @@ export default function RoomChatScreen() {
       );
     }
     return null;
-  }, [activeRoom, applyPinPage, busy, captureAccount, capturePinPage, colors.text, displayItems, effectiveHeavyAnchorKey, floatingGlass.border, floatingGlass.pill, hasMore, hiddenHeavyItems, historyGapCursor, isCapturedAccountCurrent, messages, recordHistoryGaps, roomSearch, safeHistoryPage, searchAuthoritativeRows, searchDeletedIds, searchResults, visibleHistoryGap]);
+  }, [activeRoom, applyPinPage, busy, captureAccount, capturePinPage, colors.text, displayItems, effectiveHeavyAnchorKey, floatingGlass.border, floatingGlass.pill, hasMore, hiddenHeavyItems, historyGapCursor, isCapturedAccountCurrent, messages, recordHistoryGaps, roomSearch, safeHistoryPage, searchAuthoritativeRows, searchDeletedIds, searchPageSession, searchResults, visibleHistoryGap]);
 
   const activeRoomMembers = activeRoom?.members;
   const chatListFooter = useMemo(() => (
@@ -10970,7 +11012,7 @@ export default function RoomChatScreen() {
         unlike height avoidance, padding never feeds the previous bottom
         inset back into the frame-height calculation on a send/layout pass.
         iOS still uses the existing composer inset. */}
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: wallpaperBaseColor }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+    <RoomKeyboardFrame style={{ flex: 1, backgroundColor: wallpaperBaseColor }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       <View style={{ flex: 1, minHeight: 0 }} onLayout={event => {
         if (openRoomTokenRef.current !== renderedOpeningToken) return;
         const { width, height } = event.nativeEvent.layout;
@@ -11412,14 +11454,13 @@ export default function RoomChatScreen() {
       <View ref={accessoryTopRef} collapsable={false} style={{ flexShrink: 0 }} onLayout={event => updateAccessoryHeight(setAccessoryTopMeasure, event.nativeEvent.layout.height, compactChatChrome ? topAccessoryBudget : undefined)}>
       {chatListReady && (
       <RoomMusicParty
+        key={JSON.stringify([accountId, activeRoom.id])}
         visible={screenFocused}
         roomId={activeRoom.id}
         me={me}
         memberCount={activeRoom.memberCount}
         music={music}
-        onMusic={next => {
-          if (generationAccountRef.current === accountId && activeRoomRef.current === next.roomId) applyMusic(next);
-        }}
+        onMusic={onPartyMusic}
         expanded={musicExpanded}
         onExpandedChange={setMusicExpanded}
       />
@@ -12187,7 +12228,7 @@ export default function RoomChatScreen() {
         </KeyboardAvoidingView>
       </Modal>
       </View>
-    </KeyboardAvoidingView>
+    </RoomKeyboardFrame>
     </ChatTransition>
   );
 }

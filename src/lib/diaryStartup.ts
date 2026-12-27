@@ -47,9 +47,14 @@ export async function readGuestStartup(
       return { claimedBy: rows.get(claimKey) ?? null, guestRaw: rows.get(diaryKey) ?? null };
     }
   } catch { /* Fall back to the existing individual reads. */ }
-  const [claimedBy, guestRaw] = await Promise.all([
-    storage.getItem(claimKey).catch(() => null),
+  const [claim, diary] = await Promise.allSettled([
+    storage.getItem(claimKey),
     storage.getItem(diaryKey),
   ]);
-  return { claimedBy, guestRaw };
+  // Missing and unreadable are different: never adopt the cached diary
+  // when its migration marker could not be checked. Preserve the diary
+  // error first when both reads fail, as in the original fallback.
+  if (diary.status === 'rejected') throw diary.reason;
+  if (claim.status === 'rejected') throw claim.reason;
+  return { claimedBy: claim.value, guestRaw: diary.value };
 }

@@ -42,11 +42,14 @@ function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
 /**
  * One directory listing per account, reused by every avatar lookup.
  * Chat lists render many avatars. Listing the folder for each one blocked
- * the render thread. Writes and clears invalidate the index.
+ * the render thread. Successful writes update only their identity; clears invalidate.
  */
+type AvatarRecord = { file: File; name: string; version: number };
 type AvatarDirectoryIndex = {
   byName: Map<string, File>;
-  newest: Map<string, { file: File; version: number }>;
+  newest: Map<string, AvatarRecord>;
+  // Normally empty: only partial files or historical duplicates need a list.
+  superseded: Map<string, AvatarRecord[]>;
 };
 const directoryIndex = new Map<string, AvatarDirectoryIndex>();
 const DIRECTORY_INDEX_ACCOUNT_LIMIT = 4;
@@ -84,20 +87,32 @@ function indexedFiles(accountId: string): AvatarDirectoryIndex | null {
   }
   const directory = accountDirectory(accountId);
   if (!directory && Platform.OS !== 'web') return null;
-  const index: AvatarDirectoryIndex = { byName: new Map(), newest: new Map() };
+  const index: AvatarDirectoryIndex = { byName: new Map(), newest: new Map(), superseded: new Map() };
   try {
     if (directory?.exists) {
       for (const item of directory.list()) {
-        if (!(item instanceof File) || !((item.size ?? 0) > 0)) continue;
+        if (!(item instanceof File)) continue;
         const name = item.name;
-        index.byName.set(name, item);
         const match = /^((?:profile|group)-[a-z0-9]+)-(.+)$/.exec(name);
         if (!match) continue;
         const version = Number.parseInt(match[2]!.split('.')[0] || '', 10);
         if (!Number.isFinite(version) || version < 0) continue;
         const identity = match[1]!;
-        const previous = index.newest.get(identity);
-        if (!previous || previous.version < version) index.newest.set(identity, { file: item, version });
+        const record = { file: item, name, version };
+        let old: AvatarRecord | undefined = record;
+        if ((item.size ?? 0) > 0) {
+          index.byName.set(name, item);
+          const previous = index.newest.get(identity);
+          if (!previous || previous.version < version) {
+            index.newest.set(identity, record);
+            old = previous;
+          }
+        }
+        if (old) {
+          const others = index.superseded.get(identity);
+          if (others) others.push(old);
+          else index.superseded.set(identity, [old]);
+        }
       }
     }
   } catch {
@@ -125,10 +140,6 @@ function exactFile(index: AvatarDirectoryIndex | null, kind: AvatarCacheKind, id
 
 function newestStoredFile(index: AvatarDirectoryIndex | null, kind: AvatarCacheKind, id: string) {
   return index?.newest.get(avatarCacheIdentity(kind, id)) ?? null;
-}
-
-function storedVersion(file: File, kind: AvatarCacheKind, id: string): number {
-  return Number.parseInt(file.name.slice(avatarCacheIdentity(kind, id).length + 1).split('.')[0] || '', 10);
 }
 
 // Historical message references must not fetch/replace a newer profile
@@ -189,17 +200,27 @@ export function hasExactCachedAvatar(
   return Boolean(currentStoredFile(index, kind, id, version) ?? exactFile(index, kind, id, version));
 }
 
-function pruneOlderVersions(directory: Directory, kind: AvatarCacheKind, id: string, keepName: string, version: number): void {
-  try {
-    const prefix = `${avatarCacheIdentity(kind, id)}-`;
-    for (const item of directory.list()) {
-      if (item instanceof File && item.name.startsWith(prefix) && item.name !== keepName && storedVersion(item, kind, id) <= version) {
-        try { item.delete(); } catch { /* a stale copy is harmless */ }
-      }
-    }
-  } catch {
-    // Pruning is best effort. The newest file already won.
+// Publish the new version into the existing folder index. Pruning an avatar
+// only needs that identity's files, not all the other profiles in the inbox.
+function pruneOlderVersions(index: AvatarDirectoryIndex, identity: string, name: string, file: File, version: number): void {
+  const previous = index.newest.get(identity);
+  const others = index.superseded.get(identity);
+  if (previous || others) {
+    const keep: AvatarRecord[] = [];
+    const prune = (old: AvatarRecord) => {
+      if (old.name === name) return;
+      if (old.version > version) { keep.push(old); return; }
+      try { old.file.delete(); }
+      catch { keep.push(old); return; } // Retry a failed deletion on the next update.
+      index.byName.delete(old.name);
+    };
+    if (previous) prune(previous);
+    others?.forEach(prune);
+    if (keep.length) index.superseded.set(identity, keep);
+    else index.superseded.delete(identity);
   }
+  index.newest.set(identity, { file, name, version });
+  index.byName.set(name, file);
 }
 
 // Download once and store on the phone. Repeat calls for the same version
@@ -229,17 +250,22 @@ export async function loadCachedAvatarUri(
     const { bytes, mimeType } = await download();
     if (activeAccountId !== accountId || (accountGeneration.get(accountId) ?? 0) !== generation) throw new Error('Account changed.');
     // A newer download may have completed while this older request waited.
-    const current = currentStoredFile(indexedFiles(accountId), kind, id, version);
+    const currentIndex = indexedFiles(accountId);
+    const current = currentStoredFile(currentIndex, kind, id, version);
     if (current) return current.uri;
     if (!bytes.length) throw new Error('This photo is not available.');
     const directory = accountDirectory(accountId);
     if (!directory) {
+      if (Platform.OS !== 'web') throw new Error('This photo could not be saved on this phone.');
       // Web has no private document folder. Keep the bytes in memory only.
       const uri = `data:${mimeType || 'image/jpeg'};base64,${bytesToBase64(bytes)}`;
       setBounded(memory, key, uri);
       fallbackMemory.delete(key);
       return uri;
     }
+    // Never assume a directory that failed to list was empty. In particular,
+    // an older request must not overwrite a newer stored profile.
+    if (!currentIndex) throw new Error('This photo could not be saved on this phone.');
     ensureDirectory(directory);
     const fileName = avatarCacheFileName(kind, id, version, avatarCacheExtensionForMime(mimeType));
     const file = new File(directory, fileName);
@@ -258,8 +284,7 @@ export async function loadCachedAvatarUri(
     }
     forgetIdentity(accountId, kind, id);
     setBounded(memory, key, file.uri);
-    pruneOlderVersions(directory, kind, id, fileName, version);
-    directoryIndex.delete(accountId);
+    pruneOlderVersions(currentIndex, avatarCacheIdentity(kind, id), fileName, file, version);
     return file.uri;
   })();
   pending.set(key, job);

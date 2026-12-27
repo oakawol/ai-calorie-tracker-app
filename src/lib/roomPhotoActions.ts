@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { captureChatMediaSession } from './chatMediaCache';
 import { roomImageExtension } from '../../shared/roomImage';
 import { roomMediaCachedUriSync, roomOriginalSource, type RoomMessage } from './roomChat';
 import { withSystemPicker } from '../../shared/systemPicker';
@@ -41,8 +42,10 @@ export async function saveRoomPhotoWithProgress(
   roomId: string,
   message: RoomMessage,
   onProgress: (next: RoomPhotoSaveProgress) => void,
-  isCurrent: () => boolean = () => true,
+  viewerCurrent: () => boolean = () => true,
 ): Promise<RoomPhotoSaveResult> {
+  const ownerCurrent = captureChatMediaSession();
+  const isCurrent = () => viewerCurrent() && ownerCurrent();
   if (!isCurrent()) return 'cancelled';
   const expectedBytes = message.originalBytes || message.bytes || 0;
   onProgress(progress(0, expectedBytes));

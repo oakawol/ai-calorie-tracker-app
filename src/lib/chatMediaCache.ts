@@ -16,6 +16,7 @@ import {
   findChatMediaCacheFile,
   parseChatMediaCacheFileName,
   type ChatMediaCacheKind,
+  type ParsedChatMediaCacheFile,
 } from '../../shared/chatMediaCacheLogic';
 import { clearPhotoBubbleCache } from '../../shared/photoBubbleCache';
 
@@ -47,6 +48,7 @@ export interface ChatMediaCacheStats {
 }
 
 let activeAccountId: string | null = null;
+let mediaSessionGeneration = 0;
 const memory = new Map<string, string>();
 // Keys whose file was already confirmed on disk this session. Render
 // lookups used to stat the file on every row. Now a file is verified
@@ -64,6 +66,8 @@ const chatMemoryRoomCacheClears = new Set<(roomId: string) => void>();
 const MEMORY_MAX = 400;
 const MEMORY_DATA_MAX = 8_000_000;
 let memoryDataSize = 0;
+// Byte length of retained web data URIs only; removed with the bounded URI entry.
+const webByteLengths = new Map<string, number>();
 const MISSES_MAX = 1000;
 const LAST_ACCESS_MAX = 1000;
 
@@ -79,12 +83,15 @@ function setLastAccess(key: string, at: number): void {
 
 // memory/misses were unbounded: every message ever viewed (and, on web,
 // whole originals as data URIs) stayed for the life of the process.
-function setMemory(key: string, uri: string): void {
+function setMemory(key: string, uri: string, webBytes?: number): void {
   forgetMemory(key);
   // A web data URI is the whole file. Never retain a large one.
   if (uri.startsWith('data:') && uri.length > 1_500_000) return;
   memory.set(key, uri);
-  if (uri.startsWith('data:')) memoryDataSize += uri.length;
+  if (uri.startsWith('data:')) {
+    memoryDataSize += uri.length;
+    if (webBytes !== undefined) webByteLengths.set(key, webBytes);
+  }
   // Callers set memory only from a folder listing, a touch or a
   // finished write, so the file is verified at this moment.
   if (uri.startsWith('file://')) verified.set(key, uri);
@@ -99,6 +106,7 @@ function forgetMemory(key: string): void {
   const uri = memory.get(key);
   if (uri?.startsWith('data:')) memoryDataSize -= uri.length;
   memory.delete(key);
+  webByteLengths.delete(key);
   verified.delete(key);
 }
 function addMiss(key: string): void {
@@ -112,7 +120,18 @@ function addMiss(key: string): void {
 }
 
 export function setActiveChatMediaCacheAccount(accountId: string | null): void {
-  activeAccountId = accountId || null;
+  const next = accountId || null;
+  if (activeAccountId !== next) {
+    burstIndexes.clear();
+    mediaSessionGeneration += 1;
+  }
+  activeAccountId = next;
+}
+
+// Captured once at a user-initiated transfer. A → B → A is still a new session.
+export function captureChatMediaSession(): () => boolean {
+  const generation = mediaSessionGeneration;
+  return () => generation === mediaSessionGeneration;
 }
 
 export function activeChatMediaCacheAccount(): string | null {
@@ -161,35 +180,75 @@ function memoryKey(accountId: string, roomId: string, kind: ChatMediaCacheKind, 
   return `${accountId}|${roomId}|${kind}|${thumb ? 'thumb' : 'media'}|${messageId}`;
 }
 
+// Chat rows ask synchronously for different thumbnails from the same folder.
+// Share filename metadata only for this JS turn. Never retain media bytes or a
+// persistent filesystem snapshot. Bound both directories and entries on a burst.
+type LookupEntry = { file: File; parsed: ParsedChatMediaCacheFile; order: number };
+const burstIndexes = new Map<string, Map<string, LookupEntry[]>>();
+let burstClearScheduled = false;
+
 function storedFile(
   accountId: string,
   roomId: string,
   kind: ChatMediaCacheKind,
   messageId: string,
   thumb = false,
-): File | null {
-  // A cold list render may ask for many thumbnails. Avoid a synchronous
-  // native file-size stat for every unrelated entry on each lookup.
-  const matching = listRawFiles(mediaDirectory(accountId, roomId, kind, thumb)).filter(file => {
-    const parsed = parseChatMediaCacheFileName(file.name);
-    if (!parsed || !chatMediaCacheFileIsRole(parsed, messageId)) return false;
-    try { return (file.size ?? 0) > 0; } catch { return false; }
-  });
-  return findChatMediaCacheFile(matching, messageId);
+): File | null | undefined {
+  if (Platform.OS === 'web') return null;
+  const key = JSON.stringify([accountId, roomId, kind, thumb]);
+  const identities = chatMediaCacheIdentities(messageId);
+  let index = burstIndexes.get(key);
+  if (!index) {
+    const files = tryListRawFiles(mediaDirectory(accountId, roomId, kind, thumb));
+    if (!files) return undefined; // Native I/O failed: not a confirmed miss.
+    index = new Map();
+    try {
+      for (const [order, file] of files.entries()) {
+        const parsed = parseChatMediaCacheFileName(file.name);
+        if (!parsed || (files.length > 256 && !identities.includes(parsed.identity))) continue;
+        const entry = { file, parsed, order };
+        const group = index.get(parsed.identity);
+        if (group) group.push(entry);
+        else index.set(parsed.identity, [entry]);
+      }
+    } catch { return undefined; }
+    if (files.length <= 256 && burstIndexes.size < 4) {
+      burstIndexes.set(key, index);
+      if (!burstClearScheduled) {
+        burstClearScheduled = true;
+        queueMicrotask(() => { burstIndexes.clear(); burstClearScheduled = false; });
+      }
+    }
+  }
+  let best: LookupEntry | null = null;
+  let failedStat = false;
+  for (const identity of identities) {
+    for (const entry of index.get(identity) ?? []) {
+      if (!chatMediaCacheFileIsRole(entry.parsed, messageId)) continue;
+      try { if ((entry.file.size ?? 0) <= 0) continue; } catch { failedStat = true; continue; }
+      if (!best || entry.parsed.lastAccessAt > best.parsed.lastAccessAt
+        || (entry.parsed.lastAccessAt === best.parsed.lastAccessAt && entry.order < best.order)) best = entry;
+    }
+  }
+  return best?.file ?? (failedStat ? undefined : null);
 }
 
-function listRawFiles(directory: Directory | null): File[] {
-  if (!directory) return [];
+function tryListRawFiles(directory: Directory | null): File[] | null {
+  if (!directory) return null;
   try {
     if (!directory.exists) return [];
     return directory.list().filter((item): item is File => item instanceof File);
   } catch {
-    return [];
+    return null;
   }
 }
 
-function deleteFile(file: File): void {
-  try { if (file.exists) file.delete(); } catch { /* Best effort cleanup. */ }
+function listRawFiles(directory: Directory | null): File[] {
+  return tryListRawFiles(directory) ?? [];
+}
+
+function deleteFile(file: File): boolean {
+  try { if (file.exists) file.delete(); return true; } catch { return false; }
 }
 
 function rememberedUri(key: string): string | null {
@@ -227,6 +286,7 @@ function deleteIdentityFiles(
   thumb: boolean,
   keepUri?: string,
 ): void {
+  burstIndexes.clear();
   // One role only: replacing the preview must never delete
   // the original half of the pair beside it, and the
   // other way round.
@@ -273,7 +333,11 @@ function pruneDirectory(
   // One listing for the whole prune. This used to list the folder three
   // times (raw, usable, remaining) plus once per pruned file for its
   // thumbnail, and every save and touch pays that scan.
+  burstIndexes.clear();
   const rawFiles = listRawFiles(directory);
+  // Prune only runs after a completed write. An empty listing may be a native
+  // read error, not a reason to invalidate every remembered file in the room.
+  if (!rawFiles.length) return [];
   const deleted = new Set<File>();
   // listFiles hides zero-byte and .tmp files, so prune never saw them:
   // a crash mid-write leaked a partial file per attempt, forever.
@@ -322,37 +386,32 @@ function pruneDirectory(
   // bubbles while scrolling and the refetch pruned the next one.
   // Thumbs keep two hundred. Original pairs keep thirty.
   const limit = thumb ? 200 : 30;
-  const prunedIdentities = new Set<string>();
+  const prunedGroups = new Set<string>();
   for (const candidate of chatMediaCacheFilesToPrune(candidates, limit)) {
     const file = candidate.file;
-    const parsed = parseChatMediaCacheFileName(file.name);
-    deleteFile(file);
+    if (!deleteFile(file)) continue;
     deleted.add(file);
-    if (parsed) prunedIdentities.add(parsed.identity);
-  }
-  if (!thumb && prunedIdentities.size) {
-    // One thumbnail listing for every pruned identity, not one per file.
-    // Groups match across identity generations so a legacy
-    // original prunes its renamed thumbnail and the reverse.
-    const prunedGroups = new Set(
-      [...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)),
-    );
-    for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
-      const identity = parseChatMediaCacheFileName(candidate.name)?.identity;
-      if (identity && prunedGroups.has(chatMediaCacheIdentityGroup(identity))) {
-        deleteFile(candidate);
-      }
-    }
+    const identity = parseChatMediaCacheFileName(file.name)?.identity;
+    if (!thumb && identity) prunedGroups.add(chatMediaCacheIdentityGroup(identity));
   }
   const survivors = files.filter(file => !deleted.has(file));
-  const remainingIdentities = new Set(
-    survivors
-      .map(file => parseChatMediaCacheFileName(file.name)?.identity)
-      .filter((identity): identity is string => Boolean(identity)),
-  );
-  const prunedGroups = !thumb && prunedIdentities.size
-    ? new Set([...prunedIdentities].map(identity => chatMediaCacheIdentityGroup(identity)))
-    : null;
+  const remainingIdentities = new Set<string>();
+  const remainingUris = new Set<string>();
+  for (const file of survivors) {
+    remainingUris.add(file.uri);
+    const identity = parseChatMediaCacheFileName(file.name)?.identity;
+    if (!identity) continue;
+    remainingIdentities.add(identity);
+    // Removing an old duplicate role is not eviction of the photo. Its
+    // independent thumbnail still belongs to the surviving original/preview.
+    prunedGroups.delete(chatMediaCacheIdentityGroup(identity));
+  }
+  if (prunedGroups.size) {
+    for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
+      const identity = parseChatMediaCacheFileName(candidate.name)?.identity;
+      if (identity && prunedGroups.has(chatMediaCacheIdentityGroup(identity))) deleteFile(candidate);
+    }
+  }
   for (const key of [...memory.keys()]) {
     if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
     const messageId = key.split('|').pop() || '';
@@ -361,11 +420,11 @@ function pruneDirectory(
     if (isThumb !== thumb) {
       // Pruning originals also deleted their thumbnails above. Drop
       // those marks too, or verify once would serve a deleted thumb.
-      if (prunedGroups
-        && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
+      if (prunedGroups.size && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
         forgetMemory(key);
         lastAccessByKey.delete(key);
-        addMiss(key);
+        // Thumbnail cleanup is best effort: let the next read verify it.
+        misses.delete(key);
       }
       continue;
     }
@@ -373,6 +432,13 @@ function pruneDirectory(
       forgetMemory(key);
       lastAccessByKey.delete(key);
       addMiss(key);
+    } else {
+      const uri = memory.get(key);
+      if (uri?.startsWith('file://') && !remainingUris.has(uri)) {
+        // A sibling survived, but the cached path itself was a pruned duplicate.
+        forgetMemory(key);
+        misses.delete(key);
+      }
     }
   }
   for (const key of [...lastAccessByKey.keys()]) {
@@ -381,8 +447,7 @@ function pruneDirectory(
     const isThumb = key.includes('|thumb|');
     const identities = chatMediaCacheIdentities(messageId);
     if (isThumb !== thumb) {
-      if (prunedGroups
-        && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
+      if (prunedGroups.size && identities.some(identity => prunedGroups.has(chatMediaCacheIdentityGroup(identity)))) {
         lastAccessByKey.delete(key);
       }
       continue;
@@ -426,7 +491,7 @@ export function cachedChatMediaUriSync(
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId);
   if (!file) {
-    addMiss(key);
+    if (file === null) addMiss(key);
     return null;
   }
   setMemory(key, file.uri);
@@ -446,7 +511,7 @@ export function cachedChatMediaThumbUriSync(
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId, true);
   if (!file) {
-    addMiss(key);
+    if (file === null) addMiss(key);
     return null;
   }
   setMemory(key, file.uri);
@@ -467,7 +532,9 @@ export function cachedChatMediaLastAccessSync(
   const key = memoryKey(accountId, roomId, kind, messageId, thumb);
   const inMemoryAccess = lastAccessByKey.get(key) ?? 0;
   const remembered = memory.get(key);
-  const rememberedName = remembered?.split('/').pop() || '';
+  // A data URI is not a path: slash-heavy base64 can have a delimiter per byte.
+  if (remembered?.startsWith('data:')) return inMemoryAccess || null;
+  const rememberedName = remembered?.slice(remembered.lastIndexOf('/') + 1) || '';
   const rememberedAccess = parseChatMediaCacheFileName(rememberedName)?.lastAccessAt;
   if (rememberedAccess) return Math.max(inMemoryAccess, rememberedAccess);
   const file = storedFile(accountId, roomId, kind, messageId, thumb);
@@ -536,6 +603,16 @@ async function loadCachedFile(options: {
       return loadCachedFile(options);
     });
   }
+  if (!options.refresh && Platform.OS === 'web') {
+    // The web cache has no directory to reopen. Reuse a complete, bounded hit;
+    // pending refreshes take precedence above and mismatched known sizes refetch.
+    const retained = memory.get(key);
+    if (retained?.startsWith('data:') && (!options.expectedBytes || options.expectedBytes <= 0
+      || webByteLengths.get(key) === options.expectedBytes)) {
+      if (options.touch || thumb) setLastAccess(key, Date.now());
+      return retained;
+    }
+  }
   const accountGeneration = accountGenerations.get(accountId) ?? 0;
   const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
   const removal = { cancelled: false };
@@ -557,15 +634,20 @@ async function loadCachedFile(options: {
     const mimeType = format?.mimeType || download.mimeType;
     const directory = mediaDirectory(accountId, options.roomId, options.kind, thumb);
     if (!directory) {
+      // A transient native directory error is not a web build. In particular,
+      // do not read a whole staged movie into JS or claim it persisted to disk.
+      if (Platform.OS !== 'web') throw new Error('This media could not be saved on this phone. Please try again.');
       const whole = download.bytes ?? (download.fileUri
         ? new Uint8Array(await new File(download.fileUri).arrayBuffer())
-        : bytes);
+        : null);
+      if (!whole || whole.byteLength !== byteLength) throw new Error('Incomplete media download. Please try again.');
       if (removal.cancelled || (accountGenerations.get(accountId) ?? 0) !== accountGeneration
         || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
         throw new Error('Chat media cache was cleared.');
       }
       const uri = `data:${mimeType || 'application/octet-stream'};base64,${bytesToBase64(whole)}`;
-      setMemory(key, uri);
+      setMemory(key, uri, whole.byteLength);
+      if ((options.touch || thumb) && memory.has(key)) setLastAccess(key, Date.now());
       misses.delete(key);
       return uri;
     }
@@ -573,14 +655,25 @@ async function loadCachedFile(options: {
     const identity = chatMediaCacheIdentity(options.messageId);
     const role = chatMediaCacheRole(options.messageId);
     const tempPrefix = `.tmp-${identity}-${role}-`;
-    for (const candidate of listRawFiles(directory)) {
-      if (candidate.name.startsWith(tempPrefix)) deleteFile(candidate);
-    }
     // Thumbnails are least recently used by view time, not message time.
     // With message time an old album photo thumbnail was pruned in the
     // same save that downloaded it, so every viewer visit refetched it.
     const lastAccessAt = options.touch || thumb ? Date.now() : options.createdAt;
-    const finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
+    let finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
+    let collides = false;
+    for (const candidate of listRawFiles(directory)) {
+      const name = candidate.name;
+      if (name.startsWith(tempPrefix)) deleteFile(candidate);
+      else if (name === finalName) collides = true;
+    }
+    if (collides) {
+      // A same-stamp refresh must not unlink the good destination first.
+      // Publish at a free sibling, or fail without touching the old file.
+      const nextStamp = Math.max(lastAccessAt, options.createdAt, Date.now()) + 1;
+      if (!Number.isSafeInteger(nextStamp)) throw new Error('This media could not be saved on this phone. Please try again.');
+      finalName = chatMediaCacheFileName(options.messageId, options.createdAt, nextStamp, extension);
+      if (new File(directory, finalName).exists) throw new Error('This media could not be saved on this phone. Please try again.');
+    }
     const tempFile = new File(directory, `${tempPrefix}${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
     try {
       if (download.fileUri) {
@@ -601,12 +694,14 @@ async function loadCachedFile(options: {
       }
       // The final name appears only after the whole file is on the phone.
       // A viewer can never open a partly written original from the cache.
-      deleteIdentityFiles(accountId, options.roomId, options.kind, options.messageId, thumb);
       tempFile.rename(finalName);
     } catch (error) {
       deleteFile(tempFile);
       throw error;
     }
+    // Publish succeeded. Only now may we retire superseded copies of this
+    // same role. A failed rename must leave the viewer's old URI usable.
+    deleteIdentityFiles(accountId, options.roomId, options.kind, options.messageId, thumb, tempFile.uri);
     // Memory is set only after prune confirms the file survived.
     // A stale temp uri in memory served a broken image after prune.
     const survivors = pruneDirectory(accountId, options.roomId, options.kind, thumb);
@@ -668,6 +763,16 @@ export function loadCachedChatMediaThumb(options: {
   return loadCachedFile({ ...options, extension: 'jpg', thumb: true });
 }
 
+// Keep the old job invalidated, but allow a newly mounted bubble to fetch
+// right away. Its retry must not join the rejected job that it just evicted.
+function cancelPendingFile(key: string): void {
+  const removal = pendingRemoval.get(key);
+  if (!removal) return;
+  removal.cancelled = true;
+  pendingRemoval.delete(key);
+  pending.delete(key);
+}
+
 export function removeCachedChatMedia(
   roomId: string,
   messageId: string,
@@ -675,6 +780,7 @@ export function removeCachedChatMedia(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!accountId) return;
+  burstIndexes.clear();
   const baseId = chatMediaCacheBaseMessageId(messageId);
   const pairIds = [baseId, `${baseId}-preview-v4`];
   // Deleting a message while its download is in flight used to let the
@@ -682,8 +788,7 @@ export function removeCachedChatMedia(
   for (const id of pairIds) {
     for (const thumb of [false, true]) {
       const key = memoryKey(accountId, roomId, kind, id, thumb);
-      const removal = pendingRemoval.get(key);
-      if (removal) removal.cancelled = true;
+      cancelPendingFile(key);
       forgetMemory(key);
       lastAccessByKey.delete(key);
       addMiss(key);
@@ -709,12 +814,12 @@ export function removeCachedChatMediaThumb(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!accountId) return;
+  burstIndexes.clear();
   const baseId = chatMediaCacheBaseMessageId(messageId);
   const pairIds = [baseId, `${baseId}-preview-v4`];
   for (const id of pairIds) {
     const key = memoryKey(accountId, roomId, kind, id, true);
-    const removal = pendingRemoval.get(key);
-    if (removal) removal.cancelled = true;
+    cancelPendingFile(key);
     forgetMemory(key);
     lastAccessByKey.delete(key);
     addMiss(key);
@@ -730,6 +835,7 @@ export function clearChatMediaRoomCache(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!roomId) return;
+  burstIndexes.clear();
   for (const clear of chatMemoryRoomCacheClears) {
     try { clear(roomId); } catch { /* best effort */ }
   }
@@ -757,31 +863,45 @@ export function clearChatMediaRoomCache(
   }
 }
 
-export function chatMediaCacheStats(
+// Storage totals are optional Settings UI, not startup or render work. Native
+// folder enumeration is synchronous, so split the walk between folders/files.
+export async function chatMediaCacheStats(
   accountId: string | null | undefined = activeAccountId,
-): ChatMediaCacheStats {
-  const empty = { photos: 0, videos: 0, bytes: 0, chats: 0 };
-  if (!accountId) return empty;
-  const account = accountDirectory(accountId);
-  if (!account?.exists) return empty;
-  let photos = 0;
-  let videos = 0;
-  let bytes = 0;
-  let chats = 0;
+  isCurrent: () => boolean = () => true,
+): Promise<ChatMediaCacheStats | null> {
+  const totals: ChatMediaCacheStats = { photos: 0, videos: 0, bytes: 0, chats: 0 };
+  if (!accountId || Platform.OS === 'web') return totals;
+  const session = captureChatMediaSession();
+  const generation = accountGenerations.get(accountId);
+  const current = () => activeAccountId === accountId && session()
+    && accountGenerations.get(accountId) === generation && isCurrent();
+  const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  await yieldTurn(); // Let the open section paint before crossing into native FS.
+  if (!current()) return null;
+  let visits = 0;
+  let sliceStart = Date.now();
+  const shouldYield = () => ++visits >= 32 || Date.now() - sliceStart >= 6;
+  const resume = () => { visits = 0; sliceStart = Date.now(); return current(); };
   try {
+    const account = accountDirectory(accountId);
+    if (!account) return null;
+    if (!account.exists) return totals;
     for (const room of account.list()) {
       if (!(room instanceof Directory)) continue;
       let roomHasMedia = false;
       for (const kind of ['photo', 'video'] as const) {
         const readyGroups = new Set<string>();
         for (const thumb of [false, true]) {
-          const files = listRawFiles(new Directory(room, thumb ? `${kind}-thumb-v4` : kind));
-          for (const file of files) {
-            let size: number;
-            try { size = file.size ?? 0; } catch { continue; }
+          if (shouldYield()) { await yieldTurn(); if (!resume()) return null; }
+          const folder = new Directory(room, thumb ? `${kind}-thumb-v4` : kind);
+          for (const file of folder.exists ? folder.list() : []) {
+            if (shouldYield()) { await yieldTurn(); if (!resume()) return null; }
+            if (!(file instanceof File)) continue;
+            const size = file.size ?? 0;
             if (!Number.isFinite(size) || size <= 0) continue;
-            // Actual app-owned bytes include staging files; ready counts do not.
-            bytes += size;
+            // Staging files count toward bytes; only ready originals/previews
+            // count toward media groups, matching existing storage semantics.
+            totals.bytes += size;
             roomHasMedia = true;
             if (!thumb) {
               const parsed = parseChatMediaCacheFileName(file.name);
@@ -789,15 +909,16 @@ export function chatMediaCacheStats(
             }
           }
         }
-        if (kind === 'photo') photos += readyGroups.size;
-        else videos += readyGroups.size;
+        if (kind === 'photo') totals.photos += readyGroups.size;
+        else totals.videos += readyGroups.size;
       }
-      if (roomHasMedia) chats += 1;
+      if (roomHasMedia) totals.chats += 1;
     }
+    return totals;
   } catch {
-    return empty;
+    // An unreadable folder is not proof that storage usage is zero.
+    return null;
   }
-  return { photos, videos, bytes, chats };
 }
 
 // In memory chat image caches that live outside this file: the
@@ -827,6 +948,7 @@ export function clearChatMemoryCaches(): void {
 
 export function clearChatMediaCache(accountId: string | null | undefined = activeAccountId): boolean {
   clearChatMemoryCaches();
+  burstIndexes.clear();
   if (!accountId) return true;
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {

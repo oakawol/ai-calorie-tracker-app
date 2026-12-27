@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { boundedStepMilestoneSeen, crossedStepMilestoneSeenKeys, highestFreshStepMilestone, stepMilestoneSeenKey } from '../../shared/stepMilestones';
+import { runUntilInterrupted } from '../lib/requestDeadline';
 import { CALORIE_API_URL, onOracleSessionExpired, oracleSessionToken, oracleSessionTokenForOwner } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
@@ -120,21 +121,13 @@ async function notificationApiFetch(
   init: RequestInit = {},
   timeoutMs = PUSH_REQUEST_TIMEOUT_MS,
 ): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
-  const externalSignal = init.signal;
-  if (externalSignal?.aborted) throw new Error('aborted');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onAbort = () => controller.abort();
-  externalSignal?.addEventListener('abort', onAbort, { once: true });
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
+  return runUntilInterrupted(async (signal, check) => {
+    const response = await fetch(url, { ...init, signal });
+    check();
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
-    if (controller.signal.aborted) throw new Error(externalSignal?.aborted ? 'aborted' : 'timed out');
+    check();
     return { ok: response.ok, status: response.status, body };
-  } finally {
-    clearTimeout(timer);
-    externalSignal?.removeEventListener('abort', onAbort);
-  }
+  }, timeoutMs, init.signal);
 }
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -981,6 +974,15 @@ function rememberNotificationResponse(set: Set<string>, id: string): void {
   if (set.size > 256) set.delete(set.values().next().value!);
 }
 
+type TapResponse = { notification: { date?: number; request: { identifier: string; content: { data?: Record<string, unknown> } } } };
+function responseDeliveryKey(response: TapResponse): string {
+  const { request, date } = response.notification;
+  // Daily reminders reuse their schedule identifier. Date identifies
+  // this delivery, not the tap time; replay and live copies still match.
+  return request.identifier && typeof date === 'number' && Number.isFinite(date)
+    ? JSON.stringify([request.identifier, date]) : request.identifier;
+}
+
 export async function addNotificationTapListener(
   onTap: (url: string, roomId?: string) => void,
   options?: { isCurrent?: () => boolean; shouldReplayInitial?: () => boolean },
@@ -992,9 +994,9 @@ export async function addNotificationTapListener(
     let disposed = false;
     let sawLiveTap = false;
     const seen = new Set<string>();
-    const handle = (response: { notification: { request: { identifier: string; content: { data?: Record<string, unknown> } } } }, replay = false): boolean => {
+    const handle = (response: TapResponse, replay = false): boolean => {
       if (disposed || options?.isCurrent?.() === false) return false;
-      const identifier = response.notification.request.identifier;
+      const identifier = responseDeliveryKey(response);
       if (seen.has(identifier) || (replay && consumedStartupNotificationResponses.has(identifier))) return false;
       rememberNotificationResponse(seen, identifier);
       const data = response.notification.request.content.data;
@@ -1035,7 +1037,7 @@ export async function addNotificationTapListener(
     void Promise.resolve().then(() => module.getLastNotificationResponseAsync()).then(initial => {
       if (!initial || disposed || options?.isCurrent?.() === false) return;
       if (sawLiveTap || options?.shouldReplayInitial?.() === false) {
-        rememberNotificationResponse(consumedStartupNotificationResponses, initial.notification.request.identifier);
+        rememberNotificationResponse(consumedStartupNotificationResponses, responseDeliveryKey(initial));
         return;
       }
       handle(initial as never, true);

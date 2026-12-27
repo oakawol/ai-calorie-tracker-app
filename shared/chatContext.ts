@@ -323,43 +323,30 @@ export function buildChatContext(input: ChatContextInput): string {
   let windowWeightCount = 0;
   const lastFewWeights: WeightLog[] = [];
   const weightByDate = new Map<string, WeightLog>();
-  const collectWeight = (weight: WeightLog) => {
-    weightCount += 1;
-    if (!firstWeight) firstWeight = weight;
-    latestWeight = weight;
-    lastFewWeights.push(weight);
-    if (lastFewWeights.length > 5) lastFewWeights.shift();
-    if (weight.date >= windowStart) {
-      windowWeightCount += 1;
-      if (!windowFirstWeight) windowFirstWeight = weight;
-    }
-    if (weight.date >= oldestNeededDate && weight.date <= newestRecentDate && neededDates.has(weight.date)) {
-      weightByDate.set(weight.date, weight);
-    }
-  };
-  let weightsOrdered = true;
-  let previousWeightDate: string | undefined;
+  // Only five chronological rows enter the prompt. Bound that selection
+  // even if sync or manual edits supplied a long, unsorted history. Stable
+  // ties keep the first baseline and last same-day reading, as before.
   for (const weight of input.weights) {
-    if (weight.date > today || !finite(weight.weight) || weight.weight <= 0) continue;
-    if (previousWeightDate !== undefined && weight.date < previousWeightDate) {
-      weightsOrdered = false;
-      break;
+    const date = weight.date;
+    if (date > today || !finite(weight.weight) || weight.weight <= 0) continue;
+    weightCount += 1;
+    if (!firstWeight || date < firstWeight.date) firstWeight = weight;
+    if (!latestWeight || date >= latestWeight.date) latestWeight = weight;
+    if (date >= windowStart) {
+      windowWeightCount += 1;
+      if (!windowFirstWeight || date < windowFirstWeight.date) windowFirstWeight = weight;
     }
-    previousWeightDate = weight.date;
-    collectWeight(weight);
-  }
-  if (!weightsOrdered) {
-    weightCount = 0;
-    firstWeight = undefined;
-    latestWeight = undefined;
-    windowFirstWeight = undefined;
-    windowWeightCount = 0;
-    lastFewWeights.length = 0;
-    weightByDate.clear();
-    const sortedWeights = input.weights
-      .filter(weight => weight.date <= today && finite(weight.weight) && weight.weight > 0)
-      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    for (const weight of sortedWeights) collectWeight(weight);
+    if (date >= oldestNeededDate && date <= newestRecentDate && neededDates.has(date)) {
+      weightByDate.set(date, weight);
+    }
+    if (lastFewWeights.length === 5) {
+      if (date < lastFewWeights[0]!.date) continue;
+      lastFewWeights.shift();
+    }
+    let index = lastFewWeights.length;
+    while (index > 0 && date < lastFewWeights[index - 1]!.date) index -= 1;
+    if (index === lastFewWeights.length) lastFewWeights.push(weight);
+    else lastFewWeights.splice(index, 0, weight);
   }
 
   // Local clock plus day or night, so meal advice matches the user's moment.

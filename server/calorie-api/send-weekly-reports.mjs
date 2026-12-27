@@ -128,8 +128,13 @@ const sent = await runWeeklyReports({
     LEFT JOIN report_prefs ON report_prefs.user_id = users.id
     WHERE users.id = ? AND COALESCE(report_prefs.weekly_enabled, 1) = 1`).get(user.id) || null,
   markSent: (userId, weekKey, messageId) => {
-    db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, last_sent_week, last_message_id, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_sent_week = excluded.last_sent_week, last_message_id = excluded.last_message_id, updated_at = excluded.updated_at')
-      .run(userId, weekKey, messageId, Date.now());
+    // Delivery may settle after account deletion. Record an accepted email
+    // for a still-existing account only; do not recreate erased preferences.
+    db.prepare(`INSERT INTO report_prefs (user_id, weekly_enabled, last_sent_week, last_message_id, updated_at)
+      SELECT id, 1, ?, ?, ? FROM users WHERE id = ?
+      ON CONFLICT(user_id) DO UPDATE SET last_sent_week = excluded.last_sent_week,
+        last_message_id = excluded.last_message_id, updated_at = excluded.updated_at`)
+      .run(weekKey, messageId, Date.now(), userId);
   },
 });
 console.log(`Weekly reports sent: ${sent}`);

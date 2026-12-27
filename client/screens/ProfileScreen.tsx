@@ -45,7 +45,7 @@ const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) =>
 export default function ProfileScreen() {
   const focused = useIsFocused();
   useAppTheme();
-  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'todayDate', 'updateAppSettings', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
+  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'todayDate', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
   const pullRefresh = usePullRefresh();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
@@ -608,11 +608,12 @@ export default function ProfileScreen() {
             onValueChange={(value) => {
               void hapticStrongSelection();
               const ownerAtTap = n.user?.id;
-              void (async () => {
-                await n.updateProfile({ dynamicCalories: value });
+              // Both flags are already persisted by the same profile mutation.
+              void n.updateProfile({ dynamicCalories: value }).catch((error) => {
                 if (accountRef.current !== ownerAtTap) return;
-                await n.updateAppSettings({ dynamicCalories: value });
-              })().catch((error) => { if (accountRef.current === ownerAtTap) { setMessageIsError(true); setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); } });
+                setMessageIsError(true);
+                setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.');
+              });
             }}
             trackColor={{ true: C.green, false: C.line }}
             thumbColor="#FFFFFF"

@@ -1,3 +1,4 @@
+import { QUANTITY, quantityValue } from './numericQuantity';
 import type { FoodLog, IndianFood, Micronutrients } from './types';
 
 export interface MicroTarget { key: keyof Micronutrients; label: string; unit: string; rda: number; group: 'vitamins' | 'minerals' | 'other' }
@@ -164,7 +165,8 @@ export const LOW_MICRO_THRESHOLD_PCT = 70;
 function coverageLabel(coverage: number): string {
   if (coverage <= 0) return '0%';
   if (coverage < 0.01) return '<1%';
-  return Math.round(coverage * 100) + '%';
+  const rounded = Math.round(coverage * 100);
+  return coverage < 1 && rounded === 100 ? '>99%' : rounded + '%';
 }
 function servingMultiplier(entry: FoodLog): number {
   const match = entry.serving.match(/^\s*([\d.]+)\s*[×x]/i);
@@ -281,7 +283,7 @@ function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | un
 }
 
 interface IngredientClause { quantity: number; unit: string; phrase: string }
-const QUANTITY_PATTERN = '(?:(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))';
+const QUANTITY_PATTERN = `(${QUANTITY}|half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das)`;
 const WEIGHT_VOLUME_UNIT_PATTERN = '(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l)';
 const WEIGHT_VOLUME_UNITS = new Set([
   'g', 'gm', 'gms', 'gram', 'grams',
@@ -292,9 +294,9 @@ const WEIGHT_VOLUME_UNITS = new Set([
 const CLAUSE_REGEX = new RegExp(`^${QUANTITY_PATTERN}\\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?|servings?|portions?)?\\s+(.+)$`, 'i');
 const BARE_SERVING_REGEX = new RegExp(`^${QUANTITY_PATTERN}\\s*${WEIGHT_VOLUME_UNIT_PATTERN}$`, 'i');
 function parseClauseQuantity(match: RegExpMatchArray): number | null {
-  const quantity = match[1] && match[2] ? Number(match[1]) / Number(match[2])
-    : match[3] ? Number(match[3]) : NUMBER_WORDS[(match[4] ?? '').toLowerCase()] ?? NaN;
-  return Number.isFinite(quantity) && quantity > 0 && quantity <= 10000 ? quantity : null;
+  const token = match[1]!;
+  const quantity = NUMBER_WORDS[token.toLowerCase()] ?? quantityValue(token);
+  return quantity !== null && Number.isFinite(quantity) && quantity > 0 && quantity <= 10000 ? quantity : null;
 }
 function parseClause(raw: string): IngredientClause | null {
   const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
@@ -303,7 +305,7 @@ function parseClause(raw: string): IngredientClause | null {
   if (!match) return null;
   const quantity = parseClauseQuantity(match);
   if (quantity === null) return null;
-  return { quantity, unit: (match[5] ?? '').toLowerCase(), phrase: match[6] ?? '' };
+  return { quantity, unit: (match[2] ?? '').toLowerCase(), phrase: match[3] ?? '' };
 }
 function parseBareWeightVolume(raw: string): IngredientClause | null {
   const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
@@ -312,7 +314,7 @@ function parseBareWeightVolume(raw: string): IngredientClause | null {
   if (!match) return null;
   const quantity = parseClauseQuantity(match);
   if (quantity === null) return null;
-  return { quantity, unit: (match[5] ?? '').toLowerCase(), phrase: '' };
+  return { quantity, unit: (match[2] ?? '').toLowerCase(), phrase: '' };
 }
 function clauseGrams(clause: IngredientClause, food: IndianFood): number | null {
   const unit = clause.unit;
@@ -345,6 +347,11 @@ function clauseGrams(clause: IngredientClause, food: IndianFood): number | null 
     return q * (unitMatch && food.serving_grams > 0 ? food.serving_grams / (count > 0 ? count : 1) : 240);
   }
   if (['handful', 'handfuls'].includes(unit)) return q * (food.serving_grams > 0 ? food.serving_grams : 25);
+  // An explicit serving is the catalogue serving, even for a nut with a
+  // separate per-piece weight, or a serving described as a handful.
+  if (['serving', 'servings', 'portion', 'portions'].includes(unit)) {
+    return food.serving_grams > 0 ? q * food.serving_grams : null;
+  }
   if (PIECE_GRAMS[food.id]) return q * PIECE_GRAMS[food.id]!;
   if (/handful/i.test(food.serving_label)) return null;
   if (food.serving_grams <= 0) return null;
@@ -353,7 +360,6 @@ function clauseGrams(clause: IngredientClause, food: IndianFood): number | null 
   // A bare count with no unit reads as pieces only when the serving label
   // itself counts pieces. Unknown piece weight stays unknown so coverage
   // shows partial instead of inventing a full serving per piece.
-  if (['serving', 'servings', 'portion', 'portions'].includes(unit)) return q * food.serving_grams;
   const pieceCount = food.serving_label.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|slices?)/i);
   const pieceUnit = ['piece', 'pieces', 'pc', 'pcs', 'slice', 'slices'].includes(unit);
   if (pieceUnit || (unit === '' && pieceCount)) {
@@ -538,12 +544,14 @@ function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
 }
 
 export function microSummary(entries: readonly FoodLog[], catalogue: readonly IndianFood[] = EMPTY_CATALOGUE): MicroSummary {
-  const index = catalogueIndex(catalogue);
+  // A fresh or empty day has no ingredients to match. Do not build its
+  // full offline alias index just to render the empty summary.
+  let index: CatalogueIndex | undefined;
   const totals = new Map<NutrientKey, number>();
   const coverageTotals = new Map<NutrientKey, number>();
   let matched = 0;
   for (const entry of entries) {
-    const { values, coverage, hasValues } = entryEstimate(entry, index);
+    const { values, coverage, hasValues } = entryEstimate(entry, index ??= catalogueIndex(catalogue));
     if (hasValues) matched += 1;
     for (const target of MICRO_TARGETS) {
       const value = values[target.key];
@@ -569,7 +577,9 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       exactPct,
       pctLabel: percentLabel(exactPct, known && coverage < 1),
       known,
-      coveragePct: Math.round(coverage * 1000) / 10,
+      // Consumers use 100 as complete (including the native widget).
+      // Do not round a nonzero missing fraction into a claim of certainty.
+      coveragePct: coverage === 1 ? 100 : Math.min(99.9, Math.round(coverage * 1000) / 10),
       coverageLabel: coverageLabel(coverage),
     };
   });
@@ -610,8 +620,10 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     .sort(byLowest)
     .slice(0, Math.max(0, 4 - lowVitamins.length - lowMinerals.length));
   const low = entries.length ? [...lowVitamins, ...lowMinerals, ...lowFill] : [];
-  const coveragePct = rows.length
+  const roundedCoverage = rows.length
     ? Math.round(rows.reduce((sum, row) => sum + row.coveragePct, 0) / rows.length) : 0;
+  const coveragePct = roundedCoverage === 100 && rows.some(row => row.coveragePct < 100)
+    ? 99 : roundedCoverage;
   return {
     rows,
     vitaminsPct: groupPct('vitamins'),

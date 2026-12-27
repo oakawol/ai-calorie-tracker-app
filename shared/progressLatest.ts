@@ -63,9 +63,25 @@ export function newestProgressPhotos(
   photos: readonly ProgressPhoto[],
   limit = 6,
 ): ProgressPhoto[] {
-  return photos
-    .map((photo, index) => ({ photo, index }))
-    .sort((a, b) => b.photo.date.localeCompare(a.photo.date) || b.index - a.index)
-    .slice(0, Math.max(0, limit))
-    .map(entry => entry.photo);
+  const count = Math.min(photos.length, Math.trunc(limit));
+  if (!(count > 0)) return [];
+  // Large non-gallery requests still sort in O(n log n). Starting in reverse
+  // insertion order gives same-date photos their existing newest-first tie.
+  if (count > 24) {
+    return photos.slice().reverse().sort((a, b) => b.date.localeCompare(a.date)).slice(0, count);
+  }
+  // The Progress grid needs six tiles, even when years of photos exist.
+  // Retain at most count references; an older row costs only one comparison.
+  const newest: ProgressPhoto[] = [];
+  for (let i = photos.length - 1; i >= 0; i--) {
+    const photo = photos[i]!;
+    if (newest.length === count) {
+      if (photo.date.localeCompare(newest[count - 1]!.date) <= 0) continue;
+      newest.pop();
+    }
+    let at = newest.length;
+    while (at > 0 && photo.date.localeCompare(newest[at - 1]!.date) > 0) at--;
+    newest.splice(at, 0, photo);
+  }
+  return newest;
 }

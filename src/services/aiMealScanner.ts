@@ -2,8 +2,9 @@ import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { cleanIngredientEstimates, dropImpossibleOptionalNutrients, ingredientTotals, isTrueZeroDrink, normalizeEstimateIngredients, parseScannerNumber } from '../../shared/ingredientEstimate';
 import { cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstimate, mergePacketSearchEstimate, packetIdentityMatches, packetSearchPrompt, packetTextIncludes, preserveHomeMealEstimate, preserveMixedPacketEstimate } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
+import { runUntilInterrupted, TransportInterrupted } from '../lib/requestDeadline';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
-import { fetchOpenAiChatCompletions } from '../lib/openAiChat';
+import { discardResponseBody, fetchOpenAiChatCompletions } from '../lib/openAiChat';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
 import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
@@ -403,6 +404,10 @@ const PACKET_SEARCH_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 
 const geminiEndpoint = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 90000;
+const PHOTO_TIMEOUT_MESSAGE = 'Meal scanning timed out. Please try again.';
+function assertPhotoActive(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error(PHOTO_TIMEOUT_MESSAGE);
+}
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
@@ -469,7 +474,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, signal: AbortSignal, prompt: string, model: string, requireIngredients: boolean): Promise<ScannerEstimate> {
+function ownKeyScanBody(images: ScanPhotoInput[], prompt: string): string {
   const body = JSON.stringify({
     contents: [{ role: 'user', parts: [
       { text: prompt },
@@ -481,6 +486,10 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
     generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseJsonSchema: RESPONSE_SCHEMA },
   });
   if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
+  return body;
+}
+
+async function scanWithOwnKeyModel(body: string, apiKey: string, signal: AbortSignal, model: string, requireIngredients: boolean): Promise<ScannerEstimate> {
   let response: Response;
   try {
     response = await fetch(geminiEndpoint(model), {
@@ -490,6 +499,8 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
     if (signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
     throw geminiStopError('connection', 'Could not reach the meal scanner. Check your connection and try again.');
   }
+  if (signal.aborted || !response.ok) discardResponseBody(response);
+  assertPhotoActive(signal);
   // Never echo the upstream error body: it may include user or credential data.
   if (!response.ok) {
     if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this scan. Check your AI Studio key and its API permissions in Profile.');
@@ -500,6 +511,7 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
   let tooLarge = false;
   try {
     const text = await response.text();
+    assertPhotoActive(signal);
     if (text.length > 262144) {
       tooLarge = true;
       throw new Error('Response too large');
@@ -594,20 +606,22 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
     ? estimate.ingredients?.find(item => packetTextIncludes(item.name, estimate.brand))?.name
     : undefined;
   const searchEstimate = componentName ? { ...estimate, food_name: componentName } : estimate;
+  assertPhotoActive(signal);
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [
+      ...images.flatMap((image, index) => [
+        { text: imageRoleLabel(image, index) },
+        { inlineData: { mimeType: image.mimeType, data: image.base64 } },
+      ]),
+      { text: packetSearchPrompt(searchEstimate, kind) },
+    ] }],
+    tools: [{ google_search: {} }],
+    generationConfig: { temperature: 0, maxOutputTokens: 2000 },
+  });
+  if (body.length > MAX_BODY_BYTES) return gateUnsearchedPacket(estimate, kind);
   for (const model of PACKET_SEARCH_MODELS) {
+    assertPhotoActive(signal);
     try {
-      const body = JSON.stringify({
-        contents: [{ role: 'user', parts: [
-          ...images.flatMap((image, index) => [
-            { text: imageRoleLabel(image, index) },
-            { inlineData: { mimeType: image.mimeType, data: image.base64 } },
-          ]),
-          { text: packetSearchPrompt(searchEstimate, kind) },
-        ] }],
-        tools: [{ google_search: {} }],
-        generationConfig: { temperature: 0, maxOutputTokens: 2000 },
-      });
-      if (body.length > MAX_BODY_BYTES) return gateUnsearchedPacket(estimate, kind);
       let response: Response;
       try {
         response = await fetch(geminiEndpoint(model), {
@@ -621,10 +635,13 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
         // Stop searching and keep the unknown values unknown.
         break;
       }
+      if (signal.aborted || !response.ok) discardResponseBody(response);
+      assertPhotoActive(signal);
       // A rejected key or empty quota is the same for every model.
       if (geminiStatusStopsRetry(response.status)) break;
       if (!response.ok) continue;
       const text = await response.text();
+      assertPhotoActive(signal);
       if (text.length > 262144) continue;
       const payload: unknown = JSON.parse(text);
       const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
@@ -669,9 +686,10 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
 }
 
 async function scanWithOwnKey(images: ScanPhotoInput[], apiKey: string, signal: AbortSignal, prompt: string, retryLabel: string, requireIngredients: boolean): Promise<ScannerEstimate> {
+  const body = ownKeyScanBody(images, prompt); // Reuse the exact image envelope on model fallback.
   let lastError: unknown;
   for (const model of GEMINI_MODELS) {
-    try { return await scanWithOwnKeyModel(images, apiKey, signal, prompt, model, requireIngredients); }
+    try { return await scanWithOwnKeyModel(body, apiKey, signal, model, requireIngredients); }
     catch (error) {
       if ((error as { code?: string })?.code === 'photo_not_food') throw error;
       // Auth, quota and connection answers cannot change on the
@@ -734,49 +752,42 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
 }
 
 async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: Record<string, unknown>, retryLabel: string, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
-  validateImages(images);
-  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) controller.abort();
-  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    const checked = <T,>(value: T): T => {
-      if (controller.signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
-      return value;
-    };
-    checked(undefined);
+  return runUntilInterrupted(async (signal, check) => {
+    validateImages(images);
+    const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
+    check();
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
-      return checked(cleanPhotoEstimate(gateUnsearchedPacket(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo')), String(serverBody.kind ?? 'photo')));
+      const kind = String(serverBody.kind ?? 'photo');
+      const estimate = await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, signal, prompt, kind === 'photo');
+      check();
+      return cleanPhotoEstimate(gateUnsearchedPacket(estimate, kind), kind);
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
       const kind = String(serverBody.kind ?? 'photo');
-      const estimate = checked(await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, kind === 'photo'));
-      return checked(cleanPhotoEstimate(await enrichEstimateWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind));
+      const estimate = await scanWithOwnKey(images, apiKey, signal, prompt, retryLabel, kind === 'photo');
+      check();
+      const enriched = await enrichEstimateWithOwnKeyPacketSearch(estimate, images, apiKey, signal, kind);
+      check();
+      return cleanPhotoEstimate(enriched, kind);
     }
     // Server scanner mode goes to the private calorie API. Provider keys stay
     // server side and the Oakawol email session is required.
-    const first = images[0]!;
     const data = await oracleScannerRequest('/scanner/photo', {
-      imageBase64: first.base64,
-      mimeType: first.mimeType,
       ...(images.length > 1 ? {
         images: images.map(image => ({
           imageBase64: image.base64,
           mimeType: image.mimeType,
           role: image.role,
         })),
-      } : {}),
+      } : { imageBase64: images[0]!.base64, mimeType: images[0]!.mimeType }),
       ...serverBody,
-    }, controller.signal);
-    return checked(cleanPhotoEstimate(validateEstimate(data, { requireIngredients: String(serverBody.kind ?? 'photo') === 'photo', stripIngredients: String(serverBody.kind ?? 'photo') !== 'photo', origin: 'server', kind: String(serverBody.kind ?? 'photo') }), String(serverBody.kind ?? 'photo')));
-  } finally {
-    clearTimeout(timeout);
-    externalSignal?.removeEventListener('abort', abortFromCaller);
-  }
+    }, signal);
+    check();
+    const kind = String(serverBody.kind ?? 'photo');
+    return cleanPhotoEstimate(validateEstimate(data, { requireIngredients: kind === 'photo', stripIngredients: kind !== 'photo', origin: 'server', kind }), kind);
+  }, REQUEST_TIMEOUT_MS, externalSignal, PHOTO_TIMEOUT_MESSAGE);
 }
 
 async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, serverBody: Record<string, unknown>, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
@@ -795,87 +806,88 @@ const IDENTITY_SCHEMA = {
 };
 
 /** Stage one only: name and one line. Stage two still owns every macro. */
-export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/jpeg', signal?: AbortSignal): Promise<ScannerIdentity | null> {
-  const images = [{ base64: imageBase64, mimeType }];
-  validateImages(images);
-  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  const abortFromCaller = () => controller.abort();
-  if (signal?.aborted) controller.abort();
-  else signal?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    if (controller.signal.aborted) return null;
-    if (mode === 'proxy') {
-      const data = await oracleScannerRequest('/scanner/identity', { imageBase64, mimeType }, controller.signal);
-      return controller.signal.aborted ? null : cleanScannerIdentity(data);
-    }
-    if (mode === 'openai') {
-      if (!openAiKey) return null;
-      const baseUrl = validOpenAiBaseUrl(openAiBaseUrl);
-      const model = openAiModel.trim();
-      if (!baseUrl || !model || model.length > MAX_OPENAI_MODEL_LENGTH) return null;
-      const response = await fetchOpenAiChatCompletions({
-        baseUrl, key: openAiKey, signal: controller.signal, tokenLimit: 512,
-        body: {
-          model, response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: [
-            { type: 'text', text: SCANNER_IDENTITY_PROMPT },
-            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
-          ] }],
-        },
-      }).catch(() => null);
-      if (!response?.ok || controller.signal.aborted) return null;
-      let payload: unknown = null;
-      try { payload = JSON.parse(response.text); } catch { payload = null; }
-      const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
-      const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : null;
-      const content = openAiContentText(message?.content).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      try { return cleanScannerIdentity(JSON.parse(content)); } catch { return null; }
-    }
-    if (!apiKey) return null;
-    for (const model of GEMINI_MODELS) {
-      if (controller.signal.aborted) return null;
-      let response: Response;
-      try {
-        response = await fetch(geminiEndpoint(model), {
-          method: 'POST', signal: controller.signal,
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: SCANNER_IDENTITY_PROMPT }, { inlineData: { mimeType, data: imageBase64 } }] }],
-            generationConfig: { maxOutputTokens: 220, responseMimeType: 'application/json', responseJsonSchema: IDENTITY_SCHEMA },
-          }),
-        });
-      } catch {
-        // Identity is optional. A dead connection ends it here and
-        // the main scan surfaces the exact connection message.
-        return null;
+export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/jpeg', externalSignal?: AbortSignal): Promise<ScannerIdentity | null> {
+  // Invalid images and credential read errors stay explicit; optional provider failures and deadlines return null.
+  if (externalSignal?.aborted) return null;
+  validateImages([{ base64: imageBase64, mimeType }]);
+  return runUntilInterrupted(async (signal, check) => {
+    const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
+    check();
+    try {
+      if (mode === 'proxy') {
+        const data = await oracleScannerRequest('/scanner/identity', { imageBase64, mimeType }, signal);
+        return signal.aborted ? null : cleanScannerIdentity(data);
       }
-      // A rejected key or empty quota ends identity too. The main
-      // scan still runs and shows the exact auth or quota reason.
-      if (geminiStatusStopsRetry(response.status)) return null;
-      try {
-        if (!response.ok) continue;
-        const payload: unknown = await response.json().catch(() => null);
-        if (controller.signal.aborted) return null;
-        const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
-        const content = isRecord(candidates[0]) && isRecord(candidates[0].content) ? candidates[0].content : null;
-        const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
-        const answer = parts.filter(part => isRecord(part) && part.thought !== true)
-          .map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('');
-        const identity = cleanScannerIdentity(JSON.parse(answer));
-        if (identity) return identity;
-      } catch {
-        if (controller.signal.aborted) return null;
+      if (mode === 'openai') {
+        if (!openAiKey) return null;
+        const baseUrl = validOpenAiBaseUrl(openAiBaseUrl);
+        const model = openAiModel.trim();
+        if (!baseUrl || !model || model.length > MAX_OPENAI_MODEL_LENGTH) return null;
+        const response = await fetchOpenAiChatCompletions({
+          baseUrl, key: openAiKey, signal: signal, tokenLimit: 512,
+          body: {
+            model, response_format: { type: 'json_object' },
+            messages: [{ role: 'user', content: [
+              { type: 'text', text: SCANNER_IDENTITY_PROMPT },
+              { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+            ] }],
+          },
+        }).catch(() => null);
+        if (!response?.ok || signal.aborted) return null;
+        let payload: unknown = null;
+        try { payload = JSON.parse(response.text); } catch { payload = null; }
+        const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
+        const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : null;
+        const content = openAiContentText(message?.content).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        try { return cleanScannerIdentity(JSON.parse(content)); } catch { return null; }
       }
+      if (!apiKey) return null;
+      const body = JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: SCANNER_IDENTITY_PROMPT }, { inlineData: { mimeType, data: imageBase64 } }] }],
+        generationConfig: { maxOutputTokens: 220, responseMimeType: 'application/json', responseJsonSchema: IDENTITY_SCHEMA },
+      });
+      for (const model of GEMINI_MODELS) {
+        if (signal.aborted) return null;
+        let response: Response;
+        try {
+          response = await fetch(geminiEndpoint(model), {
+            method: 'POST', signal: signal,
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body,
+          });
+        } catch {
+          // Identity is optional. A dead connection ends it here and
+          // the main scan surfaces the exact connection message.
+          return null;
+        }
+        if (signal.aborted || !response.ok) discardResponseBody(response);
+        if (signal.aborted) return null;
+        // A rejected key or empty quota ends identity too. The main
+        // scan still runs and shows the exact auth or quota reason.
+        if (geminiStatusStopsRetry(response.status)) return null;
+        try {
+          if (!response.ok) continue;
+          const payload: unknown = await response.json().catch(() => null);
+          if (signal.aborted) return null;
+          const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
+          const content = isRecord(candidates[0]) && isRecord(candidates[0].content) ? candidates[0].content : null;
+          const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
+          const answer = parts.filter(part => isRecord(part) && part.thought !== true)
+            .map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('');
+          const identity = cleanScannerIdentity(JSON.parse(answer));
+          if (identity) return identity;
+        } catch {
+          if (signal.aborted) return null;
+        }
+      }
+      return null;
+    } catch {
+      return null;
     }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener('abort', abortFromCaller);
-  }
+  }, 15000, externalSignal).catch(error => {
+    if (error instanceof TransportInterrupted) return null;
+    throw error;
+  });
 }
 
 export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string, signal?: AbortSignal): Promise<ScannerEstimate> {

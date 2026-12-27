@@ -13,7 +13,7 @@ import {
   paceMinPerKm, stepsRangeWindow, sumNullable,
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
-import { sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
+import { sleepContinuationEnd, sleepMinutesForWakeDate } from '../../shared/sleepIntervals';
 import { HEALTH_EXTRA_NUTRIENT_TYPES, healthExtraNutrientValues } from '../../shared/healthMealExport';
 import { appleHealthWriteState } from '../../shared/healthStatus';
 export type { StepsBucket, StepsDetail, StepsRange, WalkingSession } from '../../shared/stepsDetail';
@@ -62,14 +62,12 @@ const optInInFlight = new Map<string, Promise<boolean>>();
 const primeReadsInFlight = new Map<string, object>();
 const statusInFlight = new Map<string, Promise<HealthStatus>>();
 const summaryInFlight = new Map<string, Promise<HealthSummary>>();
-const summaryVersion = new Map<string, number>();
 // Short owner and date keyed summary cache. Tab switches and focus
 // returns inside the window reuse one native read. Android keeps its
 // own cache in healthConnect so background steps share it too.
 const SUMMARY_CACHE_MS = 30 * 1000;
 const summaryCache = new Map<string, { value: HealthSummary; at: number }>();
 const stepsWindowInFlight = new Map<string, Promise<number | null>>();
-const stepsWindowVersion = new Map<string, number>();
 const stepsWindowCache = new Map<string, { value: number | null; at: number }>();
 // Invalidate on native completion, not when an export merely enters the queue:
 // a concurrent read may still observe the old native sample while a write awaits.
@@ -208,11 +206,20 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 }
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
-export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean }): Promise<HealthSummary> {
+export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean; stepsOnly?: boolean }): Promise<HealthSummary> {
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId, options);
   const key = `${scope(accountId)}:${date}`;
+  if (options?.stepsOnly) {
+    const pending = summaryInFlight.get(key);
+    if (!options.fresh && pending) return pending;
+    const known = summaryCache.get(key);
+    if (!options.fresh && known && Date.now() - known.at < SUMMARY_CACHE_MS) return Promise.resolve(known.value);
+    const { startDate, endDate } = dateRange(date);
+    return readHealthStepsWindow(startDate, endDate, accountId, options).then(steps => ({ date, steps, activeCalories: null, weightKg: null, sleepMinutes: null }));
+  }
   if (options?.fresh) {
-    bumpVersion(summaryVersion, key);
+    // Removing the old promise revokes its ability to publish, even if
+    // it finishes after this replacement has already cleared itself.
     summaryCache.delete(key);
     summaryInFlight.delete(key);
   }
@@ -220,11 +227,11 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
     const cached = summaryCache.get(key);
     if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
   }
-  const version = summaryVersion.get(key) ?? 0;
   return dedupeHealth(summaryInFlight, key, async current => {
-    const value = await readHealthSummaryOnce(date, accountId);
-    if (!current() || (summaryVersion.get(key) ?? 0) !== version) throw new Error('Health summary read superseded');
-    summaryCache.set(key, { value, at: Date.now() });
+    const { value, complete, stepsAt } = await readHealthSummaryOnce(date, accountId, !options?.fresh);
+    if (!current()) throw new Error('Health summary read superseded');
+    if (!complete) return value; // Retry transient per-metric failures on the next read.
+    summaryCache.set(key, { value, at: stepsAt ?? Date.now() });
     while (summaryCache.size > 32) {
       const oldest = summaryCache.keys().next().value;
       if (oldest === undefined) break;
@@ -233,19 +240,33 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
     return value;
   });
 }
-async function readHealthSummaryOnce(date: string, accountId?: string): Promise<HealthSummary> {
+async function readHealthSummaryOnce(date: string, accountId: string | undefined, reuseSteps: boolean): Promise<{ value: HealthSummary; complete: boolean; stepsAt?: number }> {
   const range = dateRange(date); const module = await connected(accountId);
-  if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
+  if (!module) return { value: { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null }, complete: true };
   // Wide query with no clipping. Sleep is attributed by wake
   // time in the shared helper so a full day sleep after a night
   // shift and a full early evening sleep both count whole.
   const sleepStart = new Date(range.startDate.getTime() - 2 * 24 * 60 * 60 * 1000);
-  const sleepEnd = range.endDate;
-  const [steps, energy, weight, sleep] = await Promise.all([
-    module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], { unit: 'count', filter: { date: range } }),
+  const sleepEnd = sleepContinuationEnd(range.endDate);
+  const stepKey = `${scope(accountId)}:${range.startDate.getTime()}:${range.endDate.getTime()}`;
+  const knownSteps = reuseSteps ? stepsWindowCache.get(stepKey) : undefined;
+  const recentSteps = knownSteps && Date.now() - knownSteps.at < SUMMARY_CACHE_MS ? knownSteps : undefined;
+  const [stepsRead, energyRead, weightRead, sleepRead] = await Promise.allSettled([
+    recentSteps
+      ? Promise.resolve(recentSteps.value)
+      : module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], { unit: 'count', filter: { date: range } }).then(value => nonnegative(value.sumQuantity?.quantity)),
     module.queryStatisticsForQuantity(READ_TYPES[1], ['cumulativeSum'], { unit: 'kcal', filter: { date: range } }),
     module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 1, ascending: false, filter: { date: range } }),
-    module.queryCategorySamples(EXTRA_READ_TYPES[0], { limit: 0, ascending: true, filter: { date: { startDate: sleepStart, endDate: sleepEnd, strictStartDate: true, strictEndDate: true } } }).catch(() => []),  ]);
+    module.queryCategorySamples(EXTRA_READ_TYPES[0], { limit: 0, ascending: true, filter: { date: { startDate: sleepStart, endDate: sleepEnd, strictStartDate: true, strictEndDate: false } } }),
+  ]);
+  // A failed weight/energy read must not discard steps or sleep that
+  // HealthKit really returned. A total provider failure is still an
+  // error, and a partially successful read is never cached as complete.
+  const steps = stepsRead.status === 'fulfilled' ? stepsRead.value : null;
+  const energy = energyRead.status === 'fulfilled' ? energyRead.value : null;
+  const weight = weightRead.status === 'fulfilled' ? weightRead.value : [];
+  const sleep = sleepRead.status === 'fulfilled' ? sleepRead.value : [];
+  const complete = [stepsRead, energyRead, weightRead, sleepRead].every(read => read.status === 'fulfilled');
   const asleep = sleep.filter(sample => [1, 3, 4, 5].includes(Number(sample.value)));
   const raw = (sample: typeof asleep[number]) => ({
     start: sample.startDate.getTime(),
@@ -256,7 +277,14 @@ async function readHealthSummaryOnce(date: string, accountId?: string): Promise<
   // counts on the day that nap ends.
   const stagedIntervals = asleep.filter(sample => Number(sample.value) >= 3).map(raw);
   const genericIntervals = asleep.filter(sample => Number(sample.value) === 1).map(raw);
-  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: sleepMinutesForWakeDate(stagedIntervals, genericIntervals, range.startDate.getTime(), range.endDate.getTime()) };
+  const sleepMinutes = sleepMinutesForWakeDate(stagedIntervals, genericIntervals, range.startDate.getTime(), range.endDate.getTime());
+  if (stepsRead.status === 'rejected' && energyRead.status === 'rejected'
+    && weightRead.status === 'rejected' && sleepMinutes === null) throw stepsRead.reason;
+  return { value: {
+    date, steps, activeCalories: nonnegative(energy?.sumQuantity?.quantity),
+    weightKg: nonnegative(weight[0]?.quantity),
+    sleepMinutes,
+  }, complete, stepsAt: recentSteps?.at };
 }
 export function readHealthStepsWindow(
   start: Date,
@@ -267,13 +295,11 @@ export function readHealthStepsWindow(
   if (Platform.OS === 'android') return readHealthConnectStepsWindow(start, end, accountId, options);
   const key = `${scope(accountId)}:${start.getTime()}:${end.getTime()}`;
   if (options?.fresh) {
-    bumpVersion(stepsWindowVersion, key);
     stepsWindowCache.delete(key);
     stepsWindowInFlight.delete(key);
   }
   const cached = stepsWindowCache.get(key);
   if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
-  const version = stepsWindowVersion.get(key) ?? 0;
   return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
@@ -282,7 +308,7 @@ export function readHealthStepsWindow(
       filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } },
     });
     const value = nonnegative(steps.sumQuantity?.quantity);
-    if (!current() || (stepsWindowVersion.get(key) ?? 0) !== version) return null;
+    if (!current()) return null;
     stepsWindowCache.set(key, { value, at: Date.now() });
     while (stepsWindowCache.size > 32) {
       const oldest = stepsWindowCache.keys().next().value;
@@ -297,14 +323,15 @@ async function readHealthWeightsRaw(days = 90, accountId?: string): Promise<Weig
   if (Platform.OS === 'android') return readHealthConnectWeights(days, accountId);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Apple Health weights.');
   const module = await connected(accountId); if (!module) return [];
-  const end = dateRange(localDate()).endDate; const start = dateRange(shiftDate(localDate(), 1 - days)).startDate;
+  const today = localDate();
+  const end = dateRange(today).endDate; const start = dateRange(shiftDate(today, 1 - days)).startDate;
   const samples = await module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 0, ascending: false, filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } } });
   const dates = new Map<string, WeightLog>();
   for (const sample of samples) {
     if (String(sample.metadata.HKSyncIdentifier ?? '').startsWith('reshape:') || sample.sourceRevision.source.bundleIdentifier === 'app.reshape.nutrition') continue;
     if (!Number.isFinite(sample.quantity) || sample.quantity < 30 || sample.quantity > 400) continue;
     const date = localDate(sample.startDate);
-    if (date > localDate() || dates.has(date)) continue;
+    if (date > today || dates.has(date)) continue;
     dates.set(date, { id: `health-${sha256(sample.uuid).slice(0, 32)}`, date, weight: Math.round(sample.quantity * 1000) / 1000, note: `Imported from Apple Health (${sample.uuid})` });
   }
   return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -370,9 +397,20 @@ export async function readHealthWeights(days = 90, accountId?: string): Promise<
   // complete. Filter against the current markers after the query,
   // not the snapshot taken before it started.
   const tombstones = await readWeightTombstones(accountId);
-  if (!tombstones.length) return imported;
-  return imported.filter(entry => !tombstones.some(item => item.date === entry.date
-    && (item.weight === undefined || Math.abs(item.weight - entry.weight) < 0.001)));
+  if (!tombstones.length || !imported.length) return imported;
+  // One bucket per date, retaining historical duplicate markers and the
+  // original weight tolerance. A 90-day sync need not scan deletions
+  // for every unrelated date in the account history.
+  const matches = (item: WeightTombstone, entry: WeightLog) => item.weight === undefined || Math.abs(item.weight - entry.weight) < 0.001;
+  if (imported.length === 1 || tombstones.length <= 3) {
+    return imported.filter(entry => !tombstones.some(item => item.date === entry.date && matches(item, entry)));
+  }
+  const byDate = new Map<string, WeightTombstone[]>();
+  for (const item of tombstones) {
+    const entries = byDate.get(item.date);
+    if (entries) entries.push(item); else byDate.set(item.date, [item]);
+  }
+  return imported.filter(entry => !byDate.get(entry.date)?.some(item => matches(item, entry)));
 }
 /**
  * Native steps detail. iOS buckets come from HKStatisticsCollectionQuery

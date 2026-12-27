@@ -300,25 +300,32 @@ function solveEchoCoefficients(matrix: number[][], vector: number[]): number[] {
  * colour, fractional delay and short room reflections. Normal user words
  * stay in the residual and interrupt at once. No wake word is involved.
  */
-export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array, fast = false): EchoSubtractionResult {
+export function subtractEchoReference(
+  mic: Uint8Array, reference: Uint8Array, fast = false,
+): EchoSubtractionResult {
+  const originalLevel = pcm16Level(mic);
+  const sampleCount = Math.floor(mic.length / 2);
+  if (sampleCount < 160 || Math.floor(reference.length / 2) < sampleCount || originalLevel.rms < 0.004) {
+    return { bytes: mic, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
+  }
   const micSamples = pcm16Samples(mic);
   const referenceSamples = pcm16Samples(reference);
-  const originalLevel = pcm16Level(mic);
-  if (micSamples.length < 160 || referenceSamples.length < micSamples.length || originalLevel.rms < 0.004) {
-    return { bytes: mic, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
+  const stride = fast ? 4 : 2;
+  // Every delay candidate compares against exactly the same microphone frame.
+  let micEnergy = 0;
+  for (let index = 0; index < micSamples.length; index += stride) {
+    const value = micSamples[index] ?? 0;
+    micEnergy += value * value;
   }
   const maxOffset = referenceSamples.length - micSamples.length;
   const singleTapScore = (offset: number) => {
     let dot = 0;
     let referenceEnergy = 0;
-    let micEnergy = 0;
-    const stride = fast ? 4 : 2;
     for (let index = 0; index < micSamples.length; index += stride) {
       const micValue = micSamples[index] ?? 0;
       const referenceValue = referenceSamples[offset + index] ?? 0;
       dot += micValue * referenceValue;
       referenceEnergy += referenceValue * referenceValue;
-      micEnergy += micValue * micValue;
     }
     if (!referenceEnergy || !micEnergy) return 0;
     const gain = dot / referenceEnergy;
@@ -355,11 +362,12 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array, fa
   const size = taps.length;
   const matrix = Array.from({ length: size }, () => new Array<number>(size).fill(0));
   const vector = new Array<number>(size).fill(0);
-  let micEnergy = 0;
-  for (let index = 0; index < micSamples.length; index += fast ? 4 : 2) {
+  const values = new Array<number>(size);
+  for (let index = 0; index < micSamples.length; index += stride) {
     const micValue = micSamples[index] ?? 0;
-    micEnergy += micValue * micValue;
-    const values = taps.map(tap => referenceSamples[bestOffset + tap + index] ?? 0);
+    for (let row = 0; row < size; row += 1) {
+      values[row] = referenceSamples[bestOffset + (taps[row] ?? 0) + index] ?? 0;
+    }
     for (let row = 0; row < size; row += 1) {
       vector[row] = (vector[row] ?? 0) + micValue * (values[row] ?? 0);
       for (let column = row; column < size; column += 1) {
@@ -388,7 +396,7 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array, fa
     residualSamples[index] = residual;
     residualEnergy += residual * residual;
   }
-  const fullMicEnergy = micEnergy * (fast ? 4 : 2);
+  const fullMicEnergy = micEnergy * stride;
   const explained = fullMicEnergy > 0 ? 1 - residualEnergy / fullMicEnergy : 0;
   const correlation = Math.sqrt(Math.max(0, Math.min(1, explained)));
   if (correlation < 0.30) {

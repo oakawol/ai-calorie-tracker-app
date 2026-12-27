@@ -117,6 +117,7 @@ export default function ChatNotificationBridge() {
         if (cancelled) return;
         navigationIntent += 1;
         if (roomId) stampPendingRoom(roomId);
+        else if (peekPendingChatRoomEntry()) setPendingChatRoom(null);
         router.navigate(url as never);
       }, { isCurrent: () => !cancelled, shouldReplayInitial: () => !cancelled && navigationIntent === 0 })
       .then(fn => {
@@ -139,6 +140,7 @@ export default function ChatNotificationBridge() {
       if (!parsed) return;
       navigationIntent += 1;
       if (parsed.roomId) stampPendingRoom(parsed.roomId);
+      else if (peekPendingChatRoomEntry()) setPendingChatRoom(null);
       router.navigate('/chat' as never);
     };
     const initialIntent = navigationIntent;

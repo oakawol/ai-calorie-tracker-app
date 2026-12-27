@@ -25,7 +25,7 @@ async function readStoredJson(): Promise<string | null> {
   if (storedJson !== undefined) return storedJson;
   storedRead ??= AsyncStorage.getItem(CACHE_KEY)
     .then(raw => { storedJson = raw; return raw; })
-    .catch(() => { storedJson = null; return null; })
+    .catch(() => null) // A temporary storage failure does not mean the offline copy is missing.
     .finally(() => { storedRead = null; });
   return storedRead;
 }
@@ -67,10 +67,12 @@ async function fetchIndoreWeather(force: boolean, controller: AbortController, s
 }
 
 export function getIndoreWeather(force = false): Promise<WeatherData> {
+  // A resume or timer tick during an explicit refresh shares that fresh
+  // result instead of making an older cached reading look current again.
+  if (inFlight && (!force || inFlight.force)) return inFlight.job;
   if (!force && memory && Date.now() - memory.fetchedAt < WEATHER_MEMORY_MS) {
     return Promise.resolve(memory.weather);
   }
-  if (inFlight && (!force || inFlight.force)) return inFlight.job;
   const previous = inFlight && force && !inFlight.force ? inFlight : null;
   const controller = new AbortController();
   const seq = ++fetchSeq;

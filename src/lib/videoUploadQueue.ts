@@ -283,7 +283,21 @@ async function api(
   timeoutMs = VIDEO_API_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
-  const token = await oracleSessionToken();
+  // Secure storage may never settle after a foreground transition. Bound
+  // that wait separately: the long completion deadline is only for server
+  // processing. A token arriving after the race cannot start a stale fetch.
+  let tokenTimer: ReturnType<typeof setTimeout> | undefined;
+  let token: string | null;
+  try {
+    token = await Promise.race([
+      oracleSessionToken(),
+      new Promise<never>((_, reject) => {
+        tokenTimer = setTimeout(() => reject(new Error('Session storage took too long. Your video upload will retry.')), VIDEO_API_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (tokenTimer !== undefined) clearTimeout(tokenTimer);
+  }
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
   if (!token) throw new Error('Sign in again.');
   let response: Response;

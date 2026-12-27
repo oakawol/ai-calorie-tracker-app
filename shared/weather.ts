@@ -46,20 +46,26 @@ export function weatherPresentation(code: number, isDay: boolean, visibilityMete
   return { condition: 'Weather', icon: 'cloud' };
 }
 
+const WEATHER_ICONS = new Set<WeatherIconKind>(['sun', 'moon', 'cloud', 'rain', 'thunderstorm', 'snow', 'fog', 'haze']);
+const isWeatherIcon = (value: unknown): value is WeatherIconKind => WEATHER_ICONS.has(value as WeatherIconKind);
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const rain = (value: unknown) => value === null || finite(value);
+function isWeatherHour(value: unknown): value is IndoreWeatherHour {
+  if (!value || typeof value !== 'object') return false;
+  const hour = value as Partial<IndoreWeatherHour>;
+  return typeof hour.time === 'string' && finite(hour.temperature) && isWeatherIcon(hour.icon)
+    && finite(hour.weatherCode) && typeof hour.isDay === 'boolean' && rain(hour.rainChance)
+    && typeof hour.condition === 'string';
+}
+
 export function isIndoreWeather(value: unknown): value is IndoreWeather {
   if (!value || typeof value !== 'object') return false;
   const weather = value as Partial<IndoreWeather>;
-  return weather.city === 'Indore'
-    && typeof weather.temperature === 'number'
-    && typeof weather.feelsLike === 'number'
-    && typeof weather.condition === 'string'
-    && typeof weather.icon === 'string'
-    && typeof weather.high === 'number'
-    && typeof weather.low === 'number'
-    && typeof weather.humidity === 'number'
-    && typeof weather.windKph === 'number'
-    && typeof weather.sunrise === 'string'
-    && typeof weather.sunset === 'string'
-    && Array.isArray(weather.hourly)
+  return weather.city === 'Indore' && finite(weather.temperature) && finite(weather.feelsLike)
+    && typeof weather.condition === 'string' && isWeatherIcon(weather.icon)
+    && finite(weather.high) && finite(weather.low) && finite(weather.humidity)
+    && finite(weather.windKph) && rain(weather.rainChance)
+    && typeof weather.sunrise === 'string' && typeof weather.sunset === 'string'
+    && Array.isArray(weather.hourly) && weather.hourly.every(isWeatherHour)
     && typeof weather.updatedAt === 'string';
 }

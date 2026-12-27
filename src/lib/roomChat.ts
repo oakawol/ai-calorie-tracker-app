@@ -6,6 +6,7 @@ import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
 import { chatMediaCacheAccountFolder, chatMediaCacheKind, chatMediaCacheRoomFolder, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
 import {
   activeChatMediaCacheAccount,
+  captureChatMediaSession,
   cachedChatMediaLastAccessSync,
   cachedChatMediaThumbUriSync,
   cachedChatMediaUriSync,
@@ -20,6 +21,7 @@ import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import { bytesToBase64 } from '../../shared/base64';
 import { uploadRoomFile } from './roomFileUpload';
 import { downloadRoomFile } from './roomFileDownload';
+import { runUntilInterrupted } from './requestDeadline';
 import { sha256 } from '../../shared/sha256';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
@@ -621,13 +623,26 @@ export async function sendRoomMessage(
 
 
 
+// Only an identified game card for this request can replace a rendered
+// board. A malformed 200 is a failed move, not a successful undefined row.
+function isGameReply(value: unknown, roomId: string, messageId?: string): value is RoomMessage {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<RoomMessage>;
+  const game = row.game;
+  return typeof row.id === 'string' && Boolean(row.id) && (!messageId || row.id === messageId)
+    && row.roomId === roomId && row.kind === 'game' && !row.deleted && !!game
+    && Number.isFinite(game.version) && !!game.board && typeof game.board === 'object'
+    && !Array.isArray(game.board) && !!game.score && Array.isArray(game.declinedBy);
+}
+
 export async function createRoomGame(
   roomId: string,
   gameType: ChatGameType,
   clientMessageId?: string,
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/games`, { gameType, clientMessageId });
-  return body.message as RoomMessage;
+  if (!isGameReply(body.message, roomId)) throw new Error('The server did not return the game invite. Refresh this chat.');
+  return body.message;
 }
 
 export async function actOnRoomGame(
@@ -636,41 +651,38 @@ export async function actOnRoomGame(
   action: ChatGameAction,
   expectedVersion: number,
 ): Promise<RoomMessage> {
-  const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
-  let response: Response;
-  let body: Record<string, unknown> = {};
-  // Same deadline and body abort as every other chat JSON request.
-  // A hung move used to lock the game card busy forever.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CHAT_REQUEST_TIMEOUT_MS);
-  try {
-    response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/game`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ...action, expectedVersion }),
-      signal: controller.signal,
-    });
-    try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
-    if (controller.signal.aborted) {
-      throw new Error('Your move timed out because the server did not respond in time. Please try again.');
+  const timeoutError = 'Your move timed out because the server did not respond in time. Please try again.';
+  return runUntilInterrupted(async (signal, check) => {
+    const token = await oracleSessionToken();
+    check();
+    if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
+    let response: Response;
+    let body: Record<string, unknown> = {};
+    try {
+      response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/game`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ...action, expectedVersion }),
+        signal,
+      });
+      check();
+      const parsed: unknown = await response.json().catch(() => null);
+      check();
+      if (parsed && typeof parsed === 'object') body = parsed as Record<string, unknown>;
+    } catch (error) {
+      check();
+      if (error instanceof Error && error.message.includes('timed out')) throw error;
+      throw new Error('Your move could not reach the Oakawol server. Check your internet connection.');
     }
-  } catch (error) {
-    if (controller.signal.aborted) {
-      throw new Error('Your move timed out because the server did not respond in time. Please try again.');
+    if (!response.ok) {
+      const error = new Error(typeof body.error === 'string' ? body.error : 'That move did not work. Please try again.') as Error & { gameMessage?: RoomMessage; status?: number };
+      error.status = response.status;
+      if (isGameReply(body.message, roomId, messageId)) error.gameMessage = body.message;
+      throw error;
     }
-    if (error instanceof Error && error.message.includes('timed out')) throw error;
-    throw new Error('Your move could not reach the Oakawol server. Check your internet connection.');
-  } finally {
-    clearTimeout(timer);
-  }
-  if (!response.ok) {
-    const error = new Error(typeof body.error === 'string' ? body.error : 'That move did not work. Please try again.') as Error & { gameMessage?: RoomMessage; status?: number };
-    error.status = response.status;
-    if (body.message) error.gameMessage = body.message as RoomMessage;
-    throw error;
-  }
-  return body.message as RoomMessage;
+    if (!isGameReply(body.message, roomId, messageId)) throw new Error('The server did not return this game. Refresh this chat.');
+    return body.message;
+  }, CHAT_REQUEST_TIMEOUT_MS, undefined, timeoutError);
 }
 
 export async function forwardRoomMessage(
@@ -1467,8 +1479,9 @@ async function fetchRoomVideoSource(
   messageId: string,
   isCurrent: () => boolean = () => true,
 ): Promise<{ uri: string; headers: Record<string, string>; storage: 'cloud' | 'server'; expiresAt: number | null }> {
-  const account = activeChatMediaCacheAccount();
-  const current = () => isCurrent() && activeChatMediaCacheAccount() === account;
+  // Signing may finish after leave → re-enter on the same account.
+  const sameSession = captureChatMediaSession();
+  const current = () => isCurrent() && sameSession();
   if (!current()) throw new Error('Chat account changed.');
   const token = await oracleSessionToken();
   if (!current()) throw new Error('Chat account changed.');
@@ -1480,29 +1493,26 @@ async function fetchRoomVideoSource(
     expiresAt: null,
   };
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    let body: {
-      url?: unknown;
-      storage?: unknown;
-      expiresAt?: unknown;
-    };
-    try {
+    const body = await runUntilInterrupted(async (signal, check) => {
       const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/video-url`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
+        headers: { Authorization: `Bearer ${token}` }, signal,
       });
-      if (!current()) throw new Error('Chat account changed.');
-      if (!response.ok) return fallback;
-      // The deadline stays armed through the body read: headers
-      // arriving used to disarm it, so a stalled body hung video
-      // playback instead of falling back to the media route.
-      body = await response.json() as typeof body;
-      if (!current()) throw new Error('Chat account changed.');
-      if (controller.signal.aborted) return fallback;
-    } finally {
-      clearTimeout(timer);
-    }
+      let consumed = false;
+      try {
+        check();
+        if (!current()) throw new Error('Chat account changed.');
+        if (!response.ok) return null;
+        const value = await response.json() as { url?: unknown; storage?: unknown; expiresAt?: unknown } | null;
+        consumed = true;
+        return value;
+      } finally {
+        if (!consumed) {
+          try { void response.body?.cancel().catch(() => undefined); } catch { /* already closed */ }
+        }
+      }
+    }, 15000);
+    if (!current()) throw new Error('Chat account changed.');
+    if (!body) return fallback;
     if (body.storage === 'cloud') {
       const uri = trustedVideoSourceUrl(body.url, CALORIE_API_URL);
       if (!uri) return fallback;
@@ -1692,7 +1702,6 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
   const kind = chatMediaCacheKind(message.kind);
   if (kind) {
     removeCachedChatMedia(roomId, message.id, kind);
-    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v4`, kind);
   }
   invalidateThumbs(key => key.endsWith(`:${roomId}:${message.id}`));
 }
@@ -1715,7 +1724,6 @@ export function removeCachedRoomMediaByIdentity(
   // cleanup events carry the identity and it is used here.
   evictPhotoBubbleForMessage(roomId, identity);
   removeCachedChatMedia(roomId, identity.id, 'photo');
-  removeCachedChatMedia(roomId, `${identity.id}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, identity.id, 'video');
   invalidateThumbs(key => key.endsWith(`:${roomId}:${identity.id}`));
 }
@@ -1723,7 +1731,6 @@ export function removeCachedRoomMediaByIdentity(
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
   evictPhotoBubbleByMessageId(roomId, messageId);
   removeCachedChatMedia(roomId, messageId, 'photo');
-  removeCachedChatMedia(roomId, `${messageId}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');
   invalidateThumbs(key => key.endsWith(`:${roomId}:${messageId}`));
 }

@@ -1,6 +1,6 @@
 import { useStableAnimatedValue } from './useStableAnimatedValue';
-import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
 import BellRing from 'lucide-react-native/icons/bell-ring';
 import Coffee from 'lucide-react-native/icons/coffee';
@@ -28,6 +28,7 @@ import {
 import { hapticGoalCelebration, hapticStrongSelection } from '../src/utils/haptics';
 import { reminderPlan } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
+import { useForegroundMotionAllowed } from './motionEnvironment';
 import { canPresentAppOverlay, useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 const APP_LAUNCHED_AT = Date.now();
@@ -47,7 +48,9 @@ export default function ReminderPrompt() {
   const [promptState, setPromptState] = useState<ReminderPromptState | null>(null);
   const checkedFor = useRef('');
   const checkingFor = useRef('');
-  const scale = useStableAnimatedValue(0.86);
+  const motionAllowed = useForegroundMotionAllowed();
+  const entranceShown = useRef(false);
+  const scale = useStableAnimatedValue(1);
   const bellSwing = useStableAnimatedValue(0);
   const accountId = n.user?.id;
   // Account identity changes synchronously with the rendered owner, before
@@ -141,25 +144,27 @@ export default function ReminderPrompt() {
     };
   }, [accountId, checkKey, canPresent, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname, promptScope]);
 
-  useEffect(() => {
-    if (!visible || !canPresent) return;
-    let swing: Animated.CompositeAnimation | null = null;
-    let cancelled = false;
+  useLayoutEffect(() => {
+    if (!visible || !canPresent) { entranceShown.current = false; return; }
+    if (entranceShown.current) return;
+    entranceShown.current = true;
+    // A mid-prompt preference change or return from background must not
+    // restart the entrance. Unknown preference is displayed at rest too.
+    if (!motionAllowed) return;
     scale.setValue(0.86);
     const entrance = Animated.spring(scale, { toValue: 1, damping: 9, stiffness: 180, mass: 0.8, useNativeDriver: true });
-    entrance.start();
-    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      if (cancelled || reduced) return;
-      swing = Animated.loop(Animated.sequence([
-        Animated.timing(bellSwing, { toValue: 1, duration: 260, useNativeDriver: true }),
-        Animated.timing(bellSwing, { toValue: -1, duration: 420, useNativeDriver: true }),
-        Animated.timing(bellSwing, { toValue: 0, duration: 260, useNativeDriver: true }),
-        Animated.delay(900),
-      ]), { iterations: 4 });
-      swing.start();
-    }).catch(() => undefined);
-    return () => { cancelled = true; entrance.stop(); swing?.stop(); };
-  }, [bellSwing, canPresent, scale, visible]);
+    const swing = Animated.loop(Animated.sequence([
+      Animated.timing(bellSwing, { toValue: 1, duration: 260, useNativeDriver: true }),
+      Animated.timing(bellSwing, { toValue: -1, duration: 420, useNativeDriver: true }),
+      Animated.timing(bellSwing, { toValue: 0, duration: 260, useNativeDriver: true }),
+      Animated.delay(900),
+    ]), { iterations: 4 });
+    entrance.start(); swing.start();
+    return () => {
+      entrance.stop(); swing.stop();
+      scale.setValue(1); bellSwing.setValue(0);
+    };
+  }, [bellSwing, canPresent, motionAllowed, scale, visible]);
 
   // A notification can navigate into a chat while the prompt is on
   // screen. Suspend presentation without recording an answer; the
@@ -222,7 +227,7 @@ export default function ReminderPrompt() {
   }));
 
   return (
-    <Modal transparent visible statusBarTranslucent animationType="fade" onRequestClose={() => { void close(); }}>
+    <Modal transparent visible statusBarTranslucent animationType={motionAllowed ? 'fade' : 'none'} onRequestClose={() => { void close(); }}>
       <View
         accessibilityViewIsModal
         style={{

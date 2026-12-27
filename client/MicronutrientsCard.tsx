@@ -33,14 +33,16 @@ export function microSummary(entries: readonly FoodLog[]): MicroSummary {
   return summary;
 }
 
-export function useFoodCatalogueReady(): boolean {
-  const ready = useSyncExternalStore(subscribeBundledFoodsLoaded, isBundledFoodsLoaded, isBundledFoodsLoaded);
+const noCatalogueSubscription = () => () => {};
+const catalogueNotRequested = () => false;
+export function useFoodCatalogueReady(enabled = true): boolean {
+  const ready = useSyncExternalStore(enabled ? subscribeBundledFoodsLoaded : noCatalogueSubscription, enabled ? isBundledFoodsLoaded : catalogueNotRequested, enabled ? isBundledFoodsLoaded : catalogueNotRequested);
   useEffect(() => {
-    if (ready) return;
+    if (!enabled || ready) return;
     // Never block the first paint or active gesture. Other consumers can
     // initiate the same coalesced load; every subscriber sees completion.
     return scheduleAfterUiIdle(() => { void loadIndianFoods().catch(() => undefined); });
-  }, [ready]);
+  }, [enabled, ready]);
   return ready;
 }
 

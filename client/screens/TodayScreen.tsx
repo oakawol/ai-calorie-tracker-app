@@ -311,7 +311,10 @@ export default function TodayScreen() {
     { label: 'Water', value: (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: colors.blue },
   ], [colors, goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
-  const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
+  // Home stays mounted under Nutrition and chat. A goal is only presented
+  // (and marked seen) when this screen is actually visible. Recheck the
+  // same scope after the native storage calls, not just when starting.
+  const completedGoals = focused && foreground ? targets.filter(t => t.done).map(t => t.label).join('|') : '';
   celebrationScopeRef.current = { owner, today, completedGoals };
   useEffect(() => { setCelebration(null); }, [owner, today]);
   useEffect(() => {
@@ -341,7 +344,7 @@ export default function TodayScreen() {
           celebrationAttemptsRef.current = { key: queueKey, count: 0 };
           return;
         }
-        if (scopeChanged() || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
+        if (scopeChanged() || !celebrationMountedRef.current || !celebrationScopeRef.current.completedGoals.split('|').includes(next)) {
           retryNeeded = true;
           return;
         }
@@ -369,7 +372,7 @@ export default function TodayScreen() {
         if (retryNeeded && celebrationAttemptsRef.current.key !== currentQueueKey) {
           celebrationAttemptsRef.current = { key: currentQueueKey, count: 0 };
         }
-        if (retryNeeded && celebrationMountedRef.current && celebrationAttemptsRef.current.count < 3) {
+        if ((retryNeeded || queueKey !== currentQueueKey) && scope.completedGoals && celebrationMountedRef.current && celebrationAttemptsRef.current.count < 3) {
           celebrationAttemptsRef.current = {
             key: celebrationAttemptsRef.current.key,
             count: celebrationAttemptsRef.current.count + 1,

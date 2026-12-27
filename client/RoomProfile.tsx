@@ -62,6 +62,7 @@ type LibraryState = {
   loading: boolean;
   loaded: boolean;
   error: string;
+  failedPage?: 'first' | 'next';
 };
 
 const emptyLibrary = (): LibraryState => ({
@@ -285,6 +286,7 @@ export default function RoomProfile({
         ...state[kind],
         loading: true,
         error: '',
+        failedPage: undefined,
         ...(reset && !preserve ? { items: [], cursor: null, hasMore: true, loaded: false } : {}),
       },
     }));
@@ -317,12 +319,21 @@ export default function RoomProfile({
           loading: false,
           loaded: true,
           error: error instanceof Error ? error.message : 'Could not load this section.',
+          failedPage: reset ? 'first' : 'next',
         },
       }));
     } finally {
       if (libraryInFlightRef.current[kind] === seq) libraryInFlightRef.current[kind] = null;
     }
   }, [me, room.id]);
+
+  const retryLibrary = useCallback((kind: RoomLibraryKind) => {
+    const failed = libraryRef.current[kind];
+    // Retrying a later page must not restart at the newest items and throw away
+    // every previously loaded page. A refresh failure still retries the head.
+    if (!failed.error || libraryInFlightRef.current[kind] !== null) return;
+    void loadLibrary(kind, failed.failedPage !== 'next', true);
+  }, [loadLibrary]);
 
   // Closing or changing room/account must invalidate every pending library
   // request and nested sheet before the next native modal can paint.
@@ -633,7 +644,7 @@ export default function RoomProfile({
         <>
           <Text style={{ color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Could not load</Text>
           <Text style={{ color: dm.muted, fontSize: 13, lineHeight: 18, textAlign: 'center', includeFontPadding: true }}>{current.error}</Text>
-          <FeedbackPressable accessibilityLabel="Try again" onPress={() => void loadLibrary(tab, true)} style={{ marginTop: 8, borderRadius: 999, backgroundColor: dm.accent, paddingHorizontal: 20, paddingVertical: 11 }}>
+          <FeedbackPressable accessibilityLabel="Try again" onPress={() => retryLibrary(tab)} style={{ marginTop: 8, borderRadius: 999, backgroundColor: dm.accent, paddingHorizontal: 20, paddingVertical: 11 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>Try again</Text>
           </FeedbackPressable>
         </>
@@ -648,7 +659,7 @@ export default function RoomProfile({
       {current.loading ? <ActivityIndicator color={dm.accent} /> : current.error ? (
         <>
           <Text style={{ color: dm.muted, fontSize: 12, lineHeight: 16, textAlign: 'center', includeFontPadding: true }}>{current.error}</Text>
-          <FeedbackPressable accessibilityLabel="Try again" onPress={() => void loadLibrary(tab, true, true)} style={{ borderRadius: 999, backgroundColor: dm.accent, paddingHorizontal: 20, paddingVertical: 11 }}>
+          <FeedbackPressable accessibilityLabel="Try again" onPress={() => retryLibrary(tab)} style={{ borderRadius: 999, backgroundColor: dm.accent, paddingHorizontal: 20, paddingVertical: 11 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>Try again</Text>
           </FeedbackPressable>
         </>

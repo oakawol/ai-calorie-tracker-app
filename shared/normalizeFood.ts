@@ -1,6 +1,9 @@
+import { canonicalBarcode } from './barcodeIdentity';
 import { physicalNutritionIssues } from './nutrition';
 import { isServingCountUnit, multipackGrams, perPieceGrams, servingTextGrams } from './quantityUnits';
 import type { Food, Macros } from './types';
+
+export { canonicalBarcode };
 
 type ProductRecord = Record<string, unknown>;
 function record(value: unknown): ProductRecord | null {
@@ -18,14 +21,6 @@ function text(value: unknown): string {
 }
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
-/**
- * A 13 digit EAN with a leading zero is the same product as the 12 digit
- * UPC inside it. One canonical form keeps cache, lookup and dedupe equal.
- */
-export function canonicalBarcode(barcode: string | undefined | null): string {
-  const clean = String(barcode ?? '').replace(/[\s-]/g, '').trim();
-  return /^0\d{12}$/.test(clean) ? clean.slice(1) : clean;
-}
 function macrosFor(nutrients: ProductRecord, basis: '100g' | 'serving'): Macros | null {
   let calories = nutrient(nutrients[`energy-kcal_${basis}`]);
   const kilojoules = nutrient(nutrients[`energy-kj_${basis}`]) ?? nutrient(nutrients[`energy_${basis}`]);

@@ -46,38 +46,42 @@ export function mergedSleepMinutes(
   // session, so its awake gaps must not count either. The whole
   // staged session envelope is removed from that generic interval.
   // A separate unstaged nap does not overlap and still counts.
+  // Index disjoint staged coverage. With nested samples from multiple
+  // sources, the immediately preceding stage need not be the furthest
+  // ending one. Merging overlapping stages makes both boundaries ordered.
+  const runs: SleepInterval[] = [];
+  for (const stage of stagedClean) {
+    const tail = runs[runs.length - 1];
+    if (tail && stage.start <= tail.end) tail.end = Math.max(tail.end, stage.end);
+    else runs.push({ start: stage.start, end: stage.end });
+  }
   const extra: SleepInterval[] = [];
+  let first = 0;
   for (const item of clean(unstaged)) {
-    const overlapping = stagedClean.filter(
-      block => block.start < item.end && block.end > item.start,
-    );
-    const blocks = overlapping.length
-      ? [{
-          start: Math.min(...overlapping.map(block => block.start)),
-          end: Math.max(...overlapping.map(block => block.end)),
-        }]
-      : [];
-    let segments: SleepInterval[] = [item];
-    for (const block of blocks) {
-      const next: SleepInterval[] = [];
-      for (const segment of segments) {
-        if (block.end <= segment.start || block.start >= segment.end) {
-          next.push(segment);
-          continue;
-        }
-        if (segment.start < block.start) next.push({ start: segment.start, end: block.start });
-        if (block.end < segment.end) next.push({ start: block.end, end: segment.end });
-      }
-      segments = next;
-      if (!segments.length) break;
+    while (first < runs.length && runs[first]!.end <= item.start) first += 1;
+    const head = runs[first];
+    if (!head || head.start >= item.end) {
+      extra.push(item);
+      continue;
     }
-    extra.push(...segments);
+    // Gaps inside an overlapping generic summary are awake, exactly as
+    // before. Keep only its parts before the first and after the last
+    // staged overlap. Generic end times need not increase (nested spans).
+    let lo = first;
+    let hi = runs.length;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (runs[mid]!.start < item.end) lo = mid; else hi = mid;
+    }
+    if (item.start < head.start) extra.push({ start: item.start, end: head.start });
+    const tail = runs[lo]!;
+    if (item.end > tail.end) extra.push({ start: tail.end, end: item.end });
   }
   // For Android, staged and unstaged come from different records and
   // do not describe the same session, so extra is the whole unstaged
   // record unless it truly overlaps staged sleep. Union then counts
   // overlap once. For iOS this also keeps a separate unstaged nap.
-  return sleepUnionMinutes([...stagedClean, ...extra]);
+  return sleepUnionMinutes([...runs, ...extra]);
 }
 
 // A short awake gap inside one night must not split the main
@@ -88,6 +92,15 @@ export function mergedSleepMinutes(
 // main sleep.
 const SLEEP_SESSION_GAP_MS = 90 * 60 * 1000;
 const SLEEP_INTERVAL_MAX_MS = 24 * 60 * 60 * 1000;
+
+/** For a historical day, fetch just far enough past midnight to see
+ * a continuation of the last staged sleep segment. Query by sample
+ * start (not strict end): the continuing segment can end hours later
+ * even though its start is inside the 90-minute session gap. */
+export function sleepContinuationEnd(dayEnd: Date, now = Date.now()): Date {
+  const end = dayEnd.getTime();
+  return new Date(Math.max(end, Math.min(now, end + SLEEP_SESSION_GAP_MS)));
+}
 
 /**
  * Sleep for one local day attributed by wake time.
@@ -115,28 +128,26 @@ export function sleepMinutesForWakeDate(
     ...unstagedClean.map(item => ({ ...item, staged: false })),
   ].sort((a, b) => a.start - b.start || a.end - b.end);
   if (!tagged.length) return null;
-  const sessions: (typeof tagged)[] = [];
-  let current: typeof tagged = [];
-  let currentEnd = 0;
-  for (const item of tagged) {
-    if (current.length && item.start - currentEnd > SLEEP_SESSION_GAP_MS) {
-      sessions.push(current);
-      current = [];
-      currentEnd = 0;
-    }
-    current.push(item);
-    currentEnd = Math.max(currentEnd, item.end);
-  }
-  if (current.length) sessions.push(current);
   const pickedStaged: SleepInterval[] = [];
   const pickedUnstaged: SleepInterval[] = [];
-  for (const session of sessions) {
-    const wakeAt = Math.max(...session.map(item => item.end));
-    if (wakeAt < dayStartMs || wakeAt >= dayEndMs) continue;
-    for (const item of session) {
-      (item.staged ? pickedStaged : pickedUnstaged).push({ start: item.start, end: item.end });
+  let first = 0;
+  let wakeAt = tagged[0]!.end;
+  const complete = (endIndex: number) => {
+    if (wakeAt < dayStartMs || wakeAt >= dayEndMs) return;
+    for (let i = first; i < endIndex; i++) {
+      const item = tagged[i]!;
+      (item.staged ? pickedStaged : pickedUnstaged).push(item);
     }
+  };
+  for (let i = 1; i < tagged.length; i++) {
+    const item = tagged[i]!;
+    if (item.start - Math.max(0, wakeAt) > SLEEP_SESSION_GAP_MS) {
+      complete(i);
+      first = i;
+      wakeAt = item.end;
+    } else wakeAt = Math.max(wakeAt, item.end);
   }
+  complete(tagged.length);
   if (!pickedStaged.length && !pickedUnstaged.length) return null;
   return mergedSleepMinutes(pickedStaged, pickedUnstaged);
 }

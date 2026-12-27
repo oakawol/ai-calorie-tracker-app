@@ -20,33 +20,52 @@ export interface OpenAiChatResult {
 const DEFAULT_MAX_RESPONSE_CHARS = 262144;
 const MAX_ERROR_CHARS = 65536;
 
-async function readBoundedText(response: Response, maxChars: number): Promise<string> {
+// A discarded response may still be receiving bytes, even when fetch
+// ignored AbortSignal. Never wait for native cancellation to settle.
+export function discardResponseBody(response: Response): void {
+  try { void response.body?.cancel?.()?.catch?.(() => undefined); } catch { /* already closed */ }
+}
+
+async function readBoundedText(response: Response, maxChars: number, signal?: AbortSignal): Promise<string> {
   const contentLengthHeader = response.headers?.get?.('content-length');
   if (contentLengthHeader) {
     const contentLength = Number(contentLengthHeader);
     if (Number.isFinite(contentLength) && contentLength > maxChars * 4) {
-      try { void response.body?.cancel?.()?.catch?.(() => undefined); } catch { /* Ignore cancel errors. */ }
+      discardResponseBody(response);
       return '';
     }
   }
-  const reader = response.body?.getReader?.();
-  if (!reader || typeof TextDecoder === 'undefined') {
+  // getReader() locks the response; keep it unread for the text() fallback.
+  const reader = typeof TextDecoder === 'undefined' ? undefined : response.body?.getReader?.();
+  if (!reader) {
     const raw = await response.text();
     return raw.length > maxChars ? raw.slice(0, maxChars) : raw;
   }
   const decoder = new TextDecoder('utf-8');
   let result = '';
   let cancelled = false;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    try { reader.releaseLock?.(); released = true; } catch { /* try again in finally */ }
+  };
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    try { void reader.cancel?.()?.catch?.(() => undefined); } catch { /* already closed */ }
+    release();
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
-    while (result.length < maxChars) {
+    if (signal?.aborted) cancel();
+    while (!cancelled && result.length < maxChars) {
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
         result += decoder.decode(value, { stream: true });
         if (result.length >= maxChars) {
           result = result.slice(0, maxChars);
-          cancelled = true;
-          try { void reader.cancel?.()?.catch?.(() => undefined); } catch { /* Ignore cancel errors. */ }
+          cancel();
           break;
         }
       }
@@ -55,9 +74,8 @@ async function readBoundedText(response: Response, maxChars: number): Promise<st
       result += decoder.decode();
     }
   } finally {
-    if (!cancelled) {
-      try { reader.releaseLock?.(); } catch { /* Lock already released. */ }
-    }
+    signal?.removeEventListener('abort', cancel);
+    release();
   }
   return result.length > maxChars ? result.slice(0, maxChars) : result;
 }
@@ -83,14 +101,18 @@ export async function fetchOpenAiChatCompletions(input: {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${input.key}` },
       body: JSON.stringify(openAiBodyWithTokenLimit(input.body, input.tokenLimit, completionName)),
     });
-    assertActive();
+    if (input.signal?.aborted) {
+      discardResponseBody(response);
+      assertActive();
+    }
     // Only a 400 body is read, and only to look for the token
     // field name. Other error bodies stay unread.
-    const text = response.ok
-      ? await readBoundedText(response, maxOkChars)
-      : response.status === 400
-        ? await readBoundedText(response, MAX_ERROR_CHARS)
-        : '';
+    let text = '';
+    if (response.ok || response.status === 400) {
+      text = await readBoundedText(response, response.ok ? maxOkChars : MAX_ERROR_CHARS, input.signal);
+    } else {
+      discardResponseBody(response);
+    }
     // A transport that ignored abort while reading a body must not
     // trigger a second billable request or return a cancelled result.
     assertActive();

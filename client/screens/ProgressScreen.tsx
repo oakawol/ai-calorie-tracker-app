@@ -38,7 +38,9 @@ import { playCelebrationChime } from '../../src/utils/sounds';
 
 // Built once. formatChartDate runs for every chart label per render
 // and the locale call it replaces built a fresh Intl formatter each time.
-const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+// Weights have calendar dates, not instants. A cached default-time-zone
+// formatter otherwise moves labels a day after travel while the tab stays mounted.
+const CHART_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const NUMBER_FORMAT = new Intl.NumberFormat();
 const AnimatedChartPath = Reanimated.createAnimatedComponent(Path);
 const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
@@ -81,7 +83,7 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
   const key = `${userId ?? ''}|${photo.id}|${photo.photoId ?? ''}`;
   const syncUri = (): string | null => photo.image
     ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
-  const [state, setState] = useState<{ key: string; uri: string | null }>(() => ({ key, uri: syncUri() }));
+  const [state, setState] = useState<{ key: string; uri: string | null; decodeFailed?: boolean }>(() => ({ key, uri: syncUri() }));
   const uri = state.key === key ? state.uri : syncUri();
   useEffect(() => {
     const cached = photo.image
@@ -100,11 +102,26 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
       .catch(() => { if (active) setState({ key, uri: null }); });
     return () => { active = false; };
   }, [key, photo.image, photo.photoId, userId]);
+  const tileShape = { flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 } as const;
+  const placeholder = { ...tileShape, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 } as const;
   if (uri) {
-    return <FastImage uri={uri} accessibilityLabel={`Progress photo ${photo.date}`} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 }} />;
+    // Native decoders can reject a URI even when the cache/file lookup succeeded.
+    // Do not evict user data or retry in a render loop. A tap retries only this image.
+    const setDecodeFailed = (failed: boolean) => setState(current =>
+      current.key === key && current.uri === uri && Boolean(current.decodeFailed) !== failed
+        ? { ...current, decodeFailed: failed } : current);
+    if (state.key === key && state.uri === uri && state.decodeFailed) {
+      return <MotionPressable accessibilityRole="button" accessibilityLabel={`Retry preview for progress photo ${photo.date}`}
+        onPress={() => setDecodeFailed(false)} style={placeholder}>
+        <Camera color={C.muted} size={22} />
+        <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
+        <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>Retry preview</Text>
+      </MotionPressable>;
+    }
+    return <FastImage uri={uri} accessibilityLabel={`Progress photo ${photo.date}`} onError={() => setDecodeFailed(true)} style={tileShape} />;
   }
   return (
-    <View style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+    <View style={placeholder}>
       <Camera color={C.muted} size={22} />
       <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
       <Text style={[s.sub, { textAlign: 'center', fontSize: 10 }]}>Private cloud photo</Text>
@@ -170,7 +187,7 @@ export default function ProgressScreen() {
   // Read them as shown values later. Never convert them again.
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
-  const formatChartDate = useCallback((date: string) => CHART_DATE_FORMAT.format(new Date(date + 'T12:00:00')), []);
+  const formatChartDate = useCallback((date: string) => CHART_DATE_FORMAT.format(new Date(date + 'T12:00:00Z')), []);
   const firstChartDate = chart.data[0]?.date;
   const lastChartDate = chart.data.at(-1)?.date;
   const candidateMiddleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;

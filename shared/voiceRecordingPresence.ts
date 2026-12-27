@@ -1,3 +1,5 @@
+import { pruneRoomPresence } from './typingPresence';
+
 export interface VoiceRecorderPresence {
   userId: string;
   displayName: string;
@@ -36,20 +38,7 @@ export function applyVoiceRecordingEvent(
 }
 
 export function pruneVoiceRecorders(current: VoiceRecordersByRoom, at = Date.now()): VoiceRecordersByRoom {
-  let expired = false;
-  for (const recorders of Object.values(current)) {
-    for (const recorder of Object.values(recorders)) {
-      if (recorder.expiresAt <= at) { expired = true; break; }
-    }
-    if (expired) break;
-  }
-  if (!expired) return current;
-  const next: VoiceRecordersByRoom = {};
-  for (const [roomId, recorders] of Object.entries(current)) {
-    const alive = Object.fromEntries(Object.entries(recorders).filter(([, recorder]) => recorder.expiresAt > at));
-    if (Object.keys(alive).length) next[roomId] = alive;
-  }
-  return next;
+  return pruneRoomPresence(current, at);
 }
 
 export function voiceRecordingLabel(recorders: VoiceRecorderPresence[]): string {

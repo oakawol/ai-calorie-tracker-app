@@ -19,7 +19,7 @@ import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } fro
 import { deviceCalendarTimeZone, localDate, parseLocalDate } from '../shared/dates';
 import { currentHealthExportRecords } from '../shared/healthExport';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSessionToken, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
-import { base64ToBytes, hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds, stripJpegMetadataBase64 } from '../shared/mealPhoto';
+import { base64ToBytes, currentOrphanedPhotoIds, hasInlineMealPhoto, inlinePhotoBase64, stripJpegMetadataBase64 } from '../shared/mealPhoto';
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
@@ -149,22 +149,25 @@ const CORRUPT_DIARY_MESSAGE = 'Your saved diary on this device could not be read
 export const onboardingDraftKey = (owner: string) => `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
 const GUEST_DRAFT_KEY = onboardingDraftKey('guest');
 const personalInfoKey = (owner?: string) => `oakawol.settings.local.v2.${sha256(owner || 'guest').slice(0, 24)}`;
-async function migrateClaimedGuestPersonalInfo(owner: string): Promise<void> {
+async function migrateClaimedGuestPersonalInfo(owner: string, current: () => boolean): Promise<void> {
   try {
     const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
-    if (claimedBy !== owner) return;
+    if (!current() || claimedBy !== owner) return;
     const guestRaw = await AsyncStorage.getItem(personalInfoKey()).catch(() => null);
-    if (!guestRaw) return;
+    if (!current() || !guestRaw) return;
     const guest = parsePersonalInfo(guestRaw);
     if (!guest) return;
-    const accountRaw = await AsyncStorage.getItem(personalInfoKey(owner)).catch(() => null);
+    // A read error is not an empty destination. Preserve both copies so a
+    // retry can merge missing fields without overwriting the owner's values.
+    const accountRaw = await AsyncStorage.getItem(personalInfoKey(owner));
+    if (!current()) return;
     const account = parsePersonalInfo(accountRaw);
     if (accountRaw && !account) return;
     const merged = mergeClaimedGuestPersonalInfo(account, guest);
     if (!account || merged.phone !== account.phone || merged.dob !== account.dob) {
       await AsyncStorage.setItem(personalInfoKey(owner), JSON.stringify(merged));
     }
-    await AsyncStorage.removeItem(personalInfoKey());
+    if (current()) await AsyncStorage.removeItem(personalInfoKey());
   } catch { /* The guest copy stays for a later retry. */ }
 }
 function isSessionExpiredError(error: unknown): boolean {
@@ -349,8 +352,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     // normalize mutates its input, so one read is also the safe read.
     if (!raw || (alreadyRead === undefined ? readData(raw) : alreadyRead)) return false;
     const backupKey = corruptBackupKey(key);
-    const existing = await AsyncStorage.getItem(backupKey).catch(() => null);
-    if (!existing) await AsyncStorage.setItem(backupKey, raw).catch(() => undefined);
+    // An unreadable backup is not an empty slot. Preserve any earlier
+    // recovery copy when storage is temporarily unavailable.
+    try {
+      const existing = await AsyncStorage.getItem(backupKey);
+      if (existing === null) await AsyncStorage.setItem(backupKey, raw);
+    } catch { /* Leave the original diary untouched and retry later. */ }
     return true;
   }, []);
   const withoutFailedMeals = useCallback((data: AccountData, owner: string | undefined, turn: number): AccountData => {
@@ -884,7 +891,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await loadOracleAccountRef.current?.(verifiedUser);
         return;
       }
-      if (!preserveLocal) await migrateClaimedGuestPersonalInfo(oracleUser.id);
+      if (!preserveLocal) await migrateClaimedGuestPersonalInfo(oracleUser.id, isCurrentLoad);
       const activeToken = await oracleSessionToken();
       if (!isCurrentLoad()) return;
       if (activeToken !== sessionToken) { accountSessionRef.current = null; throw new Error('Your account changed. Please try again.'); }
@@ -995,7 +1002,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         let guest: AccountData | null = null;
         let corruptGuest = false;
         if (!cached && !preserveLocal) {
-          const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+          // An unreadable migration marker is not permission to adopt
+          // a guest cache. Leave the diary in place for a later retry.
+          const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY);
           if (!isCurrentLoad()) return;
           if (!claimedBy || claimedBy === oracleUser.id) {
             const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
@@ -1015,6 +1024,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const source = localBaseline ? dataRef.current : guest;
         if (source) {
           await AsyncStorage.setItem(dirtyKey(oracleUser.id), String(Date.now())).catch(() => undefined);
+          // The owner may have changed while the native dirty marker was
+          // being saved. Never cache the new owner’s diary under the old key.
+          if (!isCurrentLoad()) return;
           for (let attempt = 0; attempt < 5; attempt += 1) {
             const local = localBaseline ? dataRef.current : source;
             const localRevision = dataRevisionRef.current;
@@ -1027,9 +1039,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           }
           if (guest && source === guest) {
             await AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
+            if (!isCurrentLoad()) return;
             await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+            if (!isCurrentLoad()) return;
             await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
-            await migrateClaimedGuestPersonalInfo(oracleUser.id);
+            if (!isCurrentLoad()) return;
+            await migrateClaimedGuestPersonalInfo(oracleUser.id, isCurrentLoad);
             if (!isCurrentLoad()) return;
           }
           diaryLoadedRef.current = true;
@@ -1138,6 +1153,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (turn !== revision.current) return;
       if (claimedBy) {
         await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
+        if (turn !== revision.current) return;
         await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
       }
       const cached = claimedBy || corruptGuest ? null : guestData;
@@ -1347,9 +1363,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     void (async () => {
       const token = accountSessionRef.current?.owner === owner ? accountSessionRef.current.token : null;
       if (!token || !currentMutation({ owner, turn })) return;
-      const candidates = new Set(orphanedPhotoIds(before, after));
-      for (const photoId of orphanedPhotoIds(before, dataRef.current)) {
-        if (!candidates.has(photoId) || !currentMutation({ owner, turn })) continue;
+      const currentDiary = () => currentMutation({ owner, turn }) ? dataRef.current : null;
+      for (const photoId of currentOrphanedPhotoIds(before, after, currentDiary)) {
         removeCachedPrivatePhoto(photoId, owner);
         await oracleDeletePhoto(photoId, token).catch(() => {
           if (currentMutation({ owner, turn })) setError('The meal was removed. Its private photo could not be deleted yet.');
@@ -1744,9 +1759,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async updateAppSettings(patch) {
       if (ready && diaryLoadedRef.current && !diaryBlockedRef.current
         && Object.entries(patch).every(([key, value]) => diaryValuesEqual(dataRef.current.appSettings[key as keyof AppSettingsState], value))) return;
-      await mutate(current => Object.entries(patch).every(([key, value]) => diaryValuesEqual(current.appSettings[key as keyof AppSettingsState], value))
+      const result = await mutate(current => Object.entries(patch).every(([key, value]) => diaryValuesEqual(current.appSettings[key as keyof AppSettingsState], value))
         ? current
         : ({ ...current, appSettings: { ...current.appSettings, ...patch } }));
+      // A delayed write by A must not reconfigure the device for B.
+      if (!currentMutation(result)) return;
       const settings = dataRef.current.appSettings;
       setSoundSettings(settings.soundEffects, settings.soundVolume);
       if ('wakingTime' in patch || 'sleepingTime' in patch || 'reminderFrequency' in patch) {
@@ -1968,7 +1985,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         }
         return result;
       }).catch(async () => {
-        recentMealAddsRef.current.delete(fingerprint);
+        // A rejected device write may settle after sign-out or after a
+        // newer add reused the same food/meal/date deduplication key.
+        if (!currentMutation({ owner, turn })) throw new Error('Could not save food in the previous session.');
+        if (recentMealAddsRef.current.get(fingerprint)?.logId === log.id) {
+          recentMealAddsRef.current.delete(fingerprint);
+        }
         mealAddLocalSavedRef.current.delete(log.id);
         failedMealRollbacksRef.current.set(log.id, { owner, turn, rollback: { logId: log.id, historyKey: snapshot.id, date, wasCompletedDay, dayLogsBefore, reopenedVersion } });
         const rollback = mutationQueue.current.catch(() => undefined).then(async () => {
@@ -1984,7 +2006,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         mutationQueue.current = rollback;
         await rollback.catch(() => undefined);
         if (turn !== revision.current) throw new Error('Could not save. Food removed. Totals restored.');
-        setMealAddStatus(makeMealAddStatus('failed', log.id, meal, date, log.name));
+        if (mealAddStatusRef.current?.logId === log.id) {
+          setMealAddStatus(makeMealAddStatus('failed', log.id, meal, date, log.name));
+        }
         setError('Could not save. Food removed. Totals restored.');
         setSyncStatus('error');
         throw new Error('Could not save. Food removed. Totals restored.');
@@ -2035,6 +2059,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       });
     },
     async deleteFood(logId) {
+      const deleteSession = { owner: userRef.current?.id, turn: revision.current };
       const pending = mutate(current => {
         const deleted = current.logs.find(log => log.id === logId);
         if (!deleted) return current;
@@ -2064,7 +2089,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       try {
         result = await pending;
       } catch (error) {
-        if (dataRef.current.logs.some(log => log.id === logId)) {
+        if (currentMutation(deleteSession) && dataRef.current.logs.some(log => log.id === logId)) {
           clearedAdds.forEach(([fingerprint, entry]) => {
             if (!recentMealAddsRef.current.has(fingerprint)) recentMealAddsRef.current.set(fingerprint, entry);
           });

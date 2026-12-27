@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { boundedTransport, TransportInterrupted } from './requestDeadline';
 import { AppState, Platform } from 'react-native';
 import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
 import { sha256 } from '../../shared/sha256';
@@ -189,49 +190,6 @@ try {
     tokenReadInFlight = null;
   });
 } catch { /* No app state in this runtime. Cache still updates on writes. */ }
-class TransportInterrupted extends Error {
-  constructor(readonly reason: 'timeout' | 'cancelled') { super(reason); }
-}
-
-// Some native fetch implementations do not settle when AbortController
-// fires, particularly after receiving headers. Race an independent stop
-// promise against token lookup, fetch and body processing, and never
-// dispatch or consume a late response after cancellation.
-async function boundedTransport<T>(
-  run: (signal: AbortSignal | undefined, check: () => void) => Promise<T>,
-  timeoutMs?: number,
-  caller?: AbortSignal | null,
-): Promise<T> {
-  if (caller?.aborted) throw new TransportInterrupted('cancelled');
-  if (timeoutMs === undefined && !caller) return run(undefined, () => undefined);
-  const controller = new AbortController();
-  let stopped: TransportInterrupted | undefined;
-  let rejectStop!: (error: TransportInterrupted) => void;
-  const stopPromise = new Promise<never>((_, reject) => { rejectStop = reject; });
-  const stop = (reason: 'timeout' | 'cancelled') => {
-    if (stopped) return;
-    stopped = new TransportInterrupted(reason);
-    rejectStop(stopped);
-    try { controller.abort(); } catch { /* the caller is already settled */ }
-  };
-  const check = () => { if (stopped) throw stopped; };
-  const abortFromCaller = () => stop('cancelled');
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), timeoutMs);
-  caller?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    if (caller?.aborted) abortFromCaller();
-    return await Promise.race([stopPromise, (async () => {
-      check();
-      const result = await run(controller.signal, check);
-      check();
-      return result;
-    })()]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    caller?.removeEventListener('abort', abortFromCaller);
-  }
-}
-
 async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }, knownToken?: string): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
   let usedToken: string | null = null;
@@ -601,7 +559,7 @@ export interface OracleSendChatResult {
 const COACH_LIST_TTL_MS = 60_000;
 interface CoachListState<T> {
   cache: { key: string; at: number; value: T } | null;
-  inFlight: { key: string; generation: number; job: Promise<T> } | null;
+  inFlight: { key: string; generation: number; forced: boolean; job: Promise<T> } | null;
   generation: number;
 }
 function createCoachListState<T>(): CoachListState<T> {
@@ -614,27 +572,40 @@ function invalidateCoachList<T>(state: CoachListState<T>): void {
 async function coachList<T>(
   state: CoachListState<T>,
   force: boolean,
-  load: (token: string) => Promise<T>,
+  load: (token: string, timeoutMs: number) => Promise<T>,
 ): Promise<T> {
-  const token = await getToken();
+  // Include cold secure-storage reads in the existing request budget.
+  // A timed-out read may still warm the token cache, but not dispatch a
+  // later request. Fast memory reads need no additional timer.
+  const timeoutMs = 30_000;
+  const started = performance.now();
+  const token = cachedToken !== undefined ? cachedToken
+    : await boundedTransport(() => getToken(), timeoutMs).catch(error => {
+      if (error instanceof TransportInterrupted) throw new Error('Coach history took too long to load. Please try again.');
+      throw error;
+    });
   if (!token) throw new Error('Sign in again.');
   const key = sha256(token).slice(0, 24);
+  const inFlight = state.inFlight;
+  if (inFlight?.key === key && inFlight.generation === state.generation && (!force || inFlight.forced)) {
+    return inFlight.job;
+  }
   if (force) {
     state.generation += 1;
     state.cache = null;
-  } else if (state.cache?.key === key && Date.now() - state.cache.at < COACH_LIST_TTL_MS) {
-    return state.cache.value;
+  } else if (state.cache?.key === key) {
+    const age = Date.now() - state.cache.at;
+    if (age >= 0 && age < COACH_LIST_TTL_MS) return state.cache.value;
   }
-  if (state.inFlight?.key === key && state.inFlight.generation === state.generation) {
-    return state.inFlight.job;
-  }
+  const remaining = Math.ceil(timeoutMs - (performance.now() - started));
+  if (remaining <= 0) throw new Error('Coach history took too long to load. Please try again.');
   const generation = state.generation;
   const job = (async () => {
-    const value = await load(token);
+    const value = await load(token, remaining);
     if (state.generation === generation) state.cache = { key, at: Date.now(), value };
     return value;
   })();
-  state.inFlight = { key, generation, job };
+  state.inFlight = { key, generation, forced: force, job };
   const clear = () => { if (state.inFlight?.job === job) state.inFlight = null; };
   void job.then(clear, clear);
   return job;
@@ -656,8 +627,8 @@ export async function oracleClearChatHistory(): Promise<void> {
 export async function oracleChatConversations(
   options: { force?: boolean } = {},
 ): Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> {
-  return coachList(conversationsState, options.force === true, async token => {
-    const body = await call('/chat/conversations', {}, true, 30000, undefined, token);
+  return coachList(conversationsState, options.force === true, async (token, remaining) => {
+    const body = await call('/chat/conversations', {}, true, remaining, undefined, token);
     return {
       conversations: Array.isArray(body.conversations) ? body.conversations as ChatConversation[] : [],
       smartAvailable: body.smartAvailable === true,
@@ -822,8 +793,8 @@ function requireCoachMemory(body: Record<string, unknown>): CoachMemory {
 export async function oracleListCoachMemories(
   options: { force?: boolean } = {},
 ): Promise<CoachMemory[]> {
-  return coachList(memoriesState, options.force === true, async token => {
-    const body = await call('/chat/memory', {}, true, 30000, undefined, token);
+  return coachList(memoriesState, options.force === true, async (token, remaining) => {
+    const body = await call('/chat/memory', {}, true, remaining, undefined, token);
     const memories = Array.isArray(body.memories) ? body.memories : Array.isArray(body.items) ? body.items : [];
     return memories
       .map(parseCoachMemory)

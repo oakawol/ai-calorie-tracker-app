@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
 
-let reduced = false;
+let reduced: boolean | null = null;
 let appState: string = AppState.currentState ?? 'unknown';
 let started = false;
 const motionListeners = new Set<() => void>();
@@ -45,7 +45,19 @@ function subscribeState(listener: () => void) {
   stateListeners.add(listener); start();
   return () => { stateListeners.delete(listener); };
 }
-const motionSnapshot = () => reduced;
+const conservativeMotionSnapshot = () => reduced ?? true;
+const motionSnapshot = () => reduced ?? false;
 const stateSnapshot = () => appState;
-export function useReducedMotion() { return useSyncExternalStore(subscribeMotion, motionSnapshot, motionSnapshot); }
+export function useReducedMotion(reduceWhileUnknown = false) {
+  const snapshot = reduceWhileUnknown ? conservativeMotionSnapshot : motionSnapshot;
+  return useSyncExternalStore(subscribeMotion, snapshot, snapshot);
+}
 export function useMotionAppState() { return useSyncExternalStore(subscribeState, stateSnapshot, stateSnapshot); }
+
+// For one-shot entrances: when the native preference has not arrived yet,
+// render the content at rest instead of guessing and subsequently replaying it.
+export function useForegroundMotionAllowed() {
+  const reduce = useReducedMotion(true);
+  const state = useMotionAppState();
+  return !reduce && state === 'active';
+}

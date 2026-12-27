@@ -7,7 +7,6 @@ import {
   Linking,
   Modal,
   PanResponder,
-  Pressable,
   StyleSheet,
   Text,
   useColorScheme,
@@ -536,6 +535,8 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   }, [onSaved, roomId, session]);
 
   useEffect(() => {
+    // Only start a source load when its identity changes, not on every incoming receipt.
+    const message = messageRef.current;
     if (!message) {
       setLoadedSourceKey('');
       setSource(null);
@@ -562,7 +563,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         })
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     } else {
-      void Promise.all([import('expo-video'), roomVideoSource(roomId, message.id, message)])
+      void Promise.all([import('expo-video'), roomVideoSource(roomId, message.id, message, { isCurrent: () => alive && session.isOpen() && keyRef.current === messageKey })])
         .then(([mod, nextSource]) => {
           if (!alive) return;
           setVideoModule(mod);
@@ -571,7 +572,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     }
     return () => { alive = false; };
-  }, [message?.id, message?.localUri, roomId, sourceKey, session]);
+  }, [messageKey, roomId, sourceKey, session]);
 
   const maybeAutoSave = useCallback(() => {
     if (!modalShownRef.current || !session.isOpen() || !messageKey || !autoSave
@@ -602,7 +603,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const closeRef = useRef(close);
   closeRef.current = close;
   const dragGenerationRef = useRef(-1);
-  const dismissPan = useRef(PanResponder.create({
+  const [dismissPan] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) =>
       session.isOpen() && !scrubbingRef.current && gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
     onPanResponderGrant: () => { dragGenerationRef.current = viewGenerationRef.current; },
@@ -629,12 +630,24 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
       if (dragGenerationRef.current !== viewGenerationRef.current || !session.isOpen()) return;
       Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
     },
-  })).current;
+  }));
 
   const cancelSave = useCallback(() => {
     void hapticStrongSelection();
     void saveTaskRef.current?.cancel();
   }, []);
+
+  // Keep the memoized native player isolated from Gallery progress renders.
+  // Read the latest metadata at retry time, rather than trapping an old URI.
+  const retrySource = useCallback(async (): Promise<VideoSource> => {
+    const current = messageRef.current;
+    const generation = viewGenerationRef.current;
+    const isCurrent = () => session.isOpen() && keyRef.current === messageKey && viewGenerationRef.current === generation;
+    if (!current || !isCurrent()) throw new Error('Video is no longer open.');
+    if (current.queued && current.localUri) return { uri: current.localUri, headers: {} };
+    // A decoder failure must bypass the failed cache entry.
+    return roomVideoSource(roomId, current.id, current, { primeCache: false, skipCache: true, isCurrent });
+  }, [roomId, messageKey, session]);
 
   const sourceIsCurrent = loadedSourceKey === sourceKey;
   const shownSaveState = sourceIsCurrent && message ? saveState : 'idle';
@@ -660,11 +673,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
             bottomInset={insets.bottom}
             scrubbingRef={scrubbingRef}
-            onRetrySource={() => message.queued && message.localUri
-              ? Promise.resolve({ uri: message.localUri, headers: {} })
-              // A failed cached decoder should try the server, not
-              // hand the exact same invalid cache URI back to Expo.
-              : roomVideoSource(roomId, message.id, message, { primeCache: false, skipCache: true })}
+            onRetrySource={retrySource}
           />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>

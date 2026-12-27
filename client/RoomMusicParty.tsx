@@ -118,9 +118,7 @@ function MusicTimeLabel({ music, durationMs, clockOffsetMs, active, color }: {
 
 type MusicActionLane = 'search' | 'control';
 
-function RoomMusicPartyInner({
-  roomId, me, memberCount, music: musicProp, onMusic: onMusicProp, expanded, onExpandedChange, visible = true,
-}: {
+type RoomMusicPartyProps = {
   roomId: string;
   me: string;
   memberCount: number;
@@ -129,7 +127,11 @@ function RoomMusicPartyInner({
   expanded: boolean;
   visible?: boolean;
   onExpandedChange: (expanded: boolean) => void;
-}) {
+};
+
+function RoomMusicPartyInner({
+  roomId, me, memberCount, music: musicProp, onMusic: onMusicProp, expanded, onExpandedChange, visible = true,
+}: RoomMusicPartyProps) {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -1134,7 +1136,19 @@ function RoomMusicPartyInner({
   );
 }
 
-export default memo(RoomMusicPartyInner);
+// useAudioPlayer(null) still constructs a native player and subscribes to
+// status. Plain chats need neither until a party appears or the sheet opens.
+function RoomMusicParty(props: RoomMusicPartyProps) {
+  const music = props.music?.roomId === props.roomId ? props.music : null;
+  const needed = props.expanded || Boolean(music?.currentQueueId || music?.invite);
+  const [activated, setActivated] = useState(false);
+  useEffect(() => { if (needed) setActivated(true); }, [needed]);
+  // Keep an opened sheet's draft/join and in-flight actions on close.
+  // Parent keys this gate to the conversation and account.
+  return needed || activated ? <RoomMusicPartyInner {...props} /> : null;
+}
+
+export default memo(RoomMusicParty);
 
 const styles = StyleSheet.create({
   banner: {

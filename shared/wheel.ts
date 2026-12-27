@@ -28,6 +28,25 @@ export function wheelValueIndex(values: readonly number[], value: number): numbe
   return bestIndex;
 }
 
+// wheelValues produces a sorted list; use its order without changing the generic helper.
+export function sortedWheelValueIndex(values: readonly number[], value: number): number {
+  if (!values.length || !Number.isFinite(value)) return 0;
+  const lowerBound = (target: number, end = values.length) => {
+    let lo = 0, hi = end;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (values[mid]! < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const right = lowerBound(value);
+  if (!right || (right < values.length && value - values[right - 1]! > values[right]! - value)) return right;
+  const left = right - 1;
+  // A tie, including rounded duplicate rows, must keep the first row.
+  return left && values[left - 1] === values[left] ? lowerBound(values[left]!, left) : left;
+}
+
 export function isOffWheelStep(value: number, min: number, max: number, step = 1): boolean {
   if (!Number.isFinite(value) || value < min || value > max || !(step > 0)) return false;
   const snapped = cleanWheelValue(min + Math.round((value - min) / step) * step);

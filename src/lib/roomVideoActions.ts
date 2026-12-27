@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { captureChatMediaSession } from './chatMediaCache';
 import { roomVideoExtension, roomVideoSaveProgress, type RoomVideoSaveProgress } from '../../shared/roomVideoSave';
 import { roomOriginalSource, roomVideoSource, type RoomMessage } from './roomChat';
 import { withSystemPicker } from '../../shared/systemPicker';
@@ -30,20 +31,23 @@ export function startRoomVideoSave(
   message: RoomMessage,
   onProgress: (progress: RoomVideoSaveProgress) => void,
 ): RoomVideoSaveTask {
+  const ownerCurrent = captureChatMediaSession();
   let cancelled = false;
+  const isCurrent = () => !cancelled && ownerCurrent();
+  let galleryHandoffStarted = false;
   let cancelDownload: (() => Promise<void>) | null = null;
   let signalCancel!: () => void;
   const cancellation = new Promise<null>(resolve => { signalCancel = () => resolve(null); });
   let temporaryUri: string | null = null;
   let fileSystem: typeof import('expo-file-system/legacy') | null = null;
-  const emitProgress = (progress: RoomVideoSaveProgress) => { if (!cancelled) onProgress(progress); };
+  const emitProgress = (progress: RoomVideoSaveProgress) => { if (isCurrent()) onProgress(progress); };
 
   const promise = (async (): Promise<RoomVideoSaveResult> => {
     if (!hasNativeModule(['ExpoMediaLibrary', 'ExpoMediaLibraryNext'])) {
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
     const mediaLibrary = await import('expo-media-library').catch(() => null) as typeof import('expo-media-library') | null;
-    if (cancelled) return 'cancelled';
+    if (!isCurrent()) return 'cancelled';
     if (!mediaLibrary?.requestPermissionsAsync || !mediaLibrary.saveToLibraryAsync) {
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
@@ -57,9 +61,9 @@ export function startRoomVideoSave(
       try {
         permission = await withSystemPicker(() => mediaLibrary.requestPermissionsAsync(true, ['video']));
       } catch {
-        return cancelled ? 'cancelled' : 'permission';
+        return !isCurrent() ? 'cancelled' : 'permission';
       }
-      if (cancelled) return 'cancelled';
+      if (!isCurrent()) return 'cancelled';
       if (!permission.granted) return 'permission';
     }
 
@@ -68,7 +72,7 @@ export function startRoomVideoSave(
       throw new Error('You need the latest app update to save videos to your gallery.');
     }
     const fs = fileSystem;
-    if (cancelled) return 'cancelled';
+    if (!isCurrent()) return 'cancelled';
     const expectedBytes = message.originalBytes || message.bytes || 0;
     const previewBytes = message.previewBytes || message.bytes || 0;
     const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
@@ -80,7 +84,7 @@ export function startRoomVideoSave(
     };
     let fileUri = message.localUri || '';
     let actualBytes = fileUri ? await verifiedSize(fileUri, expectedBytes) : 0;
-    if (cancelled) return 'cancelled';
+    if (!isCurrent()) return 'cancelled';
     let playbackCopy = false;
     const discardTemp = async () => {
       const uri = temporaryUri;
@@ -114,7 +118,7 @@ export function startRoomVideoSave(
             }, 600000);
           }),
         ]);
-        if (cancelled) return { status: 0, size: 0 };
+        if (!isCurrent()) return { status: 0, size: 0 };
         if (!result) throw new Error('Video download stopped. Please try again.');
         const size = result.status === 200 ? await verifiedSize(fileUri, expected) : 0;
         return { status: result.status, size };
@@ -132,20 +136,20 @@ export function startRoomVideoSave(
     };
     if (!actualBytes) {
       const source = await roomOriginalSource(roomId, message.id);
-      if (cancelled) return 'cancelled';
+      if (!isCurrent()) return 'cancelled';
       const original = await downloadFile(source, extension, expectedBytes);
-      if (cancelled) return 'cancelled';
+      if (!isCurrent()) return 'cancelled';
       actualBytes = original.size;
       // Some migrated videos retain only a playable, metadata-safe
       // server/cloud derivative. Save it only if the original no longer
       // exists (or has stale size metadata), and label the result honestly.
       if (!actualBytes && ([404, 410].includes(original.status) || original.status === 200)) {
         await discardTemp();
-        if (cancelled) return 'cancelled';
-        const preview = await roomVideoSource(roomId, message.id, undefined, { isCurrent: () => !cancelled });
-        if (cancelled) return 'cancelled';
+        if (!isCurrent()) return 'cancelled';
+        const preview = await roomVideoSource(roomId, message.id, undefined, { isCurrent });
+        if (!isCurrent()) return 'cancelled';
         const saved = await downloadFile(preview, 'mp4', previewBytes);
-        if (cancelled) return 'cancelled';
+        if (!isCurrent()) return 'cancelled';
         actualBytes = saved.size;
         playbackCopy = true;
       }
@@ -153,23 +157,25 @@ export function startRoomVideoSave(
     }
     emitProgress(roomVideoSaveProgress(actualBytes, actualBytes, actualBytes));
 
-    if (cancelled) return 'cancelled';
+    if (!isCurrent()) return 'cancelled';
     try {
+      galleryHandoffStarted = true;
       await mediaLibrary.saveToLibraryAsync(fileUri);
     } catch {
+      if (!isCurrent()) return 'cancelled';
       if (needsPermission) {
         const current = await mediaLibrary.getPermissionsAsync(true, ['video']).catch(() => null);
         if (current && !current.granted) return 'permission';
       }
       throw new Error('Video could not be saved to your gallery. Please try again.');
     }
-    if (cancelled) return 'cancelled';
+    if (!isCurrent()) return 'cancelled';
     // The Gallery already owns its saved copy. Do not retain an
     // additional private original in an unscoped, unbounded cache.
     // Normal playback still uses the account/room-scoped media cache.
-    return cancelled ? 'cancelled' : playbackCopy ? 'saved-preview' : 'saved';
+    return !isCurrent() ? 'cancelled' : playbackCopy ? 'saved-preview' : 'saved';
   })().catch(error => {
-    if (cancelled) return 'cancelled' as const;
+    if (!isCurrent()) return 'cancelled' as const;
     throw error;
   }).finally(async () => {
     cancelDownload = null;
@@ -177,8 +183,12 @@ export function startRoomVideoSave(
   });
 
   return {
-    promise,
+    // Permission, file stat and source lookups need not support cancellation.
+    // Free the UI lock now, but keep native file ownership and cleanup with
+    // the worker. Never allow retry to overlap a Gallery handoff in flight.
+    promise: Promise.race([promise, cancellation.then(() => galleryHandoffStarted ? promise : 'cancelled' as const)]),
     cancel: async () => {
+      if (cancelled) return;
       cancelled = true;
       signalCancel();
       void cancelDownload?.().catch(() => undefined);

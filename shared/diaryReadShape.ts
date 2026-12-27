@@ -20,6 +20,12 @@ export function readableDiaryContainers(input: unknown): boolean {
     const value = (input.goals as Record<string, unknown>)[key];
     return typeof value === 'number' && Number.isFinite(value) && value >= 0;
   })) return false;
+  // Absent/null fields from older builds use migration defaults. An
+  // explicitly present but unreadable settings/completion container is
+  // different: defaulting it would turn corruption into a synced edit.
+  if (input.appSettings != null && !objectRecord(input.appSettings)) return false;
+  if (input.completedDays != null && !Array.isArray(input.completedDays)) return false;
+  if (input.completedDayStates != null && !Array.isArray(input.completedDayStates)) return false;
   for (const section of arraySections) {
     const rows = input[section];
     // Older builds may omit a section entirely or serialize it as null.

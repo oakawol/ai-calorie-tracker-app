@@ -34,7 +34,8 @@ export default function WidgetSync() {
     const entries = n.logs.filter(log => log.date === date);
     const summary = microSummary(entries);
     const snapshot = buildWidgetSnapshot({
-      logs: entries.map(entry => ({ ...entry, fiber: undefined })),
+      // The summary supplies fiber; reuse the immutable foods instead of cloning every field.
+      logs: entries,
       goals: n.goals,
       baseGoals: n.baseGoals,
       profile: n.profile,

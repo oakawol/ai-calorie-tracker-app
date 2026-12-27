@@ -49,13 +49,12 @@ export function buildWidgetSnapshot(input: {
   // Same fiber goal source as Today, Nutrition and Profile, so a
   // custom profile goal wins over a stale saved goal on the widget too.
   let fiberGoal = resolveFiberGoalG(input.profile, input.goals);
-  const derivedFiberEaten = entries.reduce((sum, entry) => {
-    const raw = entry.fiber ?? entry.micronutrients?.fiber_g;
-    return sum + (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0);
-  }, 0);
   const fiberEaten = round1(input.fiberEaten !== undefined && Number.isFinite(input.fiberEaten)
     ? Math.max(0, input.fiberEaten)
-    : derivedFiberEaten);
+    : entries.reduce((sum, entry) => {
+        const raw = entry.fiber ?? entry.micronutrients?.fiber_g;
+        return sum + (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0);
+      }, 0));
   // False means fiber is unknown, not zero. No entries means zero is
   // known. Partial coverage is still unknown as a total, so every entry
   // must carry a fiber value before the widget shows an exact number.

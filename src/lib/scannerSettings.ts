@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { MAX_OPENAI_MODEL_LENGTH, openAiReplyText } from '../../shared/openAiContent';
-import { fetchOpenAiChatCompletions } from './openAiChat';
+import { discardResponseBody, fetchOpenAiChatCompletions } from './openAiChat';
+import { runUntilInterrupted } from './requestDeadline';
 export { MAX_OPENAI_MODEL_LENGTH };
 
 export type ScannerMode = 'proxy' | 'byok' | 'openai';
@@ -299,73 +300,36 @@ export async function clearScannerApiKey(): Promise<void> {
 
 export const KEY_TEST_TIMEOUT_MS = 15000;
 
-/**
- * A key test must always finish. Without a deadline a stalled
- * connection left the settings screen busy forever with every
- * control locked, so the test aborts and says so in plain words.
- */
-// The read callback runs inside the deadline. Returning the raw
-// response used to clear the timer at headers and a stalled body
-// then left the settings screen busy forever.
-async function keyTestDeadline<T>(
-  run: (signal: AbortSignal) => Promise<T>, timeoutMessage: string, reachMessage: string,
-): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(timeoutMessage));
-    }, KEY_TEST_TIMEOUT_MS);
-  });
-  try {
-    // Some native body readers do not settle immediately on AbortSignal.
-    // Race the entire operation so the settings UI always unlocks on time.
-    return await Promise.race([Promise.resolve().then(() => run(controller.signal)), deadline]);
-  } catch {
-    throw new Error(controller.signal.aborted ? timeoutMessage : reachMessage);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-async function fetchKeyTest<T>(
-  url: string,
-  init: RequestInit,
-  timeoutMessage: string,
-  reachMessage: string,
-  read: (response: Response, signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  return keyTestDeadline(async signal => {
-    const response = await fetch(url, { ...init, signal });
-    if (signal.aborted) throw new Error(timeoutMessage);
-    return read(response, signal);
-  }, timeoutMessage, reachMessage);
+// Keep transport failures distinct from local credential and draft errors.
+async function reachProvider<T>(request: () => Promise<T>, failureMessage: string): Promise<T> {
+  try { return await request(); } catch { throw new Error(failureMessage); }
 }
 
 export const GEMINI_KEY_TEST_SUCCESS = 'Gemini key works for a text reply. Photo scanning uses this same key and still needs Gemini quota for the photo.';
 export const OPENAI_TEST_SUCCESS = 'Text connection works. This test did not send a photo. Photo scanning still needs a model that supports images and JSON replies.';
 
 export async function testGeminiApiKey(apiKey?: string): Promise<void> {
+  return runUntilInterrupted((signal, check) => testGeminiWithinDeadline(apiKey, signal, check),
+    KEY_TEST_TIMEOUT_MS, undefined, 'Google test timed out. Check your internet and try again.');
+}
+
+async function testGeminiWithinDeadline(apiKey: string | undefined, signal: AbortSignal, check: () => void): Promise<void> {
   const candidate = apiKey?.trim() || (await getScannerCredentials()).apiKey;
+  check(); // The keychain may have resolved after this test already timed out.
   if (!candidate || !isApiKey(candidate)) throw new Error('Enter a valid Google AI Studio API key first.');
   // Room for thinking tokens plus the short reply. A tiny cap
   // could end before any text and still look like a pass when
   // only the status was checked, so the body text decides.
-  const { status, payload } = await fetchKeyTest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
-    method: 'POST',
+  const response = await reachProvider(() => fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
     body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 512 } }),
-  }, 'Google test timed out. Check your internet and try again.', 'Could not reach Google. Check your internet and try again.',
-  async (response, signal) => ({
-    status: response.status,
-    payload: response.ok
-      ? await response.json().catch((error: unknown) => {
-          if (signal.aborted) throw error;
-          return null;
-        }) as unknown
-      : null,
-  }));
+  }), 'Could not reach Google. Check your internet and try again.');
+  if (signal.aborted || !response.ok) discardResponseBody(response);
+  check(); // Native fetch can return headers after abort.
+  const { status } = response;
+  const payload: unknown = response.ok ? await response.json().catch(() => null) : null;
+  check();
   if (status === 400 || status === 401 || status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
   if (status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
   if (status < 200 || status >= 300) throw new Error('Gemini test failed. Please try again later.');
@@ -412,10 +376,21 @@ export async function clearOpenAiKey(): Promise<void> {
   });
 }
 export async function testOpenAiConnection(input?: { key?: string; baseUrl?: string; model?: string }): Promise<void> {
-  const config = await getScannerCredentials();
-  const key = input?.key?.trim() || config.openAiKey;
-  const base = input?.baseUrl ? validOpenAiBaseUrl(input.baseUrl) : config.openAiBaseUrl;
-  const model = (input?.model ?? config.openAiModel).trim();
+  return runUntilInterrupted((signal, check) => testOpenAiWithinDeadline(input, signal, check),
+    KEY_TEST_TIMEOUT_MS, undefined, 'Provider test timed out. Check the base URL and internet.');
+}
+
+async function testOpenAiWithinDeadline(
+  input: { key?: string; baseUrl?: string; model?: string } | undefined, signal: AbortSignal, check: () => void,
+): Promise<void> {
+  const typedKey = input?.key?.trim();
+  // All three draft fields are supplied when testing a newly entered provider.
+  // No saved values are needed in that case (including when storage is locked).
+  const config = !typedKey || !input?.baseUrl || input.model === undefined ? await getScannerCredentials() : null;
+  check();
+  const key = typedKey || config?.openAiKey;
+  const base = input?.baseUrl ? validOpenAiBaseUrl(input.baseUrl) : config?.openAiBaseUrl;
+  const model = (input?.model ?? config?.openAiModel ?? '').trim();
   if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
   if (!base) throw new Error('Enter an https OpenAI compatible base URL with no query or hash part.');
   if (!model) throw new Error('Enter a vision model name.');
@@ -424,14 +399,14 @@ export async function testOpenAiConnection(input?: { key?: string; baseUrl?: str
   // text decides the pass. An empty reply that ran out of room
   // is not a working connection.
   // One hard deadline covers headers, body and the optional compatibility retry.
-  const response = await keyTestDeadline(signal => fetchOpenAiChatCompletions({
+  const response = await reachProvider(() => fetchOpenAiChatCompletions({
     baseUrl: base,
     key,
     body: { model, messages: [{ role: 'user', content: 'Reply with OK.' }] },
     tokenLimit: 512,
     signal,
-  }), 'Provider test timed out. Check the base URL and internet.',
-  'Could not reach that provider. Check the base URL and internet.');
+  }), 'Could not reach that provider. Check the base URL and internet.');
+  check();
   if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
   if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
   if (!response.ok) throw new Error('Provider test failed. Please try again later.');

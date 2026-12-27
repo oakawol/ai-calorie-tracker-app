@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
+import { runUntilInterrupted } from '../lib/requestDeadline';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
 import { fetchOpenAiChatCompletions } from '../lib/openAiChat';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
@@ -166,6 +167,7 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
     if (signal.aborted) throw new Error('Voice meal estimation timed out. Please try again.');
     throw geminiStopError('connection', 'Could not reach the meal estimator. Check your connection and try again.');
   }
+  checkVoiceRequest(signal, undefined);
   if (!response.ok) {
     if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this estimate. Check your AI Studio key in Profile.');
     if (response.status === 429) throw geminiStopError('quota', 'Your Gemini quota is unavailable. Check your plan or try again later.');
@@ -175,6 +177,7 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
   let tooLarge = false;
   try {
     const result = await response.text();
+    checkVoiceRequest(signal, undefined);
     if (result.length > 262144) {
       tooLarge = true;
       throw new Error('Response too large');
@@ -213,6 +216,7 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
     if (signal.aborted) throw new Error('Voice transcription timed out. Please try again.');
     throw geminiStopError('connection', 'Could not reach voice transcription. Check your connection and try again.');
   }
+  checkVoiceRequest(signal, undefined);
   if (!response.ok) {
     if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this transcription. Check your AI Studio key in Profile.');
     if (response.status === 429) throw geminiStopError('quota', 'Your Gemini quota is unavailable. Check your plan or try again later.');
@@ -221,6 +225,7 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
   let payload: unknown;
   try {
     const result = await response.text();
+    checkVoiceRequest(signal, undefined);
     if (result.length > 262144) throw new Error('Response too large');
     payload = JSON.parse(result);
   } catch {
@@ -615,6 +620,7 @@ export function statedPacketCount(
 }
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
+  checkVoiceRequest(signal, undefined);
   if (!input.correction) {
     const reference = referenceVoiceMeal(transcript);
     if (reference) return reference;
@@ -733,37 +739,32 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
     if (reference) return reference;
   }
-  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) controller.abort();
-  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    checkVoiceRequest(controller.signal, undefined);
+  return runUntilInterrupted(async (signal, check) => {
+    const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
+    check();
     if (mode === 'openai') {
       if (normalized.audioBase64 !== undefined) throw new Error(OPENAI_VOICE_RECORDING_ERROR);
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to estimate a typed meal.');
-      return checkVoiceRequest(controller.signal, await estimateWithOpenAiCompatible(
+      return checkVoiceRequest(signal, await estimateWithOpenAiCompatible(
         normalized,
         { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel },
-        controller.signal,
+        signal,
       ));
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to estimate a voice meal.');
-      return checkVoiceRequest(controller.signal, await estimateWithOwnKey(normalized, apiKey, controller.signal));
+      return checkVoiceRequest(signal, await estimateWithOwnKey(normalized, apiKey, signal));
     }
     // Server scanner mode goes to the Oracle calorie API, which holds the
     // Gemini key server side and requires the Oakawol email session.
-    const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
-    checkVoiceRequest(controller.signal, undefined);
+    const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, signal);
+    checkVoiceRequest(signal, undefined);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
     const estimate = validateEstimate(data, { requireIngredients: true, origin: 'server', kind: 'voice' });
     assertFiberSugarKnownOrHonestlyUnknown(estimate);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
-  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
+  }, TIMEOUT_MS, externalSignal, 'Voice meal estimation timed out. Please try again.');
 }
 
 /** Transcribes only so the user can check and edit the words before parsing. */
@@ -771,22 +772,17 @@ export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?
   checkVoiceRequest(externalSignal, undefined);
   const normalized = normalizeInput(input);
   if (normalized.audioBase64 === undefined) throw new Error('Record a meal first.');
-  const { mode, apiKey } = await getScannerCredentials();
-  if (mode === 'openai') throw new Error(OPENAI_VOICE_RECORDING_ERROR);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) controller.abort();
-  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    checkVoiceRequest(controller.signal, undefined);
+  return runUntilInterrupted(async (signal, check) => {
+    const { mode, apiKey } = await getScannerCredentials();
+    check();
+    if (mode === 'openai') throw new Error(OPENAI_VOICE_RECORDING_ERROR);
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to transcribe a voice meal.');
-      return checkVoiceRequest(controller.signal, await transcribeWithOwnKey(normalized, apiKey, controller.signal));
+      return checkVoiceRequest(signal, await transcribeWithOwnKey(normalized, apiKey, signal));
     }
-    const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, controller.signal);
-    checkVoiceRequest(controller.signal, undefined);
+    const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, signal);
+    checkVoiceRequest(signal, undefined);
     if (!isRecord(data)) throw new Error('No words were understood. Please record again.');
     return cleanTranscript(data.transcript);
-  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
+  }, TIMEOUT_MS, externalSignal, 'Voice meal estimation timed out. Please try again.');
 }
