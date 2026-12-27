@@ -11098,8 +11098,11 @@ export default function RoomChatScreen() {
               typingLabel: activeTypers.length ? typingLabel(activeTypers) : undefined,
             });
             return (
-              <View pointerEvents="none" style={{ position: 'absolute', bottom: 1, width: '100%', maxWidth: 300, height: 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', minWidth: 0, flexShrink: 1 }}>
-                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 14, letterSpacing: 0, fontWeight: status.kind === 'recording' ? '800' : '500', includeFontPadding: false }}>
+              <View pointerEvents="none" style={{ position: 'absolute', bottom: Platform.OS === 'ios' ? 0 : 1, width: '100%', maxWidth: 300, height: Platform.OS === 'ios' ? 16 : 15, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', minWidth: 0, flexShrink: 1 }}>
+                {/* Fabric's iOS text fitting can shrink a single constrained line
+                    down to 4pt despite minimumFontScale. Keep the shared nominal
+                    font size and truncate unusually long labels instead. */}
+                <Text accessibilityLabel={status.label} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.85} style={{ flexShrink: 1, minWidth: 0, ...(Platform.OS === 'ios' ? { width: '100%' as const } : {}), textAlign: 'center', color: status.kind === 'recording' ? '#FF6B6B' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 14, letterSpacing: 0, fontWeight: status.kind === 'recording' ? '800' : '500', includeFontPadding: false }}>
                   {status.kind === 'lastSeen' ? compactLastSeenLabel(status.label)
                     : status.kind === 'typing' && Math.max(activeRoom.memberCount, activeRoom.members.length) === 2 ? 'Typing…' : status.label}
                 </Text>
