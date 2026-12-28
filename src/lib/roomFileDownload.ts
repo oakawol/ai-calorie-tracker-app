@@ -57,6 +57,18 @@ function declaredWholeSize(length: string | null | undefined, encoding: string |
   return Number.isSafeInteger(size) ? size : null;
 }
 
+// Gallery downloads use the same native HTTP metadata as cached media. Do not
+// trust a possibly transformed transfer length for decoded bytes written to disk.
+export function declaredRoomDownloadSize(headers?: Record<string, string>): number | null {
+  let length: string | undefined;
+  let encoding: string | undefined;
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    if (key.toLowerCase() === 'content-length') length = value;
+    else if (key.toLowerCase() === 'content-encoding') encoding = value;
+  }
+  return declaredWholeSize(length, encoding);
+}
+
 let roomDownloadSequence = 0;
 
 export async function downloadRoomFile(
@@ -93,11 +105,9 @@ export async function downloadRoomFile(
       if (!result || result.status < 200 || result.status >= 300) {
         throw new Error(unavailableMessage);
       }
-      const fields = Object.entries(result.headers ?? {});
-      const field = (name: string) => fields.find(([key]) => key.toLowerCase() === name)?.[1];
       const required = result.status === 206
-        ? fullRangeSize(field('content-range'), unavailableMessage)
-        : result.status === 200 ? declaredWholeSize(field('content-length'), field('content-encoding')) : null;
+        ? fullRangeSize(Object.entries(result.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-range')?.[1], unavailableMessage)
+        : result.status === 200 ? declaredRoomDownloadSize(result.headers) : null;
       const { File } = await import('expo-file-system');
       const file = new File(fileUri);
       const byteLength = file.size ?? 0;

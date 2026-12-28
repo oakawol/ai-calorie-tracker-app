@@ -5,7 +5,7 @@ import { oracleScannerRequest } from '../lib/oracleAuth';
 import { runUntilInterrupted, TransportInterrupted } from '../lib/requestDeadline';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
 import { discardResponseBody, fetchOpenAiChatCompletions, OpenAiRequestSizeError, readScannerReply } from '../lib/openAiChat';
-import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
+import { cleanScannerIdentity, isScannerConfidence, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
 import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
 import { MAX_OPENAI_MODEL_LENGTH, openAiContentText, openAiRanOutOfTokens } from '../../shared/openAiContent';
@@ -199,7 +199,7 @@ export function validateEstimate(value: unknown, options: {
   if (!trueZeroDrink && (!(calories > 0) || (protein === 0 && carbs === 0 && fat === 0))) {
     throw new Error('The scan returned incomplete nutrition data. Please try another photo.');
   }
-  const confidence = (['high', 'medium', 'low'].includes(String(data.confidence)) ? data.confidence : 'medium') as ScannerEstimate['confidence'];
+  const confidence = isScannerConfidence(data.confidence) ? data.confidence : 'medium';
   const optionalNumber = (field: string, max: number, round: (n: number) => number) => {
     const value = numberValue(field, max);
     return value !== null ? { [field]: round(value) } : {};
@@ -233,15 +233,25 @@ export function validateEstimate(value: unknown, options: {
   const searchedBadge = sourceBadges.some(badge =>
     badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
   const keepSourceOrigin = options.origin === 'server' && searchedBadge;
-  const foodType = (['packet', 'back_label', 'home_meal', 'mixed', 'unclear'].includes(String(data.food_type)) ? data.food_type : undefined) as ScannerEstimate['food_type'];
+  const foodType = data.food_type === 'packet' || data.food_type === 'back_label' || data.food_type === 'home_meal'
+    || data.food_type === 'mixed' || data.food_type === 'unclear' ? data.food_type : undefined;
+  const claims: string[] = [];
+  if (Array.isArray(data.claims)) {
+    for (const value of data.claims) {
+      if (typeof value !== 'string') continue;
+      const claim = value.trim();
+      if (claim) claims.push(claim.slice(0, 120));
+      if (claims.length === 8) break;
+    }
+  }
   return normalizeEstimateIngredients(dropImpossibleOptionalNutrients({ ...(foodType ? { food_type: foodType } : {}), food_name: foodName, serving_description: serving,
     estimated_calories: Math.round(calories), protein_g: round1(protein),
     carbs_g: round1(carbs), fat_g: round1(fat), confidence,
     ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
     ...(keepSourceOrigin ? optionalText('source_name') : {}),
     ...(keepSourceOrigin ? optionalText('source_url') : {}),
-    ...(keepSourceOrigin && ['high', 'medium', 'low'].includes(String(data.source_confidence)) ? { source_confidence: data.source_confidence as ScannerEstimate['source_confidence'] } : {}),
-    ...(Array.isArray(data.claims) ? { claims: data.claims.filter((claim): claim is string => typeof claim === 'string' && Boolean(claim.trim())).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
+    ...(keepSourceOrigin && isScannerConfidence(data.source_confidence) ? { source_confidence: data.source_confidence } : {}),
+    ...(Array.isArray(data.claims) ? { claims } : {}),
     ...(data.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
     ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
     ...optionalNumber('label_serving_grams', 5000, round1),

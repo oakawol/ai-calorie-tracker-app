@@ -161,19 +161,23 @@ export function parseChatMediaCacheFileName(name: string): ParsedChatMediaCacheF
 
 // One half of the pair: the pair identity with this role,
 // or the legacy preview file under its own identity.
-export function chatMediaCacheFileIsRole(
-  parsed: ParsedChatMediaCacheFile,
-  messageId: string,
-): boolean {
+// A directory scan tests many filenames against the same message. Build the
+// current and legacy identities once, without sharing them across sessions.
+export function chatMediaCacheRoleMatcher(messageId: string): (parsed: ParsedChatMediaCacheFile) => boolean {
   const role = chatMediaCacheRole(messageId);
   const base = chatMediaCacheBaseMessageId(messageId);
-  const pairMatch = (parsed.identity === chatMediaCacheIdentity(messageId)
-    || parsed.identity === legacyChatMediaCacheIdentity(base))
-    && (parsed.role === role || (parsed.role === null && role === 'original'));
-  const legacyPreviewMatch = role === 'preview'
-    && parsed.role === null
-    && parsed.identity === legacyChatMediaCacheIdentity(messageId);
-  return pairMatch || legacyPreviewMatch;
+  const current = chatMediaCacheIdentity(messageId);
+  const oldOriginal = legacyChatMediaCacheIdentity(base);
+  const oldPreview = role === 'preview' ? legacyChatMediaCacheIdentity(messageId) : null;
+  return parsed => (
+    ((parsed.identity === current || parsed.identity === oldOriginal)
+      && (parsed.role === role || (parsed.role === null && role === 'original')))
+    || (oldPreview !== null && parsed.role === null && parsed.identity === oldPreview)
+  );
+}
+
+export function chatMediaCacheFileIsRole(parsed: ParsedChatMediaCacheFile, messageId: string): boolean {
+  return chatMediaCacheRoleMatcher(messageId)(parsed);
 }
 
 // Either half of the pair, legacy preview included. Message
@@ -190,11 +194,13 @@ export function findChatMediaCacheFile<T extends ChatMediaCacheFileLike>(
   files: T[],
   messageId: string,
 ): T | null {
+  if (!files.length) return null;
+  const matches = chatMediaCacheRoleMatcher(messageId);
   let best: T | null = null;
   let bestAccess = -1;
   for (const file of files) {
     const parsed = parseChatMediaCacheFileName(file.name);
-    if (!parsed || !chatMediaCacheFileIsRole(parsed, messageId)) continue;
+    if (!parsed || !matches(parsed)) continue;
     if (parsed.lastAccessAt > bestAccess) {
       best = file;
       bestAccess = parsed.lastAccessAt;

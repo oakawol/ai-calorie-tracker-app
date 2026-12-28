@@ -12,7 +12,6 @@ import { oracleSessionTokenForOwner } from '../src/lib/oracleAuth';
 import { copyRoomText } from '../src/lib/roomImageActions';
 import {
   disconnectNtfyCompanion,
-  getChatPushConfigStatus,
   getNtfyCompanionStatus,
   registerChatNotifications,
   rotateNtfyCompanion,
@@ -68,7 +67,8 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
   const [copied, setCopied] = useState<FieldKey | null>(null);
   const [testSent, setTestSent] = useState(false);
   const [message, setMessage] = useState('');
-  const [androidAlerts, setAndroidAlerts] = useState(getChatPushConfigStatus().tokenRegistered);
+  const [androidAlerts, setAndroidAlerts] = useState(false);
+  const androidResultVersion = useRef(0);
 
   const refresh = useCallback(async () => {
     if (Platform.OS !== 'ios' || !accountId) return;
@@ -93,8 +93,9 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
       setStatus(null);
       setAndroidAlerts(false);
     } else if (Platform.OS === 'android') {
+      const before = androidResultVersion.current;
       void registerChatNotifications({ ask: false })
-        .then(result => { if (active) setAndroidAlerts(result.push); })
+        .then(result => { if (active && before === androidResultVersion.current) setAndroidAlerts(result.push); })
         .catch(() => undefined);
     }
     // Reset on every account id change and not only when the
@@ -259,7 +260,7 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
           <Switch
             accessibilityLabel="Chat notifications"
             value={androidAlerts}
-            disabled={!!busy}
+            disabled={!signedIn || !!busy}
             onValueChange={next => {
               void hapticStrongSelection();
               if (!next) {
@@ -267,8 +268,14 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
                 return;
               }
               void run('android-enable', async () => {
-                const result = await registerChatNotifications();
-                setAndroidAlerts(result.push);
+                // A user tap must not reuse the initial silent probe; it
+                // deliberately runs without asking for notification permission.
+                const result = await registerChatNotifications({ ask: true });
+                if (!current()) return;
+                if (result.push || result.reason === 'permission-denied' || result.reason === 'no-session') {
+                  androidResultVersion.current++;
+                  setAndroidAlerts(result.push);
+                }
                 setMessage(result.push
                   ? 'Chat alerts are on for this phone.'
                   : result.reason === 'permission-denied'
@@ -288,21 +295,28 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
         <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel="Send test alert"
-          disabled={!!busy}
+          disabled={!signedIn || !!busy}
           onPress={() => {
             void hapticButtonPress();
             void run('android-test', async () => {
               const result = await sendTestChatPush();
-              if (result.accepted > 0) setAndroidAlerts(true);
-              else if (result.reason === 'permission-denied' || result.reason === 'no-session') setAndroidAlerts(false);
+              if (!current()) return;
+              if (result.accepted > 0 || result.reason === 'permission-denied' || result.reason === 'no-session') {
+                androidResultVersion.current++;
+                setAndroidAlerts(result.accepted > 0);
+              }
               const failure = result.failures ? Object.keys(result.failures)[0] : undefined;
               setMessage(result.accepted > 0
                 ? 'Test alert sent. It should arrive in a few seconds.'
                 : result.reason === 'permission-denied'
                   ? 'Allow Oakawol notifications in Android Settings first.'
-                  : result.attempted === 0
-                    ? 'No phone is registered for chat alerts yet. Turn the switch on and try again.'
-                    : `Test alert was not accepted${failure ? ` (${failure})` : ''}. Try again shortly.`);
+                  : result.reason === 'no-session'
+                    ? 'Sign in again to send a test alert.'
+                    : result.reason !== 'sent'
+                      ? 'Could not check chat alerts. Check your connection and try again.'
+                      : result.attempted === 0
+                        ? 'No phone is registered for chat alerts yet. Turn the switch on and try again.'
+                        : `Test alert was not accepted${failure ? ` (${failure})` : ''}. Try again shortly.`);
             });
           }}
           style={({ pressed }) => ({
@@ -320,7 +334,7 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
           </Text>
         </FeedbackPressable>
         <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', includeFontPadding: true }}>
-          Same Settings look. Same tap to open room.
+          {signedIn ? 'Same Settings look. Same tap to open room.' : 'Sign in to turn on chat alerts or send a test.'}
         </Text>
         {!!message && <Text accessibilityRole="alert" style={{ color: colors.text, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>{message}</Text>}
       </View>
@@ -428,8 +442,8 @@ export default function NtfyAlertsCard({ accountId }: { accountId: string | null
           }}
           style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: 16, overflow: 'hidden', opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}
         >
-          <LinearGradient colors={copied ? ['#059669', '#10B981'] : ['#7C3AED', '#DB2777']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
-            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>{copied ? 'Copied' : 'Open App Store'}</Text>
+          <LinearGradient colors={['#7C3AED', '#DB2777']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
+            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>Open App Store</Text>
           </LinearGradient>
         </FeedbackPressable>
         <FeedbackPressable

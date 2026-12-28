@@ -13,6 +13,10 @@ const text = (value: unknown, max: number) => {
   return clean && !BAD.has(clean.toLowerCase()) ? clean : '';
 };
 
+export function isScannerConfidence(value: unknown): value is ScannerIdentity['confidence'] {
+  return value === 'high' || value === 'medium' || value === 'low';
+}
+
 /** Identity only. Nutrition numbers are deliberately removed here. */
 export function cleanScannerIdentity(value: unknown): ScannerIdentity | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -29,8 +33,7 @@ export function cleanScannerIdentity(value: unknown): ScannerIdentity | null {
     description = '';
   }
   if (!description) description = `That looks like ${foodName}. Loading the exact macros in the background.`;
-  const confidence = ['high', 'medium', 'low'].includes(String(data.confidence))
-    ? data.confidence as ScannerIdentity['confidence'] : 'medium';
+  const confidence = isScannerConfidence(data.confidence) ? data.confidence : 'medium';
   return {
     foodName,
     description,

@@ -164,7 +164,10 @@ export function firstChatLinkUrl(text: string): string | null {
 
 export function loadingChatLinkPreview(text: string): ChatLinkPreview | undefined {
   const url = firstChatLinkUrl(text);
-  if (!url) return undefined;
+  return url ? loadingLinkPreviewForUrl(url) : undefined;
+}
+
+function loadingLinkPreviewForUrl(url: string): ChatLinkPreview | undefined {
   let host = '';
   try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return undefined; }
   return { status: 'loading', url, host };
@@ -229,7 +232,29 @@ export function cachedReadyChatLinkPreview(
   candidates: Iterable<ChatLinkPreview | null | undefined>,
 ): ChatLinkPreview | undefined {
   const shared = firstChatLinkUrl(text);
+  return shared ? cachedReadyForUrl(shared, candidates) : undefined;
+}
+
+// Do not project the whole message history onto an array of cards for every
+// optimistic send/restore. A plain text needs no history; a link stops at the
+// first eligible ready card from this conversation.
+export function queuedChatLinkPreview(
+  text: string,
+  roomId: string,
+  history: readonly { roomId: string; linkPreview?: ChatLinkPreview | null }[],
+): ChatLinkPreview | undefined {
+  const shared = firstChatLinkUrl(text);
   if (!shared) return undefined;
+  function* roomPreviews() {
+    for (const row of history) if (row.roomId === roomId) yield row.linkPreview;
+  }
+  return cachedReadyForUrl(shared, roomPreviews()) ?? loadingLinkPreviewForUrl(shared);
+}
+
+function cachedReadyForUrl(
+  shared: string,
+  candidates: Iterable<ChatLinkPreview | null | undefined>,
+): ChatLinkPreview | undefined {
   const baseOf = (value: string): string => {
     const parsed = new URL(value);
     parsed.hash = '';

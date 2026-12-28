@@ -269,13 +269,18 @@ export function withoutFailedMeal<
   T extends Pick<DiaryData, 'logs' | 'foodHistory' | 'completedDays' | 'completedDayStates'>,
 >(data: T, info: FailedMealRollback, otherFailedLogIds: readonly string[] = []): T {
   if (!data.logs.some(entry => entry.id === info.logId)) return data;
-  const failedIds = new Set([info.logId, ...otherFailedLogIds]);
   const logs = data.logs.filter(entry => entry.id !== info.logId);
   const foodHistory = data.foodHistory.flatMap(entry => {
     if (entry.id !== info.historyKey) return [entry];
     if (entry.logCount <= 1) return [];
     return [{ ...entry, logCount: entry.logCount - 1 }];
   });
+  // Most failed adds were made on open days. Only inspect other logs
+  // and completion history when there is a completion to restore.
+  if (!info.wasCompletedDay || info.reopenedVersion === null || data.completedDays.includes(info.date)) {
+    return { ...data, logs, foodHistory };
+  }
+  const failedIds = new Set([info.logId, ...otherFailedLogIds]);
   const dayLogsNow = logs.filter(entry => entry.date === info.date && !failedIds.has(entry.id));
   const dayLogsBefore = info.dayLogsBefore.filter(entry => !failedIds.has(entry.id));
   const state = normalizeCompletedDayData(data.completedDays, data.completedDayStates)
@@ -283,9 +288,8 @@ export function withoutFailedMeal<
   const noLaterEdit = diaryValuesEqual(dayLogsNow, dayLogsBefore)
     && state !== undefined
     && !state.completed
-    && info.reopenedVersion !== null
     && state.version === info.reopenedVersion;
-  const completedDayData = info.wasCompletedDay && !data.completedDays.includes(info.date) && noLaterEdit
+  const completedDayData = noLaterEdit
     ? withCompletedDayState(data, info.date, true)
     : { completedDays: data.completedDays, completedDayStates: data.completedDayStates };
   return { ...data, logs, foodHistory, ...completedDayData };

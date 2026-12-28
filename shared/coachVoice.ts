@@ -436,13 +436,14 @@ export function shouldLocalBargeIn(cleaned: EchoSubtractionResult, originalLevel
 }
 
 function captionTokens(value: string): string[] {
-  return normalizeCaptionSpacing(value).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  return normalizeCaptionSpacing(value).toLowerCase().match(/\p{Nd}+(?:[.,:]\p{Nd}+)+|[\p{L}\p{N}]+/gu) ?? [];
 }
 
 const ECHO_PROTECTED_WORDS = new Set([
   'ruk', 'ruko', 'stop', 'wait', 'suno', 'sun', 'bhai', 'hello', 'nahi', 'nahin',
   'pause', 'minute', 'kitna', 'kitni', 'kya', 'kaise', 'kab', 'kyu', 'kyun',
   'how', 'what', 'why', 'when', 'badal', 'change', 'mera', 'meri', 'mujhe',
+  'no', 'not', 'never', 'without', 'mat',
 ]);
 const ECHO_WORD_ALIASES: Record<string, string> = {
   hain: 'hai', raha: 'raha', rahi: 'raha', grams: 'gram', calories: 'calorie',
@@ -450,12 +451,13 @@ const ECHO_WORD_ALIASES: Record<string, string> = {
   ek: '1', do: '2', teen: '3', char: '4', chaar: '4', paanch: '5',
 };
 function echoTokens(value: string): string[] {
-  return captionTokens(value).map(word => ECHO_WORD_ALIASES[word] ?? word);
+  return captionTokens(value).map(word => {
+    if (Object.prototype.hasOwnProperty.call(ECHO_WORD_ALIASES, word)) return ECHO_WORD_ALIASES[word] ?? word;
+    return /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(word) ? word.replace(/,/g, '') : word;
+  });
 }
 function echoWordMatch(left: string, right: string): boolean {
   if (left === right) return true;
-  if (left.length >= 5 && right.length >= 5
-    && (left.startsWith(right.slice(0, 4)) || right.startsWith(left.slice(0, 4)))) return true;
   if (Math.abs(left.length - right.length) > 1 || Math.min(left.length, right.length) < 5) return false;
   let edits = 0;
   let a = 0;
@@ -468,28 +470,38 @@ function echoWordMatch(left: string, right: string): boolean {
     else if (right.length > left.length) b += 1;
     else { a += 1; b += 1; }
   }
-  return edits + Math.abs(left.length - right.length) <= 1;
+  return edits + (left.length - a) + (right.length - b) <= 1;
 }
 export function isEchoCaption(userText: string, assistantText: string): boolean {
   const user = echoTokens(userText);
   const assistant = echoTokens(assistantText);
   if (!user.length || assistant.length < 2) return false;
-  const inAssistant = (word: string) => assistant.some(item => echoWordMatch(word, item));
-  const novelProtected = user.some(word => ECHO_PROTECTED_WORDS.has(word) && !inAssistant(word));
-  if (novelProtected) return false;
-  if (user.length === 1) {
-    const word = user[0] ?? '';
-    return !ECHO_PROTECTED_WORDS.has(word) && inAssistant(word);
-  }
+  // Matching words around a correction is not evidence that the corrected
+  // quantity was feedback from the speaker. Keep values intact (e.g. 2.5).
+  let quantityCursor = 0;
+  const exact = new Set(assistant);
   let matched = 0;
   let cursor = 0;
+  let overlap = 0;
+  let novelContent = 0;
   for (const word of user) {
-    const found = assistant.findIndex((item, index) => index >= cursor && echoWordMatch(word, item));
+    const numeric = /^\p{Nd}+(?:[.,:]\p{Nd}+)*$/u.test(word);
+    if (numeric) {
+      const index = assistant.indexOf(word, quantityCursor);
+      if (index < 0) return false;
+      quantityCursor = index + 1;
+    }
+    let found = -1;
+    for (let i = cursor; i < assistant.length; i += 1) {
+      if (numeric ? word === assistant[i] : echoWordMatch(word, assistant[i]!)) { found = i; break; }
+    }
     if (found >= 0) { matched += 1; cursor = found + 1; }
+    const present = found >= 0 || exact.has(word) || (!numeric && assistant.some(item => echoWordMatch(word, item)));
+    if (user.length === 1) return present && !ECHO_PROTECTED_WORDS.has(word);
+    if (present) { overlap += 1; continue; }
+    if (numeric || ECHO_PROTECTED_WORDS.has(word)) return false;
+    if (word.length > 2 && ++novelContent >= 2) return false;
   }
-  const overlap = user.filter(inAssistant).length;
-  const novelContent = user.filter(word => !inAssistant(word) && word.length > 2);
-  if (novelContent.length >= 2) return false;
   return matched >= 2 && (matched / user.length >= 0.62 || overlap / user.length >= 0.75);
 }
 

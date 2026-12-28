@@ -99,6 +99,11 @@ export function sameGeneratedFoodIdentity(a: Food, b: Food): boolean {
 export function savedFoodNeedsUpdate(saved: Food, item: Food): boolean {
   const sameList = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   return !sameGeneratedFoodIdentity(saved, item)
+    || saved.source !== item.source
+    || saved.scanFoodType !== item.scanFoodType
+    || saved.scanSourceConfidence !== item.scanSourceConfidence
+    || saved.completeness !== item.completeness
+    || (saved.transcript ?? '') !== (item.transcript ?? '')
     || normalize(saved.category ?? '') !== normalize(item.category ?? '')
     || !sameOptionalNumber(saved.waterMl, item.waterMl)
     || Boolean(saved.needsPackWeight) !== Boolean(item.needsPackWeight)
@@ -292,6 +297,9 @@ export function frequentFoods(history: readonly FoodHistoryEntry[], limit = 20):
   };
   for (let index = 0; index < history.length; index += 1) {
     const entry = history[index]!;
+    // Count ranks before every other field. Lower-count rows cannot
+    // displace even the worst selected row, regardless of their date.
+    if (heap.length >= cap && entry.logCount < heap[0]!.entry.logCount) continue;
     const candidate: FrequentCandidate = { entry, time: Date.parse(entry.lastLoggedAt), index };
     if (heap.length < cap) {
       heap.push(candidate);
@@ -384,7 +392,7 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     const values = foods.map(food => food.micronutrients?.[key as keyof NonNullable<Food['micronutrients']>]);
     if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) continue;
     micronutrients[key as keyof NonNullable<Food['micronutrients']>] =
-      Math.round((values as number[]).reduce((sum, value) => sum + value, 0) * 1000) / 1000;
+      roundKnown((values as number[]).reduce((sum, value) => sum + value, 0), 1000);
   }
   // A partial ingredient list would not sum to the routine macros.
   const ingredients = foods.every(food => food.ingredients?.length)

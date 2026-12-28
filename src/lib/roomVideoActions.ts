@@ -1,3 +1,4 @@
+import { declaredRoomDownloadSize } from './roomFileDownload';
 import { Platform } from 'react-native';
 import { captureChatMediaSession } from './chatMediaCache';
 import { roomVideoExtension, roomVideoSaveProgress, type RoomVideoSaveProgress } from '../../shared/roomVideoSave';
@@ -76,10 +77,13 @@ export function startRoomVideoSave(
     const expectedBytes = message.originalBytes || message.bytes || 0;
     const previewBytes = message.previewBytes || message.bytes || 0;
     const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
-    const verifiedSize = async (uri: string, expected: number): Promise<number> => {
+    const verifiedSize = async (uri: string, expected: number, transferSize: number | null = null): Promise<number> => {
       if (!uri.startsWith('file://')) return 0;
       const info = await fs.getInfoAsync(uri).catch(() => null);
       const size = info?.exists && !info.isDirectory ? info.size || 0 : 0;
+      // A truncated transfer is not a missing original. Retry it instead of
+      // silently downgrading to a derivative or handing an incomplete file to Photos.
+      if (transferSize !== null && size !== transferSize) throw new Error('Video download was incomplete. Please try again.');
       return size > 0 && (expected <= 0 || size === expected) ? size : 0;
     };
     let fileUri = message.localUri || '';
@@ -98,8 +102,9 @@ export function startRoomVideoSave(
     ) => {
       temporaryUri = `${fs.cacheDirectory}room-video-${message.id}-${Date.now()}-${++videoSaveSequence}.${suffix}`;
       fileUri = temporaryUri;
+      let reportProgress = true;
       const download = fs.createDownloadResumable(source.uri, fileUri, { headers: source.headers }, data => {
-        emitProgress(roomVideoSaveProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite, expected));
+        if (reportProgress) emitProgress(roomVideoSaveProgress(data.totalBytesWritten, data.totalBytesExpectedToWrite, expected));
       });
       cancelDownload = async () => { await download.cancelAsync().catch(() => undefined); };
       const ownedUri = fileUri;
@@ -113,6 +118,7 @@ export function startRoomVideoSave(
           cancellation,
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
+              reportProgress = false;
               void cancelDownload?.().catch(() => undefined);
               reject(new Error('Video download timed out. Please try again.'));
             }, 600000);
@@ -120,9 +126,10 @@ export function startRoomVideoSave(
         ]);
         if (!isCurrent()) return { status: 0, size: 0 };
         if (!result) throw new Error('Video download stopped. Please try again.');
-        const size = result.status === 200 ? await verifiedSize(fileUri, expected) : 0;
+        const size = result.status === 200 ? await verifiedSize(fileUri, expected, declaredRoomDownloadSize(result.headers)) : 0;
         return { status: result.status, size };
       } finally {
+        reportProgress = false;
         if (timer) clearTimeout(timer);
         cancelDownload = null;
         // Some native tasks do not settle on cancel. A retry must

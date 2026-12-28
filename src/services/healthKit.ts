@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createHealthIntentQueue, retryableHealthLoader } from './healthLifecycle';
+import { createHealthIntentQueue, healthCacheFresh, retryableHealthLoader } from './healthLifecycle';
 import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
@@ -72,9 +72,9 @@ const stepsWindowCache = new Map<string, { value: number | null; at: number }>()
 // Invalidate on native completion, not when an export merely enters the queue:
 // a concurrent read may still observe the old native sample while a write awaits.
 function invalidateWrittenWeight(account: string, date: string): void {
-  const key = `${account}:${date}`;
-  summaryCache.delete(key);
-  summaryInFlight.delete(key);
+  const prefix = `${account}:${date}:`;
+  for (const key of summaryCache.keys()) if (key.startsWith(prefix)) summaryCache.delete(key);
+  for (const key of summaryInFlight.keys()) if (key.startsWith(prefix)) summaryInFlight.delete(key);
 }
 const cacheGeneration = new Map<string, number>();
 function bumpVersion(map: Map<string, number>, key: string): number {
@@ -112,7 +112,7 @@ async function optedIn(accountId?: string): Promise<boolean> {
   if (Platform.OS === 'android') return healthConnectOptedIn(accountId);
   const key = scope(accountId);
   const cached = optInCache.get(key);
-  if (cached && Date.now() - cached.at < OPT_IN_CACHE_MS) return cached.value;
+  if (cached && healthCacheFresh(cached.at, OPT_IN_CACHE_MS)) return cached.value;
   return dedupeHealth(optInInFlight, key, async current => {
     const value = await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
     if (!current()) return optInCache.get(key)?.value ?? false;
@@ -208,13 +208,17 @@ function nonnegative(value: number | undefined): number | null { return value !=
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
 export function readHealthSummary(date: string, accountId?: string, options?: { fresh?: boolean; stepsOnly?: boolean }): Promise<HealthSummary> {
   if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId, options);
-  const key = `${scope(accountId)}:${date}`;
+  // A date before and after a device timezone change can cover different
+  // native samples. Capture the actual window for both the key and the read.
+  let day: ReturnType<typeof dateRange>;
+  try { day = dateRange(date); } catch (error) { return Promise.reject(error); }
+  const key = `${scope(accountId)}:${date}:${day.startDate.getTime()}:${day.endDate.getTime()}`;
   if (options?.stepsOnly) {
     const pending = summaryInFlight.get(key);
     if (!options.fresh && pending) return pending;
     const known = summaryCache.get(key);
-    if (!options.fresh && known && Date.now() - known.at < SUMMARY_CACHE_MS) return Promise.resolve(known.value);
-    const { startDate, endDate } = dateRange(date);
+    if (!options.fresh && known && healthCacheFresh(known.at, SUMMARY_CACHE_MS)) return Promise.resolve(known.value);
+    const { startDate, endDate } = day;
     return readHealthStepsWindow(startDate, endDate, accountId, options).then(steps => ({ date, steps, activeCalories: null, weightKg: null, sleepMinutes: null }));
   }
   if (options?.fresh) {
@@ -225,10 +229,10 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
   }
   if (!options?.fresh) {
     const cached = summaryCache.get(key);
-    if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+    if (cached && healthCacheFresh(cached.at, SUMMARY_CACHE_MS)) return Promise.resolve(cached.value);
   }
   return dedupeHealth(summaryInFlight, key, async current => {
-    const { value, complete, stepsAt } = await readHealthSummaryOnce(date, accountId, !options?.fresh);
+    const { value, complete, stepsAt } = await readHealthSummaryOnce(date, day, accountId, !options?.fresh);
     if (!current()) throw new Error('Health summary read superseded');
     if (!complete) return value; // Retry transient per-metric failures on the next read.
     summaryCache.set(key, { value, at: stepsAt ?? Date.now() });
@@ -240,8 +244,8 @@ export function readHealthSummary(date: string, accountId?: string, options?: { 
     return value;
   });
 }
-async function readHealthSummaryOnce(date: string, accountId: string | undefined, reuseSteps: boolean): Promise<{ value: HealthSummary; complete: boolean; stepsAt?: number }> {
-  const range = dateRange(date); const module = await connected(accountId);
+async function readHealthSummaryOnce(date: string, range: ReturnType<typeof dateRange>, accountId: string | undefined, reuseSteps: boolean): Promise<{ value: HealthSummary; complete: boolean; stepsAt?: number }> {
+  const module = await connected(accountId);
   if (!module) return { value: { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null }, complete: true };
   // Wide query with no clipping. Sleep is attributed by wake
   // time in the shared helper so a full day sleep after a night
@@ -250,7 +254,7 @@ async function readHealthSummaryOnce(date: string, accountId: string | undefined
   const sleepEnd = sleepContinuationEnd(range.endDate);
   const stepKey = `${scope(accountId)}:${range.startDate.getTime()}:${range.endDate.getTime()}`;
   const knownSteps = reuseSteps ? stepsWindowCache.get(stepKey) : undefined;
-  const recentSteps = knownSteps && Date.now() - knownSteps.at < SUMMARY_CACHE_MS ? knownSteps : undefined;
+  const recentSteps = knownSteps && healthCacheFresh(knownSteps.at, SUMMARY_CACHE_MS) ? knownSteps : undefined;
   const [stepsRead, energyRead, weightRead, sleepRead] = await Promise.allSettled([
     recentSteps
       ? Promise.resolve(recentSteps.value)
@@ -299,7 +303,7 @@ export function readHealthStepsWindow(
     stepsWindowInFlight.delete(key);
   }
   const cached = stepsWindowCache.get(key);
-  if (cached && Date.now() - cached.at < SUMMARY_CACHE_MS) return Promise.resolve(cached.value);
+  if (cached && healthCacheFresh(cached.at, SUMMARY_CACHE_MS)) return Promise.resolve(cached.value);
   return dedupeHealth(stepsWindowInFlight, key, async current => {
     const module = await connected(accountId);
     if (!module) return null;
@@ -945,7 +949,7 @@ export async function primeHealthSyncReads(accountId?: string): Promise<void> {
   const gen = cacheGeneration.get(account) ?? 0;
   const optInFresh = Platform.OS === 'android'
     ? healthConnectSyncCachesWarm(accountId)
-    : Boolean(optInCache.get(account) && Date.now() - optInCache.get(account)!.at < OPT_IN_CACHE_MS);
+    : Boolean(optInCache.get(account) && healthCacheFresh(optInCache.get(account)!.at, OPT_IN_CACHE_MS));
   const pendingWarm = Platform.OS === 'android' ? optInFresh : pendingDeleteCache.has(account);
   if (optInFresh && pendingWarm && tombstoneCache.has(account) && exportedCache?.account === account && exportedCache.gen === gen) return;
   const pendingKey = Platform.OS === 'android'
@@ -1057,7 +1061,7 @@ export function writeMealToHealth(log: FoodLog, accountId?: string, options?: He
     let authorizedTypes: readonly string[] = [];
     if (module) {
       const cached = authorizedTypesCache.get(key);
-      if (cached && Date.now() - cached.at < AUTHORIZED_TYPES_CACHE_MS) {
+      if (cached && healthCacheFresh(cached.at, AUTHORIZED_TYPES_CACHE_MS)) {
         authorizedTypes = cached.types;
       } else {
         authorizedTypes = ALL_NUTRITION_TYPES.filter(type => sharingAuthorized(module, type));

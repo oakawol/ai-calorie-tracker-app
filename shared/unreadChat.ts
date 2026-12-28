@@ -403,6 +403,14 @@ export function reconnectUnreadState(
 // Own read cursor from another device. Every loaded row at or
 // before the cursor was read there, even when this device never
 // scrolled it into view. Sequence wins over time when present.
+export function roomReadCursorCovers(
+  message: Pick<UnreadMessageLike, 'createdAt' | 'seq'>,
+  at: number,
+  seq?: number,
+): boolean {
+  return typeof seq === 'number' && typeof message.seq === 'number' ? message.seq <= seq : message.createdAt <= at;
+}
+
 export function ownReadCursorIds(
   messages: UnreadMessageLike[],
   me: string,
@@ -411,9 +419,7 @@ export function ownReadCursorIds(
 ): string[] {
   return messages.filter(message => (
     message.userId !== me && !message.deleted
-    && (typeof seq === 'number' && typeof message.seq === 'number'
-      ? message.seq <= seq
-      : message.createdAt <= at)
+    && roomReadCursorCovers(message, at, seq)
   )).map(message => message.id);
 }
 

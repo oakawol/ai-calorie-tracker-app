@@ -6646,12 +6646,13 @@ function closeRoomSockets(userId, sessionHash = null) {
 // Who hid which of these messages for themselves, in one read.
 // Used to scrub reply quotes and to skip members who deleted the
 // broadcast message itself for themselves.
-function hiddenViewerIdsByMessage(roomId, messageIds) {
+function hiddenViewerIdsByMessage(roomId, messageIds, viewerIds = null) {
   const ids = [...new Set((messageIds || []).filter(Boolean))];
   const byMessage = new Map(ids.map(id => [id, new Set()]));
-  if (!ids.length) return byMessage;
+  if (!ids.length || viewerIds?.length === 0) return byMessage;
   const placeholders = ids.map(() => '?').join(',');
-  for (const row of db.prepare(`SELECT message_id, user_id FROM room_message_hidden WHERE room_id = ? AND message_id IN (${placeholders})`).all(roomId, ...ids)) {
+  const viewerFilter = viewerIds ? ` AND user_id IN (${viewerIds.map(() => '?').join(',')})` : '';
+  for (const row of db.prepare(`SELECT message_id, user_id FROM room_message_hidden WHERE room_id = ? AND message_id IN (${placeholders})${viewerFilter}`).all(roomId, ...ids, ...(viewerIds || []))) {
     byMessage.get(row.message_id)?.add(row.user_id);
   }
   return byMessage;
@@ -6852,7 +6853,8 @@ const presenceCoalescer = new Coalescer(500);
 function broadcastPresence(roomId) {
   presenceCoalescer.schedule(roomId, () => {
     const online = foregroundUserIds();
-    broadcastToRoom(roomId, { type: 'presence', roomId, members: serializeMembers(roomMembers(roomId), online) });
+    const members = roomMembers(roomId);
+    broadcastToRoom(roomId, { type: 'presence', roomId, members: serializeMembers(members, online) }, null, members);
   });
 }
 // Profile name and photo live on every room member row. A change
@@ -6932,11 +6934,17 @@ function broadcastVoiceRecording(roomId, userId, displayName, recording, exceptU
   broadcastToRoom(roomId, { type: 'recording', roomId, userId, displayName, recording }, exceptUserId);
 }
 function broadcastPins(roomId) {
-  for (const member of roomMembers(roomId)) {
-    const sockets = roomSockets.get(member.user_id);
-    if (!sockets?.size) continue;
-    const pins = pinnedMessageIds(roomId, member.user_id);
-    for (const socket of sockets) {
+  const connected = roomMembers(roomId).filter(member => roomSockets.get(member.user_id)?.size);
+  if (!connected.length) return;
+  // A single viewer is cheapest as one filtered query. With multiple viewers,
+  // read pin order and hide exceptions once, then filter for each recipient.
+  const allPins = connected.length > 1 ? pinnedMessageIds(roomId) : null;
+  const hiddenByMessage = allPins && hiddenViewerIdsByMessage(roomId, allPins, connected.map(member => member.user_id));
+  for (const member of connected) {
+    const pins = allPins
+      ? allPins.filter(id => !hiddenByMessage.get(id)?.has(member.user_id))
+      : pinnedMessageIds(roomId, member.user_id);
+    for (const socket of roomSockets.get(member.user_id)) {
       wsSend(socket, { type: 'pins', roomId, pinnedMessageIds: pins });
     }
   }
@@ -7005,8 +7013,9 @@ function cappedMusicThumbnailUrl(value) {
 function musicQueueRows(roomId) {
   return db.prepare('SELECT * FROM room_music_queue WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId);
 }
-// Keep the queue row, invite metadata and visible playback version together.
-function commitMusicQueueChange(change) {
+// Complete related room writes before publishing their new state. No asynchronous
+// work or side effects inside this synchronous SQLite transaction.
+function commitRoomChange(change) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = change();
@@ -7363,7 +7372,7 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     added_by_name: memberName(member),
     created_at: now(),
   };
-  return commitMusicQueueChange(() => {
+  return commitRoomChange(() => {
     // Other users may have queued a song during the metadata lookup.
     const queueCount = db.prepare('SELECT COUNT(*) AS count FROM room_music_queue WHERE room_id = ?').get(room.id).count;
     if (queueCount >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
@@ -12764,7 +12773,7 @@ const server = http.createServer(async (req, res) => {
             return json(res, 403, { error: 'Only the person who added the song or the host can remove it.' });
           }
           const repaired = repairMusicStateAfterRemoval(state, musicQueueId, rows.map(row => row.id), now(), Object.fromEntries(rows.map(row => [row.id, row.duration_ms || 0])));
-          commitMusicQueueChange(() => {
+          commitRoomChange(() => {
             db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
             db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ? AND queue_id = ?)').run(musicRoomId, musicQueueId);
             db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
@@ -12802,54 +12811,49 @@ const server = http.createServer(async (req, res) => {
           } else if (!(state.durationMs > 0)) {
             state.durationMs = Number(song.duration_ms) > 0 ? Number(song.duration_ms) : 0;
           }
-          saveMusicState(musicRoomId, state);
-          db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
           const recipientCount = musicRecipientCount(musicRoomId, user.id);
-          if (recipientCount === 0) {
+          const invite = recipientCount ? {
+            id: crypto.randomUUID(), room_id: musicRoomId, queue_id: song.id,
+            host_user_id: user.id, host_name: memberName(member), created_at: now(),
+          } : null;
+          // A failed invite must not retire the current one or start broadcasting
+          // a song for which no invitation was saved.
+          commitRoomChange(() => {
+            saveMusicState(musicRoomId, state);
+            db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+            if (invite) {
+              db.prepare('INSERT INTO room_music_invites (id, room_id, queue_id, host_user_id, host_name, created_at, superseded) VALUES (?, ?, ?, ?, ?, ?, 0)')
+                .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
+            }
+            bumpMusicVersion(musicRoomId);
+          });
+          if (!invite) {
             const notice = state.status === 'playing'
               ? 'You are the only person in this room right now. The song is playing for you. Invite everyone again when a friend joins.'
               : 'You are the only person in this room right now. Invite everyone again when a friend joins.';
-            // Old invites were superseded after the state save, so
-            // bump again or clients keep the superseded invite.
-            bumpMusicVersion(musicRoomId);
             const music = { ...broadcastMusic(room), recipientCount: 0, notice };
             return json(res, 201, { music, inviteId: null, recipientCount: 0, notice, pushAttempted: false, pushTokenCount: 0 });
           }
-          const invite = {
-            id: crypto.randomUUID(), room_id: musicRoomId, queue_id: song.id,
-            host_user_id: user.id, host_name: memberName(member), created_at: now(),
-          };
-          db.prepare('INSERT INTO room_music_invites (id, room_id, queue_id, host_user_id, host_name, created_at, superseded) VALUES (?, ?, ?, ?, ?, ?, 0)')
-            .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
-          // Silent host: the push path already stays quiet. This
-          // event stops the local banner on a phone with no push
-          // token. It carries no song or host details.
           if (member.send_silently === 1) {
             broadcastToRoom(musicRoomId, { type: 'suppress_music_invite', roomId: musicRoomId, inviteId: invite.id }, user.id);
           }
-          // Superseding the old invite and adding this one happened
-          // after the state save. Bump so the invite change carries
-          // a fresh version, not the playback version clients may
-          // already have applied.
-          bumpMusicVersion(musicRoomId);
           const music = broadcastMusic(room);
           const pushTokens = await sendMusicInvitePush(room, invite, song);
           return json(res, 201, { music, inviteId: invite.id, recipientCount, notice: null, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
         }
         if (musicSection === 'reset' && req.method === 'POST') {
           if (!rateLimit(`room-music-reset:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many music resets. Please wait a moment.' });
-          const state = musicStateShape(musicStateRow(musicRoomId));
-          // Any room member can reset a stuck player. Reset only stops
-          // playback and keeps the queue and chat untouched.
-          void state;
-          db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
-          saveMusicState(musicRoomId, {
-            currentQueueId: null,
-            status: 'idle',
-            positionMs: 0,
-            updatedAt: now(),
-            hostUserId: null,
-            durationMs: 0,
+          // Reset only stops playback; it keeps the queue and chat untouched.
+          commitRoomChange(() => {
+            db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+            saveMusicState(musicRoomId, {
+              currentQueueId: null,
+              status: 'idle',
+              positionMs: 0,
+              updatedAt: now(),
+              hostUserId: null,
+              durationMs: 0,
+            });
           });
           const notice = 'Music was reset. Your chat and queue are safe.';
           const music = { ...broadcastMusic(room), notice };
@@ -12865,9 +12869,11 @@ const server = http.createServer(async (req, res) => {
           const invite = db.prepare('SELECT * FROM room_music_invites WHERE id = ? AND room_id = ? AND superseded = 0').get(body.inviteId, musicRoomId);
           if (!invite) return json(res, 409, { error: 'That request is no longer current.' });
           if (invite.host_user_id === user.id) return json(res, 400, { error: 'The host does not need to accept their own request.' });
-          db.prepare('INSERT INTO room_music_invite_responses (invite_id, user_id, display_name, status, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(invite_id, user_id) DO UPDATE SET display_name = excluded.display_name, status = excluded.status, updated_at = excluded.updated_at')
-            .run(invite.id, user.id, memberName(member), status, now());
-          bumpMusicVersion(musicRoomId);
+          commitRoomChange(() => {
+            db.prepare('INSERT INTO room_music_invite_responses (invite_id, user_id, display_name, status, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(invite_id, user_id) DO UPDATE SET display_name = excluded.display_name, status = excluded.status, updated_at = excluded.updated_at')
+              .run(invite.id, user.id, memberName(member), status, now());
+            bumpMusicVersion(musicRoomId);
+          });
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'host' && req.method === 'POST') {
@@ -12878,12 +12884,14 @@ const server = http.createServer(async (req, res) => {
           if (state.hostUserId && state.hostUserId !== user.id && hostOnline && room.owner_id !== user.id) {
             return json(res, 409, { error: 'The host is online right now.' });
           }
-          if (state.hostUserId && state.hostUserId !== user.id) {
-            db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
-              .run(musicRoomId, state.hostUserId);
-          }
-          state.hostUserId = user.id;
-          saveMusicState(musicRoomId, state);
+          commitRoomChange(() => {
+            if (state.hostUserId && state.hostUserId !== user.id) {
+              db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND host_user_id = ? AND superseded = 0')
+                .run(musicRoomId, state.hostUserId);
+            }
+            state.hostUserId = user.id;
+            saveMusicState(musicRoomId, state);
+          });
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'control' && req.method === 'POST') {
@@ -12912,16 +12920,20 @@ const server = http.createServer(async (req, res) => {
             ? musicDurationAgreementCount(musicRoomId, body.queueId, user.id, Number(body.durationMs))
             : 0;
           const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs, durationTrusted, durationAgreementCount }, now(), queueIds, durationByQueueId);
-          if (type === 'duration' && result?.changed) clearMusicDurationReports(musicRoomId, body.queueId);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
           // A no op control, like a late ended on a paused or idle
           // room, must not claim host either.
           if (!state.hostUserId && type !== 'duration' && result.changed) result.state.hostUserId = user.id;
           if (result.changed || result.state.hostUserId !== state.hostUserId) {
             if (result.state.currentQueueId !== state.currentQueueId) {
-              db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+              commitRoomChange(() => {
+                db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+                saveMusicState(musicRoomId, result.state);
+              });
+            } else {
+              saveMusicState(musicRoomId, result.state);
             }
-            saveMusicState(musicRoomId, result.state);
+            if (type === 'duration' && result.changed) clearMusicDurationReports(musicRoomId, body.queueId);
           }
           if (type === 'duration') return json(res, 200, { music: musicPayload(room) });
           return json(res, 200, { music: broadcastMusic(room) });
@@ -12934,13 +12946,15 @@ const server = http.createServer(async (req, res) => {
           if (emoji && !MUSIC_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           const state = musicStateShape(musicStateRow(musicRoomId));
           if (!state.currentQueueId) return json(res, 400, { error: 'No song is playing right now.' });
-          if (!emoji) {
-            db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ? AND user_id = ?').run(musicRoomId, state.currentQueueId, user.id);
-          } else {
-            db.prepare('INSERT INTO room_music_reactions (room_id, queue_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(room_id, queue_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
-              .run(musicRoomId, state.currentQueueId, user.id, emoji, now());
-          }
-          bumpMusicVersion(musicRoomId);
+          commitRoomChange(() => {
+            if (!emoji) {
+              db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ? AND user_id = ?').run(musicRoomId, state.currentQueueId, user.id);
+            } else {
+              db.prepare('INSERT INTO room_music_reactions (room_id, queue_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(room_id, queue_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
+                .run(musicRoomId, state.currentQueueId, user.id, emoji, now());
+            }
+            bumpMusicVersion(musicRoomId);
+          });
           return json(res, 200, { music: broadcastMusic(room) });
         }
         return json(res, 404, { error: 'Music route not found.' });
@@ -14095,13 +14109,21 @@ const server = http.createServer(async (req, res) => {
                 AND room_messages.id != ? AND room_messages.deleted = 0
               ORDER BY room_messages.album_index ASC, room_messages.created_at ASC, room_messages.rowid ASC`)
               .all(user.id, roomId, freshReactRow.user_id, freshReactRow.album_id, messageId);
-            db.prepare(`DELETE FROM room_reactions WHERE user_id = ? AND message_id IN (
-              SELECT id FROM room_messages WHERE room_id = ? AND user_id = ? AND album_id = ?
-            )`).run(user.id, roomId, freshReactRow.user_id, freshReactRow.album_id);
-          } else if (!emoji) {
-            db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           }
-          if (emoji) db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
+          const writeReaction = () => {
+            if (freshReactRow.album_id) {
+              db.prepare(`DELETE FROM room_reactions WHERE user_id = ? AND message_id IN (
+                SELECT id FROM room_messages WHERE room_id = ? AND user_id = ? AND album_id = ?
+              )`).run(user.id, roomId, freshReactRow.user_id, freshReactRow.album_id);
+            } else if (!emoji) {
+              db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
+            }
+            if (emoji) db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
+          };
+          // Moving a reaction between album tiles is a delete plus an insert.
+          // If the insert fails, the original chip must still exist after retry.
+          if (freshReactRow.album_id && emoji) commitRoomChange(writeReaction);
+          else writeReaction();
           const members = roomMembers(roomId);
           const message = serializeRoomMessage(freshReactRow, members, user.id);
           if (freshReactRow.kind === 'game') broadcastGameMessage(roomId, freshReactRow);
@@ -14128,7 +14150,7 @@ const server = http.createServer(async (req, res) => {
               .run(roomId, messageId, user.id);
           }
           const hidden = action === 'delete-for-me';
-          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
+          const message = hidden ? undefined : serializeRoomMessage(row, roomMembers(roomId), user.id);
           // Album actual state for this viewer after the hide or
           // undo, so siblings refresh even when the hidden photo
           // was never loaded on the receiving device.
@@ -14144,22 +14166,24 @@ const server = http.createServer(async (req, res) => {
             kind: row.kind,
           };
           for (const socket of roomSockets.get(user.id) || []) {
-            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message, album, identity });
+            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message, album, identity });
           }
-          return json(res, 200, { ok: true, hidden, message: hidden ? undefined : message, album });
+          return json(res, 200, { ok: true, hidden, message, album });
         }
         if (row.user_id !== user.id) return json(res, 403, { error: 'You can only edit your own message.' });
         if (req.method === 'DELETE' && !action) {
           if (!roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
-          if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
-          db.prepare('DELETE FROM room_reactions WHERE message_id = ?').run(messageId);
-          db.prepare('DELETE FROM room_message_hidden WHERE message_id = ?').run(messageId);
-          // Client and album identity stay on the deleted row. They
-          // carry no content and let every client refresh album
-          // siblings to the actual count and match the queued
-          // local copy this message replaced.
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL, waveform_json = NULL, media_name = NULL WHERE id = ?').run('', messageId);
+          commitRoomChange(() => {
+            if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
+            db.prepare('DELETE FROM room_reactions WHERE message_id = ?').run(messageId);
+            db.prepare('DELETE FROM room_message_hidden WHERE message_id = ?').run(messageId);
+            // Client and album identity stay on the deleted row. They
+            // carry no content and let every client refresh album
+            // siblings to the actual count and match the queued
+            // local copy this message replaced.
+            db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL, waveform_json = NULL, media_name = NULL WHERE id = ?').run('', messageId);
+          });
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
           if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);

@@ -79,7 +79,7 @@ function storageKey(accountId: string): string {
 }
 
 function emit(accountId: string): void {
-  if (!isCurrentAccount(accountId)) return;
+  if (!listeners.size || !isCurrentAccount(accountId)) return;
   const records = clearedVideoAccounts.has(accountId) ? [] : (recordsByAccount.get(accountId) ?? []).filter(record => record.state !== 'cancelled');
   listeners.forEach(listener => listener(records));
 }
@@ -310,6 +310,7 @@ async function api(
   path: string,
   init: RequestInit = {},
   timeoutMs = VIDEO_API_TIMEOUT_MS,
+  beforeDispatch?: () => void,
 ): Promise<Record<string, unknown>> {
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
   // Secure storage may never settle after a foreground transition. Bound
@@ -329,6 +330,9 @@ async function api(
   }
   if (!isCurrentAccount(accountId)) throw new Error('account_changed');
   if (!token) throw new Error('Sign in again.');
+  // The user can pause/cancel while SecureStore is resolving. Check in
+  // the same turn as fetch, not only before entering the token wait.
+  beforeDispatch?.();
   let response: Response;
   let body: Record<string, unknown>;
   const controller = new AbortController();
@@ -378,6 +382,13 @@ async function api(
   return body;
 }
 
+function requireSendableVideo(record: VideoUploadRecord): void {
+  const live = cachedRecord(record.accountId, record.clientMessageId);
+  if (!live || live.state === 'cancelled' || live.state === 'done' || clearedVideoAccounts.has(record.accountId)
+    || cancelledVideoClientIds.has(record.clientMessageId)) throw new Error('cancelled');
+  if (live.pausedByUser) throw new Error('paused');
+}
+
 async function createSession(record: VideoUploadRecord): Promise<{ uploadId: string; partUrls: string[]; receivedParts: number[] }> {
   if (!isCurrentAccount(record.accountId)) throw new Error('account_changed');
   const body = await api(record.accountId, `/rooms/${record.roomId}/messages/video-uploads`, {
@@ -395,7 +406,7 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
       lensStash: record.lensStash,
       quality: record.quality,
     }),
-  });
+  }, VIDEO_API_TIMEOUT_MS, () => requireSendableVideo(record));
   if (body.state === 'complete') {
     const message = body.message as { id?: string } | undefined;
     // A cancel during session creation can meet an already
@@ -625,7 +636,7 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
     const body = await api(record.accountId, `/rooms/${record.roomId}/video-uploads/${record.uploadId}/complete`, {
       method: 'POST',
       body: '{}',
-    }, VIDEO_COMPLETE_TIMEOUT_MS);
+    }, VIDEO_COMPLETE_TIMEOUT_MS, () => requireSendableVideo(record));
     const message = body.message as { id?: string } | undefined;
     // A cancel during the complete request cannot stop the
     // server finishing. The finish guard unsends the landed

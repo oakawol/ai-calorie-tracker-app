@@ -347,7 +347,9 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
   const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string) => {
     const clean = normalizeCaptionSpacing(text);
     if (!clean) return;
-    if (role === 'user' && isEchoCaption(clean, lastAssistantCaptionRef.current)) return;
+    // Mic captions were screened inside the playback window at ingress (or
+    // on release from hold). Typed captions and later, genuine repetitions
+    // must not disappear from the fallback transcript here.
     if (role === 'user' && clean === typedActionKeyRef.current) {
       // Echo of a typed send. The key is kept until the typed text
       // changes, so a late echo can never run the local action twice.
@@ -518,6 +520,21 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       setState('error');
       setError('Voice chat could not connect. Check your internet and tap Retry.');
     }, 12000);
+    // A native error is not guaranteed to deliver a later close event. Retire
+    // this socket before closing it, so synchronous/late close callbacks and
+    // stale errors cannot compete with the next connection or its microphone.
+    const loseSocket = () => {
+      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || socketRef.current !== socket) return;
+      const wasReady = readyRef.current;
+      retireSocket();
+      if (manualCloseRef.current || fatalRef.current || !canRunVoice()) return;
+      if (scheduleReconnect()) return;
+      stopNative();
+      setState('error');
+      setError(wasReady
+        ? 'Voice chat lost connection. Tap Retry to talk again.'
+        : 'Voice chat could not connect. Check your internet and tap Retry.');
+    };
     socket.onopen = () => {
       if (generation !== socketGenerationRef.current || socketRef.current !== socket || accountRef.current !== ownerAtConnect || !canRunVoice()) {
         try { socket.close(); } catch { /* gone */ }
@@ -529,7 +546,7 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
           conversationId: activeConversationRef.current,
           voiceName: voiceRef.current, language: languageRef.current,
         }));
-      } catch { try { socket.close(); } catch { /* gone */ } }
+      } catch { loseSocket(); }
     };
     socket.onmessage = event => {
       if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || socketRef.current !== socket) return;
@@ -737,27 +754,8 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         }
       }
     };
-    socket.onerror = () => {
-      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || manualCloseRef.current) return;
-      try { socket.close(); } catch { /* gone */ }
-    };
-    socket.onclose = () => {
-      if (generation !== socketGenerationRef.current || accountRef.current !== ownerAtConnect || socketRef.current !== socket) return;
-      if (connectTimerRef.current) {
-        clearTimeout(connectTimerRef.current);
-        connectTimerRef.current = null;
-      }
-      const wasReady = readyRef.current;
-      readyRef.current = false;
-      if (socketRef.current === socket) socketRef.current = null;
-      if (manualCloseRef.current || fatalRef.current || !canRunVoice()) return;
-      if (scheduleReconnect()) return;
-      stopNative();
-      setState('error');
-      setError(wasReady
-        ? 'Voice chat lost connection. Tap Retry to talk again.'
-        : 'Voice chat could not connect. Check your internet and tap Retry.');
-    };
+    socket.onerror = () => { if (!manualCloseRef.current) loseSocket(); };
+    socket.onclose = loseSocket;
   }, [canRunVoice, finishClose, onConversation, oracleSessionToken, releasePendingUserCaption, rememberTranscript, stopNative]);
 
   const start = useCallback(async () => {

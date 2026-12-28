@@ -186,18 +186,32 @@ async function writeSecureEntriesWithRollback(entries: SecureEntry[], failureMes
   }
 }
 
-// Waiting for the current write before a read is not enough: a new write
-// can enter the queue while native SecureStore resolves the six fields.
-// Never return a mixed provider/key snapshot or a key that was cleared
-// during that read. Keep retries bounded if settings keep changing.
-async function readStableConfiguration(): Promise<Awaited<ReturnType<typeof readConfiguration>>> {
+type ScannerConfiguration = Awaited<ReturnType<typeof readConfiguration>>;
+let reading: { writes: Promise<void>; promise: Promise<ScannerConfiguration | null> } | null = null;
+
+// Identity and the full estimate start together. Share only their current native
+// read, never a settled key, a failed read, or a read from before a settings write.
+function readForWrites(writes: Promise<void>): Promise<ScannerConfiguration | null> {
+  if (reading?.writes === writes) return reading.promise;
+  const promise = runUntilInterrupted(async (_signal, check) => {
+    await writes;
+    check(); // A stuck write must not dispatch a late keychain read after the deadline.
+    if (writes !== pendingWrite) return null;
+    return readConfiguration();
+  }, 15000, undefined, 'Scanner settings are unavailable. Unlock your device and try again.');
+  const flight = { writes, promise };
+  reading = flight;
+  const clear = () => { if (reading === flight) reading = null; };
+  void promise.then(clear, clear);
+  return promise;
+}
+
+async function readStableConfiguration(): Promise<ScannerConfiguration> {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const writes = pendingWrite;
-    await writes;
-    if (writes !== pendingWrite) continue;
     try {
-      const config = await readConfiguration();
-      if (writes === pendingWrite) return config;
+      const config = await readForWrites(writes);
+      if (config && writes === pendingWrite) return config;
     } catch (error) {
       if (writes === pendingWrite) throw error;
     }
@@ -212,7 +226,7 @@ export async function getScannerSettings(): Promise<ScannerSettings> {
 
 /** Used only by the scanner transport. Never render or log this value. */
 export async function getScannerCredentials(): Promise<{ mode: ScannerMode; apiKey: string | null; openAiKey: string | null; openAiBaseUrl: string; openAiModel: string }> {
-  return readStableConfiguration();
+  return { ...await readStableConfiguration() };
 }
 
 /** A blank key preserves a previously stored key; clearing is an explicit action. */

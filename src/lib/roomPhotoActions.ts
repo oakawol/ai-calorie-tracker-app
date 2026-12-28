@@ -1,3 +1,4 @@
+import { declaredRoomDownloadSize } from './roomFileDownload';
 import { Platform } from 'react-native';
 import { captureChatMediaSession } from './chatMediaCache';
 import { roomImageExtension } from '../../shared/roomImage';
@@ -70,10 +71,11 @@ export async function saveRoomPhotoWithProgress(
   const fileSystem = await import('expo-file-system/legacy').catch(() => null);
   if (!isCurrent()) return 'cancelled';
   if (!fileSystem?.getInfoAsync) throw new Error('Photo could not be downloaded. Please try again.');
-  const complete = async (uri: string): Promise<number> => {
+  const complete = async (uri: string, transferSize: number | null = null): Promise<number> => {
     const info = await fileSystem.getInfoAsync(uri).catch(() => null);
     const size = info?.exists && !info.isDirectory ? info.size || 0 : 0;
-    return size > 0 && (expectedBytes <= 0 || size === expectedBytes) ? size : 0;
+    return size > 0 && (expectedBytes <= 0 || size === expectedBytes)
+      && (transferSize === null || size === transferSize) ? size : 0;
   };
 
   let fileUri = message.localUri || '';
@@ -100,12 +102,13 @@ export async function saveRoomPhotoWithProgress(
       fileUri = temporaryUri;
       const source = await roomOriginalSource(roomId, message.id);
       if (!isCurrent()) return 'cancelled';
+      let reportProgress = true;
       const download = fileSystem.createDownloadResumable(
         source.uri,
         fileUri,
         { headers: source.headers },
         data => {
-          if (!isCurrent()) return;
+          if (!reportProgress || !isCurrent()) return;
           onProgress(progress(
             data.totalBytesWritten,
             data.totalBytesExpectedToWrite > 0 ? data.totalBytesExpectedToWrite : expectedBytes,
@@ -121,11 +124,13 @@ export async function saveRoomPhotoWithProgress(
         nativeJob,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
+            reportProgress = false;
             try { void download.cancelAsync().catch(() => undefined); } catch { /* native task may have stopped */ }
             reject(new Error('Photo download timed out. Please try again.'));
           }, 600000);
         }),
       ]).finally(() => {
+        reportProgress = false;
         if (timer) clearTimeout(timer);
         if (!settled) {
           // Native cancellation can finish long after the UI has
@@ -139,7 +144,7 @@ export async function saveRoomPhotoWithProgress(
       if (!result || result.status !== 200) {
         throw new Error('Photo could not be downloaded. Check your internet connection and try again.');
       }
-      size = await complete(fileUri);
+      size = await complete(fileUri, declaredRoomDownloadSize(result.headers));
       if (!isCurrent()) return 'cancelled';
       if (!size) throw new Error('Photo download was incomplete. Please try again.');
     }

@@ -97,7 +97,7 @@ import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { chatRoomPeer, chatSearchCountLabel, createLibraryDeletionLookup, mayAffectRoomLibrary, memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
-import { cachedReadyChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
+import { queuedChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -131,8 +131,8 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { captureRoomCacheWriteFence, type RoomCacheWriteFence, clearRoomCache, clearRoomTombstones, flushCachedRooms, loadCachedRoomMessages, loadCachedRooms, recordRoomTombstones, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { activeChatMediaCacheAccount, clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { protectRoomReplyQuote, restoreRoomReplyQuotes, scrubRoomReplyQuote, scrubRoomReplyQuotes } from '../../shared/roomReplyPrivacy';
-import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
-import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, clientMessageIdentity, compareMessageOrder, contiguousTailAfterGaps, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, reconcileRoomHistoryRows, plainValuesEqual, staleRoomCreation, updateHistoryGaps, type HistoryGap, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { arrivalActuallySeen, anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, isUnreadMessage, messageStartsUnreadDividerGroup, recomputeUnreadUnloaded, reconnectUnreadState, ownReadCursorIds, roomReadCursorCovers, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadDividerGroup, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 import { isSystemPickerActive, withSystemPicker } from '../../shared/systemPicker';
 import { ROOM_RECORDING_INTERVAL_MS, ROOM_RECORDING_LIMIT_MS, confirmRoomRecordingStart, readRoomRecordingStartStatus, roomComposerBottomInset, sampleRoomRecording, stopRoomRecording, waitForRoomRecordingForeground } from '../../shared/roomRecording';
@@ -4335,8 +4335,7 @@ export default function RoomChatScreen() {
       waveform: entry.waveform,
       steps: entry.steps,
       linkPreview: entry.kind === 'text'
-        ? cachedReadyChatLinkPreview(entry.text, messagesRef.current.map(item => item.linkPreview))
-          ?? loadingChatLinkPreview(entry.text)
+        ? queuedChatLinkPreview(entry.text, entry.roomId, messagesRef.current)
         : undefined,
       voiceNote: entry.kind === 'voice' && !entry.audioFile ? true : undefined,
       queued: true,
@@ -4421,6 +4420,9 @@ export default function RoomChatScreen() {
             localRoomExistenceRef.current.set(room.id, { seq: localRoomFieldSeqRef.current, present: true, at: Date.now() });
             continue;
           }
+          // Local socket updates share every untouched room object. Identical
+          // rows cannot have a changed field or need a stamp.
+          if (previous === room) continue;
           for (const field of ROOM_TRACKED_FIELDS) {
             if (previous[field] === room[field]) continue;
             localRoomFieldSeqRef.current += 1;
@@ -4448,7 +4450,7 @@ export default function RoomChatScreen() {
       }
       merged = next.map(room => {
         const previous = previousById.get(room.id);
-        if (!previous) return room;
+        if (!previous || previous === room) return room;
         let candidate: ChatRoom;
         if (options?.unread === 'local') {
           if (previous.unread !== room.unread || previous.mentionUnread !== room.mentionUnread) {
@@ -4474,7 +4476,7 @@ export default function RoomChatScreen() {
     const urgentCacheSave = roomsRef.current.some(previous => {
       const room = mergedById.get(previous.id);
       if (!room) return true;
-      return !!room && (
+      return room !== previous && (
         room.secret !== previous.secret
         || room.muted !== previous.muted
         || room.mentionNotifications !== previous.mentionNotifications
@@ -5261,12 +5263,7 @@ export default function RoomChatScreen() {
           seenSocketMessageRef.current.delete(oldest);
         }
         const knownRoom = roomsRef.current.find(room => room.id === event.roomId);
-        const staleSocket = Boolean(
-          typeof event.message.seq === 'number'
-          && typeof knownRoom?.lastMessage?.seq === 'number'
-          && event.message.seq <= knownRoom.lastMessage.seq
-          && knownRoom.lastMessage.id !== event.message.id,
-        );
+        const staleSocket = staleRoomCreation(knownRoom?.lastMessage, event.message);
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt, event.message.seq);
         if (activeRoomRef.current !== event.roomId && !knownRoom) {
           refreshForUnknownRoom();
@@ -5668,9 +5665,7 @@ export default function RoomChatScreen() {
         if (anchor) {
           const ids = unreadMessageIds(messagesRef.current, meRef.current, anchor);
           const earliest = messagesRef.current[0];
-          const coversUnloaded = !!earliest && (typeof event.seq === 'number' && typeof earliest.seq === 'number'
-            ? event.seq >= earliest.seq
-            : event.at >= earliest.createdAt);
+          const coversUnloaded = !!earliest && roomReadCursorCovers(earliest, event.at, event.seq);
           const unloadedCount = coversUnloaded ? 0 : anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length);
           const remaining = countNotViewed(ids, viewedIdsRef.current) + unloadedCount;
           if (remaining <= 0) {
@@ -5691,7 +5686,7 @@ export default function RoomChatScreen() {
         const room = roomsRef.current.find(item => item.id === event.roomId);
         if (!room) {
           refreshForUnknownRoom();
-        } else if (!room.lastMessage || event.at >= room.lastMessage.createdAt) {
+        } else if (!room.lastMessage || roomReadCursorCovers(room.lastMessage, event.at, event.seq)) {
           applyRooms(clearUnreadInRooms(roomsRef.current, event.roomId), undefined, { unread: 'local' });
         } else {
           // Partial read on another device: newer messages are still

@@ -4,8 +4,8 @@ import { Platform } from 'react-native';
 import {
   chatMediaCacheAccountFolder,
   chatMediaCacheBaseMessageId,
-  chatMediaCacheFileIsPair,
   chatMediaCacheFileIsRole,
+  chatMediaCacheRoleMatcher,
   chatMediaCacheFileName,
   chatMediaCacheFilesToPrune,
   chatMediaCacheIdentities,
@@ -310,13 +310,14 @@ function deleteIdentityFiles(
   keepUri?: string,
 ): void {
   burstIndexes.clear();
+  const matches = chatMediaCacheRoleMatcher(messageId);
   // One role only: replacing the preview must never delete
   // the original half of the pair beside it, and the
   // other way round.
   for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
     if (file.uri === keepUri) continue;
     const parsed = parseChatMediaCacheFileName(file.name);
-    if (parsed && chatMediaCacheFileIsRole(parsed, messageId)) deleteFile(file);
+    if (parsed && matches(parsed)) deleteFile(file);
   }
 }
 
@@ -818,12 +819,13 @@ export function removeCachedChatMedia(
       addMiss(key);
     }
   }
+  const identities = chatMediaCacheIdentities(messageId);
   // Whole pair goes, original and preview, legacy preview
   // naming included, whichever id form named the message.
   for (const thumb of [false, true]) {
     for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
       const parsed = parseChatMediaCacheFileName(file.name);
-      if (parsed && chatMediaCacheFileIsPair(parsed, messageId)) deleteFile(file);
+      if (parsed && identities.includes(parsed.identity)) deleteFile(file);
     }
   }
 }
@@ -848,9 +850,10 @@ export function removeCachedChatMediaThumb(
     lastAccessByKey.delete(key);
     addMiss(key);
   }
+  const identities = chatMediaCacheIdentities(messageId);
   for (const file of listRawFiles(mediaDirectory(accountId, roomId, kind, true))) {
     const parsed = parseChatMediaCacheFileName(file.name);
-    if (parsed && chatMediaCacheFileIsPair(parsed, messageId)) deleteFile(file);
+    if (parsed && identities.includes(parsed.identity)) deleteFile(file);
   }
 }
 

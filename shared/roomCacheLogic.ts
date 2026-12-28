@@ -140,6 +140,30 @@ export function insertMessageInOrder<T extends CacheMessageLike>(current: T[], m
   return next;
 }
 
+// A historical page, cache or socket may already hold the server row while
+// the outbox still holds its optimistic twin. Remove the twin from display
+// only, never the persisted send. Scope confirmations by room and sender.
+function withoutConfirmedQueueEntries<T extends CacheMessageLike>(rows: T[]): T[] {
+  const pending = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.queued || !row.clientMessageId) continue;
+    const group = pending.get(row.clientMessageId);
+    if (group) group.push(row);
+    else pending.set(row.clientMessageId, [row]);
+  }
+  if (!pending.size) return rows;
+  const confirmed = new Set<T>();
+  for (const row of rows) {
+    if (!row.clientMessageId || row.queued || row.id.startsWith('local-')) continue;
+    const group = pending.get(row.clientMessageId);
+    if (!group) continue;
+    for (const item of group) {
+      if (item.roomId === row.roomId && item.userId === row.userId) confirmed.add(item);
+    }
+  }
+  return confirmed.size ? rows.filter(row => !confirmed.has(row)) : rows;
+}
+
 // Load older and around windows merge through here. The
 // snapshot is the list as it stood when the fetch started,
 // exactly like mergeFetchedMessages: a row whose object changed
@@ -156,9 +180,11 @@ export function mergeMissingMessages<T extends CacheMessageLike>(
 ): T[] {
   const snapshotById = new Map(atFetchStart.map(message => [message.id, message]));
   const indexById = new Map<string, number>();
+  let hasQueued = false;
   for (let i = 0; i < current.length; i += 1) {
-    const id = current[i]!.id;
-    if (!indexById.has(id)) indexById.set(id, i);
+    const row = current[i]!;
+    if (row.queued) hasQueued = true;
+    if (!indexById.has(row.id)) indexById.set(row.id, i);
   }
   let merged: T[] | null = null;
   for (const message of incoming) {
@@ -167,13 +193,12 @@ export function mergeMissingMessages<T extends CacheMessageLike>(
     if (existingIndex !== undefined) {
       const local = (merged ?? current)[existingIndex];
       const snapshot = snapshotById.get(message.id);
-      if (local && snapshot && snapshot !== local && !local.queued) continue;
+      if (local && snapshot && snapshot !== local && !local.queued && !message.deleted) continue;
       // A fetched copy of a row already on screen can be newer
       // than the cached copy, above all a deleted placeholder
       // for a photo the cache still shows alive. Keeping the
       // old copy brought deleted content back on load older.
-      if (local && fresherMessage(local, message) === message
-        && !plainValuesEqual(local, message)) {
+      if (local && local !== message && fresherMessage(local, message) === message) {
         merged ??= [...current];
         merged[existingIndex] = message;
       }
@@ -182,6 +207,10 @@ export function mergeMissingMessages<T extends CacheMessageLike>(
     merged ??= [...current];
     indexById.set(message.id, merged.length);
     merged.push(message);
+  }
+  if (hasQueued) {
+    const unique = withoutConfirmedQueueEntries(merged ?? current);
+    if (unique !== current) merged = unique;
   }
   if (!merged) {
     for (let index = 1; index < current.length; index += 1) {
@@ -610,21 +639,25 @@ export function mergeFetchedMessages<T extends CacheMessageLike>(
     // Changed locally during the fetch: the local copy is newer.
     // A queued local copy the server just confirmed is the exception:
     // the fetched server copy replaces it.
-    if (snapshot && snapshot !== local && !local.queued) merged.push(local);
+    // A final server tombstone also wins over a concurrent local reaction,
+    // receipt, or preview update. A hide-for-me is handled separately above.
+    if (snapshot && snapshot !== local && !local.queued && !message.deleted) merged.push(local);
     else merged.push(fresherMessage(local, message));
   }
+  let hasUnmatchedQueue = false;
   for (const message of current) {
     if (usedCurrentIds.has(message.id)) continue;
     // A snapshot row inside the fresh window but missing from the
     // page is gone for me. Socket arrivals were not in the snapshot
     // and queued rows are local. Both stay.
     if (!message.queued && snapshotById.has(message.id) && insideFreshWindowFrom(message, oldestFresh, options?.freshComplete)) continue;
+    if (message.queued) hasUnmatchedQueue = true;
     merged.push(message);
   }
-  merged.sort(compareMessageOrder);
-  return merged.length === current.length && merged.every((message, index) => message === current[index])
+  const ordered = (hasUnmatchedQueue ? withoutConfirmedQueueEntries(merged) : merged).sort(compareMessageOrder);
+  return ordered.length === current.length && ordered.every((message, index) => message === current[index])
     ? current
-    : merged;
+    : ordered;
 }
 
 // Fresh page wins for matching ids, unless the cached copy is
@@ -638,9 +671,6 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
   options?: { freshComplete?: boolean },
 ): MergeResult<T> {
   const cachedIds = new Set(cached.map(message => message.id));
-  const freshClientIds = new Set(
-    fresh.map(message => clientMessageIdentity(message)).filter(Boolean),
-  );
   const freshIds = fresh.filter(message => !cachedIds.has(message.id)).map(message => message.id);
   const cachedById = new Map(cached.map(message => [message.id, message]));
   const freshById = new Map(fresh.map(message => [message.id, message]));
@@ -650,12 +680,8 @@ export function mergeCachedWithFresh<T extends CacheMessageLike>(
     const local = cachedById.get(message.id);
     return local ? fresherMessage(local, message) : message;
   });
-  const keptQueued = queued.filter(message => {
-    const identity = clientMessageIdentity(message);
-    return !identity || !freshClientIds.has(identity);
-  });
-  const messages = [...keptCached, ...mergedFresh, ...keptQueued]
-    .sort(compareMessageOrder);
+  const all = [...keptCached, ...mergedFresh, ...queued];
+  const messages = (queued.length ? withoutConfirmedQueueEntries(all) : all).sort(compareMessageOrder);
   if (messages.length === cached.length && messages.every((message, index) => message === cached[index])) {
     return { messages: cached, freshIds };
   }
@@ -692,6 +718,19 @@ export function mergePrefetchedRoomCache<T extends CacheMessageLike>(
   return [...byId.values()].sort(compareMessageOrder);
 }
 
+// Compare creation frames with the current preview, not the history list's
+// display tiers. If either side is a legacy row without a sequence, compare
+// timestamps; do not drop distinct legacy rows tied within one millisecond.
+export function staleRoomCreation(
+  last: Pick<CacheMessageLike, 'id' | 'seq' | 'createdAt'> | null | undefined,
+  incoming: Pick<CacheMessageLike, 'id' | 'seq' | 'createdAt'>,
+): boolean {
+  if (!last || last.id === incoming.id) return false;
+  return typeof last.seq === 'number' && typeof incoming.seq === 'number'
+    ? incoming.seq <= last.seq
+    : incoming.createdAt < last.createdAt;
+}
+
 // A socket message updates the room list locally.
 // No full room list fetch is needed for one new message.
 // A duplicate or out of order message at or below the newest known
@@ -706,11 +745,7 @@ export function applyMessageToRooms<R extends CacheRoomLike, M extends CacheMess
   const room = rooms.find(item => item.id === message.roomId);
   if (!room) return rooms;
   const last = room.lastMessage;
-  if (last) {
-    if (last.id === message.id) return rooms;
-    if (typeof message.seq === 'number' && typeof last.seq === 'number' && message.seq <= last.seq) return rooms;
-    if (typeof message.seq !== 'number' && message.createdAt < last.createdAt) return rooms;
-  }
+  if (last?.id === message.id || staleRoomCreation(last, message)) return rooms;
   const next = rooms.map(item => {
     if (item.id !== message.roomId) return item;
     const isActive = activeRoomId === item.id;

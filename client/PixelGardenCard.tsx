@@ -17,27 +17,24 @@ const STAGE_LABEL: Record<CropStage, string> = {
   3: 'Golden Harvest',
 };
 
-const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropStage; color: string }) {
+const PixelCrop = React.memo(function PixelCrop({ stage, color, pulseAllowed }: { stage: CropStage; color: string; pulseAllowed: boolean }) {
   const stem = '#4ADE80';
   const leaf = '#22C55E';
   const soil = '#5C4033';
   const soilTop = '#7C5846';
   const pulse = useSharedValue(1);
-  const reducedMotion = useReducedMotion();
-  const focused = useIsFocused();
-  const appActive = useMotionAppState() === 'active';
 
   useEffect(() => {
     // Visited tabs stay attached while hidden, so the harvest pulse must
     // stop on blur instead of looping behind another tab.
-    if (stage === 3 && !reducedMotion && focused && appActive) {
+    if (pulseAllowed) {
       pulse.value = withRepeat(withSequence(withTiming(1.08, { duration: 900 }), withTiming(1, { duration: 900 })), -1, true);
     } else {
       cancelAnimation(pulse);
       pulse.value = 1;
     }
     return () => cancelAnimation(pulse);
-  }, [focused, appActive, pulse, reducedMotion, stage]);
+  }, [pulse, pulseAllowed]);
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 
@@ -113,6 +110,11 @@ function PixelGardenCard({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const compact = width < 380;
+  // All four crops share the same presentation environment.
+  const focused = useIsFocused();
+  const appActive = useMotionAppState() === 'active';
+  const visible = focused && appActive;
+  const reducedMotion = useReducedMotion(true);
   const { quests, completedCount } = useMemo(
     () => computeDailyQuests({
       calories,
@@ -133,11 +135,12 @@ function PixelGardenCard({
   useEffect(() => {
     if (completedCount === 4 && !celebratedRef.current) {
       celebratedRef.current = true;
-      void hapticStreakMilestone();
+      // Consume hidden completions silently, without replaying on return.
+      if (visible) void hapticStreakMilestone();
     } else if (completedCount < 4) {
       celebratedRef.current = false;
     }
-  }, [completedCount]);
+  }, [completedCount, visible]);
 
   const activeQuest = quests.find((q) => q.id === selected?.id) ?? quests[0]!;
 
@@ -167,6 +170,8 @@ function PixelGardenCard({
           return (
             <FeedbackPressable
               key={q.id}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
               accessibilityLabel={`Quest ${q.title}`}
               onPress={() => {
                 void hapticTabSelect();
@@ -190,7 +195,7 @@ function PixelGardenCard({
                   <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
-              <PixelCrop stage={q.stage} color={q.cropColor} />
+              <PixelCrop stage={q.stage} color={q.cropColor} pulseAllowed={q.stage === 3 && !reducedMotion && focused && appActive} />
               <Text numberOfLines={2} style={{ color: isSelected ? colors.coral : colors.text, fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
                 {q.cropName}
               </Text>

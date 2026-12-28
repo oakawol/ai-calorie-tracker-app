@@ -1,16 +1,23 @@
+/** A past cache entry stays warm only inside its window. A device clock
+ * correction must not extend a brief native-reading or permission cache. */
+export function healthCacheFresh(at: number, ttl: number): boolean {
+  const age = Date.now() - at;
+  return age >= 0 && age < ttl;
+}
+
 /** Cache successful native initialization, share concurrent probes, and
  * retry temporarily unavailable providers only after a short cooldown. */
 export function retryableHealthLoader<T>(initialize: () => Promise<T | null>, retryMs = 30_000): () => Promise<T | null> {
   let pending: Promise<T | null> | undefined;
   let available: T | null = null;
-  let retryAt = 0;
+  let lastFailure: number | undefined;
   return () => {
     if (available) return Promise.resolve(available);
     if (pending) return pending;
-    if (Date.now() < retryAt) return Promise.resolve(null);
+    if (lastFailure !== undefined && healthCacheFresh(lastFailure, retryMs)) return Promise.resolve(null);
     const job = Promise.resolve().then(initialize).catch(() => null).then(result => {
       if (result) available = result;
-      else retryAt = Date.now() + retryMs;
+      else lastFailure = Date.now();
       return result;
     });
     pending = job;
