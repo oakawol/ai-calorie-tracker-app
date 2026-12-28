@@ -46,6 +46,17 @@ function fullRangeSize(value: string | null | undefined, unavailableMessage: str
   return total;
 }
 
+// A native bridge may report success after an incomplete write. A 200
+// Content-Length describes the bytes we save only without content encoding;
+// compressed transfers can legitimately have a different decoded length.
+function declaredWholeSize(length: string | null | undefined, encoding: string | null | undefined): number | null {
+  if (encoding?.trim() && encoding.trim().toLowerCase() !== 'identity') return null;
+  const value = length?.trim();
+  if (!value || !/^\d+$/.test(value)) return null;
+  const size = Number(value);
+  return Number.isSafeInteger(size) ? size : null;
+}
+
 let roomDownloadSequence = 0;
 
 export async function downloadRoomFile(
@@ -82,9 +93,11 @@ export async function downloadRoomFile(
       if (!result || result.status < 200 || result.status >= 300) {
         throw new Error(unavailableMessage);
       }
+      const fields = Object.entries(result.headers ?? {});
+      const field = (name: string) => fields.find(([key]) => key.toLowerCase() === name)?.[1];
       const required = result.status === 206
-        ? fullRangeSize(Object.entries(result.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-range')?.[1], unavailableMessage)
-        : null;
+        ? fullRangeSize(field('content-range'), unavailableMessage)
+        : result.status === 200 ? declaredWholeSize(field('content-length'), field('content-encoding')) : null;
       const { File } = await import('expo-file-system');
       const file = new File(fileUri);
       const byteLength = file.size ?? 0;
@@ -123,7 +136,12 @@ export async function downloadRoomFile(
       // Never start reading an obsolete large video or return its bytes.
       check();
       if (!response.ok) throw new Error(unavailableMessage);
-      const required = response.status === 206 ? fullRangeSize(response.headers.get('content-range'), unavailableMessage) : null;
+      const encoding = response.headers.get('content-encoding');
+      // Cross-origin browser responses can expose Content-Length while hiding
+      // Content-Encoding. Without an explicit identity we cannot compare them.
+      const sizeVisible = response.type !== 'cors' || !!encoding;
+      const required = response.status === 206 ? fullRangeSize(response.headers.get('content-range'), unavailableMessage)
+        : response.status === 200 && sizeVisible ? declaredWholeSize(response.headers.get('content-length'), encoding) : null;
       const body = await response.arrayBuffer();
       consumed = true;
       check();

@@ -34,6 +34,7 @@ import { effectivePacePlan, paceMax, paceMin, paceNeedsAcknowledgement } from '.
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
 import { EnterMotion, FeedbackBanner, MotionPressable, FeedbackPressable } from '../client/Motion';
+import { useForegroundMotionAllowed } from '../client/motionEnvironment';
 import PhaseOneAnimation from '../client/PhaseOneAnimation';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
@@ -61,9 +62,19 @@ const preserveRate = (goal: Profile['goal'], value: unknown) => {
 
 function Stamp({ active }: { active: boolean }) {
   const scale = useStableAnimatedValue(active ? 1 : 0);
+  const allowMotion = useForegroundMotionAllowed();
+  const wasActive = useRef(active);
   useEffect(() => {
-    Animated.spring(scale, { toValue: active ? 1 : 0, damping: 8, stiffness: 300, mass: 0.7, useNativeDriver: true }).start();
-  }, [active, scale]);
+    const entering = active && !wasActive.current;
+    wasActive.current = active;
+    if (!entering || !allowMotion) {
+      scale.setValue(active ? 1 : 0);
+      return;
+    }
+    const spring = Animated.spring(scale, { toValue: 1, damping: 8, stiffness: 300, mass: 0.7, useNativeDriver: true });
+    spring.start();
+    return () => spring.stop();
+  }, [active, allowMotion, scale]);
   if (!active) return null;
   return (
     <Animated.View
@@ -137,10 +148,13 @@ export default function OnboardingScreen() {
   const [activityHint, setActivityHint] = useState('');
   const [healthMessage, setHealthMessage] = useState('');
   const [healthBusy, setHealthBusy] = useState(false);
-  const finishBusyRef = useRef(false);
-  const healthBusyRef = useRef(false);
   const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
+  // A -> B -> A is a fresh visit: an old native sheet or write must not
+  // unlock, navigate, or change the current person's setup controls.
+  const visit = useMemo(() => ({ owner, finishing: false, updatingHealth: false, healthIntent: 0 }), [owner]);
+  const currentVisit = useRef(visit);
+  currentVisit.current = visit;
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   const healthSyncedForRef = useRef<string | null>(null);
@@ -304,11 +318,13 @@ export default function OnboardingScreen() {
   useEffect(() => {
     if (step !== 3) return;
     let live = true;
+    const initialIntent = visit.healthIntent;
+    const canApply = () => live && !visit.updatingHealth && visit.healthIntent === initialIntent;
     void getHealthStatus(n.user?.id)
-      .then(status => { if (live) { setHealthConnected(status.enabled); setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message); } })
-      .catch(() => { if (live) setHealthMessage(`${HEALTH_PROVIDER_NAME} status could not be read here.`); });
+      .then(status => { if (canApply()) { setHealthConnected(status.enabled); setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message); } })
+      .catch(() => { if (canApply()) setHealthMessage(`${HEALTH_PROVIDER_NAME} status could not be read here.`); });
     return () => { live = false; };
-  }, [n.user?.id, step]);
+  }, [n.user?.id, step, visit]);
 
   const sanitizedBodyFatPct = n.profile.bodyFatPct !== undefined && Number.isFinite(n.profile.bodyFatPct) && n.profile.bodyFatPct >= 5 && n.profile.bodyFatPct <= 60 ? n.profile.bodyFatPct : undefined;
   const sanitizedTrainingExperience = ['beginner', 'intermediate', 'advanced'].includes(n.profile.trainingExperience ?? '') ? n.profile.trainingExperience : undefined;
@@ -441,50 +457,59 @@ export default function OnboardingScreen() {
   };
 
   const finish = async () => {
-    if (finishBusyRef.current || busy || !n.ready) return;
+    if (visit.finishing || busy || !n.ready) return;
     const message = validate(1) || validate(2);
     if (message) { setError(message); return; }
     if (!targets) { setError('Your plan could not be calculated. Go back and check your details.'); return; }
     const finishOwner = owner;
     const finishAccountId = n.user?.id;
     const finishDraftKey = draftKey;
-    finishBusyRef.current = true;
+    visit.finishing = true;
     setBusy(true);
     setError('');
     try {
       await n.completeOnboarding(profile, { newJourney: mode === 'new' });
+      if (currentVisit.current !== visit) return;
       if (ownerRef.current !== finishOwner) return;
       await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
+      if (currentVisit.current !== visit) return;
       if (ownerRef.current !== finishOwner) return;
       cancelDraft();
       await AsyncStorage.removeItem(finishDraftKey).catch(() => undefined);
+      if (currentVisit.current !== visit) return;
       if (ownerRef.current !== finishOwner) return;
       // Setup is complete now so a connected health source syncs once.
       // Fresh status also covers permission granted in system settings.
       const status = await getHealthStatus(finishAccountId).catch(() => null);
+      if (currentVisit.current !== visit) return;
       if (ownerRef.current !== finishOwner) return;
       if (status ? status.enabled : healthConnected) startHealthSyncOnce(finishOwner);
+      // A completed save remains valid; never navigate away from the screen
+      // the user opened while persistence or health status was pending.
+      if (!mountedRef.current) return;
       void hapticGoalCelebration();
       router.replace('/');
     } catch (reason) {
-      if (ownerRef.current === finishOwner) {
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === finishOwner) {
         setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.');
       }
     } finally {
-      finishBusyRef.current = false;
-      if (ownerRef.current === finishOwner) setBusy(false);
+      visit.finishing = false;
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === finishOwner) setBusy(false);
     }
   };
 
   const connectHealth = async () => {
-    if (healthBusyRef.current || healthBusy) return;
+    if (visit.updatingHealth || healthBusy) return;
     const connectOwner = owner;
     const connectAccountId = n.user?.id;
     const onboardingDone = n.profile.onboardingCompleted;
-    healthBusyRef.current = true;
+    visit.healthIntent += 1;
+    visit.updatingHealth = true;
     setHealthBusy(true);
     try {
       const status = await requestHealthAccess(connectAccountId);
+      if (currentVisit.current !== visit || !mountedRef.current) return;
       if (ownerRef.current !== connectOwner) return;
       setHealthConnected(status.enabled);
       setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message);
@@ -494,35 +519,39 @@ export default function OnboardingScreen() {
         if (onboardingDone) startHealthSyncOnce(connectOwner);
       }
     } catch (reason) {
-      if (ownerRef.current === connectOwner) {
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === connectOwner) {
         setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
       }
     } finally {
-      healthBusyRef.current = false;
-      if (ownerRef.current === connectOwner) setHealthBusy(false);
+      visit.healthIntent += 1;
+      visit.updatingHealth = false;
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === connectOwner) setHealthBusy(false);
     }
   };
 
   const disconnectHealth = async () => {
-    if (healthBusyRef.current || healthBusy) return;
+    if (visit.updatingHealth || healthBusy) return;
     const disconnectOwner = owner;
     const disconnectAccountId = n.user?.id;
-    healthBusyRef.current = true;
+    visit.healthIntent += 1;
+    visit.updatingHealth = true;
     setHealthBusy(true);
     try {
       const status = await setHealthEnabled(false, disconnectAccountId);
+      if (currentVisit.current !== visit || !mountedRef.current) return;
       if (ownerRef.current !== disconnectOwner) return;
       if (healthSyncedForRef.current === disconnectOwner) healthSyncedForRef.current = null;
       setHealthConnected(status.enabled);
       setHealthMessage(status.message);
       void hapticStrongSelection();
     } catch (reason) {
-      if (ownerRef.current === disconnectOwner) {
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === disconnectOwner) {
         setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be disconnected here.`);
       }
     } finally {
-      healthBusyRef.current = false;
-      if (ownerRef.current === disconnectOwner) setHealthBusy(false);
+      visit.healthIntent += 1;
+      visit.updatingHealth = false;
+      if (currentVisit.current === visit && mountedRef.current && ownerRef.current === disconnectOwner) setHealthBusy(false);
     }
   };
 

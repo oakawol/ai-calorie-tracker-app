@@ -174,15 +174,18 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
   return next ?? messages;
 }
 
-export function mergeRoomMessageReceiptState<T extends { queued?: boolean; delivered: boolean; read: boolean }>(
+export function mergeRoomMessageReceiptState<T extends { queued?: boolean; queueSeq?: number; delivered: boolean; read: boolean }>(
   current: T | undefined,
   incoming: T,
 ): T {
   if (!current || incoming.queued) return incoming;
   const read = current.read || incoming.read;
   const delivered = current.delivered || incoming.delivered || read;
-  if (read === incoming.read && delivered === incoming.delivered) return incoming;
-  return { ...incoming, delivered, read };
+  // The queue's tap-order stamp is session-local, never echoed by the
+  // server. Keep it when confirming or updating the same message.
+  const inheritQueueSeq = incoming.queueSeq === undefined && typeof current.queueSeq === 'number';
+  if (!inheritQueueSeq && read === incoming.read && delivered === incoming.delivered) return incoming;
+  return inheritQueueSeq ? { ...incoming, delivered, read, queueSeq: current.queueSeq } : { ...incoming, delivered, read };
 }
 
 // An edit answer is a snapshot from when the edit landed. Socket
@@ -337,6 +340,9 @@ const BARE_DOMAIN_TAIL_PATTERN = new RegExp(`${BARE_DOMAIN_SOURCE}$`, 'iu');
 export function parseRichTextSegments(text: string, memberNames: string[]): RichTextSegment[] {
   const source = String(text || '');
   if (!source) return [];
+  // Only an explicit HTTP(S) URL or an @mention can produce a
+  // non-plain segment. Bare paths still matter when excluding mentions.
+  if (!source.includes('@') && !/https?:\/\//i.test(source)) return [{ text: source }];
   const needles = [...new Set(
     [...memberNames, 'everyone']
       .map(name => name.replace(/\s+/g, ' ').trim())
@@ -354,11 +360,15 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
   );
   const segments: RichTextSegment[] = [];
   let offset = 0;
+  let urlMatch = urlPattern.exec(source);
   while (offset < source.length) {
-    urlPattern.lastIndex = offset;
-    const urlMatch = urlPattern.exec(source);
+    // A sequence of mentions before the next URL shares the same
+    // lookahead. Never scan the remaining text again for each mention.
+    if (urlMatch && urlMatch.index < offset) {
+      urlPattern.lastIndex = offset;
+      urlMatch = urlPattern.exec(source);
+    }
     const urlIndex = urlMatch ? urlMatch.index : -1;
-    const urlText = urlMatch ? trimChatUrlTail(urlMatch[0]) : '';
     let mentionIndex = -1;
     let mentionLength = 0;
     const mentionSearchEnd = urlIndex >= 0 ? urlIndex : source.length;
@@ -379,15 +389,15 @@ export function parseRichTextSegments(text: string, memberNames: string[]): Rich
       }
       if (mentionIndex < 0) atIndex = source.indexOf('@', atIndex + 1);
     }
-    const urlEligible = urlIndex >= 0 && eligibleChatLinkUrl(urlText) !== null;
-    const useUrl = urlIndex >= 0 && (mentionIndex < 0 || urlIndex < mentionIndex
-      || (urlIndex === mentionIndex && urlText.length > mentionLength));
+    // Mentions are searched strictly before the URL, so a tie is impossible.
+    const useUrl = urlMatch !== null && mentionIndex < 0;
+    const urlText = useUrl ? trimChatUrlTail(urlMatch![0]) : '';
     const nextIndex = useUrl ? urlIndex : mentionIndex;
     if (nextIndex < 0) {
       segments.push({ text: source.slice(offset) });
       break;
     }
-    if (useUrl && !urlEligible) {
+    if (useUrl && eligibleChatLinkUrl(urlText) === null) {
       // A dead or ineligible link stays plain text. Scanning
       // continues after it so a later mention or eligible
       // link in the same message still works.

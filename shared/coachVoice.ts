@@ -138,7 +138,7 @@ const CAPTION_COMMON_WORDS = new Set([
 
 function splitJoinedCaptionWord(word: string): string {
   const lower = word.toLowerCase();
-  const known = JOINED_CAPTION_WORDS[lower];
+  const known = Object.prototype.hasOwnProperty.call(JOINED_CAPTION_WORDS, lower) ? JOINED_CAPTION_WORDS[lower] : undefined;
   if (known) return /^[A-Z]/.test(word) ? `${known.charAt(0).toUpperCase()}${known.slice(1)}` : known;
   if (!/^[a-z]{7,}$/.test(lower) || CAPTION_COMMON_WORDS.has(lower)) return word;
   for (let index = 2; index <= lower.length - 2; index += 1) {
@@ -152,8 +152,11 @@ function splitJoinedCaptionWord(word: string): string {
 export function normalizeCaptionSpacing(value: string): string {
   return String(value || '')
     .replace(/\u0000/g, '')
-    .replace(/([.!?])(?=[\p{L}\p{N}])/gu, '$1 ')
-    .replace(/([,;:])(?=[\p{L}\p{N}])/gu, '$1 ')
+    // Periods, commas and colons inside numbers are not word breaks
+    // (1.5 kg, 1,200 kcal, 7:30). Preserve the locale's separators.
+    .replace(/(\p{Nd}?)([.,:])(?=([\p{L}\p{N}]))/gu,
+      (match, digit: string, _mark: string, next: string) => digit && /\p{Nd}/u.test(next) ? match : match + ' ')
+    .replace(/([!?;])(?=[\p{L}\p{N}])/gu, '$1 ')
     .replace(/(\d)(?=(?:grams?|kgs?|mg|ml|litres?|liters?|kcal|calories|protein|fiber|sugar)\b)/gi, '$1 ')
     .replace(/\b[\p{L}]{7,}\b/gu, word => splitJoinedCaptionWord(word))
     .replace(/\s+([,.!?;:])/g, '$1')
@@ -170,6 +173,7 @@ export function appendCaption(current: string, fragment: string, typed = false):
     && right
     && !/\s$/.test(left)
     && !/^\s/.test(right)
+    && !(/\p{Nd}[.,:]$/u.test(left) && /^\p{Nd}/u.test(right))
     && (
       /[.!?,:;]$/.test(left)
       || (/[\p{L}\p{N}]$/u.test(left) && /^[A-Z0-9]/u.test(right))

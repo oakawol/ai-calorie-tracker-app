@@ -69,7 +69,7 @@ import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
 import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
-import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum } from '../../shared/chatReactions';
+import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
 import { roomMusicRenderEqual } from '../../shared/roomMusic';
 import { applyVoicePlaybackRate, chatVoiceMode, claimActiveVoiceNote, reconcileVoicePlaybackIntent, getSessionVoicePlaybackRate, releaseActiveVoiceNote, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
@@ -96,7 +96,7 @@ import ReactionBurstOverlay, { type ReactionBurstEvent } from '../ReactionBurstO
 import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion, useStableAnimatedValue } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
-import { chatRoomPeer, memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
+import { chatRoomPeer, chatSearchCountLabel, createLibraryDeletionLookup, mayAffectRoomLibrary, memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { cachedReadyChatLinkPreview, eligibleChatLinkUrl, linkPreviewImageVersion, linkPreviewOpenUrl, linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, nextPresenceExpiryAt, pruneTypers, typingLabel, typersVisibleEqual, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
@@ -3181,10 +3181,11 @@ export default function RoomChatScreen() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const reactionSeqRef = useRef(new Map<string, number>());
-  // Reaction requests serialize per target. Rapid taps used to race
+  // Reaction requests serialize per message or whole sender-scoped album. Rapid taps used to race
   // on the server, so an earlier emoji could land last and flip the
   // chip back on the next refresh.
-  const reactionChainRef = useRef(new Map<string, Promise<unknown>>());
+  type ViewerReactionSnapshot = { mine: RoomMessage['reactions'][number] | undefined; index: number; album: RoomMessage['albumMyReaction'] };
+  const reactionChainRef = useRef(new Map<string, { job: Promise<unknown>; confirmed: Map<string, ViewerReactionSnapshot> }>());
   const pinSeqRef = useRef(0);
   const pinPendingRef = useRef(0);
   // Socket freshness is separate from local action sequence: the
@@ -3611,6 +3612,7 @@ export default function RoomChatScreen() {
   const localRoomFieldSeqRef = useRef(0);
   const localRoomFieldRef = useRef(new Map<string, Map<RoomTrackedField, { seq: number; pending: boolean }>>());
   const localRoomExistenceRef = useRef(new Map<string, { seq: number; present: boolean; at: number }>());
+  const librarySnapshotDeleted = useMemo(createLibraryDeletionLookup, []);
   const [libraryRevision, setLibraryRevision] = useState(0);
   const refreshRoomsSeqRef = useRef(0);
   const freshRoomListGenerationRef = useRef(-1);
@@ -5249,10 +5251,7 @@ export default function RoomChatScreen() {
         // Refreshing a loaded library tab resets its pagination. A plain
         // text arrival cannot add an item to Media, Documents or Links.
         // Do retain server-provided previews and explicit http(s) links.
-        if (activeRoomRef.current === event.roomId && (
-          event.message.kind === 'document' || event.message.kind === 'image' || event.message.kind === 'video'
-          || (event.message.kind === 'text' && (!!event.message.linkPreview?.url || /https?:\/\//i.test(event.message.text || '')))
-        )) setLibraryRevision(value => value + 1);
+        if (activeRoomRef.current === event.roomId && mayAffectRoomLibrary(event.message)) setLibraryRevision(value => value + 1);
         const seenKey = `${event.roomId}:${event.message.id}`;
         const duplicateSocket = seenSocketMessageRef.current.has(seenKey);
         seenSocketMessageRef.current.add(seenKey);
@@ -5277,30 +5276,40 @@ export default function RoomChatScreen() {
           const messagesBeforeArrival = messagesRef.current;
           setMessages(current => {
             const existingIndex = current.findIndex(item => item.id === event.message.id);
-            if (existingIndex >= 0) {
+            if (existingIndex >= 0 && !current[existingIndex]!.queued) {
               const existing = current[existingIndex]!;
-              if (duplicateSocket
-                && (existing.read || !event.message.read)
-                && (existing.delivered || existing.read || !event.message.delivered)) return current;
-              const mergedMessage = duplicateSocket
-                ? mergeRoomMessageReceiptState(event.message, existing)
-                : mergeRoomMessageReceiptState(existing, event.message);
-              if (plainValuesEqual(existing, mergedMessage)) return current;
+              // A creation frame can arrive after history/HTTP already
+              // exposed a newer copy. It is not a mutation, even on the
+              // first socket delivery for this ID. Only advance receipts
+              // on a confirmed row; message_update owns subsequent changes.
+              let mergedMessage = mergeRoomMessageReceiptState(event.message, existing);
+              // Older caches may lack stable server identifiers. Backfill
+              // those for paging/dedupe, but never refill mutable content.
+              if ((!existing.seq && event.message.seq) || (!existing.clientMessageId && event.message.clientMessageId)) {
+                mergedMessage = { ...mergedMessage, seq: existing.seq || event.message.seq,
+                  clientMessageId: existing.clientMessageId || event.message.clientMessageId };
+              }
+              if (mergedMessage === existing) return current;
               const next = [...current];
               next[existingIndex] = mergedMessage;
               return next;
             }
-            const localIndex = event.message.clientMessageId
+            const localIndex = existingIndex >= 0 ? existingIndex : event.message.clientMessageId
               ? current.findIndex(item => item.queued
                 && item.clientMessageId === event.message.clientMessageId
                 && item.userId === event.message.userId)
               : -1;
             if (localIndex >= 0) {
+              const local = current[localIndex]!;
+              const confirmed = mergeRoomMessageReceiptState(local, event.message);
               const next = [...current];
-              next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], event.message);
-              return next;
+              next[localIndex] = confirmed;
+              // Own socket acknowledgements commonly beat HTTP. Apply the
+              // same tap-order rules whichever arrives first.
+              return typeof confirmed.queueSeq === 'number' ? resortQueuedBubbles(next) : next;
             }
-            if (event.message.kind === 'system' && current.some(item => item.kind === 'system' && item.text === event.message.text && Math.abs(item.createdAt - event.message.createdAt) < 15000)) return current;
+            // Distinct server IDs are distinct events, even when the same
+            // person changes two photo wallpapers with identical log text.
             return insertMessageInOrder(current, event.message);
           });
           // A new message at the bottom is seen at once, unless
@@ -5448,7 +5457,6 @@ export default function RoomChatScreen() {
             ? { ...current, messages: filterDeletedChatSearchRows(current.messages, searchAuthoritativeRows(event.roomId, messagesRef.current), event.roomId, searchDeletedIds(event.roomId), current.query) }
             : current);
         }
-        if (activeRoomRef.current === event.roomId) setLibraryRevision(value => value + 1);
         if (event.message.deleted) {
           removeCachedRoomMedia(event.roomId, event.message);
           handleDeletedMessage(event.roomId, event.message.id, event.message);
@@ -5457,6 +5465,9 @@ export default function RoomChatScreen() {
         const previous = activeRoomRef.current === event.roomId
           ? messagesRef.current.find(item => item.id === event.message.id)
           : roomBefore?.lastMessage?.id === event.message.id ? roomBefore.lastMessage : undefined;
+        if (activeRoomRef.current === event.roomId && (!previous || mayAffectRoomLibrary(previous) || mayAffectRoomLibrary(event.message))) {
+          setLibraryRevision(value => value + 1);
+        }
         const deletedKey = `${event.roomId}:${event.message.id}`;
         const firstDelete = Boolean(event.message.deleted && !handledDeletedRef.current.has(deletedKey));
         if (event.message.deleted) handledDeletedRef.current.add(deletedKey);
@@ -8018,136 +8029,113 @@ export default function RoomChatScreen() {
   };
 
   const resolveReactionAction = (target: RoomMessage, emoji: string, burst: boolean) => (
-    resolveAlbumReaction(messagesRef.current, target, me, emoji, burst)
+    resolveAlbumReaction(target.albumId && (target.albumCount ?? 0) > 1 ? messagesRef.current : [target], target, me, emoji, burst)
   );
 
   // One optimistic handler for swipe reactions and long press
   // reactions. The swipe path used to wait for the server, so the
   // chip lagged behind the long press path.
-  const handleReaction = (target: RoomMessage | null, emoji: string, burst: boolean, close: () => void) => {
+  const handleReaction = (input: RoomMessage | null, emoji: string, burst: boolean, close: () => void) => {
     const roomId = activeRoomRef.current;
-    if (!target || !roomId || target.queued || target.deleted || !latestLiveMessage(target.id)) return;
+    const target = input && input.roomId === roomId ? latestLiveMessage(input.id) : null;
+    if (!target || !roomId || target.queued || target.deleted) return;
     const captured = captureAccount();
     if (burst) triggerReactionBurst(emoji);
-    const { targetId, displayTargetId, mine, previousReactions } = resolveReactionAction(target, emoji, burst);
-    const previous = previousReactions as RoomMessage['reactions'];
-    const seq = (reactionSeqRef.current.get(targetId) ?? 0) + 1;
-    reactionSeqRef.current.set(targetId, seq);
-    const optimisticReactions = mine
-      ? previous.filter(r => r.userId !== me)
-      : [...previous.filter(r => r.userId !== me), { userId: me, emoji }];
-    // One reaction per person per album. Clear my copy on sibling
-    // photos at once, matching the server delete across the album,
-    // so the aggregate chip never shows the old emoji winning.
+    const { targetId, displayTargetId, mine } = resolveReactionAction(target, emoji, burst);
     const albumId = target.albumId && (target.albumCount ?? 0) > 1 ? target.albumId : null;
-    // My album reaction state syncs on every loaded sibling at
-    // once, optimistic and on the server answer. A stale copy
-    // on one sibling made the next tap toggle against the old
-    // emoji on a partial page.
-    const optimisticMyReaction = albumId
-      ? (mine ? null : { userId: me, emoji, messageId: targetId })
-      : undefined;
-    const previousMyReactionById = new Map<string, RoomMessage['albumMyReaction']>();
-    if (albumId) {
-      for (const item of messagesRef.current) {
-        if (sameAlbum(item, target)) previousMyReactionById.set(item.id, item.albumMyReaction);
+    // Removing a reaction on a non-head photo, then immediately reacting
+    // again can target two different rows that share one server-side slot.
+    const chainKey = albumId ? JSON.stringify([roomId, target.userId, albumId]) : JSON.stringify([roomId, targetId]);
+    const seq = (reactionSeqRef.current.get(chainKey) ?? 0) + 1;
+    reactionSeqRef.current.set(chainKey, seq);
+    const optimisticMine = mine ? undefined : { userId: me, emoji };
+    const optimisticAlbum = optimisticMine ? { ...optimisticMine, messageId: targetId } : null;
+    // Each tile owns its own peer reactions. In particular, the display row
+    // of a partial album must not copy chips from its unloaded canonical row
+    // or from a different loaded tile, even temporarily.
+    const priorChain = reactionChainRef.current.get(chainKey);
+    // If several taps are pending, the preceding *optimistic* state is not a
+    // rollback target. Keep only the last confirmed viewer slots for this chain.
+    const confirmed = priorChain?.confirmed ?? new Map<string, ViewerReactionSnapshot>();
+    for (const item of albumId ? messagesRef.current : [target]) {
+      if (!item.deleted && item.roomId === roomId
+        && (item.id === displayTargetId || (albumId && sameAlbum(item, target)))) {
+        if (!confirmed.has(item.id)) {
+          const index = item.reactions.findIndex(reaction => reaction.userId === me);
+          confirmed.set(item.id, { mine: item.reactions[index], index, album: item.albumMyReaction });
+        }
+        if (!albumId) break;
       }
     }
-    const previousAlbumReactions = new Map<string, RoomMessage['reactions']>();
-    if (albumId) {
-      for (const item of messagesRef.current) {
-        if (sameAlbum(item, target) && item.id !== displayTargetId && item.reactions.some(r => r.userId === me)) {
-          previousAlbumReactions.set(item.id, item.reactions);
-        }
+    setMessages(current => mapChangedReactionRows(current, item => {
+      if (!confirmed.has(item.id) || item.deleted || item.roomId !== roomId) return item;
+      const reactions = withViewerReaction(item.reactions, me, item.id === targetId ? optimisticMine : undefined);
+      if (albumId && !plainValuesEqual(item.albumMyReaction ?? null, optimisticAlbum)) {
+        return { ...item, reactions, albumMyReaction: optimisticAlbum };
       }
-    }
-    setMessages(current => current.map(item => {
-      // Optimistic chip lands on the loaded display photo. The
-      // API targets the stable canonical photo, which may not
-      // be loaded yet on a partial album page.
-      if (item.id === displayTargetId) {
-        return albumId
-          ? { ...item, reactions: optimisticReactions, albumMyReaction: optimisticMyReaction }
-          : { ...item, reactions: optimisticReactions };
-      }
-      if (albumId && sameAlbum(item, target)) {
-        const reactions = item.reactions.some(r => r.userId === me)
-          ? item.reactions.filter(r => r.userId !== me)
-          : item.reactions;
-        if (reactions === item.reactions
-          && JSON.stringify(item.albumMyReaction ?? null) === JSON.stringify(optimisticMyReaction ?? null)) {
-          return item;
-        }
-        return { ...item, reactions, albumMyReaction: optimisticMyReaction };
-      }
-      return item;
+      return reactions === item.reactions ? item : { ...item, reactions };
     }));
     close();
-    const previousReaction = reactionChainRef.current.get(targetId) ?? Promise.resolve();
+    const previousReaction = priorChain?.job ?? Promise.resolve();
     const reactionJob = previousReaction
       .catch(() => undefined)
       .then(() => reactToMessage(roomId, targetId, mine ? '' : emoji, burst, () => isCapturedAccountCurrent(captured)));
-    reactionChainRef.current.set(targetId, reactionJob);
+    reactionChainRef.current.set(chainKey, { job: reactionJob, confirmed });
     void reactionJob
       .then(updated => {
-        if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
-        // This response acknowledges only my reaction. Other fields (including
-        // peer reactions, edits and album metadata) may have changed by socket
-        // while the HTTP response was in flight.
+        if (!isCapturedAccountCurrent(captured) || activeRoomRef.current !== roomId) return;
+        // Record my acknowledged slots even for an earlier tap in the chain.
+        // It does not repaint a later tap, but a later failure can restore it.
         if (!updated || updated.id !== targetId || updated.roomId !== roomId || updated.deleted) return;
+        const acknowledged = updated.reactions.find(reaction => reaction.userId === me);
+        const acknowledgedAlbum = 'albumMyReaction' in updated && (!updated.albumMyReaction || updated.albumMyReaction.userId === me)
+          ? updated.albumMyReaction : acknowledged ? { ...acknowledged, messageId: targetId } : null;
+        for (const [id, prior] of confirmed) {
+          confirmed.set(id, { mine: id === targetId ? acknowledged : undefined, index: prior.index, album: albumId ? acknowledgedAlbum : prior.album });
+        }
+        if (reactionSeqRef.current.get(chainKey) !== seq) return;
         setMessages(current => {
           if (current.some(item => item.id === updated.id && item.deleted) || searchDeletedIds(roomId)?.has(updated.id)) return current;
-          const canonicalLoaded = current.some(item => item.id === updated.id);
-          const reactionRowId = canonicalLoaded ? updated.id : displayTargetId;
-          return current.map(item => {
+          return mapChangedReactionRows(current, item => {
             if (item.deleted || item.roomId !== roomId) return item;
             const sibling = Boolean(albumId && sameAlbum(item, target));
-            if (item.id !== reactionRowId && !sibling) return item;
+            if (item.id !== targetId && !sibling) return item;
             if (albumId && !sibling) return item;
-            const mineAcknowledged = item.id === reactionRowId
-              ? updated.reactions.filter(reaction => reaction.userId === me)
-              : [];
-            const reactions = [...item.reactions.filter(reaction => reaction.userId !== me), ...mineAcknowledged];
-            return sibling && 'albumMyReaction' in updated
-              && (!updated.albumMyReaction || updated.albumMyReaction.userId === me)
-              ? { ...item, reactions, albumMyReaction: updated.albumMyReaction }
-              : { ...item, reactions };
+            const reactions = withViewerReaction(item.reactions, me, item.id === targetId ? acknowledged : undefined);
+            if (sibling && !plainValuesEqual(item.albumMyReaction, acknowledgedAlbum)) {
+              return { ...item, reactions, albumMyReaction: acknowledgedAlbum };
+            }
+            return reactions === item.reactions ? item : { ...item, reactions };
           });
         });
       })
       .catch(e => {
-        if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(targetId) !== seq || activeRoomRef.current !== roomId) return;
-        setMessages(current => current.map(item => {
-          if (item.id === displayTargetId && JSON.stringify(item.reactions) === JSON.stringify(optimisticReactions)) {
-            return albumId
-              ? { ...item, reactions: previous, albumMyReaction: previousMyReactionById.get(item.id) }
-              : { ...item, reactions: previous };
+        if (!isCapturedAccountCurrent(captured) || reactionSeqRef.current.get(chainKey) !== seq || activeRoomRef.current !== roomId) return;
+        setMessages(current => mapChangedReactionRows(current, item => {
+          const previous = confirmed.get(item.id);
+          if (!previous || item.deleted || item.roomId !== roomId) return item;
+          if (albumId && !sameAlbum(item, target)) return item;
+          // Another device may have changed my reaction after this tap. Roll
+          // back only the optimistic fields that are still ours, never peers
+          // or a newer per-viewer state.
+          if (albumId && !plainValuesEqual(item.albumMyReaction ?? null, optimisticAlbum)) return item;
+          const expected = item.id === targetId ? optimisticMine : undefined;
+          if (item.reactions.find(reaction => reaction.userId === me)?.emoji !== expected?.emoji) return item;
+          const reactions = withViewerReaction(item.reactions, me, previous.mine, previous.index);
+          if (albumId && !plainValuesEqual(item.albumMyReaction, previous.album)) {
+            return { ...item, reactions, albumMyReaction: previous.album };
           }
-          const siblingPrevious = previousAlbumReactions.get(item.id);
-          if (albumId && sameAlbum(item, target)
-            && JSON.stringify(item.albumMyReaction ?? null) === JSON.stringify(optimisticMyReaction ?? null)) {
-            return {
-              ...item,
-              reactions: siblingPrevious && !item.reactions.some(r => r.userId === me)
-                ? siblingPrevious
-                : item.reactions,
-              albumMyReaction: previousMyReactionById.get(item.id),
-            };
-          }
-          if (siblingPrevious && !item.reactions.some(r => r.userId === me)) {
-            return { ...item, reactions: siblingPrevious };
-          }
-          return item;
+          return reactions === item.reactions ? item : { ...item, reactions };
         }));
         setError(e instanceof Error ? e.message : 'Reaction could not be updated.');
       })
       .finally(() => {
-        if (reactionChainRef.current.get(targetId) === reactionJob) {
-          reactionChainRef.current.delete(targetId);
+        if (reactionChainRef.current.get(chainKey)?.job === reactionJob) {
+          reactionChainRef.current.delete(chainKey);
           // Once the last queued request settles, nothing else can
           // observe this sequence. Release it instead of holding every
           // reacted-to message for the lifetime of the account.
-          reactionSeqRef.current.delete(targetId);
+          reactionSeqRef.current.delete(chainKey);
         }
       });
   };
@@ -11118,7 +11106,7 @@ export default function RoomChatScreen() {
       </View>
       )}
       {showRoomSearch ? (
-        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? `${visibleMessages.length} of ${searchResults && searchResults.roomId === activeRoom.id && searchResults.query === roomSearch.trim().toLowerCase() && typeof searchResults.total === 'number' ? searchResults.total : Math.max(messages.length, visibleMessages.length)}` : '0 of 0'} positionStyle={{ top: actualHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} height={compactChatChrome ? Math.max(44, actualSearchClearance - 4) : undefined} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
+        <RoomMessageSearch value={roomSearch} onChange={setRoomSearch} onClose={() => { setRoomSearch(''); setShowRoomSearch(false); }} resetKey={`${accountId}:${activeRoom.id}`} countLabel={roomSearch.trim() ? chatSearchCountLabel(visibleMessages.length, roomSearch, activeRoom.id, searchResults) : '0 of 0'} positionStyle={{ top: actualHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal }} height={compactChatChrome ? Math.max(44, actualSearchClearance - 4) : undefined} backgroundColor={floatingGlass.pill} borderColor={dm.accent} textColor={floatingGlass.text} mutedColor={floatingGlass.muted} />
       ) : null}
       {pinnedIds.length > 0 && !(compactChatChrome && keyboardLayout.pinCollapsed) && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;
@@ -11953,7 +11941,7 @@ export default function RoomChatScreen() {
         onToast={showToast}
         libraryRevision={libraryRevision}
         isMessageAvailable={messageId => !searchDeletedIds(activeRoom.id)?.has(messageId)
-          && !messagesRef.current.some(item => item.id === messageId && item.deleted)}
+          && !librarySnapshotDeleted(messagesRef.current, messageId)}
       />
       {showWallpaper && <ChatWallpaperPicker
         visible={showWallpaper}

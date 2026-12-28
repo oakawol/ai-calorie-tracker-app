@@ -1,5 +1,6 @@
 import { diaryValuesEqual } from './diaryMerge';
 import { foodHistoryKey } from './foodHistory';
+import { scaleIngredientEstimates } from './ingredientEstimate';
 import { estimateCapsForGrams, mealForHour, scaleMacros } from './nutrition';
 import { validWaterMl } from './water';
 import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, SavedFood, WaterLog } from './types';
@@ -673,10 +674,27 @@ export function waterTotalMlForDay(
   return Math.round(logged + fromFood);
 }
 
+// Count-bearing portions can be used by a later absolute-quantity edit.
+// Pack descriptions (e.g. "6 x 50 g") and fluid/weight units are not counts.
+const SERVING_COUNT = /^(\d+(?:\.\d+)?)(\s*(?:servings?|pieces?|pcs?|plates?|bowls?|katori|cups?|medium|small|large|roti|rotis|chapati|chapatis|banana|bananas|egg|eggs|idli|idlis|dosa|dosas|samosa|samosas|biscuit|biscuits|cookie|cookies|slice|slices))?$/i;
+
+function countedServing(food: Food): RegExpMatchArray | null {
+  if (food.quantity?.trim()) return food.quantity.trim().match(SERVING_COUNT);
+  // Catalogue results have a serving label, not a quantity. Only use
+  // explicit counts; never infer a number of pieces from a mass or pack.
+  const label = food.serving.trim().replace(/\s*\(\s*~?\s*\d+(?:\.\d+)?\s*g\s*\)\s*$/i, '');
+  const match = label.match(SERVING_COUNT);
+  return match?.[2]?.trim() ? match : null;
+}
+
 export function scaleChatFood(food: Food, quantity: number, grams?: number): Food {
+  if (grams !== undefined && (!Number.isFinite(grams) || grams <= 0)) {
+    throw new RangeError('Gram quantity must be positive.');
+  }
   if (grams && !(food.servingGrams && food.servingGrams > 0)) {
     const per100 = food.nutritionPer100g;
-    if (!per100 || !Object.values(per100).every(value => value === undefined || (Number.isFinite(value) && value >= 0))) {
+    if (!per100 || ![per100.calories, per100.protein, per100.carbs, per100.fat].every(value => Number.isFinite(value) && value >= 0)
+      || !Object.values(per100).every(value => value === undefined || (Number.isFinite(value) && value >= 0))) {
       throw new RangeError('The serving weight is unknown so gram nutrition cannot be worked out.');
     }
     const factor = grams / 100;
@@ -684,6 +702,12 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
       ...food,
       serving: `${grams} g`,
       servingGrams: grams,
+      // quantity can also describe a retail pack; preserve it unless it
+      // is a piece count that the next edit would misread as this portion.
+      ...(food.quantity && SERVING_COUNT.test(food.quantity.trim()) ? { quantity: `${grams} g` } : {}),
+      // Label macros are per 100 g. The original recipe is per serving,
+      // and without that serving's weight there is no conversion factor.
+      ingredients: undefined,
       macros: scaleMacros(per100, factor),
       fiber: per100.fiber === undefined ? undefined : Math.round(per100.fiber * factor * 10) / 10,
       sugar: per100.sugar === undefined ? undefined : Math.round(per100.sugar * factor * 10) / 10,
@@ -700,6 +724,7 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ? grams / food.servingGrams
     : quantity;
   const macros = scaleMacros(food.macros, multiplier);
+  const count = multiplier === 1 && food.quantity?.trim() ? null : countedServing(food);
   const serving = grams
     ? `${grams} g (${food.serving})`
     : quantity !== 1
@@ -709,6 +734,9 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ...food,
     serving,
     macros,
+    ...(count ? { quantity: `${Math.round(Number(count[1]) * multiplier * 100) / 100}${count[2] ?? ''}` } : {}),
+    ...(multiplier !== 1 && food.ingredients?.length
+      ? { ingredients: scaleIngredientEstimates(food.ingredients, multiplier) } : {}),
     ...(food.servingGrams ? { servingGrams: Math.round(food.servingGrams * multiplier * 10) / 10 } : {}),
     ...(food.fiber !== undefined ? { fiber: Math.round(food.fiber * multiplier * 10) / 10 } : {}),
     ...(food.sugar !== undefined ? { sugar: Math.round(food.sugar * multiplier * 10) / 10 } : {}),
@@ -732,8 +760,7 @@ export function scaleChatFoodEdit(
     if (!log.servingGrams || !(log.servingGrams > 0)) return null;
     multiplier = action.grams / log.servingGrams;
   } else if (action.quantity !== undefined) {
-    const stored = String(log.quantity ?? '').trim().toLowerCase();
-    const count = stored.match(/^(\d+(?:\.\d+)?)(?:\s*(?:servings?|pieces?|pcs?|plates?|bowls?|katori|cups?|medium|small|large|roti|rotis|chapati|chapatis|banana|bananas|egg|eggs|idli|idlis|dosa|dosas|samosa|samosas|biscuit|biscuits|cookie|cookies|slice|slices))?$/);
+    const count = countedServing(log);
     if (!count) return null;
     const base = Number(count[1]);
     if (!(base > 0)) return null;
@@ -743,6 +770,7 @@ export function scaleChatFoodEdit(
   const scaled = scaleChatFood(log, multiplier, action.grams);
   const stored = String(log.quantity ?? '').trim();
   const count = stored.match(/^(\d+(?:\.\d+)?)(\s+.+)?$/);
+  if (SERVING_COUNT.test(stored)) return scaled; // Already scaled with the portion.
   if (count && !/\b(kg|kilo|kilograms?|grams?|gm|g|ml|litres?|liters?|l)\b/i.test(stored)) {
     const nextCount = Math.round(Number(count[1]) * multiplier * 100) / 100;
     scaled.quantity = `${nextCount}${count[2] ?? ''}`;

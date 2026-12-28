@@ -5,6 +5,9 @@ let fullBleed = false;
 const listeners = new Set<Listener>();
 const fullBleedListeners = new Set<Listener>();
 
+export const getChatImmersive = () => immersive;
+export const getChatFullBleed = () => fullBleed;
+
 export function setChatImmersive(next: boolean): void {
   if (immersive === next) return;
   immersive = next;

@@ -335,10 +335,42 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     : undefined;
   const caps = estimateCapsForGrams(servingGrams);
   if (macros.calories > caps.calories || Math.max(macros.protein, macros.carbs, macros.fat) > caps.macro) throw new RangeError('This routine exceeds the supported meal size.');
-  const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'transFat' | 'addedSugar' | 'waterMl') => {
-    const values = foods.map(food => food[key]);
-    if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) return undefined;
-    return Math.round((values as number[]).reduce((sum, value) => sum + value, 0) * 10) / 10;
+  // Some saved meals carry label values on the food, others in micronutrients.
+  // Read once per ingredient, never add both copies, and never treat a value
+  // explicitly marked missing as known (e.g. an old catalogue estimate).
+  const missing = new Set<string>();
+  for (const food of foods) {
+    for (const label of food.missingNutrients ?? []) missing.add(label.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  }
+  const aliases = {
+    fiber: ['fiber_g', 'fiber'], sugar: ['sugar_g', 'sugar'],
+    sodiumMg: ['sodium_mg', 'sodium'], saturatedFat: ['saturated_fat_g', 'saturatedfat'],
+    transFat: ['trans_fat_g', 'transfat'], addedSugar: ['added_sugar_g', 'addedsugar'],
+  } as const;
+  const microKeys = new Set(foods.flatMap(food => Object.keys(food.micronutrients ?? {})));
+  const micronutrients: Food['micronutrients'] = {};
+  const roundKnown = (total: number, scale: number) =>
+    Math.round(total * scale) / scale || total; // A positive trace is not a known zero.
+  const optionalTotal = (key: keyof typeof aliases | 'waterMl') => {
+    const alias = key === 'waterMl' ? undefined : aliases[key];
+    if (alias) {
+      microKeys.delete(alias[0]); // Written from the same source values below.
+      if (missing.has(alias[1]) || missing.has(alias[0].replace(/_/g, ''))) return undefined;
+    }
+    let total = 0;
+    for (const food of foods) {
+      const value = food[key] ?? (alias ? food.micronutrients?.[alias[0]] : undefined);
+      if (value === undefined || !Number.isFinite(value) || value < 0) return undefined;
+      total += value;
+    }
+    if (alias && foods.some(food => food.micronutrients?.[alias[0]] !== undefined)) {
+      micronutrients[alias[0]] = roundKnown(total, 1000);
+    }
+    // Preserve saved-serving display precision, without turning a positive
+    // nutrient trace into a measured zero. Water keeps its existing integer ml.
+    const tenths = Math.round(total * 10) / 10;
+    if (key === 'waterMl') return Math.round(tenths);
+    return (key === 'sodiumMg' ? Math.round(tenths) : tenths) || total;
   };
   const fiber = optionalTotal('fiber');
   const sugar = optionalTotal('sugar');
@@ -348,10 +380,6 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const addedSugar = optionalTotal('addedSugar');
   const waterMl = optionalTotal('waterMl');
   // A combined micronutrient is only known when every food reports it.
-  // Summing the foods that happen to report a value would present a partial
-  // total as the whole meal, so unknown stays unknown here too.
-  const micronutrients: Food['micronutrients'] = {};
-  const microKeys = new Set(foods.flatMap(food => Object.keys(food.micronutrients ?? {})));
   for (const key of microKeys) {
     const values = foods.map(food => food.micronutrients?.[key as keyof NonNullable<Food['micronutrients']>]);
     if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) continue;
@@ -377,8 +405,8 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     ...(ingredients.length ? { ingredients } : {}),
     ...(missingNutrients.length ? { missingNutrients } : {}),
     ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
-    ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
-    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(transFat !== undefined ? { transFat } : {}), ...(addedSugar !== undefined ? { addedSugar } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
+    ...(sodiumMg !== undefined ? { sodiumMg } : {}),
+    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(transFat !== undefined ? { transFat } : {}), ...(addedSugar !== undefined ? { addedSugar } : {}), ...(waterMl !== undefined ? { waterMl } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
     // One saved food keeps its identity, so a packaged favourite still
     // previews with gram quantity, per 100 g values and label rules.
     ...(foods.length === 1 ? {

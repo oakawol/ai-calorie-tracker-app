@@ -54,6 +54,18 @@ export interface FastingResult {
  */
 export const FASTING_MAX_HOURS = 48;
 
+/**
+ * A mounted clock only needs the selected diary day and three preceding
+ * days. Keep this date-only selection memoized by the caller; wall-clock,
+ * timezone and cutoff eligibility are still evaluated on every reading.
+ */
+export function fastingWindowLogs(logs: readonly FoodLog[], day: string): readonly FoodLog[] {
+  // Tiny diaries are cheaper to pass through than to copy.
+  if (logs.length <= 64) return logs;
+  const first = shiftDate(day, -3);
+  return logs.filter(log => log.date >= first && log.date <= day);
+}
+
 /** Hours since the latest eligible meal, looking beyond yesterday. */
 export function fastingHoursToday(
   logs: readonly FoodLog[],

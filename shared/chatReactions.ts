@@ -147,15 +147,51 @@ export function reactionChipAnchor(own: boolean) {
 export function reactionChipSummary(reactions: readonly ChatReactionLike[]) {
   const distinct: string[] = [];
   for (const reaction of reactions) {
-    if (reaction.emoji && !distinct.includes(reaction.emoji)) distinct.push(reaction.emoji);
+    const emoji = reaction.emoji;
+    if (emoji && !distinct.includes(emoji)) {
+      distinct.push(emoji);
+      if (distinct.length === 3) break; // remaining entries only affect the count below
+    }
   }
-  const shown = distinct.slice(0, 3);
+  const shown = distinct;
   const count = reactions.length;
   return {
     emojis: shown,
     count,
     label: count > 1 ? `${shown.join(' ')} ${count}` : shown.join(' '),
   };
+}
+
+// A reaction response owns only the current viewer's slot. Do not restore a
+// snapshot of all reactions: peers can react while our request is in flight.
+export function withViewerReaction<T extends ChatReactionLike>(
+  reactions: T[], userId: string, next: T | undefined, restoreAt?: number,
+): T[] {
+  const index = reactions.findIndex(reaction => reaction.userId === userId);
+  if (reactions[index]?.emoji === next?.emoji) return reactions;
+  const changed = reactions.slice();
+  if (index >= 0) {
+    if (next) changed[index] = next;
+    else changed.splice(index, 1);
+  } else if (next) {
+    changed.splice(restoreAt !== undefined && restoreAt >= 0 ? restoreAt : changed.length, 0, next);
+  }
+  return changed;
+}
+
+// In the common case the server confirms exactly the optimistic state.
+// Returning the same list also skips all downstream message-list selectors.
+export function mapChangedReactionRows<T>(rows: T[], transform: (row: T) => T): T[] {
+  let changed: T[] | undefined;
+  for (let i = 0; i < rows.length; i++) {
+    const before = rows[i]!; // bounded by rows.length above
+    const row = transform(before);
+    if (row !== before) {
+      if (!changed) changed = rows.slice();
+      changed[i] = row;
+    }
+  }
+  return changed ?? rows;
 }
 
 export interface AlbumReactionTargetLike extends AlbumMessageLike {

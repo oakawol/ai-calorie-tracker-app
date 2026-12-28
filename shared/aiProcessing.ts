@@ -35,17 +35,28 @@ export function aiJobKey(
   identity = '',
   context: readonly (string | null | undefined)[] = [],
 ): string {
-  const clean = identity.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 180);
-  const base = clean ? `${kind}:${clean}` : kind;
-  // The same food text or photo can be aimed at a different diary
-  // target, or read with a different hint. Those are different jobs:
-  // reusing the first one would deliver its result to the old target
-  // or ignore the new hint. Context rides after the sliced identity
-  // so a long identity can never push it out of the key.
-  const parts = context
-    .map(part => part?.trim().replace(/\s+/g, ' '))
-    .filter((part): part is string => Boolean(part));
-  return parts.length ? `${base}|${parts.map(part => encodeURIComponent(part)).join('|')}` : base;
+  // Inputs are already limited by the caller (e.g. a 2,000-character
+  // transcript). A distinguishing correction near the end still matters.
+  const clean = identity.trim().toLowerCase().replace(/\s+/g, ' ');
+  const base = clean ? `${kind}:${clean.replace(/[%|]/g, char => char === '%' ? '%25' : '%7C')}` : kind;
+  const parts = context.map(part => part?.trim().replace(/\s+/g, ' ') || null);
+  // Trailing empty fields are optional, but an omitted middle field is
+  // not the same as moving the next hint/snapshot into its place.
+  while (parts.length && parts[parts.length - 1] === null) parts.pop();
+  return parts.length ? `${base}|${JSON.stringify(parts)}` : base;
+}
+
+// Native JPEG headers/tails and lengths are not identities. A captured
+// selection stays stable for duplicate taps; a deliberate retake gets
+// a different key without hashing or retaining megabytes of image data.
+const scanPhotoIds = new WeakMap<object, number>();
+let nextScanPhotoId = 0;
+export function scanPhotoJobId(selection: object): number {
+  const existing = scanPhotoIds.get(selection);
+  if (existing !== undefined) return existing;
+  const id = ++nextScanPhotoId;
+  scanPhotoIds.set(selection, id);
+  return id;
 }
 
 export function aiStatusAt(statuses: string[], elapsedMs: number): string {

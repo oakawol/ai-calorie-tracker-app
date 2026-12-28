@@ -1,3 +1,4 @@
+import { runUntilInterrupted } from './requestDeadline';
 import { requireDeletedRoomMessage } from '../../shared/roomCacheLogic';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
@@ -79,7 +80,7 @@ function storageKey(accountId: string): string {
 
 function emit(accountId: string): void {
   if (!isCurrentAccount(accountId)) return;
-  const records = (recordsByAccount.get(accountId) ?? []).filter(record => record.state !== 'cancelled');
+  const records = clearedVideoAccounts.has(accountId) ? [] : (recordsByAccount.get(accountId) ?? []).filter(record => record.state !== 'cancelled');
   listeners.forEach(listener => listener(records));
 }
 
@@ -94,6 +95,13 @@ const clearedVideoAccounts = new Set<string>();
 // file that might already be referenced by durable metadata.
 const uncertainVideoRecords = new Map<string, Map<string, VideoUploadRecord>>();
 const preparingVideoStarts = new Set<string>();
+// Unknown rows may belong to a newer schema. Never send, expose, or discard
+// them when successfully updating other records in this account's queue.
+const opaqueVideoRows = new Map<string, unknown[]>();
+function encodeVideoQueue(accountId: string, records: VideoUploadRecord[]): string {
+  const opaque = opaqueVideoRows.get(accountId);
+  return JSON.stringify(opaque?.length ? [...records, ...opaque] : records);
+}
 
 class VideoEnqueueCommitError extends Error {
   constructor(readonly safeToDiscard: boolean, message: string) { super(message); }
@@ -113,9 +121,9 @@ async function persist(accountId: string): Promise<void> {
     // metadata with the video in a file, so preserving them all
     // is safe.
     const uncertain = clearedVideoAccounts.has(accountId) ? [] : [...(uncertainVideoRecords.get(accountId)?.values() ?? [])];
-    const payload = uncertain.length
-      ? JSON.stringify([...records, ...uncertain.filter(item => !records.some(record => record.clientMessageId === item.clientMessageId))])
-      : JSON.stringify(records);
+    const payload = encodeVideoQueue(accountId, uncertain.length
+      ? [...records, ...uncertain.filter(item => !records.some(record => record.clientMessageId === item.clientMessageId))]
+      : records);
     await AsyncStorage.setItem(storageKey(accountId), payload).catch(() => undefined);
   });
   persistChains.set(accountId, next);
@@ -138,7 +146,7 @@ async function commitNewVideoRecord(record: VideoUploadRecord): Promise<void> {
       throw new VideoEnqueueCommitError(true, 'An upload is awaiting storage confirmation. Restart the app and check pending uploads before retrying.');
     }
     const records = recordsByAccount.get(accountId) ?? [];
-    const payload = JSON.stringify([...records, record]);
+    const payload = encodeVideoQueue(accountId, [...records, record]);
     try {
       await AsyncStorage.setItem(storageKey(accountId), payload);
     } catch {
@@ -187,30 +195,51 @@ export function subscribeVideoUploads(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
+const pendingVideoHydrations = new Map<string, Promise<void>>();
+
 async function hydrateVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
   if (!recordsByAccount.has(accountId)) {
-    // A bridge read failure is not an empty durable queue. Never
-    // install an empty cache from a failed read: the next enqueue
-    // could overwrite every previously saved upload.
-    const key = storageKey(accountId);
-    let raw: string | null;
-    try { raw = await AsyncStorage.getItem(key); }
-    catch {
-      try { raw = await AsyncStorage.getItem(key); }
-      catch { throw new Error('Saved video uploads could not be read. Please try again.'); }
+    let pending = pendingVideoHydrations.get(accountId);
+    if (!pending) {
+      const key = storageKey(accountId);
+      const unreadable = 'Saved video uploads could not be read. Please try again.';
+      // The chat's two subscribers and foreground reconciliation can all
+      // open the same queue in one tick. Share its first read and parse.
+      // A bridge that never settles must not pin this account indefinitely.
+      pending = runUntilInterrupted(async (_signal, check) => {
+        let raw: string | null;
+        try { raw = await AsyncStorage.getItem(key); }
+        catch {
+          check();
+          try { raw = await AsyncStorage.getItem(key); }
+          catch { throw new Error(unreadable); }
+        }
+        check();
+        const opaque: unknown[] = [];
+        const records = parseVideoUploadRecords(raw, {
+          strictEnvelope: true, preserveUnrecognized: row => { opaque.push(row); },
+        }).filter(record => record.accountId === accountId);
+        return { records, opaque };
+      }, VIDEO_API_TIMEOUT_MS, undefined, unreadable).then(({ records, opaque }) => {
+        if (!recordsByAccount.has(accountId)) {
+          recordsByAccount.set(accountId, records);
+          if (opaque.length) opaqueVideoRows.set(accountId, opaque);
+          if (!clearedVideoAccounts.has(accountId)) emit(accountId);
+        }
+      }).finally(() => { pendingVideoHydrations.delete(accountId); });
+      pendingVideoHydrations.set(accountId, pending);
     }
-    const records = parseVideoUploadRecords(raw)
-      .filter(record => record.accountId === accountId);
-    // A concurrent hydration or enqueue may already have installed newer state.
-    if (!recordsByAccount.has(accountId)) recordsByAccount.set(accountId, records);
+    await pending;
+  } else if (!clearedVideoAccounts.has(accountId)) {
+    // A newly attached subscriber may need an already-finished record.
+    emit(accountId);
   }
-  const records = [...(recordsByAccount.get(accountId) ?? [])];
-  emit(accountId);
-  return records;
+  return [...(recordsByAccount.get(accountId) ?? [])];
 }
 
 export async function loadVideoUploads(accountId: string): Promise<VideoUploadRecord[]> {
-  return (await hydrateVideoUploads(accountId)).filter(record => record.state !== 'cancelled');
+  const records = await hydrateVideoUploads(accountId);
+  return clearedVideoAccounts.has(accountId) ? [] : records.filter(record => record.state !== 'cancelled');
 }
 
 async function updateRecord(
@@ -1059,7 +1088,9 @@ async function prepareNewVideoUpload(input: StartVideoUploadInput): Promise<Vide
   if (!isCurrentAccount(input.accountId) || clearedVideoAccounts.has(input.accountId)) throw new Error('Sign in again.');
   // Do not recopy over a file that a recorded upload or an uncertain
   // native commit may still own.
-  if (prior.some(record => record.clientMessageId === input.clientMessageId)) {
+  if (prior.some(record => record.clientMessageId === input.clientMessageId)
+    || opaqueVideoRows.get(input.accountId)?.some(row => row && typeof row === 'object'
+      && 'clientMessageId' in row && row.clientMessageId === input.clientMessageId)) {
     throw new Error('This video upload is already saved.');
   }
   if (uncertainVideoRecords.get(input.accountId)?.size) {
@@ -1186,7 +1217,7 @@ export async function cancelVideoUpload(record: VideoUploadRecord): Promise<void
 }
 
 export async function reconcileVideoUploads(accountId: string): Promise<void> {
-  if (!accountId || !isCurrentAccount(accountId)) return;
+  if (!accountId || !isCurrentAccount(accountId) || clearedVideoAccounts.has(accountId)) return;
   if (reconciling) {
     if (reconcilingAccount === accountId) return reconciling;
     return reconciling.catch(() => undefined).then(() => reconcileVideoUploads(accountId));
@@ -1199,7 +1230,7 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
     try { records = await hydrateVideoUploads(accountId); }
     catch { return; }
     for (const record of records) {
-      if (!isCurrentAccount(accountId)) return;
+      if (!isCurrentAccount(accountId) || clearedVideoAccounts.has(accountId)) return;
       if (record.state === 'cancelled') { await reconcileCancelledUpload(record); continue; }
       if (record.state === 'done') {
         if (!pendingDoneRemoval.has(record.clientMessageId) || Date.now() - record.updatedAt > 5000) {
@@ -1289,6 +1320,7 @@ export async function clearVideoUploadsForAccount(accountId: string): Promise<vo
     if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   }
   recordsByAccount.set(accountId, []);
+  opaqueVideoRows.delete(accountId);
   emit(accountId);
   for (const record of records) uploadControllers.get(record.clientMessageId)?.abort();
   await Promise.all(records.map(record => activeUploads.get(record.clientMessageId)?.catch(() => undefined)));

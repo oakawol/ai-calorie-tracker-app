@@ -518,14 +518,14 @@ export default function RoomProfile({
   }, [me, room.id]);
 
   const current = { ...library[tab], items: library[tab].items.filter(messageAvailable) };
-  const linkEntries = useMemo(() => current.items.flatMap(message =>
+  const linkEntries = useMemo(() => !visible || tab !== 'links' ? [] : current.items.flatMap(message =>
     roomLibraryLinkEntries(message).map(entry => ({
       key: `${message.id}:${entry.url}`,
       message,
       url: entry.url,
       openUrl: entry.openUrl,
       isPreview: entry.isPreview,
-    }))), [current.items]);
+    }))), [current.items, tab, visible]);
   const mediaSize = Math.max(1, Math.floor((width - 32 - 8) / 3));
 
   const header = useMemo(() => (

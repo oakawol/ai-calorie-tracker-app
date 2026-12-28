@@ -1,13 +1,14 @@
 import { useStableAnimatedValue } from '../../client/useStableAnimatedValue';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AccessibilityInfo, Animated, Easing, Text, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Text, useWindowDimensions } from 'react-native';
 import { usePathname } from 'expo-router';
+import { useMotionAppState, useReducedMotion } from '../../client/motionEnvironment';
 import PixelAvatar from '../../client/PixelAvatar';
 import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutritionPick } from '../store';
 import { firstNameFrom } from '../../shared/name';
-import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
+import { parseCompanionHistory, pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
 import {
   COMPANION_ENTER_MS,
   COMPANION_EXIT_MS,
@@ -34,7 +35,8 @@ export function GlobalCompanion() {
   const { width } = useWindowDimensions();
   const speechWidth = companionSpeechMaxWidth(width);
   const firstName = firstNameFrom(n.profile.displayName);
-  const eligible = isCompanionEligibleRoute(pathname);
+  const appState = useMotionAppState();
+  const eligible = n.ready && appState === 'active' && isCompanionEligibleRoute(pathname);
   const logs = n.logs;
   const ready = n.ready;
   const waterCount = n.waterLogs.length;
@@ -44,7 +46,7 @@ export function GlobalCompanion() {
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
 
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useReducedMotion(true);
   const [visibility, setVisibility] = useState<CompanionVisibility>('hidden');
   const [line, setLine] = useState('Coming with you!');
 
@@ -53,7 +55,7 @@ export function GlobalCompanion() {
   const moveRef = useRef<Animated.CompositeAnimation | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenRef = useRef<Record<string, string[]>>({});
-  const seenLoadedRef = useRef<Promise<void> | null>(null);
+  const seenLoadedRef = useRef<Promise<boolean> | null>(null);
   const countsRef = useRef<CompanionCounts | null>(null);
   const previousOwnerRef = useRef<string | null>(null);
   const previousSyncRef = useRef<CompanionSyncStatus | null>(null);
@@ -63,27 +65,24 @@ export function GlobalCompanion() {
   const mountedRef = useRef(true);
   const eligibleRef = useRef(eligible);
   eligibleRef.current = eligible;
-  const reducedMotionRef = useRef(false);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const speechWidthRef = useRef(speechWidth);
   speechWidthRef.current = speechWidth;
 
+  // Leaving the supported screens or backgrounding ends this presentation.
+  // Neither returning nor a delayed disk read should bring that speech back.
   useEffect(() => {
-    let mounted = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
-      if (mounted) {
-        reducedMotionRef.current = value;
-        setReducedMotion(value);
-      }
-    });
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
-      reducedMotionRef.current = value;
-      setReducedMotion(value);
-    });
-    return () => {
-      mounted = false;
-      subscription.remove();
-    };
-  }, []);
+    if (eligible) return;
+    speechTokenRef.current += 1;
+    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+    moveRef.current?.stop();
+    moveRef.current = null;
+    setVisibility('hidden');
+    slide.setValue(companionHiddenOffset(speechWidthRef.current));
+    fade.setValue(0);
+  }, [eligible, fade, slide]);
 
   // Owner reset. A new owner never inherits counts, seen lines,
   // cooldown or a visible bubble from the person before. Counts seed
@@ -143,7 +142,7 @@ export function GlobalCompanion() {
     category: CompanionCategory,
     reason: CompanionSpeechReason,
     eventKey: string,
-    prefix?: string,
+    getPrefix?: () => string | undefined,
   ) => {
     if (!eligible) return false;
     const now = Date.now();
@@ -157,6 +156,7 @@ export function GlobalCompanion() {
     lastSpokeAtRef.current = now;
     lastEventKeyRef.current = eventKey;
     const token = ++speechTokenRef.current;
+    const prefix = getPrefix?.();
 
     const showBubble = () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -189,25 +189,26 @@ export function GlobalCompanion() {
     const speakOwner = owner;
     const seenKey = companionSeenKey(speakOwner);
     if (!seenLoadedRef.current) {
-      seenLoadedRef.current = AsyncStorage.getItem(seenKey).then(saved => {
-        if (ownerRef.current !== speakOwner) return;
-        if (saved) {
-          try {
-            seenRef.current = JSON.parse(saved) as Record<string, string[]>;
-          } catch {
-            seenRef.current = {};
-          }
-        }
-      }).catch(() => undefined);
+      const read: Promise<boolean> = AsyncStorage.getItem(seenKey).then(saved => {
+        if (ownerRef.current !== speakOwner || seenLoadedRef.current !== read) return false;
+        seenRef.current = parseCompanionHistory(saved);
+        return true;
+      }).catch(() => {
+        // Keep any prior disk history intact on transient read failures. Next
+        // eligible event retries; this one can still display an unsaved line.
+        if (seenLoadedRef.current === read) seenLoadedRef.current = null;
+        return false;
+      });
+      seenLoadedRef.current = read;
     }
-    void seenLoadedRef.current.then(() => {
+    void seenLoadedRef.current.then(readable => {
       if (!mountedRef.current || !eligibleRef.current) return;
       if (ownerRef.current !== speakOwner) return;
       if (token !== speechTokenRef.current) return;
       if (Date.now() - now >= COMPANION_SPEAK_MS) return;
       const result = pickCompanionLine(category, seenRef.current[category] ?? []);
       seenRef.current = { ...seenRef.current, [category]: result.seen };
-      void AsyncStorage.setItem(seenKey, JSON.stringify(seenRef.current)).catch(() => undefined);
+      if (readable) void AsyncStorage.setItem(seenKey, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
       showBubble();
     });
@@ -245,20 +246,21 @@ export function GlobalCompanion() {
     if (previousSyncStatus === 'syncing' && syncStatus === 'synced') return;
     if (decision.kind !== 'speak') return;
     if (decision.category === 'foodLogged') {
-      // Linear max instead of copying and sorting every log. Strict
-      // greater keeps the first log on a createdAt tie, matching the
-      // stable descending sort this replaces.
-      let latest: (typeof logs)[number] | undefined;
-      for (const log of logs) {
-        if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
-      }
-      speak('foodLogged', 'meaningful', decision.eventKey, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
+      // Only look up the latest meal when a bubble will actually be shown.
+      speak('foodLogged', 'meaningful', decision.eventKey, () => {
+        let latest: (typeof logs)[number] | undefined;
+        for (const log of logs) {
+          if (!latest || log.createdAt.localeCompare(latest.createdAt) > 0) latest = log;
+        }
+        return latest?.name ? `Nice, ${latest.name} logged!` : undefined;
+      });
     } else {
       speak(decision.category, 'meaningful', decision.eventKey);
     }
   }, [logs, owner, ready, speak, syncStatus, waterCount, weightCount]);
 
-  if (!eligible || !n.ready || visibility === 'hidden') return null;
+  // An owner change can render once before the reset effect clears the old line.
+  if (!eligible || previousOwnerRef.current !== owner || visibility === 'hidden') return null;
 
   return (
     <Animated.View

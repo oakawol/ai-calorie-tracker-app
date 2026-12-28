@@ -11,7 +11,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
 import { FeedbackPressable } from './Motion';
-import { useMotionAppState } from './motionEnvironment';
+import { useMotionAppState, useReducedMotion } from './motionEnvironment';
 import { useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 export default function UpdatePill() {
@@ -21,6 +21,7 @@ export default function UpdatePill() {
   const canPresent = useAppOverlayPresentation(pathname);
   const { isDark } = useAppTheme();
   const appState = useMotionAppState();
+  const reduceMotion = useReducedMotion(true);
   const onboarding = pathname === '/onboarding';
   const supported = getAppUpdateInfo().supported;
   const updates = Updates.useUpdates();
@@ -33,19 +34,30 @@ export default function UpdatePill() {
   const updateKey = updateTarget(updates)?.updateId ?? 'update';
   const targetVersion = getUpdateTargetVersion(updateTarget(updates));
   const state = appUpdatePillState(updates);
+  const percent = downloadPercent(downloadProgress);
+  const indeterminate = percent === null;
 
   useEffect(() => {
     if (!supported) return;
-    void checkForAppUpdateInBackground();
-    const subscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active') void checkForAppUpdateInBackground();
-    });
-    const timer = setInterval(() => {
-      if (AppState.currentState === 'active') void checkForAppUpdateInBackground();
-    }, BACKGROUND_CHECK_INTERVAL_MS);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+    const sync = (next: string | null) => {
+      if (next !== 'active') { stop(); return; }
+      if (timer !== null) return;
+      void checkForAppUpdateInBackground();
+      timer = setInterval(() => {
+        if (AppState.currentState === 'active') void checkForAppUpdateInBackground();
+      }, BACKGROUND_CHECK_INTERVAL_MS);
+    };
+    const subscription = AppState.addEventListener('change', sync);
+    sync(AppState.currentState);
     return () => {
       subscription.remove();
-      clearInterval(timer);
+      stop();
     };
   }, [supported]);
 
@@ -55,19 +67,20 @@ export default function UpdatePill() {
   }, [state]);
 
   useEffect(() => {
-    if (!supported || !canPresent || appState !== 'active' || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
+    if (!indeterminate || reduceMotion || !supported || !canPresent || appState !== 'active' || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
     const timer = setInterval(() => setDots(value => (value % 3) + 1), 420);
     return () => clearInterval(timer);
-  }, [appState, canPresent, dismissedKey, state, supported, updateKey]);
+  }, [appState, canPresent, dismissedKey, indeterminate, reduceMotion, state, supported, updateKey]);
 
   // Background checks run every 2 minutes. Showing Checking each time
   // flashes the pill over the header for no reason.
   if (!supported || !canPresent || state === 'idle' || state === 'checking' || dismissedKey === `${updateKey}:${state}`) return null;
 
-  const percent = downloadPercent(downloadProgress);
   const failure = state === 'ready' && applyFailure?.key === updateKey ? applyFailure.message : null;
   const label = state === 'ready' && applying ? 'Restarting…' : failure
-    ? 'Restart failed · tap to retry' : updatePillLabel(state, targetVersion, percent, dots);
+    ? 'Restart failed · tap to retry' : updatePillLabel(state, targetVersion, percent, reduceMotion ? 3 : dots);
+  // Announce progress, not the decorative ellipsis changing every 420 ms.
+  const spokenLabel = indeterminate && (state === 'available' || state === 'downloading') ? label.replace(/\.+$/, '') : label;
   const apply = async () => {
     if (applyingRef.current) return;
     applyingRef.current = true;
@@ -109,7 +122,7 @@ export default function UpdatePill() {
           </View>
           <FeedbackPressable
             accessibilityRole="button"
-            accessibilityLabel={failure ? `${label}. ${failure}` : state === 'ready' && !applying ? `${label}. Tap to restart.` : label}
+            accessibilityLabel={failure ? `${label}. ${failure}` : state === 'ready' && !applying ? `${label}. Tap to restart.` : spokenLabel}
             accessibilityLiveRegion="polite"
             disabled={state !== 'ready' || applying}
             onPress={() => void apply()}

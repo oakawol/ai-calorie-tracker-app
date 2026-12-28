@@ -2,16 +2,16 @@ import React, { useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import type { ThemeId } from '../src/theme/ThemeContext';
 import type { AppIconSlug } from '../src/data/appIcons';
-import { APP_ICON_SOURCES } from './appIconSources';
+import { appIconSource } from './appIconSources';
 
-const PRIMARY_LOGO = require('../assets/app-icons/thumbs/default.webp');
+// The primary logo remains assets/app-icons/thumbs/default.webp.
 
 export function themeLogoSource(_mode?: ThemeId): number {
-  return PRIMARY_LOGO;
+  return appIconSource('default');
 }
 
 export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode?: ThemeId; iconSlug?: AppIconSlug }) {
-  const source = iconSlug ? APP_ICON_SOURCES[iconSlug] : PRIMARY_LOGO;
+  const source = appIconSource(iconSlug ?? 'default');
   // Failure is tied to the source that failed. A new icon slug
   // gets a fresh try instead of staying on the fallback forever.
   const [failedSource, setFailedSource] = useState<number | null>(null);

@@ -4,7 +4,7 @@ import { cleanPacketSearchCandidate, isBrandedPacketEstimate, isMixedPacketEstim
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { runUntilInterrupted, TransportInterrupted } from '../lib/requestDeadline';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
-import { discardResponseBody, fetchOpenAiChatCompletions } from '../lib/openAiChat';
+import { discardResponseBody, fetchOpenAiChatCompletions, OpenAiRequestSizeError, readScannerReply } from '../lib/openAiChat';
 import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
 import { estimateCapsForGrams } from '../../shared/nutrition';
 import { geminiStatusStopsRetry, geminiStopError, isGeminiStopError } from '../../shared/geminiErrors';
@@ -508,17 +508,13 @@ async function scanWithOwnKeyModel(body: string, apiKey: string, signal: AbortSi
     throw new Error('The meal scanner is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
-  let tooLarge = false;
+
   try {
-    const text = await response.text();
+    const text = await readScannerReply(response, signal);
     assertPhotoActive(signal);
-    if (text.length > 262144) {
-      tooLarge = true;
-      throw new Error('Response too large');
-    }
     payload = JSON.parse(text);
-  } catch {
-    if (tooLarge) throw new Error('The scanner returned too much data. Try a clearer, simpler photo.');
+  } catch (error) {
+    if (error instanceof RangeError && !signal.aborted) throw new Error('The scanner returned too much data. Try a clearer, simpler photo.');
     throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'The scanner returned an unreadable estimate. Try a clearer photo.');
   }
   const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
@@ -640,9 +636,8 @@ export async function enrichEstimateWithOwnKeyPacketSearch(
       // A rejected key or empty quota is the same for every model.
       if (geminiStatusStopsRetry(response.status)) break;
       if (!response.ok) continue;
-      const text = await response.text();
+      const text = await readScannerReply(response, signal);
       assertPhotoActive(signal);
-      if (text.length > 262144) continue;
       const payload: unknown = JSON.parse(text);
       const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
       const candidate: unknown = candidates[0];
@@ -718,15 +713,15 @@ async function scanWithOpenAiCompatible(images: ScanPhotoInput[], config: { key:
     ] }],
     response_format: { type: 'json_object' },
   };
-  if (JSON.stringify(body).length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
   let response: Awaited<ReturnType<typeof fetchOpenAiChatCompletions>>;
   try {
     // Same output room as the Gemini photo path. A smaller cap cut
     // long ingredient answers in half and lost the whole scan.
     response = await fetchOpenAiChatCompletions({
-      baseUrl, key: config.key, body, tokenLimit: 2048, signal,
+      baseUrl, key: config.key, body, tokenLimit: 2048, signal, maxRequestChars: MAX_BODY_BYTES,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof OpenAiRequestSizeError) throw new Error('The photo is too large. Take a smaller meal photo.');
     throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'Could not reach your AI provider. Check the base URL and connection.');
   }
   if (!response.ok) {
@@ -867,8 +862,9 @@ export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/j
         if (geminiStatusStopsRetry(response.status)) return null;
         try {
           if (!response.ok) continue;
-          const payload: unknown = await response.json().catch(() => null);
+          const text = await readScannerReply(response, signal);
           if (signal.aborted) return null;
+          const payload: unknown = JSON.parse(text);
           const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
           const content = isRecord(candidates[0]) && isRecord(candidates[0].content) ? candidates[0].content : null;
           const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];

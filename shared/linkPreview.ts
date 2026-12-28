@@ -176,7 +176,7 @@ export function loadingChatLinkPreview(text: string): ChatLinkPreview | undefine
 // lends its fragment back to the card open address. A
 // fragment on the final address always wins on its own.
 export function linkPreviewOpenUrl(
-  preview: ChatLinkPreview | null | undefined,
+  preview: Pick<ChatLinkPreview, 'url' | 'finalUrl'> | null | undefined,
   text: string,
 ): string | null {
   if (!preview) return null;

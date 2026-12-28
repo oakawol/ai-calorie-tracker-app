@@ -518,6 +518,8 @@ function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8A
 
 /** Relevance leads; bounded personal boosts never introduce unrelated foods. */
 export function searchIndianFoods(query: string, foods: readonly IndianFood[], foodHistory: readonly FoodHistoryEntry[], limit = 20, now = Date.now()): Food[] {
+  const cap = Math.min(50, Math.trunc(limit));
+  if (!(cap > 0)) return [];
   const normalized = normalizeFoodName(query).slice(0, 120);
   const genericFruit = ['fruit','fruits','phal','fal'].includes(normalized);
   // "kiwi fruit" / "apple phal" means the plain fruit, not a dish with fruit in it.
@@ -533,7 +535,16 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], f
   const marks = effective && foods.length >= FOOD_INDEX_MIN_FOODS ? candidateMarks(effective, foods) : null;
   const context = foodQueryContext(effective);
   const singleTerm = !effective.includes(' ');
-  const scored: { food: IndianFood; score: number }[] = [];
+  // The panel displays at most 50 foods. Keep the worst retained match
+  // at the root instead of retaining/sorting every match. The source index
+  // preserves the previous stable-sort order for otherwise identical rows.
+  type Ranked = { food: IndianFood; score: number; index: number };
+  const scored: Ranked[] = [];
+  const rank = (food: IndianFood, score: number, index: number, other: Ranked) =>
+    other.score - score || food.name.length - other.food.name.length
+    || food.name.localeCompare(other.food.name) || index - other.index;
+  const compare = (a: Ranked, b: Ranked) => rank(a.food, a.score, a.index, b);
+
   for (let index = 0; index < foods.length; index++) {
     if (marks && !marks[index]) continue;
     const food = foods[index]!;
@@ -571,7 +582,28 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], f
     const personal = history.get(food.id) ?? history.get(names[0]!);
     const age = personal ? Math.max(0, (now - personal.latest) / 86400000) : Infinity;
     const boost = personal ? Math.min(8, Math.log2(personal.count + 1) * 2) + 7 * Math.exp(-age / 14) : 0;
-    scored.push({ food, score: match + boost });
+    const score = match + boost;
+    if (scored.length < cap) {
+      let at = scored.length;
+      while (at > 0) {
+        const parent = (at - 1) >> 1;
+        if (rank(food, score, index, scored[parent]!) <= 0) break;
+        scored[at] = scored[parent]!;
+        at = parent;
+      }
+      scored[at] = { food, score, index };
+    } else if (rank(food, score, index, scored[0]!) < 0) {
+      let at = 0;
+      for (;;) {
+        let worst = at * 2 + 1;
+        if (worst >= cap) break;
+        if (worst + 1 < cap && compare(scored[worst + 1]!, scored[worst]!) > 0) worst++;
+        if (rank(food, score, index, scored[worst]!) >= 0) break;
+        scored[at] = scored[worst]!;
+        at = worst;
+      }
+      scored[at] = { food, score, index };
+    }
   }
-  return scored.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name)).slice(0, Math.max(0, Math.min(50, Math.trunc(limit)))).map(item => indianFoodToFood(item.food));
+  return scored.sort(compare).map(item => indianFoodToFood(item.food));
 }

@@ -308,9 +308,15 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
       micBytesRef.current = 0;
       return;
     }
-    const joined = new Uint8Array(micBytesRef.current);
-    let offset = 0;
-    for (const chunk of micBufferRef.current) { joined.set(chunk, offset); offset += chunk.length; }
+    const chunks = micBufferRef.current;
+    let joined: Uint8Array;
+    if (chunks.length === 1) {
+      joined = chunks[0]!;
+    } else {
+      joined = new Uint8Array(micBytesRef.current);
+      let offset = 0;
+      for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.length; }
+    }
     micBufferRef.current = [];
     micBytesRef.current = 0;
     if (!sendSocket({ type: 'audio', data: bytesToBase64(joined) })) {
@@ -565,15 +571,15 @@ export default function AiCoachVoiceModal({ visible, focused = true, accountId, 
         return;
       }
       if (type === 'audio' && typeof payload.data === 'string') {
-        let bytes: Uint8Array;
-        try { bytes = base64ToBytes(payload.data); } catch { return; }
-        if (!bytes.length || bytes.length % 2 !== 0) return;
         if (suppressAssistantTurnRef.current && Date.now() >= suppressAssistantUntilRef.current) {
           suppressAssistantTurnRef.current = false;
           suppressAssistantAudioUntilRef.current = 0;
         }
         if (suppressAssistantTurnRef.current) return;
         if (Date.now() < suppressAssistantAudioUntilRef.current) return;
+        let bytes: Uint8Array;
+        try { bytes = base64ToBytes(payload.data); } catch { return; }
+        if (!bytes.length || bytes.length % 2 !== 0) return;
         const playback = nextAssistantPlaybackWindow(
           Date.now(), playbackEndRef.current, Math.ceil(bytes.length / 32), 700,
         );

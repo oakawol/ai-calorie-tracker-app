@@ -574,7 +574,22 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     for (const origin of group.result.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
   }
 
-  let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
+  const stepInputs: StepRecordInput[] = (stepRecords?.records ?? []).map(record => ({
+    start: Date.parse(record.startTime), end: Date.parse(record.endTime), count: record.count,
+    source: originLabel(record.metadata?.dataOrigin),
+    origin: record.metadata?.dataOrigin ?? null,
+  }));
+  // Without raw records, an originless aggregate zero does not prove
+  // that steps were measured. A failed raw read is no more evidence
+  // than a successful empty one. Keep positive and sourced zeros.
+  const startMs = window.start.getTime();
+  const endMs = window.end.getTime();
+  const haveRawSteps = stepInputs.some(row => Number.isFinite(row.count) && row.count >= 0
+    && row.end > row.start && row.start < endMs && row.end > startMs);
+  let stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({
+    start: Date.parse(g.startTime), end: Date.parse(g.endTime),
+    value: haveRawSteps ? nonnegative(g.result.COUNT_TOTAL) : knownAggregateValue(g.result.COUNT_TOTAL, g.result.dataOrigins),
+  })));
   const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.DISTANCE?.inMeters, g.result.dataOrigins) })));
   const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories, g.result.dataOrigins) })));
   const buckets = skeleton.map((bucket, index) => ({
@@ -584,19 +599,13 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     activeCalories: energyBuckets[index] ?? null,
   }));
 
-  const stepInputs: StepRecordInput[] = (stepRecords?.records ?? []).map(record => ({
-    start: Date.parse(record.startTime), end: Date.parse(record.endTime), count: record.count,
-    source: originLabel(record.metadata?.dataOrigin),
-    origin: record.metadata?.dataOrigin ?? null,
-  }));
   const aggregateStepTotal = sumNullable(stepBuckets);
   if (!canSteps) {
     stepBuckets = skeleton.map(() => null);
   } else if (stepRecords && stepRecords.records.length === 0) {
     // A successful aggregate is authoritative even when the raw read is empty.
-    stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: knownAggregateValue(g.result.COUNT_TOTAL, g.result.dataOrigins) })));
-    notes.push(sumNullable(stepBuckets) === null ? 'Health Connect returned no step records for this range so steps are unknown.' : 'Health Connect returned aggregate steps but no raw step records; derived walking sessions are unavailable.');
-  } else if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
+    notes.push(aggregateStepTotal === null ? 'Health Connect returned no step records for this range so steps are unknown.' : 'Health Connect returned aggregate steps but no raw step records; derived walking sessions are unavailable.');
+  } else if (haveRawSteps && !aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,

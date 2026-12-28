@@ -20,7 +20,7 @@ import { FeedbackBanner, FeedbackPressable, MotionPressable, useReducedMotion } 
 import { useNutritionPick } from '../../src/store';
 import { useAppTheme, type AppPalette } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
-import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
+import { getChatFullBleed, getChatImmersive, subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_CHROME_ANIMATION, chatChromeDurationMs } from '../../shared/navbarAnimations';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNavbarWidth } from '../../shared/tabletLayout';
 import { navigationBarLayout } from '../../shared/appSettingsLogic';
@@ -221,8 +221,10 @@ export default function TabLayout() {
     if (reducedMotion) { pillX.setValue(target); return; }
     Animated.spring(pillX, { toValue: target, damping: 22, stiffness: 260, mass: 0.8, useNativeDriver: true }).start();
   }, [pillX, reducedMotion]);
-  const immersiveAnim = useStableAnimatedValue(0);
-  const [immersive, setImmersive] = useState(false);
+  // A remounted shell may already be inside a chat. Start from its actual
+  // chrome state, not a visible footer and header until passive effects run.
+  const [immersive, setImmersive] = useState(getChatImmersive);
+  const immersiveAnim = useStableAnimatedValue(immersive ? 1 : 0);
   const [headerIconSlug, setHeaderIconSlug] = useState<AppIconSlug>(DEFAULT_APP_ICON_SLUG);
   useEffect(() => {
     let alive = true;
@@ -234,7 +236,7 @@ export default function TabLayout() {
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshIcon(); });
     return () => { alive = false; unsubscribe(); sub.remove(); };
   }, []);
-  const [fullBleed, setFullBleed] = useState(false);
+  const [fullBleed, setFullBleed] = useState(getChatFullBleed);
   useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);
   const reducedMotionRef = useRef(reducedMotion);

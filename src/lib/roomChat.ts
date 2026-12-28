@@ -39,7 +39,7 @@ import {
   isPermanentPendingUnsendFailure, isQueueEntryCancelled, loadPendingMessageUnsends, loadRoomQueue,
   roomQueueAccountGeneration,
   recordPendingMessageUnsends, removeQueuedFile, takeDeferredQueueFileCleanup,
-  nextQueuedEntry, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
+  planQueuedSend, pruneOrphanQueueClaims, queueEntryRetry, queueRetryDelayMs, queueSendFailure,
   HEADLESS_QUEUE_RETRY_MS, headlessQueueRetryDelayMs,
   QUEUE_CLAIM_ORPHAN_MS, queuedFileBase64, recordQueueClaimRacePark, recordQueueEntryFailure, releaseQueueEntryClaim,
   removeRoomQueueEntries, saveRoomQueue, type QueuedRoomEntry,
@@ -473,18 +473,21 @@ export function roomLinkPreviewImageUri(
     return cached;
   }
   const load = (async () => {
-    const token = await oracleSessionToken();
-    if (!token || accountId !== (activeChatMediaCacheAccount() || 'guest')
-      || generation !== linkPreviewImageGeneration) return null;
+    const assertCurrent = () => {
+      if (generation !== linkPreviewImageGeneration
+        || roomGeneration !== (linkPreviewRoomGenerations.get(roomId) ?? 0)
+        || accountId !== (activeChatMediaCacheAccount() || 'guest')) throw new Error('Link preview is not available.');
+    };
     const action = kind === 'favicon' ? 'link-favicon' : 'link-image';
     // Deadline through the body read. A hung preview fetch used
     // to sit in the cache as a promise that never settled, so
     // that card could never retry its image.
     const { bytes, contentType } = await fetchBytesWithTimeout(
       `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${action}`,
-      { headers: { Authorization: `Bearer ${token}` } },
+      roomMediaRequestInit,
       15000,
       'Link preview is not available.',
+      assertCurrent,
     ).catch(() => ({ bytes: new Uint8Array(), contentType: null }));
     if (!bytes.length) return null;
     const mimeType = contentType?.split(';')[0] || 'image/jpeg';
@@ -1418,24 +1421,49 @@ export async function setChatSecret(roomId: string, secret: boolean): Promise<{ 
   return { secret: body.secret === true, room: body.room as ChatRoom };
 }
 
+function discardMediaResponse(response: Response): void {
+  try { void response.body?.cancel().catch(() => undefined); } catch { /* bridge may already be closed */ }
+}
+
+async function roomMediaRequestInit(timeoutMs: number): Promise<RequestInit> {
+  const token = await oracleSessionToken(timeoutMs);
+  if (!token) throw new Error('Sign in again.');
+  return { headers: { Authorization: `Bearer ${token}` } };
+}
+
 async function fetchBytesWithTimeout(
   input: string,
-  init: RequestInit,
+  prepare: RequestInit | ((timeoutMs: number) => Promise<RequestInit>),
   timeoutMs: number,
   unavailableMessage: string,
+  assertCurrent?: () => void,
 ): Promise<{ bytes: Uint8Array; contentType: string | null }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(input, { ...init, signal: controller.signal });
-    if (!response.ok) throw new Error(unavailableMessage);
-    return {
-      bytes: new Uint8Array(await response.arrayBuffer()),
-      contentType: response.headers.get('content-type'),
+  const sameSession = captureChatMediaSession();
+  assertCurrent?.();
+  // Start the credential watchdog first so it can retire a hung shared
+  // SecureStore read before a freed thumbnail slot tries the next item.
+  const prepared = typeof prepare === 'function' ? prepare(timeoutMs) : prepare;
+  return runUntilInterrupted(async (signal, check) => {
+    const current = () => {
+      check();
+      assertCurrent?.();
+      if (!sameSession()) throw new Error('Chat account changed.');
     };
-  } finally {
-    clearTimeout(timer);
-  }
+    const init = await prepared;
+    current();
+    const response = await fetch(input, { ...init, signal });
+    let consumed = false;
+    try {
+      current();
+      if (!response.ok) throw new Error(unavailableMessage);
+      const body = await response.arrayBuffer();
+      consumed = true;
+      current();
+      return { bytes: new Uint8Array(body), contentType: response.headers.get('content-type') };
+    } finally {
+      if (!consumed) discardMediaResponse(response);
+    }
+  }, timeoutMs, undefined, unavailableMessage);
 }
 
 export async function roomMediaBytes(
@@ -1443,11 +1471,9 @@ export async function roomMediaBytes(
   messageId: string,
   variant: 'media' | 'original' | 'preview' = 'media',
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
-  const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in again.');
   const { bytes, contentType } = await fetchBytesWithTimeout(
     `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    roomMediaRequestInit,
     variant === 'preview' ? 60000 : 600000,
     'This media is no longer available.',
   );
@@ -1565,29 +1591,35 @@ export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
     // Settings shows. Health detail is operator only now. An older
     // server without the route still answers on health, so fall
     // back there only on a 404.
-    const token = await oracleSessionToken().catch(() => null);
-    if (!token) return null;
-    const headers = { Authorization: `Bearer ${token}` };
-    // One deadline across the status fetch, the health fallback
-    // and the body read, so Settings never waits on a hung route.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    try {
-      let response = await fetch(`${CALORIE_API_URL}/storage/status`, {
-        headers, signal: controller.signal,
-      });
-      if (response.status === 404) {
-        response = await fetch(`${CALORIE_API_URL}/health`, {
-          headers, signal: controller.signal,
-        });
+    const sameSession = captureChatMediaSession();
+    const credential = oracleSessionToken(15000);
+    return await runUntilInterrupted(async (signal, check) => {
+      const current = () => { check(); if (!sameSession()) throw new Error('Chat account changed.'); };
+      const token = await credential;
+      current();
+      if (!token) return null;
+      const headers = { Authorization: `Bearer ${token}` };
+      let response = await fetch(`${CALORIE_API_URL}/storage/status`, { headers, signal });
+      let consumed = false;
+      try {
+        current();
+        if (response.status === 404) {
+          discardMediaResponse(response);
+          // Track only the new response for cleanup, never the previous one.
+          consumed = true;
+          response = await fetch(`${CALORIE_API_URL}/health`, { headers, signal });
+          consumed = false;
+          current();
+        }
+        if (!response.ok) return null;
+        const body = await response.json() as { videoStorage?: unknown };
+        consumed = true;
+        current();
+        return parseVideoStorageStatus(body?.videoStorage);
+      } finally {
+        if (!consumed) discardMediaResponse(response);
       }
-      if (!response.ok) return null;
-      const body = await response.json() as { videoStorage?: unknown };
-      if (controller.signal.aborted) return null;
-      return parseVideoStorageStatus(body.videoStorage);
-    } finally {
-      clearTimeout(timer);
-    }
+    }, 15000);
   } catch {
     return null;
   }
@@ -1619,23 +1651,25 @@ function roomImageCacheFormat(
 const thumbCache = new Map<string, { job: Promise<string>; uri?: string }>();
 const THUMB_CACHE_MAX = 140;
 const THUMB_DATA_MAX = 6_000_000;
+let thumbDataChars = 0;
+function forgetThumb(key: string): void {
+  const uri = thumbCache.get(key)?.uri;
+  if (uri?.startsWith('data:')) thumbDataChars -= uri.length;
+  thumbCache.delete(key);
+}
 // In-flight jobs must survive LRU eviction as invalidatable references.
 const pendingThumbJobs = new Map<string, Set<{ cancelled: boolean }>>();
 function invalidateThumbs(matches: (key: string) => boolean): void {
-  for (const key of thumbCache.keys()) if (matches(key)) thumbCache.delete(key);
+  for (const key of thumbCache.keys()) if (matches(key)) forgetThumb(key);
   for (const [key, jobs] of pendingThumbJobs) {
     if (matches(key)) jobs.forEach(job => { job.cancelled = true; });
   }
 }
 function pruneThumbMemory(): void {
-  let chars = 0;
-  for (const entry of thumbCache.values()) if (entry.uri?.startsWith('data:')) chars += entry.uri.length;
-  while (thumbCache.size > THUMB_CACHE_MAX || chars > THUMB_DATA_MAX) {
+  while (thumbCache.size > THUMB_CACHE_MAX || thumbDataChars > THUMB_DATA_MAX) {
     const oldest = thumbCache.keys().next().value;
     if (oldest === undefined) break;
-    const uri = thumbCache.get(oldest)?.uri;
-    if (uri?.startsWith('data:')) chars -= uri.length;
-    thumbCache.delete(oldest);
+    forgetThumb(oldest);
   }
 }
 const THUMB_DOWNLOAD_LIMIT = 2;
@@ -1736,15 +1770,12 @@ export function removeCachedRoomMediaById(roomId: string, messageId: string): vo
 }
 
 async function roomThumbBytes(roomId: string, messageId: string, isCurrent: () => boolean): Promise<{ bytes: Uint8Array; mimeType: string }> {
-  if (!isCurrent()) throw new Error('Chat media cache was cleared.');
-  const token = await oracleSessionToken();
-  if (!isCurrent()) throw new Error('Chat media cache was cleared.');
-  if (!token) throw new Error('Sign in again.');
   const { bytes, contentType } = await fetchBytesWithTimeout(
     `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    roomMediaRequestInit,
     30000,
     'Thumbnail not found.',
+    () => { if (!isCurrent()) throw new Error('Chat media cache was cleared.'); },
   );
   if (!isCurrent()) throw new Error('Chat media cache was cleared.');
   return {
@@ -1774,7 +1805,7 @@ function cachedThumb(
     // clear, LRU eviction) must not be served forever as a broken
     // image. The saved-file check above already missed, so it is gone.
     if (hit.uri?.startsWith('file://') && message && chatMediaCacheKind(message.kind)) {
-      thumbCache.delete(key);
+      forgetThumb(key);
     } else {
       thumbCache.delete(key);
       thumbCache.set(key, hit);
@@ -1821,6 +1852,9 @@ function cachedThumb(
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   });
   const entry: { job: Promise<string>; uri?: string } = { job };
+  // A touch/refresh can replace an already-settled fallback for this key.
+  const replaced = touchSaved ? thumbCache.get(key)?.uri : undefined;
+  if (replaced?.startsWith('data:')) thumbDataChars -= replaced.length;
   thumbCache.set(key, entry);
   pruneThumbMemory();
   const settle = () => {
@@ -1831,11 +1865,12 @@ function cachedThumb(
     settle();
     if (thumbCache.get(key) === entry && isCurrent()) {
       entry.uri = uri;
+      if (uri.startsWith('data:')) thumbDataChars += uri.length;
       pruneThumbMemory();
     }
   }, () => {
     settle();
-    if (thumbCache.get(key) === entry) thumbCache.delete(key);
+    if (thumbCache.get(key) === entry) forgetThumb(key);
   });
   return job;
 }
@@ -2282,15 +2317,12 @@ export async function roomImageBase64(roomId: string, messageId: string, message
 }
 
 async function roomPhotoBytes(path: string, errorText: string, isCurrent: () => boolean = () => true): Promise<{ bytes: Uint8Array; mimeType: string }> {
-  const token = await oracleSessionToken();
-  if (!token || !isCurrent()) throw new Error('Sign in again.');
-  // Deadline through the body read: a hung wallpaper or icon
-  // fetch used to leave the room background loading forever.
   const { bytes, contentType } = await fetchBytesWithTimeout(
     `${CALORIE_API_URL}${path}`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    roomMediaRequestInit,
     30000,
     errorText,
+    () => { if (!isCurrent()) throw new Error('Sign in again.'); },
   );
   const mimeType = contentType?.split(';')[0] || 'image/jpeg';
   return { bytes, mimeType };
@@ -2527,6 +2559,8 @@ function stopSharedSocket(): void {
   // A storage read belonging to the stopped connection must not
   // be shared by a new session, or restart it when it settles.
   tokenVerifyPromise = null;
+  socketLookupAbort?.abort();
+  socketLookupAbort = null;
   presenceHeld = false;
   presenceVerifyId += 1;
   heldReadyCallbacks = [];
@@ -2580,13 +2614,18 @@ function resetSharedSocket(): void {
 // while a subscriber stays mounted. Restart on the fresh token
 // instead of keeping the old account connection alive.
 let tokenVerifyPromise: Promise<boolean> | null = null;
+let socketLookupAbort: AbortController | null = null;
+function readRoomSocketToken(): Promise<string | null> {
+  socketLookupAbort ??= new AbortController();
+  return oracleSessionToken(CHAT_REQUEST_TIMEOUT_MS, socketLookupAbort.signal);
+}
 function verifyRoomSocketToken(): Promise<boolean> {
   if (socketToken === undefined) return Promise.resolve(false);
   if (tokenVerifyPromise) return tokenVerifyPromise;
   const verifyGeneration = generation;
   const job = (async () => {
     let token: string | null;
-    try { token = await oracleSessionToken(); }
+    try { token = await readRoomSocketToken(); }
     catch {
       // Unknown is not proof that the old account is still current.
       // Drop all held events/sends and force a fresh session read.
@@ -2652,7 +2691,7 @@ function holdForTokenCheck(after?: (changed: boolean) => void): void {
 
 async function connectSharedSocket(gen: number): Promise<void> {
   let token: string | null;
-  try { token = await oracleSessionToken(); } catch { token = null; }
+  try { token = await readRoomSocketToken(); } catch { token = null; }
   if (connectingGeneration === gen) connectingGeneration = null;
   if (gen !== generation || !roomSocketSubscribers.size) {
     // Superseded by a restart, or everyone left, while the token
@@ -2667,9 +2706,14 @@ async function connectSharedSocket(gen: number): Promise<void> {
   socket = current;
   let forceClosing = false;
   const forceCloseSocket = (target: WebSocket, onlyWhenNotReady: boolean) => {
-    if (socket !== target || (onlyWhenNotReady && ready)) return;
+    if (forceClosing || socket !== target || (onlyWhenNotReady && ready)) return;
     forceClosing = true;
+    clearRoomSocketTimers();
+    ready = false;
+    readyUserId = null;
+    emitRoomSocketLive(false);
     try { target.close(); } catch { /* reconnect handles it */ }
+    if (socket !== target) return; // A synchronous close already scheduled its retry.
     // Fallback cleanup/retry if a stalled native socket never emits onclose.
     if (stallFallbackTimer) clearTimeout(stallFallbackTimer);
     stallFallbackTimer = setTimeout(() => {
@@ -2692,7 +2736,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
   // CONNECTING can hang too, before onopen can install an auth watchdog.
   authTimer = setTimeout(stallAuthWatchdog, 15000);
   current.onopen = () => {
-    if (socket !== current) return;
+    if (forceClosing || socket !== current) return;
     try {
       current.send(JSON.stringify({ type: 'auth', token }));
     } catch {
@@ -2706,7 +2750,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
     authTimer = setTimeout(stallAuthWatchdog, 15000);
   };
   current.onmessage = event => {
-    if (socket !== current) return;
+    if (forceClosing || socket !== current) return;
     try {
       const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
       if (parsed.type === 'pong') {
@@ -2761,10 +2805,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
       emitRoomSocketEvent(parsed);
     } catch { /* ignore */ }
   };
-  current.onerror = () => {
-    if (socket !== current) return;
-    try { current.close(); } catch { /* already closed */ }
-  };
+  current.onerror = () => forceCloseSocket(current, false);
   current.onclose = () => {
     if (socket !== current) return;
     clearRoomSocketTimers();
@@ -3273,20 +3314,9 @@ export function flushRoomOfflineQueue(ownerId: string): Promise<number> {
           queueEntryRetry(entry.clientId)?.retryAt ?? 0,
         ]),
       );
-      const entry = nextQueuedEntry(entries, retryAtByClientId, Date.now());
+      const { entry, retryAt: nextWake } = planQueuedSend(entries, retryAtByClientId, Date.now());
       if (!entry) {
-        // Every room head is parked, claimed or order
-        // blocked. Wake at the earliest park expiry, or on
-        // the plain retry beat when a claim or a copying
-        // tap is what holds the head.
-        const now = Date.now();
-        const parkedUntil = Math.min(
-          ...[...retryAtByClientId.values()].filter(at => at > now),
-          Number.POSITIVE_INFINITY,
-        );
-        noteRetry(Number.isFinite(parkedUntil)
-          ? parkedUntil
-          : now + HEADLESS_QUEUE_RETRY_MS);
+        noteRetry(nextWake);
         break;
       }
       // Recheck the shared cancelled registry right before the

@@ -1,4 +1,4 @@
-import { eligibleChatLinkUrl, trimChatLinkTail } from './linkPreview';
+import { eligibleChatLinkUrl, linkPreviewOpenUrl, trimChatLinkTail } from './linkPreview';
 
 export type RoomLibraryKind = 'documents' | 'media' | 'links';
 
@@ -71,6 +71,38 @@ export function roomLibraryKindForMessage(message: {
   return [];
 }
 
+/** A plain edit or reaction cannot change a library page when neither version
+ * has library content. If the previous row is unknown it may have lost a link. */
+export function mayAffectRoomLibrary(message: { kind: string; text?: string; linkPreview?: { url?: string } | null }): boolean {
+  return message.kind === 'document' || message.kind === 'image' || message.kind === 'video'
+    || (message.kind === 'text' && (!!message.linkPreview?.url || /https?:\/\//i.test(message.text || '')));
+}
+
+/** Keep at most one deletion index per still-live, immutable history snapshot.
+ * The opening's mutable tombstone set remains checked by the caller on every use. */
+export function createLibraryDeletionLookup() {
+  const bySnapshot = new WeakMap<readonly { id: string; deleted?: boolean }[], Set<string>>();
+  return (rows: readonly { id: string; deleted?: boolean }[], id: string): boolean => {
+    let deleted = bySnapshot.get(rows);
+    if (!deleted) {
+      deleted = new Set<string>();
+      for (const row of rows) if (row.deleted) deleted.add(row.id);
+      bySnapshot.set(rows, deleted);
+    }
+    return deleted.has(id);
+  };
+}
+
+export function chatSearchCountLabel(visible: number, search: string, roomId: string,
+  result: { roomId: string; query: string; total?: number; hasMore?: boolean } | null): string {
+  const query = search.trim().toLowerCase();
+  const matches = `${visible} ${visible === 1 ? 'match' : 'matches'}`;
+  if (!result || result.roomId !== roomId || result.query !== query) return `${matches} loaded`;
+  if (result.hasMore === false) return matches;
+  return typeof result.total === 'number' && Number.isFinite(result.total) && result.total >= visible
+    ? `${visible} of ${result.total}` : `${matches} loaded`;
+}
+
 export interface RoomLibraryLinkEntry {
   url: string;
   openUrl: string;
@@ -110,8 +142,10 @@ export function roomLibraryLinkEntries(message: {
     const isPreview = Boolean(previewKey) && !previewMatched && normalize(url) === previewKey;
     if (isPreview) previewMatched = true;
     return {
-      url: isPreview ? previewUrl : url,
-      openUrl: isPreview ? (eligibleChatLinkUrl(message.linkPreview?.finalUrl || '') ? message.linkPreview!.finalUrl! : previewUrl) : url,
+      // Keep the source section in the row key so two sections of one
+      // page don't share an identity when metadata stripped the fragment.
+      url: isPreview && !url.includes('#') ? previewUrl : url,
+      openUrl: isPreview ? linkPreviewOpenUrl({ url: previewUrl, finalUrl: message.linkPreview?.finalUrl }, url) || previewUrl : url,
       isPreview,
     };
   });

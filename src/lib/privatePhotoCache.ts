@@ -1,7 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import {
-  findPrivatePhotoCacheFile,
   parsePrivatePhotoCacheFileName,
   privatePhotoCacheAccountFolder,
   privatePhotoCacheExtensionForMime,
@@ -213,44 +212,47 @@ export function cachedPrivatePhotoUriSync(
 // Keep the newest 200 photos. Also sweeps partial temp files and empty
 // files a crash mid write can leave behind. Returns the survivors and
 // refreshes the directory index from the same single listing.
-function pruneAccount(accountId: string): File[] {
+function pruneAccount(accountId: string): PhotoIndex | null {
   const rawFiles = tryListRawFiles(accountDirectory(accountId));
   if (!rawFiles) {
     directoryIndex.delete(accountId);
-    return [];
+    return null;
   }
-  const deleted = new Set<File>();
   const prunedIdentities = new Set<string>();
-  const positiveFiles: File[] = [];
+  const files: { file: File; name: string }[] = [];
   for (const file of rawFiles) {
-    const tmp = file.name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
+    const name = file.name;
+    const tmp = name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
     if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) {
       deleteFile(file);
-      deleted.add(file);
       continue;
     }
     const size = file.size;
     if (size === 0) {
-      const parsed = parsePrivatePhotoCacheFileName(file.name);
+      const parsed = parsePrivatePhotoCacheFileName(name);
       if (parsed) {
         deleteFile(file);
-        deleted.add(file);
         // The empty file may be the one memory points at. Its mark
         // must go with it, same as a pruned file below.
         prunedIdentities.add(parsed.identity);
       }
     }
-    if (!deleted.has(file) && (size ?? 0) > 0) positiveFiles.push(file);
+    if ((size ?? 0) > 0) files.push({ file, name });
   }
-  const files = positiveFiles;
-  for (const file of privatePhotoCacheFilesToPrune(files)) {
-    const parsed = parsePrivatePhotoCacheFileName(file.name);
-    deleteFile(file);
-    deleted.add(file);
-    if (parsed) prunedIdentities.add(parsed.identity);
+  // Use the immutable names from this maintenance pass, not repeated native
+  // File getters. The same survivor index resolves the newly published URI.
+  const deleted = new Set(privatePhotoCacheFilesToPrune(files));
+  const index: PhotoIndex = new Map();
+  for (const entry of files) {
+    const parsed = parsePrivatePhotoCacheFileName(entry.name);
+    if (deleted.has(entry)) {
+      deleteFile(entry.file);
+      if (parsed) prunedIdentities.add(parsed.identity);
+    } else if (parsed) {
+      // The prune helper keeps exactly one positive file for each identity.
+      index.set(parsed.identity, { file: entry.file, storedAt: parsed.storedAt });
+    }
   }
-  const survivors = files.filter(file => !deleted.has(file));
-  const index = indexFiles(survivors);
   if (prunedIdentities.size) {
     const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
     for (const key of [...memory.keys()]) {
@@ -265,7 +267,7 @@ function pruneAccount(accountId: string): File[] {
     }
   }
   directoryIndex.set(accountId, index);
-  return survivors;
+  return index;
 }
 
 function bytesToDataUri(bytes: Uint8Array, mimeType: string | null | undefined): string {
@@ -305,7 +307,12 @@ function storePhotoBytes(
     const name = candidate.name;
     if (name.startsWith(`.tmp-${identity}-`)) { deleteFile(candidate); continue; }
     const parsed = parsePrivatePhotoCacheFileName(name);
-    if (parsed?.identity === identity) stamp = Math.max(stamp, parsed.storedAt + 1);
+    // The cap is ordered across all photo IDs. If the device clock moved
+    // back (or several writes share a tick), the newest real write must not
+    // sort behind 200 earlier files and be discarded on its own save.
+    if (parsed && (Number.isSafeInteger(parsed.storedAt) || parsed.identity === identity)) {
+      stamp = Math.max(stamp, parsed.storedAt + 1);
+    }
   }
   if (!Number.isSafeInteger(stamp)) throw new Error('This photo could not be saved on this phone. Please try again.');
   const extension = privatePhotoCacheExtensionForMime(download.mimeType);
@@ -326,8 +333,7 @@ function storePhotoBytes(
     throw error;
   }
   // Memory is set only after prune confirms the file survived.
-  const survivors = pruneAccount(accountId);
-  const ready = findPrivatePhotoCacheFile(survivors, photoId);
+  const ready = pruneAccount(accountId)?.get(identity)?.file;
   if (!ready) throw new Error('This photo could not be saved on this phone. Please try again.');
   setMemory(key, ready.uri);
   return ready.uri;

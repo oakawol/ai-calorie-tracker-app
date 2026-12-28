@@ -26,13 +26,13 @@ export function discardResponseBody(response: Response): void {
   try { void response.body?.cancel?.()?.catch?.(() => undefined); } catch { /* already closed */ }
 }
 
-async function readBoundedText(response: Response, maxChars: number, signal?: AbortSignal): Promise<string> {
+async function readBoundedText(response: Response, maxChars: number, signal?: AbortSignal): Promise<string | null> {
   const contentLengthHeader = response.headers?.get?.('content-length');
   if (contentLengthHeader) {
     const contentLength = Number(contentLengthHeader);
     if (Number.isFinite(contentLength) && contentLength > maxChars * 4) {
       discardResponseBody(response);
-      return '';
+      return null;
     }
   }
   // getReader() locks the response; keep it unread for the text() fallback.
@@ -60,13 +60,18 @@ async function readBoundedText(response: Response, maxChars: number, signal?: Ab
     if (signal?.aborted) cancel();
     while (!cancelled && result.length < maxChars) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (cancelled || done) break;
       if (value) {
-        result += decoder.decode(value, { stream: true });
-        if (result.length >= maxChars) {
-          result = result.slice(0, maxChars);
-          cancel();
-          break;
+        // A transport may put the whole response in one chunk. Decode small
+        // views, not a multi-MiB string we would immediately truncate.
+        for (let offset = 0; offset < value.byteLength; offset += 16384) {
+          const view = value.byteLength <= 16384 ? value : value.subarray(offset, offset + 16384);
+          result += decoder.decode(view, { stream: true });
+          if (result.length >= maxChars) {
+            result = result.slice(0, maxChars);
+            cancel();
+            break;
+          }
         }
       }
     }
@@ -80,6 +85,16 @@ async function readBoundedText(response: Response, maxChars: number, signal?: Ab
   return result.length > maxChars ? result.slice(0, maxChars) : result;
 }
 
+// Read one character beyond the scan cap: a valid JSON prefix in an
+// oversized reply must not be accepted as the full provider response.
+export async function readScannerReply(response: Response, signal: AbortSignal): Promise<string> {
+  const text = await readBoundedText(response, DEFAULT_MAX_RESPONSE_CHARS + 1, signal);
+  if (text === null || text.length > DEFAULT_MAX_RESPONSE_CHARS) throw new RangeError('Scanner reply is too large.');
+  return text;
+}
+
+export class OpenAiRequestSizeError extends Error {}
+
 export async function fetchOpenAiChatCompletions(input: {
   baseUrl: string;
   key: string;
@@ -88,6 +103,7 @@ export async function fetchOpenAiChatCompletions(input: {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   maxChars?: number;
+  maxRequestChars?: number;
 }): Promise<OpenAiChatResult> {
   const maxOkChars = typeof input.maxChars === 'number' && Number.isFinite(input.maxChars) && input.maxChars > 0
     ? Math.floor(input.maxChars)
@@ -95,11 +111,15 @@ export async function fetchOpenAiChatCompletions(input: {
   const assertActive = () => { if (input.signal?.aborted) throw new Error('Request cancelled.'); };
   const send = async (completionName: boolean): Promise<OpenAiChatResult> => {
     assertActive();
+    const body = JSON.stringify(openAiBodyWithTokenLimit(input.body, input.tokenLimit, completionName));
+    if (input.maxRequestChars !== undefined && body.length > input.maxRequestChars) {
+      throw new OpenAiRequestSizeError('Request is too large.');
+    }
     const response = await (input.fetchImpl ?? fetch)(`${input.baseUrl}/chat/completions`, {
       method: 'POST',
       signal: input.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${input.key}` },
-      body: JSON.stringify(openAiBodyWithTokenLimit(input.body, input.tokenLimit, completionName)),
+      body,
     });
     if (input.signal?.aborted) {
       discardResponseBody(response);
@@ -109,7 +129,10 @@ export async function fetchOpenAiChatCompletions(input: {
     // field name. Other error bodies stay unread.
     let text = '';
     if (response.ok || response.status === 400) {
-      text = await readBoundedText(response, response.ok ? maxOkChars : MAX_ERROR_CHARS, input.signal);
+      // An error prefix is enough to identify the legacy token field; a
+      // success must be the complete JSON, never a valid-looking prefix.
+      const bounded = await readBoundedText(response, response.ok ? maxOkChars + 1 : MAX_ERROR_CHARS, input.signal);
+      text = bounded !== null && (!response.ok || bounded.length <= maxOkChars) ? bounded : '';
     } else {
       discardResponseBody(response);
     }

@@ -801,31 +801,50 @@ export function headlessQueueRetryDelayMs(retryAt: number, now: number): number 
   return Math.max(1000, retryAt - now);
 }
 
+export function planQueuedSend(
+  entries: readonly QueuedRoomEntry[],
+  retryAtByClientId: ReadonlyMap<string, number>,
+  now: number,
+): { entry: QueuedRoomEntry | null; retryAt: number } {
+  // Both flushers can supply unsorted snapshots. Only each room's
+  // earliest nonterminal entry can be sent; sorting the whole queue
+  // on every selection needlessly reorders all later album tiles.
+  const heads = new Map<string, number>();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (isQueueEntryTerminal(entry)) continue;
+    const previous = heads.get(entry.roomId);
+    if (previous === undefined || compareQueuedEntries(entry, entries[previous]!) < 0) heads.set(entry.roomId, index);
+  }
+  let best: QueuedRoomEntry | null = null;
+  let bestIndex = -1;
+  let retryAt = Infinity;
+  pruneOrphanQueueClaims(now);
+  for (const index of heads.values()) {
+    const entry = entries[index]!;
+    const parked = retryAtByClientId.get(entry.clientId) ?? 0;
+    if (parked > now) {
+      retryAt = Math.min(retryAt, parked);
+      continue;
+    }
+    if (queueClaimByClientId.has(entry.clientId) || isQueueEntryOrderBlocked(entry)) {
+      // Unlike a parked head, this may become eligible at any moment.
+      // Don't wait out a different room's entire failure backoff.
+      retryAt = Math.min(retryAt, now + HEADLESS_QUEUE_RETRY_MS);
+      continue;
+    }
+    const order = best ? compareQueuedEntries(entry, best) : -1;
+    if (order < 0 || (order === 0 && index < bestIndex)) { best = entry; bestIndex = index; }
+  }
+  return { entry: best, retryAt: Number.isFinite(retryAt) ? retryAt : 0 };
+}
+
 export function nextQueuedEntry(
   entries: QueuedRoomEntry[],
   retryAtByClientId: ReadonlyMap<string, number>,
   now: number,
 ): QueuedRoomEntry | null {
-  const seenRooms = new Set<string>();
-  let best: QueuedRoomEntry | null = null;
-  // Room order is queue order, never array order: a snapshot
-  // from either flusher can hold a later entry first, and the
-  // first array row of a room used to block its earlier rows.
-  for (const entry of sortQueuedEntries(entries)) {
-    if (isQueueEntryTerminal(entry)) continue;
-    if (seenRooms.has(entry.roomId)) continue;
-    seenRooms.add(entry.roomId);
-    if ((retryAtByClientId.get(entry.clientId) ?? 0) > now) continue;
-    // A claimed room head is already uploading in the other
-    // flusher, and an order blocked head waits for an earlier
-    // tap still copying its files. Either blocks only its own
-    // room: later rows there keep their place, and other room
-    // heads still send instead of the whole flush stopping.
-    if (isQueueEntryClaimed(entry.clientId, now)) continue;
-    if (isQueueEntryOrderBlocked(entry)) continue;
-    if (!best || compareQueuedEntries(entry, best) < 0) best = entry;
-  }
-  return best;
+  return planQueuedSend(entries, retryAtByClientId, now).entry;
 }
 
 // Saved entries and entries sent before the load finished merge by

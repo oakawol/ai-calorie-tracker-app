@@ -75,7 +75,7 @@ export function findPrivatePhotoCacheFile<T extends PrivatePhotoCacheFileLike>(
 
 // Keep the newest stored file per photo, up to the limit. Duplicate files
 // for one photo and every file past the limit are returned for deletion.
-export function privatePhotoCacheFilesToPrune<T extends PrivatePhotoCacheFileLike>(
+export function privatePhotoCacheFilesToPrune<T extends Pick<PrivatePhotoCacheFileLike, 'name'>>(
   files: T[],
   limit = PRIVATE_PHOTO_CACHE_LIMIT,
 ): T[] {

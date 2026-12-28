@@ -244,8 +244,24 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   if (!validBody) throw new Error('The Oakawol server returned an invalid response. Please try again.');
   return body;
 }
-export async function oracleSessionToken(): Promise<string | null> {
-  return getToken();
+export async function oracleSessionToken(timeoutMs?: number, signal?: AbortSignal): Promise<string | null> {
+  const read = getToken();
+  if (timeoutMs === undefined && !signal) return read;
+  const shared = tokenReadInFlight;
+  const started = tokenGeneration;
+  try {
+    return await boundedTransport(() => read, timeoutMs, signal);
+  } catch (error) {
+    // A native read may never settle. A new socket attempt must not
+    // rejoin it indefinitely. Retire only this read; a later credential,
+    // different read or pending write remains authoritative.
+    if (error instanceof TransportInterrupted && error.reason === 'timeout'
+      && shared && tokenReadInFlight === shared && tokenGeneration === started) {
+      tokenGeneration += 1;
+      tokenReadInFlight = null;
+    }
+    throw error;
+  }
 }
 const AUTH_MESSAGES = {
   timeout: 'Sign in is taking too long. Check your internet and try again.',

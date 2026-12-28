@@ -16,7 +16,7 @@ import XCircle from 'lucide-react-native/icons/x-circle';
 import { chatClockLabel } from '../shared/dates';
 import { dmChatTheme } from '../shared/chatContrast';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
-import { eligibleChatLinkUrl, firstChatLinkUrl } from '../shared/linkPreview';
+import { firstChatLinkUrl, linkPreviewOpenUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import GuardedBlurView from './GuardedBlurView';
@@ -280,8 +280,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   // and unsend cannot target it. Its only action is Cancel sending.
   const queued = Boolean(message.queued);
   const align = own ? 'flex-end' : 'flex-start';
-  const linkUrl = eligibleChatLinkUrl(message.linkPreview?.finalUrl || '')
-    || eligibleChatLinkUrl(message.linkPreview?.url || '')
+  const linkUrl = linkPreviewOpenUrl(message.linkPreview, message.text)
     || firstChatLinkUrl(message.text);
   const menuBackground = Platform.OS === 'android' ? (dark ? 'rgba(24,24,32,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
   const pillBackground = Platform.OS === 'android' ? (dark ? 'rgba(20,20,28,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(20,20,28,0.80)' : 'rgba(255,255,255,0.90)';

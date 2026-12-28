@@ -105,6 +105,22 @@ export const COMPANION_LINES: Record<CompanionCategory, readonly string[]> = {
 
 export const ALL_COMPANION_LINES = Object.values(COMPANION_LINES).flat();
 
+/** Ignore a malformed bucket without discarding valid categories from disk. */
+export function parseCompanionHistory(saved: string | null): Record<string, string[]> {
+  if (!saved) return {};
+  try {
+    const value: unknown = JSON.parse(saved);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([category, ids]) =>
+      Object.prototype.hasOwnProperty.call(COMPANION_LINES, category) && Array.isArray(ids)
+    ).map(([category, ids]) => [category, (ids as unknown[]).filter((id): id is string =>
+      typeof id === 'string' && id.startsWith(`${category}:`)
+    )]));
+  } catch {
+    return {};
+  }
+}
+
 export interface CompanionPick {
   line: string;
   id: string;

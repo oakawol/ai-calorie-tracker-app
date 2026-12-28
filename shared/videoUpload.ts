@@ -50,15 +50,17 @@ export function videoUploadProgress(record: Pick<VideoUploadRecord, 'bytesUpload
   return Math.min(1, Math.max(0, record.bytesUploaded / record.sourceBytes));
 }
 
-export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[] {
-  if (!raw) return [];
+export function parseVideoUploadRecords(
+  raw: string | null,
+  options?: { strictEnvelope?: boolean; preserveUnrecognized?: (row: unknown) => void },
+): VideoUploadRecord[] {
+  if (raw === null) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) throw new Error('Not a video upload list.');
     return parsed.filter((item): item is VideoUploadRecord => {
-      if (!item || typeof item !== 'object') return false;
-      const record = item as Partial<VideoUploadRecord>;
-      return typeof record.accountId === 'string'
+      const record = item as Partial<VideoUploadRecord> | null;
+      const readable = record !== null && typeof record === 'object' && typeof record.accountId === 'string'
         && typeof record.clientMessageId === 'string'
         && typeof record.roomId === 'string'
         && typeof record.sourceUri === 'string'
@@ -67,6 +69,8 @@ export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[]
         && record.sourceBytes <= VIDEO_UPLOAD_SOURCE_MAX_BYTES
         && typeof record.mimeType === 'string'
         && typeof record.fileName === 'string';
+      if (!readable) options?.preserveUnrecognized?.(item);
+      return readable;
     }).map(record => ({
       ...record,
       caption: record.caption || '',
@@ -85,6 +89,9 @@ export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[]
       updatedAt: record.updatedAt || Date.now(),
     }));
   } catch {
+    // A forgiving display/migration parser must not give the durable
+    // writer permission to replace an unreadable queue with a new draft.
+    if (options?.strictEnvelope) throw new Error('Saved video uploads could not be read. Please try again.');
     return [];
   }
 }

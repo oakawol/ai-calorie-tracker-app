@@ -3,7 +3,7 @@ import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { runUntilInterrupted } from '../lib/requestDeadline';
 import { getScannerCredentials, validOpenAiBaseUrl } from '../lib/scannerSettings';
-import { fetchOpenAiChatCompletions } from '../lib/openAiChat';
+import { discardResponseBody, fetchOpenAiChatCompletions, readScannerReply } from '../lib/openAiChat';
 import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { isBrandedPacketEstimate, isMixedPacketEstimate, preserveHomeMealEstimate } from '../../shared/packetSearch';
@@ -106,30 +106,48 @@ function assertFiberSugarKnownOrHonestlyUnknown(estimate: ScannerEstimate): void
 /** A recording stays on this device until the user explicitly requests an estimate. */
 export async function audioUriToPayload(uri: string, mimeType?: string): Promise<VoiceAudioPayload> {
   if (typeof uri !== 'string' || !uri) throw new Error('No recording is available. Please record your meal again.');
+  // The recorder queues its next operation behind conversion and file cleanup.
+  // Native reads and even a web FileReader can stall after fetch has resolved.
+  return runUntilInterrupted((signal, check) => readRecording(uri, mimeType, signal, check),
+    15000, undefined, 'The recording could not be read. Please record your meal again.');
+}
+
+async function readRecording(uri: string, mimeType: string | undefined, signal: AbortSignal, check: () => void): Promise<VoiceAudioPayload> {
   let payload: VoiceAudioPayload;
   if (Platform.OS === 'web') {
     // Expo Audio returns a local blob URL on the web; never fetch an arbitrary remote URL.
     if (!uri.startsWith('blob:') && !uri.startsWith('data:audio/')) throw new Error('Use a recording made in this app.');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(uri, { signal: controller.signal });
+      const response = await fetch(uri, { signal });
+      if (signal.aborted || !response.ok) discardResponseBody(response);
+      check();
       if (!response.ok) throw new Error('Recording unavailable');
       const blob = await response.blob();
+      check();
       if (blob.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
       const type = normalizeAudioMimeType(mimeType || blob.type || 'audio/webm');
       const audioBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result.slice(reader.result.indexOf(',') + 1)) : reject(new Error('Recording unavailable'));
-        reader.onerror = () => reject(new Error('Recording unavailable'));
-        reader.onabort = () => reject(new Error('Recording unavailable'));
-        reader.readAsDataURL(blob);
+        const cleanup = () => {
+          signal.removeEventListener('abort', stop);
+          reader.onload = reader.onerror = reader.onabort = null;
+        };
+        const failed = () => { cleanup(); reject(new Error('Recording unavailable')); };
+        const stop = () => { failed(); try { reader.abort(); } catch { /* already closed */ } };
+        reader.onload = () => {
+          cleanup();
+          if (typeof reader.result === 'string') resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+          else reject(new Error('Recording unavailable'));
+        };
+        reader.onerror = reader.onabort = failed;
+        signal.addEventListener('abort', stop, { once: true });
+        try { reader.readAsDataURL(blob); } catch { failed(); }
       });
       payload = { audioBase64, mimeType: type };
     } catch (error) {
       if (error instanceof Error && /too large|supported audio/.test(error.message)) throw error;
       throw new Error('The recording could not be read. Please record your meal again.');
-    } finally { clearTimeout(timer); }
+    }
   } else {
     if (!/^(file|content):\/\//.test(uri)) throw new Error('Use a recording made in this app.');
     const extension = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
@@ -139,6 +157,7 @@ export async function audioUriToPayload(uri: string, mimeType?: string): Promise
     try {
       // File.base64 is the SDK 55 API; readAsStringAsync belongs to the legacy module.
       const { File } = await import('expo-file-system');
+      check();
       const file = new File(uri);
       if (!file.exists) throw new Error('Recording unavailable');
       if (file.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
@@ -148,6 +167,7 @@ export async function audioUriToPayload(uri: string, mimeType?: string): Promise
       throw new Error('The recording could not be read. Please record your meal again.');
     }
   }
+  check();
   const normalized = normalizeInput(payload);
   return { audioBase64: normalized.audioBase64!, mimeType: normalized.mimeType! };
 }
@@ -167,6 +187,7 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
     if (signal.aborted) throw new Error('Voice meal estimation timed out. Please try again.');
     throw geminiStopError('connection', 'Could not reach the meal estimator. Check your connection and try again.');
   }
+  if (signal.aborted || !response.ok) discardResponseBody(response);
   checkVoiceRequest(signal, undefined);
   if (!response.ok) {
     if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this estimate. Check your AI Studio key in Profile.');
@@ -174,17 +195,12 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
     throw new Error('The meal estimator is temporarily unavailable. Please try again.');
   }
   let payload: unknown;
-  let tooLarge = false;
   try {
-    const result = await response.text();
+    const result = await readScannerReply(response, signal);
     checkVoiceRequest(signal, undefined);
-    if (result.length > 262144) {
-      tooLarge = true;
-      throw new Error('Response too large');
-    }
     payload = JSON.parse(result);
-  } catch {
-    if (tooLarge) throw new Error('The meal estimator returned too much data. Try describing fewer items at once.');
+  } catch (error) {
+    if (error instanceof RangeError && !signal.aborted) throw new Error('The meal estimator returned too much data. Try describing fewer items at once.');
     throw new Error(signal.aborted ? 'Voice meal estimation timed out. Please try again.' : 'The meal estimator returned an unreadable result. Please try again.');
   }
   const candidate: unknown = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates[0] : null;
@@ -216,6 +232,7 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
     if (signal.aborted) throw new Error('Voice transcription timed out. Please try again.');
     throw geminiStopError('connection', 'Could not reach voice transcription. Check your connection and try again.');
   }
+  if (signal.aborted || !response.ok) discardResponseBody(response);
   checkVoiceRequest(signal, undefined);
   if (!response.ok) {
     if ([400, 401, 403].includes(response.status)) throw geminiStopError('auth', 'Google could not authorize this transcription. Check your AI Studio key in Profile.');
@@ -224,9 +241,8 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
   }
   let payload: unknown;
   try {
-    const result = await response.text();
+    const result = await readScannerReply(response, signal);
     checkVoiceRequest(signal, undefined);
-    if (result.length > 262144) throw new Error('Response too large');
     payload = JSON.parse(result);
   } catch {
     throw new Error(signal.aborted ? 'Voice transcription timed out. Please try again.' : 'Voice transcription returned an unreadable result. Please try again.');
@@ -240,12 +256,13 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
     const transcription = isRecord(part.audioTranscription) ? part.audioTranscription : null;
     return typeof transcription?.text === 'string' ? transcription.text : '';
   }).join(' ').trim();
+  let transcript: unknown = text;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    return cleanTranscript(parsed);
-  } catch {
-    return cleanTranscript(text);
-  }
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === 'object' || typeof parsed === 'string') transcript = parsed;
+  } catch { /* plain-text transcripts are also supported */ }
+  // Never turn a rejected structured result into a literal meal description.
+  return cleanTranscript(transcript);
 }
 
 interface OpenAiVoiceConfig { key: string; baseUrl: string; model: string }
@@ -304,10 +321,6 @@ async function estimateWithOpenAiCompatible(
   signal: AbortSignal,
 ): Promise<ScannerEstimate> {
   const transcript = cleanTranscript(input.text ?? '');
-  if (!input.correction) {
-    const reference = referenceVoiceMeal(transcript);
-    if (reference) return reference;
-  }
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -621,7 +634,8 @@ export function statedPacketCount(
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
   checkVoiceRequest(signal, undefined);
-  if (!input.correction) {
+  // Typed input already passed the same local reference check before credential lookup.
+  if (input.text === undefined && !input.correction) {
     const reference = referenceVoiceMeal(transcript);
     if (reference) return reference;
   }

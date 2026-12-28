@@ -32,11 +32,14 @@ import { useForegroundMotionAllowed } from './motionEnvironment';
 import { canPresentAppOverlay, useAppOverlayPresentation } from './useAppOverlayPresentation';
 
 const APP_LAUNCHED_AT = Date.now();
+const promptRoutes = new Set(['/', '/log', '/chat', '/progress', '/profile']);
+const promptRoute = (path: string) => promptRoutes.has(path.replace(/\/+$/, '') || '/');
 
 export default function ReminderPrompt() {
   const n = useNutritionPick(['appSettings', 'profile', 'ready', 'updateAppSettings', 'user']);
   const pathname = usePathname();
-  const canPresent = useAppOverlayPresentation(pathname);
+  const overlayAllowed = useAppOverlayPresentation(pathname);
+  const canPresent = overlayAllowed && promptRoute(pathname);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const { colors } = useAppTheme();
@@ -111,15 +114,11 @@ export default function ReminderPrompt() {
         // offer. Stay unchecked so a waking time change can offer
         // the prompt later in this session.
         if (reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime).length === 0) return;
-        const delay = pathname === '/onboarding'
-          ? 180
-          : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
-        const safeRoute = ['/', '/log', '/chat', '/progress', '/profile'].includes(pathname);
-        if (!safeRoute) return;
+        const delay = Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
         if (!canPresentAppOverlay(pathnameRef.current)) return;
         timer = setTimeout(() => {
           if (cancelled || promptScopeRef.current !== promptScope) return;
-          if (!canPresentAppOverlay(pathnameRef.current) || !['/', '/log', '/chat', '/progress', '/profile'].includes(pathnameRef.current)) {
+          if (!canPresentAppOverlay(pathnameRef.current) || !promptRoute(pathnameRef.current)) {
             if (checkingFor.current === checkKey) checkingFor.current = '';
             return;
           }
@@ -145,7 +144,8 @@ export default function ReminderPrompt() {
   }, [accountId, checkKey, canPresent, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname, promptScope]);
 
   useLayoutEffect(() => {
-    if (!visible || !canPresent) { entranceShown.current = false; return; }
+    if (!visible) { entranceShown.current = false; return; }
+    if (!canPresent) return;
     if (entranceShown.current) return;
     entranceShown.current = true;
     // A mid-prompt preference change or return from background must not

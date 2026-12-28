@@ -96,9 +96,9 @@ function matchesDailyTrigger(trigger: SavedNotification['trigger'], reminder: Pl
     && components.weekday == null && components.weekdayOrdinal == null && components.weekOfMonth == null
     && components.weekOfYear == null && (components.second == null || components.second === 0);
 }
-function matchesPlan(own: SavedNotification[], plan: PlannedReminder[], accountId?: string): boolean {
+function matchesPlan(own: SavedNotification[], plan: PlannedReminder[], prefix: string): boolean {
   return own.length === plan.length && plan.every(reminder => {
-    const identifier = `${accountPrefix(accountId)}${reminder.key}`;
+    const identifier = `${prefix}${reminder.key}`;
     return own.some(item => item.identifier === identifier && matchesDailyTrigger(item.trigger, reminder));
   });
 }
@@ -106,14 +106,15 @@ async function readSettings(accountId?: string, settings?: ReminderScheduleSetti
   if (Platform.OS === 'web') return { enabled: false, supported: false, permission: 'unsupported', scheduledCount: 0 };
   const module = await notifications();
   const [permission, pending, optedIn] = await Promise.all([module.getPermissionsAsync(), module.getAllScheduledNotificationsAsync(), AsyncStorage.getItem(settingsKey(accountId))]);
-  const own = pending.filter(item => item.identifier.startsWith(accountPrefix(accountId)));
+  const prefix = accountPrefix(accountId);
+  const own = pending.filter(item => item.identifier.startsWith(prefix));
   const state = permissionState(module, permission);
   const plan = planFor(settings);
   // A zero length plan schedules nothing, so it can never read as on.
   // Zero scheduled matching a zero plan used to report enabled with
   // no reminder ever coming. The device opt in stays saved, so a
   // waking time that fits again restores the schedule on reschedule.
-  return { enabled: optedIn === 'true' && plan.length > 0 && matchesPlan(own, plan, accountId) && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
+  return { enabled: optedIn === 'true' && plan.length > 0 && matchesPlan(own, plan, prefix) && state === 'granted', supported: true, permission: state, scheduledCount: own.length };
 }
 /** Reads existing permission; never opens the system permission prompt. */
 export async function getReminderSettings(accountId?: string, settings?: ReminderScheduleSettings): Promise<ReminderSettings> {
@@ -142,8 +143,9 @@ export async function saveReminderPromptState(state: ReminderPromptState, accoun
 }
 async function cancelOwned(module: Notifications, accountId?: string, allAccounts = false): Promise<void> {
   const pending = await module.getAllScheduledNotificationsAsync();
+  const prefix = allAccounts ? PREFIX : accountPrefix(accountId);
   for (const item of pending) {
-    if (item.identifier.startsWith(allAccounts ? PREFIX : accountPrefix(accountId))) await module.cancelScheduledNotificationAsync(item.identifier);
+    if (item.identifier.startsWith(prefix)) await module.cancelScheduledNotificationAsync(item.identifier);
   }
 }
 async function schedule(module: Notifications, accountId: string | undefined, settings: ReminderScheduleSettings | undefined, current: () => boolean): Promise<void> {
@@ -151,10 +153,11 @@ async function schedule(module: Notifications, accountId: string | undefined, se
   if (Platform.OS === 'android') await module.setNotificationChannelAsync(CHANNEL, {
     name: 'Meals and hydration', importance: module.AndroidImportance.DEFAULT, sound: null,
   });
+  const prefix = accountPrefix(accountId);
   for (const reminder of planFor(settings)) {
     assertReminderOwner(current);
     await module.scheduleNotificationAsync({
-      identifier: `${accountPrefix(accountId)}${reminder.key}`,
+      identifier: `${prefix}${reminder.key}`,
       content: { title: reminder.title, body: reminder.body, sound: false, categoryIdentifier: 'oakawol-health', data: { url: reminder.url, reshapeReminder: true } },
       trigger: { type: module.SchedulableTriggerInputTypes.DAILY, hour: reminder.hour, minute: reminder.minute, ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}) },
     });
@@ -175,7 +178,7 @@ async function reconcileSchedule(module: Notifications, accountId: string | unde
     }
   }
   assertReminderOwner(current);
-  if (matchesPlan(own, planFor(settings), accountId)) return;
+  if (matchesPlan(own, planFor(settings), prefix)) return;
   for (const item of own) {
     assertReminderOwner(current);
     await module.cancelScheduledNotificationAsync(item.identifier);

@@ -36,7 +36,7 @@ import IngredientBreakdown from '../IngredientBreakdown';
 import VoiceMealCard from '../VoiceMealCard';
 import PhaseOneAnimation from '../PhaseOneAnimation';
 import { useAiProcessing } from '../AiProcessing';
-import { aiJobKey } from '../../shared/aiProcessing';
+import { scanPhotoJobId, aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { combineFoods, createSavedFoodLookup, foodHistoryKey, savedFoodNeedsUpdate } from '../../shared/foodHistory';
@@ -59,7 +59,7 @@ import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
 import { formatMacroGrams } from '../../shared/macroFormat';
-import { fastingGapForDate, fastingHoursToday } from '../../shared/fasting';
+import { fastingGapForDate, fastingHoursToday, fastingWindowLogs } from '../../shared/fasting';
 import { FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
@@ -243,24 +243,25 @@ const FastingTrackerCard = React.memo(function FastingTrackerCard({
     const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
     return () => clearInterval(timer);
   }, [active, selectedDate, today]);
+  const fastingLogs = useMemo(() => fastingWindowLogs(logs, selectedDate), [logs, selectedDate]);
   const { hours, note } = useMemo(() => {
     void fastTick;
     let nextHours: number | null = null;
     let nextNote = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
     if (selectedDate === today) {
-      const result = fastingHoursToday(logs, today, Date.now(), dayCutoffHour);
+      const result = fastingHoursToday(fastingLogs, today, Date.now(), dayCutoffHour);
       nextHours = result.hours;
       if (result.lastMealName) {
         nextNote = 'Since last logged meal: ' + result.lastMealName + '. Based on logged times. Backfilled meals do not move the clock.';
       }
     } else {
-      nextHours = fastingGapForDate(logs, selectedDate, dayCutoffHour);
+      nextHours = fastingGapForDate(fastingLogs, selectedDate, dayCutoffHour);
       if (nextHours !== null) {
         nextNote = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
       }
     }
     return { hours: nextHours, note: nextNote };
-  }, [dayCutoffHour, fastTick, logs, selectedDate, today]);
+  }, [dayCutoffHour, fastTick, fastingLogs, selectedDate, today]);
   return <Card style={{ backgroundColor: C.card, borderColor: C.line }}>
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -1765,7 +1766,7 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
-      key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`, [`${target.date}:${target.meal}`, hint, previousFood?.id]),
+      key: aiJobKey('packet-photo', `${scanPhotoJobId(front)}:${scanPhotoJobId(back)}`, [`${target.date}:${target.meal}`, hint, previousFood?.id]),
       title: 'Reading front and back label',
       detail: 'Matching label numbers with product nutrition.',
       statuses: [
@@ -1898,7 +1899,7 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       ownerKey: jobOwner,
-      key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`, [`${target.date}:${target.meal}`, readingLabel ? undefined : hint]),
+      key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', `${barcodeCode}:${scanPhotoJobId(foodCamera)}`, [`${target.date}:${target.meal}`, readingLabel ? undefined : hint]),
       title: readingLabel ? 'Reading the packet label' : 'Understanding your meal',
       detail: barcodeCode ? `Barcode ${barcodeCode}` : readingLabel ? 'Reading the printed nutrition table.' : 'Estimating the portion and macros from your photo.',
       statuses: readingLabel ? [

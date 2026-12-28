@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { MAX_OPENAI_MODEL_LENGTH, openAiReplyText } from '../../shared/openAiContent';
-import { discardResponseBody, fetchOpenAiChatCompletions } from './openAiChat';
+import { discardResponseBody, fetchOpenAiChatCompletions, readScannerReply } from './openAiChat';
 import { runUntilInterrupted } from './requestDeadline';
 export { MAX_OPENAI_MODEL_LENGTH };
 
@@ -328,7 +328,14 @@ async function testGeminiWithinDeadline(apiKey: string | undefined, signal: Abor
   if (signal.aborted || !response.ok) discardResponseBody(response);
   check(); // Native fetch can return headers after abort.
   const { status } = response;
-  const payload: unknown = response.ok ? await response.json().catch(() => null) : null;
+  let payload: unknown = null;
+  if (response.ok) {
+    try {
+      const text = await readScannerReply(response, signal);
+      check();
+      payload = JSON.parse(text);
+    } catch { /* incomplete or oversized replies cannot confirm a working connection */ }
+  }
   check();
   if (status === 400 || status === 401 || status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
   if (status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');

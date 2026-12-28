@@ -42,8 +42,11 @@ function normalCacheKey(barcode: string): string {
 function correctedCacheKey(barcode: string, accountId?: string): string {
   return `corrected:${cacheScope(accountId)}:${canonicalBarcode(barcode)}`;
 }
-function cacheEntryFresh(entry: CacheEntry | undefined, now = Date.now()): entry is CacheEntry {
-  return Boolean(entry && Number.isFinite(entry.savedAt) && now - entry.savedAt < CACHE_MS && entry.food?.barcode);
+// A personal label correction is saved user data, not a public lookup result.
+// Only public OFF results expire; account deletion/reverting still removes overrides.
+function usableCacheEntry(entry: CacheEntry | undefined, now = Date.now()): entry is CacheEntry {
+  return Boolean(entry && Number.isFinite(entry.savedAt) && entry.food?.barcode
+    && (entry.corrected === true || now - entry.savedAt < CACHE_MS));
 }
 function coreBarcodeFood(food: Food): string {
   return JSON.stringify([
@@ -108,7 +111,7 @@ async function readCache(strict = false): Promise<Cache> {
 async function writeCache(cache: Cache): Promise<void> {
   const now = Date.now();
   const valid = Object.entries(cache)
-    .filter(([key, entry]) => cacheEntryFresh(entry, now)
+    .filter(([key, entry]) => usableCacheEntry(entry, now)
       && (!entry.corrected || (entry.accountId && key === correctedCacheKey(entry.food.barcode!, entry.accountId))))
     .sort((a, b) => b[1].savedAt - a[1].savedAt);
   const corrected = valid.filter(([, entry]) => entry.corrected);
@@ -165,12 +168,12 @@ async function cacheBarcodeFoodNow(food: Food, corrected = false, accountId?: st
   }
   const normal = cache[normalCacheKey(barcode)];
   const existingCorrected = cache[correctedCacheKey(barcode, accountId)];
-  if (cacheEntryFresh(normal) && !normal.corrected && coreBarcodeFood(normal.food) === coreBarcodeFood(stored)) {
+  if (usableCacheEntry(normal) && !normal.corrected && coreBarcodeFood(normal.food) === coreBarcodeFood(stored)) {
     delete cache[correctedCacheKey(barcode, accountId)];
     await writeCache(cache);
     return;
   }
-  if (cacheEntryFresh(existingCorrected) && coreBarcodeFood(existingCorrected.food) === coreBarcodeFood(stored)) {
+  if (usableCacheEntry(existingCorrected) && coreBarcodeFood(existingCorrected.food) === coreBarcodeFood(stored)) {
     return;
   }
   cache[correctedCacheKey(barcode, accountId)] = {
@@ -187,7 +190,7 @@ async function getCachedBarcodeEntries(accountId?: string): Promise<CacheEntry[]
   const now = Date.now();
   const byBarcode = new Map<string, CacheEntry>();
   for (const [key, entry] of Object.entries(cache)) {
-    if (!cacheEntryFresh(entry, now)) continue;
+    if (!usableCacheEntry(entry, now)) continue;
     const barcode = canonicalBarcode(entry.food.barcode);
     const canonicalEntry = entry.food.barcode === barcode ? entry : { ...entry, food: { ...entry.food, barcode } };
     if (entry.corrected) {
@@ -415,11 +418,11 @@ export async function getFoodByBarcode(barcode: string, signal?: AbortSignal, op
   const cache = await readCache();
   if (signal?.aborted) throw new Error('Barcode lookup cancelled.');
   const correctedHit = cache[correctedCacheKey(code, options.accountId)];
-  if (cacheEntryFresh(correctedHit) && correctedHit.corrected && correctedHit.accountId === cacheScope(options.accountId)) {
+  if (usableCacheEntry(correctedHit) && correctedHit.corrected && correctedHit.accountId === cacheScope(options.accountId)) {
     return correctedHit.food;
   }
   const hit = cache[normalCacheKey(code)];
-  if (cacheEntryFresh(hit) && !hit.corrected) return hit.food;
+  if (usableCacheEntry(hit) && !hit.corrected) return hit.food;
   const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
   if (data.status !== 1) throw new BarcodeNotFoundError(code);
   const food = normalizeProduct(data.product);

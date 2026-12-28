@@ -557,11 +557,12 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
         })),
       });
       const payload = await readProviderJson(response, 1048576).catch(() => null);
+      if (!response.ok) continue;
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
       tickets.forEach((ticket, index) => {
         if (index >= chunk.length) return;
         if (ticket?.status === 'ok') accepted += 1;
-        if (ticket?.details?.error === 'DeviceNotRegistered') deleteToken(chunk[index].to);
+        if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') deleteToken(chunk[index].to);
       });
       if (onTickets) {
         const rows = tickets.map((ticket, index) => index < chunk.length && ticket?.status === 'ok' && ticket.id
@@ -588,11 +589,13 @@ export async function checkExpoReceipts(rows, options = {}) {
         body: JSON.stringify({ ids: chunk.map(row => row.ticketId) }),
       });
       const payload = await readProviderJson(response, 1048576).catch(() => null);
+      if (!response.ok) continue;
       const receipts = payload?.data && typeof payload.data === 'object' ? payload.data : {};
       for (const row of chunk) {
         const receipt = receipts[row.ticketId];
-        if (!receipt) continue;
-        if (receipt.details?.error === 'DeviceNotRegistered') deleteToken(row.token);
+        // Missing or malformed entries are pending, not final. Keep them for retry.
+        if (receipt?.status !== 'ok' && receipt?.status !== 'error') continue;
+        if (receipt.status === 'error' && receipt.details?.error === 'DeviceNotRegistered') deleteToken(row.token, row);
         done.push(row.ticketId);
       }
     } catch {}

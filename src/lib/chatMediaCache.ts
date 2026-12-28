@@ -123,6 +123,7 @@ export function setActiveChatMediaCacheAccount(accountId: string | null): void {
   const next = accountId || null;
   if (activeAccountId !== next) {
     burstIndexes.clear();
+    parsedLookupNames.clear();
     mediaSessionGeneration += 1;
   }
   activeAccountId = next;
@@ -187,13 +188,31 @@ type LookupEntry = { file: File; parsed: ParsedChatMediaCacheFile; order: number
 const burstIndexes = new Map<string, Map<string, LookupEntry[]>>();
 let burstClearScheduled = false;
 
+// Native code can replace a file between turns, so paths, sizes and the
+// winner among duplicate versions must always come from a fresh listing.
+// Only the interpretation of an immutable filename can safely be reused.
+const parsedLookupNames = new Map<string, ParsedChatMediaCacheFile>();
+function lookupFileName(name: string): ParsedChatMediaCacheFile | null {
+  const hit = parsedLookupNames.get(name);
+  if (hit) return hit;
+  const parsed = parseChatMediaCacheFileName(name);
+  if (parsed) {
+    if (parsedLookupNames.size >= 400) {
+      const oldest = parsedLookupNames.keys().next().value;
+      if (oldest !== undefined) parsedLookupNames.delete(oldest);
+    }
+    parsedLookupNames.set(name, parsed);
+  }
+  return parsed;
+}
+
 function storedFile(
   accountId: string,
   roomId: string,
   kind: ChatMediaCacheKind,
   messageId: string,
   thumb = false,
-): File | null | undefined {
+): { file: File; size: number } | null | undefined {
   if (Platform.OS === 'web') return null;
   const key = JSON.stringify([accountId, roomId, kind, thumb]);
   const identities = chatMediaCacheIdentities(messageId);
@@ -204,7 +223,7 @@ function storedFile(
     index = new Map();
     try {
       for (const [order, file] of files.entries()) {
-        const parsed = parseChatMediaCacheFileName(file.name);
+        const parsed = lookupFileName(file.name);
         if (!parsed || (files.length > 256 && !identities.includes(parsed.identity))) continue;
         const entry = { file, parsed, order };
         const group = index.get(parsed.identity);
@@ -221,16 +240,20 @@ function storedFile(
     }
   }
   let best: LookupEntry | null = null;
+  let bestSize = 0;
   let failedStat = false;
   for (const identity of identities) {
     for (const entry of index.get(identity) ?? []) {
       if (!chatMediaCacheFileIsRole(entry.parsed, messageId)) continue;
-      try { if ((entry.file.size ?? 0) <= 0) continue; } catch { failedStat = true; continue; }
-      if (!best || entry.parsed.lastAccessAt > best.parsed.lastAccessAt
-        || (entry.parsed.lastAccessAt === best.parsed.lastAccessAt && entry.order < best.order)) best = entry;
+      if (best && (entry.parsed.lastAccessAt < best.parsed.lastAccessAt
+        || (entry.parsed.lastAccessAt === best.parsed.lastAccessAt && entry.order >= best.order))) continue;
+      let size: number;
+      try { size = entry.file.size ?? 0; if (size <= 0) continue; } catch { failedStat = true; continue; }
+      best = entry;
+      bestSize = size;
     }
   }
-  return best?.file ?? (failedStat ? undefined : null);
+  return best ? { file: best.file, size: bestSize } : (failedStat ? undefined : null);
 }
 
 function tryListRawFiles(directory: Directory | null): File[] | null {
@@ -489,13 +512,13 @@ export function cachedChatMediaUriSync(
   const remembered = rememberedUri(key);
   if (remembered) return remembered;
   if (misses.has(key)) return null;
-  const file = storedFile(accountId, roomId, kind, messageId);
-  if (!file) {
-    if (file === null) addMiss(key);
+  const hit = storedFile(accountId, roomId, kind, messageId);
+  if (!hit) {
+    if (hit === null) addMiss(key);
     return null;
   }
-  setMemory(key, file.uri);
-  return file.uri;
+  setMemory(key, hit.file.uri);
+  return hit.file.uri;
 }
 
 export function cachedChatMediaThumbUriSync(
@@ -509,13 +532,13 @@ export function cachedChatMediaThumbUriSync(
   const remembered = rememberedUri(key);
   if (remembered) return remembered;
   if (misses.has(key)) return null;
-  const file = storedFile(accountId, roomId, kind, messageId, true);
-  if (!file) {
-    if (file === null) addMiss(key);
+  const hit = storedFile(accountId, roomId, kind, messageId, true);
+  if (!hit) {
+    if (hit === null) addMiss(key);
     return null;
   }
-  setMemory(key, file.uri);
-  return file.uri;
+  setMemory(key, hit.file.uri);
+  return hit.file.uri;
 }
 
 // The saved access stamp for one cached file. Prime uses it to
@@ -537,9 +560,9 @@ export function cachedChatMediaLastAccessSync(
   const rememberedName = remembered?.slice(remembered.lastIndexOf('/') + 1) || '';
   const rememberedAccess = parseChatMediaCacheFileName(rememberedName)?.lastAccessAt;
   if (rememberedAccess) return Math.max(inMemoryAccess, rememberedAccess);
-  const file = storedFile(accountId, roomId, kind, messageId, thumb);
-  if (!file) return inMemoryAccess || null;
-  const fileAccess = parseChatMediaCacheFileName(file.name)?.lastAccessAt ?? null;
+  const hit = storedFile(accountId, roomId, kind, messageId, thumb);
+  if (!hit) return inMemoryAccess || null;
+  const fileAccess = lookupFileName(hit.file.name)?.lastAccessAt ?? null;
   if (fileAccess === null) return inMemoryAccess || null;
   return Math.max(inMemoryAccess, fileAccess);
 }
@@ -563,10 +586,11 @@ async function loadCachedFile(options: {
   if (!accountId) throw new Error('Sign in again.');
   const thumb = options.thumb === true;
   const key = memoryKey(accountId, options.roomId, options.kind, options.messageId, thumb);
-  const existing = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
-  const existingUsable = Boolean(existing)
-    && (!options.expectedBytes || options.expectedBytes <= 0 || (existing?.size ?? 0) === options.expectedBytes);
-  if (existing && existingUsable && !options.refresh) {
+  // A force refresh does not consume an existing file at all. For regular
+  // opens, reuse the positive stat from the canonical, role-aware lookup.
+  const hit = options.refresh ? null : storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
+  if (hit && (!options.expectedBytes || options.expectedBytes <= 0 || hit.size === options.expectedBytes)) {
+    const existing = hit.file;
     const repaired = repairExistingFile(
       accountId,
       options.roomId,
@@ -580,7 +604,7 @@ async function loadCachedFile(options: {
       ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired, thumb)
       : repaired;
     if (ready) {
-      setMemory(key, ready.uri);
+      if (!options.touch && !thumb) setMemory(key, ready.uri); // touchFile remembers it already.
       misses.delete(key);
       return ready.uri;
     }
@@ -940,6 +964,7 @@ export function registerChatMemoryRoomCacheClear(clear: (roomId: string) => void
 }
 
 export function clearChatMemoryCaches(): void {
+  parsedLookupNames.clear();
   clearPhotoBubbleCache();
   for (const clear of chatMemoryCacheClears) {
     try { clear(); } catch { /* best effort */ }

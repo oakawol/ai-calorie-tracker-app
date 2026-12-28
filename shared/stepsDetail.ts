@@ -145,8 +145,7 @@ export function mergeBucketValues(
   let lastItemStart = Number.NEGATIVE_INFINITY;
   for (const item of values) {
     if (item.value === null || !(item.value >= 0) || item.value === Number.POSITIVE_INFINITY) continue;
-    anyUsable = true;
-    if (!skeleton.length) continue;
+    if (!skeleton.length || !Number.isFinite(item.start)) continue;
     let index = -1;
     if (ordered) {
       if (item.start >= lastItemStart) {
@@ -165,7 +164,7 @@ export function mergeBucketValues(
       const candidate = pointer;
       if (candidate >= 0 && item.start < ends[candidate]!) {
         index = candidate;
-      } else if (item.end && item.end > item.start) {
+      } else if (item.end && Number.isFinite(item.end) && item.end > item.start) {
         let bestOverlap = 0;
         for (
           let bucketIndex = candidate + 1;
@@ -185,7 +184,7 @@ export function mergeBucketValues(
         item.start >= (starts[bucketIndex] ?? Number.NaN)
         && item.start < (ends[bucketIndex] ?? Number.NaN)
       ));
-      if (index < 0 && item.end && item.end > item.start) {
+      if (index < 0 && item.end && Number.isFinite(item.end) && item.end > item.start) {
         let bestOverlap = 0;
         skeleton.forEach((_bucket, bucketIndex) => {
           const overlap = Math.min(item.end as number, ends[bucketIndex] ?? Number.NaN)
@@ -197,7 +196,12 @@ export function mergeBucketValues(
         });
       }
     }
-    if (index >= 0) merged[index] = (merged[index] ?? 0) + item.value;
+    // A neighbouring/malformed row is not evidence of a measured zero
+    // anywhere in the displayed window. An in-range measured zero still is.
+    if (index >= 0) {
+      anyUsable = true;
+      merged[index] = (merged[index] ?? 0) + item.value;
+    }
   }
   return anyUsable ? merged : new Array<number | null>(skeleton.length).fill(null);
 }

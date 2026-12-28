@@ -360,7 +360,13 @@ function clauseGrams(clause: IngredientClause, food: IndianFood): number | null 
   // A bare count with no unit reads as pieces only when the serving label
   // itself counts pieces. Unknown piece weight stays unknown so coverage
   // shows partial instead of inventing a full serving per piece.
-  const pieceCount = food.serving_label.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|slices?)/i);
+  // Some catalogue portions count the food itself ("2 idli", "3 small
+  // dosa", "6 momos"). Do not parse a volume, a range or a composite
+  // description such as "2 egg omelette" as a number of whole items.
+  const pieceCount = food.serving_label.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|slices?)/i)
+    ?? (unit === '' || ['piece', 'pieces', 'pc', 'pcs'].includes(unit)
+      ? food.serving_label.match(/^\s*(\d+(?:\.\d+)?)\s+(?:(?:small|medium|large)\s+)?(?:idlis?|dosas?|puris?|vadas?|bajjis?|momos?|kebabs?|rolls?|nests?|spirals?|chillas?|theplas?)(?:\s*\(\s*\d+(?:\.\d+)?\s*g\s*\))?\s*$/i)
+      : null);
   const pieceUnit = ['piece', 'pieces', 'pc', 'pcs', 'slice', 'slices'].includes(unit);
   if (pieceUnit || (unit === '' && pieceCount)) {
     if (!pieceCount) return null;
@@ -483,12 +489,18 @@ interface EntryEstimate {
  * ingredient parsing and catalogue matching for every unchanged entry,
  * and entries that leave the diary are collected with their estimates.
  */
-const ENTRY_ESTIMATE_CACHE = new WeakMap<FoodLog, WeakMap<CatalogueIndex, EntryEstimate>>();
-function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
+const ENTRY_ESTIMATE_CACHE = new WeakMap<FoodLog, WeakMap<readonly IndianFood[], EntryEstimate>>();
+function entryEstimate(entry: FoodLog, catalogue: readonly IndianFood[], getIndex: () => CatalogueIndex): EntryEstimate {
   let byIndex = ENTRY_ESTIMATE_CACHE.get(entry);
-  const cached = byIndex?.get(index);
+  const cached = byIndex?.get(catalogue);
   if (cached) return cached;
-  const estimate = ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index);
+  // Every catalogue value would be overwritten by an explicit stored
+  // value below. Preserve the same direct, missing and home-meal rules
+  // without building an offline catalogue index for a fully known day.
+  const storedMicro = entry.micronutrients;
+  const needsEstimate = !storedMicro || !MICRO_TARGETS.every(target => valid(storedMicro[target.key]));
+  const index = needsEstimate ? getIndex() : undefined;
+  const estimate = index ? ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index) : null;
   const values: Estimate['values'] = { ...(estimate?.values ?? {}) };
   const coverage: Estimate['coverage'] = { ...(estimate?.coverage ?? {}) };
   if (entry.scanFoodType === 'home_meal' || entry.scanFoodType === 'mixed') {
@@ -539,7 +551,7 @@ function entryEstimate(entry: FoodLog, index: CatalogueIndex): EntryEstimate {
     byIndex = new WeakMap();
     ENTRY_ESTIMATE_CACHE.set(entry, byIndex);
   }
-  byIndex.set(index, resolved);
+  byIndex.set(catalogue, resolved);
   return resolved;
 }
 
@@ -547,11 +559,13 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
   // A fresh or empty day has no ingredients to match. Do not build its
   // full offline alias index just to render the empty summary.
   let index: CatalogueIndex | undefined;
+  const key = catalogue.length ? catalogue : EMPTY_CATALOGUE;
+  const getIndex = () => index ??= catalogueIndex(key);
   const totals = new Map<NutrientKey, number>();
   const coverageTotals = new Map<NutrientKey, number>();
   let matched = 0;
   for (const entry of entries) {
-    const { values, coverage, hasValues } = entryEstimate(entry, index ??= catalogueIndex(catalogue));
+    const { values, coverage, hasValues } = entryEstimate(entry, key, getIndex);
     if (hasValues) matched += 1;
     for (const target of MICRO_TARGETS) {
       const value = values[target.key];

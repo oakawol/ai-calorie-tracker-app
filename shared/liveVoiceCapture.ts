@@ -31,7 +31,11 @@ export function beginLiveVoiceCapture(deps: LiveCaptureDeps): LiveVoiceCapture |
   let initializeIssued = false;
   let closeJob: Promise<void> | null = null;
   const isCurrent = () => !closed && deps.stillCurrent();
-  const setup = (async (): Promise<CoachVoiceInitializeResult | 'cancelled'> => {
+  // Permission and old-playback waits do not configure this capture's engine.
+  // Abandon those waits on close, but never release an issued native transition early.
+  let abandonPreflight!: (result: 'cancelled') => void;
+  const preflightClosed = new Promise<'cancelled'>(resolve => { abandonPreflight = resolve; });
+  const initializing = (async (): Promise<CoachVoiceInitializeResult | 'cancelled'> => {
     await lease.ready;
     if (!isCurrent()) return 'cancelled';
     const result = await initializeCoachVoiceAudio({
@@ -53,9 +57,11 @@ export function beginLiveVoiceCapture(deps: LiveCaptureDeps): LiveVoiceCapture |
     });
     return isCurrent() ? result : 'cancelled';
   })();
+  const setup = Promise.race([initializing, preflightClosed]);
   const close = () => {
     if (closeJob) return closeJob;
     closed = true;
+    if (!modeIssued) abandonPreflight('cancelled');
     if (initializeIssued) {
       try { deps.interrupt(); } catch { /* engine may not be ready */ }
     }

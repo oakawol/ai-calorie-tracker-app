@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -68,43 +68,64 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const busyTokenRef = useRef(0);
   const accountRef = useRef(account);
   accountRef.current = account;
-  async function refreshBackgroundSteps(targetAccount = account) {
-    const status = await getBackgroundStepsStatus(targetAccount).catch(() => null);
-    if (accountRef.current === targetAccount) setBackgroundSteps(status);
-  }
+  // A permission dialog can foreground the app while its action is still
+  // settling. Let the newest observation win, not the last promise to finish.
+  const healthRead = useRef(0);
+  const stepsRead = useRef(0);
+  const lastHealthResult = useRef(0);
+  const lastStepsResult = useRef(0);
+  const refreshBackgroundSteps = useCallback(async (targetAccount: typeof account) => {
+    const read = ++stepsRead.current;
+    try {
+      const next = await getBackgroundStepsStatus(targetAccount);
+      if (read > lastStepsResult.current && accountRef.current === targetAccount) {
+        lastStepsResult.current = read;
+        setBackgroundSteps(next);
+      }
+    } catch { /* Keep the last known state until a successful refresh. */ }
+  }, []);
+  const refreshHealth = useCallback(async (targetAccount: typeof account, reportError = false) => {
+    const read = ++healthRead.current;
+    try {
+      const next = await getHealthStatus(targetAccount);
+      if (read > lastHealthResult.current && accountRef.current === targetAccount) {
+        lastHealthResult.current = read;
+        setHealth(next);
+      }
+    } catch (e) {
+      if (reportError && read === healthRead.current && accountRef.current === targetAccount) {
+        setMessage(e instanceof Error ? e.message : 'Please try again.');
+      }
+    }
+  }, []);
+  const invalidateStatusReads = useCallback(() => {
+    lastHealthResult.current = ++healthRead.current;
+    lastStepsResult.current = ++stepsRead.current;
+  }, []);
+  const publishHealth = (next: HealthStatus) => {
+    lastHealthResult.current = ++healthRead.current;
+    setHealth(next);
+  };
 
-  // Account change reloads everything. A settings change only re-reads the
-  // reminder state, without blanking health and background status back to
-  // Checking on every sound or unit change in Settings.
   useEffect(() => {
-    let active = true;
     setReminders(null);
     setHealth(null);
     setBackgroundSteps(null);
     setMessage('');
     if (busyRef.current?.owner !== account) busyRef.current = null;
     setBusy(busyRef.current !== null);
-    void getBackgroundStepsStatus(account).then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
-    void getHealthStatus(account)
-      .then(h => { if (active) setHealth(h); })
-      .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
-    return () => { active = false; };
-  }, [account]);
-  // Returning from Health Connect or Apple Health settings must
-  // show fresh permission status, not the cached Connected pill.
-  useEffect(() => {
+    void refreshBackgroundSteps(account);
+    void refreshHealth(account, true);
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
-      const targetAccount = account;
-      void getHealthStatus(targetAccount)
-        .then(status => { if (accountRef.current === targetAccount) setHealth(status); })
-        .catch(() => undefined);
-      void refreshBackgroundSteps(targetAccount);
+      void refreshHealth(account);
+      void refreshBackgroundSteps(account);
     });
-    return () => subscription.remove();
-  // refreshBackgroundSteps reads the current account each call.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account]);
+    return () => {
+      invalidateStatusReads();
+      subscription.remove();
+    };
+  }, [account, invalidateStatusReads, refreshBackgroundSteps, refreshHealth]);
   const { wakingTime, sleepingTime, reminderFrequency, automaticReminders } = n.appSettings;
   useEffect(() => {
     let active = true;
@@ -122,7 +143,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
   async function act(fn: (isCurrent: () => boolean) => Promise<void>) {
     const owner = account;
-    if (busyRef.current?.owner === owner) return;
+    if (busyRef.current && busyRef.current.owner === owner) return;
     const token = busyTokenRef.current + 1;
     busyTokenRef.current = token;
     busyRef.current = { owner, token };
@@ -156,6 +177,14 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       .catch(() => undefined);
   };
 
+  const scheduleLabel = useMemo(() => {
+    const plan = reminderPlan(wakingTime, reminderFrequency, sleepingTime);
+    return plan.length
+      ? `${plan.map(item => `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`).join(', ')}. Based on waking time and frequency.`
+      : 'No reminder time fits in your day. Change your waking time in Settings first.';
+  }, [wakingTime, reminderFrequency, sleepingTime]);
+  const defaultPrioritySaved = n.appSettings.healthSourcePriority?.length === DEFAULT_PRIORITY.length
+    && DEFAULT_PRIORITY.every((source, i) => n.appSettings.healthSourcePriority[i] === source);
   const backgroundOn = backgroundSteps?.enabled === true;
   const notificationLabel = backgroundSteps === null
     ? 'Checking'
@@ -184,7 +213,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           title="Meal and water reminders"
           pill={<StatusPill label={reminders?.enabled ? 'On' : 'Off'} tone={reminders?.enabled ? 'good' : 'neutral'} />}
         />
-        <Text style={s.sub}>{(() => { const plan = reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime); return plan.length ? `${plan.map(item => `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`).join(', ')}. Based on waking time and frequency.` : 'No reminder time fits in your day. Change your waking time in Settings first.'; })()}</Text>
+        <Text style={s.sub}>{scheduleLabel}</Text>
         <Button
           title={reminders?.enabled ? 'Turn off reminders' : 'Turn on reminders'}
           secondary
@@ -222,7 +251,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
             onPress={() => void act(async (isCurrent) => {
               const nextHealth = health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account);
               if (!isCurrent()) return;
-              setHealth(nextHealth);
+              publishHealth(nextHealth);
               // Connect resumes and disconnect pauses background steps.
               // Its status rows must be read again right after.
               await refreshBackgroundSteps(account);
@@ -231,7 +260,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
               if (nextHealth.enabled && n.profile.onboardingCompleted && isCurrent()) await n.syncHealth();
             })}
           />
-          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async (isCurrent) => { await n.syncHealth(); if (!isCurrent()) return; const nextHealth = await getHealthStatus(account); if (isCurrent()) setHealth(nextHealth); })} />}
+          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(async (isCurrent) => { await n.syncHealth(); if (!isCurrent()) return; await refreshHealth(account, true); })} />}
         </View>
         {Platform.OS === 'android' && health?.available && (
           <Button title="Manage permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />
@@ -239,7 +268,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         {Platform.OS === 'ios' && health?.enabled && health.partial && (
           // A clean review forces one full sync right away.
           // Meals saved in part then gain their missing parts.
-          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async (isCurrent) => { const nextHealth = await requestHealthAccess(account); if (!isCurrent()) return; setHealth(nextHealth); await refreshBackgroundSteps(account); if (nextHealth.enabled && !nextHealth.partial && isCurrent()) await n.syncHealth(); })} />
+          <Button title="Review permissions" secondary disabled={busy} onPress={() => void act(async (isCurrent) => { const nextHealth = await requestHealthAccess(account); if (!isCurrent()) return; publishHealth(nextHealth); await refreshBackgroundSteps(account); if (nextHealth.enabled && !nextHealth.partial && isCurrent()) await n.syncHealth(); })} />
         )}
       </InnerCard>
 
@@ -332,7 +361,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           </View>
           );
         })}
-        <FeedbackPressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); const owner = account; void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; }).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+        <FeedbackPressable accessibilityLabel="Reset health source priority" disabled={defaultPrioritySaved} onPress={() => { if (defaultPrioritySaved) return; void hapticTabSelect(); const owner = account; void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => { if (accountRef.current === owner) return n.syncHealth(); return undefined; }).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, opacity: defaultPrioritySaved ? 0.45 : 1 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
         </FeedbackPressable>

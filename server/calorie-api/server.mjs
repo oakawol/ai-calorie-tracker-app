@@ -4430,13 +4430,19 @@ function chatHistoryPage(userId, { limit = 20, conversationId = null, before = 0
   const safeBefore = safeCursorInt(before);
   // Cursor by row, not only by millisecond: a user turn and its reply often
   // share created_at, and a time-only cursor skips tied rows forever.
-  const cursor = beforeId
-    ? db.prepare('SELECT created_at, rowid FROM chat_history WHERE user_id = ? AND id = ?').get(userId, String(beforeId).slice(0, 100))
+  const previous = beforeId
+    ? db.prepare('SELECT created_at, rowid, conversation_id FROM chat_history WHERE user_id = ? AND id = ?').get(userId, String(beforeId).slice(0, 100))
     : null;
+  // /chat/history resolves the latest conversation on every request; another
+  // conversation may have become latest since the client received its cursor.
+  // Neither half of a known old conversation's cursor belongs to this one.
+  const differentConversation = previous && conversationId && previous.conversation_id !== conversationId;
+  const cursor = differentConversation ? null : previous;
+  const useTimestamp = !differentConversation && safeBefore > 0;
   const cursorClause = cursor
     ? ' AND (created_at < ? OR (created_at = ? AND rowid < ?))'
-    : safeBefore > 0 ? ' AND created_at < ?' : '';
-  const cursorArgs = cursor ? [cursor.created_at, cursor.created_at, cursor.rowid] : safeBefore > 0 ? [safeBefore] : [];
+    : useTimestamp ? ' AND created_at < ?' : '';
+  const cursorArgs = cursor ? [cursor.created_at, cursor.created_at, cursor.rowid] : useTimestamp ? [safeBefore] : [];
   const raw = conversationId
     ? db.prepare(`SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ?${cursorClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
         .all(userId, conversationId, ...cursorArgs, safeLimitValue + 1)
@@ -4459,6 +4465,13 @@ function chatHistoryPage(userId, { limit = 20, conversationId = null, before = 0
   });
   return { messages, hasMore };
 }
+function hasCoachUserTurn(userId, conversationId, exceptId = null) {
+  // Automatic titles depend on existence, not the total number of turns.
+  const sql = "SELECT 1 FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'";
+  return Boolean(exceptId === null
+    ? db.prepare(sql + ' LIMIT 1').get(userId, conversationId)
+    : db.prepare(sql + ' AND id != ? LIMIT 1').get(userId, conversationId, exceptId));
+}
 function chatHistoryRows(userId, limit = 60, conversationId = null) {
   return chatHistoryPage(userId, { limit, conversationId }).messages;
 }
@@ -4476,8 +4489,10 @@ function saveChatTurn(userId, role, content, clientMessageId = null, conversatio
   // Keep the newest 100 messages inside this conversation only, so a busy
   // conversation never deletes messages from an older one.
   if (conversationId) {
-    db.prepare(`DELETE FROM chat_history WHERE user_id = ? AND conversation_id = ? AND id NOT IN (
-      SELECT id FROM chat_history WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100
+    // The retained keys are used only inside this statement. Keeping integer
+    // rowids avoids fetching and comparing up to 100 opaque message ids.
+    db.prepare(`DELETE FROM chat_history WHERE user_id = ? AND conversation_id = ? AND rowid NOT IN (
+      SELECT rowid FROM chat_history WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100
     )`).run(userId, conversationId, userId, conversationId);
   }
   return row;
@@ -6990,6 +7005,18 @@ function cappedMusicThumbnailUrl(value) {
 function musicQueueRows(roomId) {
   return db.prepare('SELECT * FROM room_music_queue WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId);
 }
+// Keep the queue row, invite metadata and visible playback version together.
+function commitMusicQueueChange(change) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = change();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
 function musicStateRow(roomId) {
   let row = db.prepare('SELECT * FROM room_music_state WHERE room_id = ?').get(roomId);
   if (!row) {
@@ -7060,11 +7087,11 @@ function musicRecipientCount(roomId, exceptUserId = null) {
 }
 // One context for repair plus payload: queue, state row and members
 // are read once and reused, instead of each step re-querying them.
-function musicContext(room) {
+function musicContext(room, knownQueue = null) {
   const row = musicStateRow(room.id);
   return {
     members: roomMembers(room.id),
-    queueRows: musicQueueRows(room.id),
+    queueRows: knownQueue ?? musicQueueRows(room.id),
     row,
     state: musicStateShape(row),
     onlineIds: null,
@@ -7294,11 +7321,10 @@ function broadcastRoomUserExit(room, cleanup, options = {}) {
   if (cleanup.musicChanged || cleanup.ownerChanged || options.forceMusic) broadcastMusic(room);
 }
 async function addMusicSong(room, member, input, songOverride = null, user = null) {
-  repairMusicSession(room);
+  const initialQueueCount = repairMusicSession(room).queueRows.length;
   const songId = parseSaavnSongId(typeof input === 'string' ? input : (songOverride?.songId || ''));
   if (!songId) return { error: 'Search for a song or paste a valid JioSaavn link.' };
-  const existing = musicQueueRows(room.id);
-  if (existing.length >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
+  if (initialQueueCount >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
   const inlineStreamUrl = normalizeMusicUrl(songOverride?.streamUrl);
   const hasInlineStream = songOverride
     && inlineStreamUrl
@@ -7324,10 +7350,6 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     || (user && !sessionStillExists(user))) {
     return { error: 'Sign in again.' };
   }
-  const queueBeforeAdd = musicQueueRows(room.id);
-  if (queueBeforeAdd.length >= MUSIC_QUEUE_MAX) {
-    return { error: 'The queue is full. Remove some songs first.' };
-  }
   const item = {
     id: crypto.randomUUID(),
     room_id: room.id,
@@ -7341,38 +7363,46 @@ async function addMusicSong(room, member, input, songOverride = null, user = nul
     added_by_name: memberName(member),
     created_at: now(),
   };
-  db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, stream_url, duration_ms, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.stream_url, item.duration_ms, item.added_by, item.added_by_name, item.created_at);
-  const state = musicStateShape(musicStateRow(room.id));
-  // Adding to the queue only starts playback for the first song
-  // in an empty queue. After a reset or after the last song
-  // finished, the queue still holds songs and no current song:
-  // a queue add there must stay a queue add, not restart playback
-  // with the new song or claim the host seat. Play now goes
-  // through the request route and sets both itself.
-  const startsPlayback = !state.currentQueueId && queueBeforeAdd.length === 0;
-  if (!state.hostUserId && (startsPlayback || state.currentQueueId)) state.hostUserId = member.user_id;
-  if (startsPlayback) {
-    state.currentQueueId = item.id;
-    state.status = 'playing';
-    state.positionMs = 0;
-    state.updatedAt = now();
-    state.durationMs = item.duration_ms || 0;
-  }
-  saveMusicState(room.id, state);
-  return { item };
+  return commitMusicQueueChange(() => {
+    // Other users may have queued a song during the metadata lookup.
+    const queueCount = db.prepare('SELECT COUNT(*) AS count FROM room_music_queue WHERE room_id = ?').get(room.id).count;
+    if (queueCount >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
+    db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, stream_url, duration_ms, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.stream_url, item.duration_ms, item.added_by, item.added_by_name, item.created_at);
+    const row = musicStateRow(room.id);
+    const state = musicStateShape(row);
+    // Adding to the queue only starts playback for the first song
+    // in an empty queue. After a reset or after the last song
+    // finished, the queue still holds songs and no current song:
+    // a queue add there must stay a queue add, not restart playback
+    // with the new song or claim the host seat. Play now goes
+    // through the request route and sets both itself.
+    const startsPlayback = !state.currentQueueId && queueCount === 0;
+    if (!state.hostUserId && (startsPlayback || state.currentQueueId)) state.hostUserId = member.user_id;
+    if (startsPlayback) {
+      state.currentQueueId = item.id;
+      state.status = 'playing';
+      state.positionMs = 0;
+      state.updatedAt = now();
+      state.durationMs = item.duration_ms || 0;
+    }
+    saveMusicState(room.id, state, row);
+    return { item };
+  });
 }
 
 async function sendPush(messages) {
+  const sentAt = now();
   return sendPushMessages(messages, {
     logAll: true,
     deleteToken: token => {
-      db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token);
-      db.prepare('DELETE FROM expo_push_receipts WHERE token = ?').run(token);
+      // A new registration can land while the provider reply is in flight.
+      db.prepare('DELETE FROM push_tokens WHERE token = ? AND updated_at < ?').run(token, sentAt);
+      db.prepare('DELETE FROM expo_push_receipts WHERE token = ? AND created_at < ?').run(token, sentAt);
     },
     onExpoTickets: rows => {
       const insert = db.prepare('INSERT OR REPLACE INTO expo_push_receipts (ticket_id, token, created_at) VALUES (?, ?, ?)');
-      for (const row of rows) insert.run(row.ticketId, row.token, now());
+      for (const row of rows) insert.run(row.ticketId, row.token, sentAt);
     },
   });
 }
@@ -7401,9 +7431,15 @@ async function runExpoReceiptCleanup() {
     expoReceiptSweepCursor = hasMore ? { until, createdAt: last.created_at, seq: last.seq } : null;
     if (!rows.length) return;
     const done = await checkExpoReceipts(rows, {
-      deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
+      deleteToken: (token, receipt) => db.prepare('DELETE FROM push_tokens WHERE token = ? AND updated_at < ?')
+        .run(token, receipt.created_at),
     });
-    for (const ticketId of done) db.prepare('DELETE FROM expo_push_receipts WHERE ticket_id = ?').run(ticketId);
+    // One indexed delete per chunk instead of an autocommit per ticket.
+    // Provider ticket IDs uniquely identify a delivery, not a device.
+    for (let i = 0; i < done.length; i += 200) {
+      const ids = done.slice(i, i + 200);
+      db.prepare(`DELETE FROM expo_push_receipts WHERE ticket_id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+    }
   } finally {
     expoReceiptSweepRunning = false;
   }
@@ -9646,7 +9682,8 @@ function recordCoachVoiceSeconds(day, userId, seconds) {
 }
 function saveVoiceTranscript(userId, conversationId, role, content, clientMessageId) {
   if (coachSavingDisabledUsers.has(userId) || !userStillExists(userId)) return null;
-  if (!getChatConversation(userId, conversationId)) return null;
+  const initialConversation = getChatConversation(userId, conversationId);
+  if (!initialConversation) return null;
   const clean = normalizeVoiceCaption(cleanVoiceText(content, 4000));
   if (!clean) return null;
   const existing = db.prepare('SELECT id, content, created_at FROM chat_history WHERE user_id = ? AND client_message_id = ?').get(userId, clientMessageId);
@@ -9655,11 +9692,9 @@ function saveVoiceTranscript(userId, conversationId, role, content, clientMessag
     if (merged !== existing.content) {
       db.prepare('UPDATE chat_history SET content = ? WHERE id = ? AND user_id = ?').run(merged, existing.id, userId);
       const conversation = getChatConversation(userId, conversationId);
-      const otherUserTurns = role === 'user'
-        ? db.prepare("SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user' AND id != ?").get(userId, conversationId, existing.id).count
-        : 1;
-      const topic = role === 'user' && conversation && !conversation.title_locked && otherUserTurns === 0
+      const topic = role === 'user' && conversation && !conversation.title_locked
         && (conversation.title === CHAT_DEFAULT_TITLE || conversation.title === chatTopicTitle(existing.content))
+        && !hasCoachUserTurn(userId, conversationId, existing.id)
         ? chatTopicTitle(merged)
         : '';
       db.prepare('UPDATE chat_conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?')
@@ -9670,13 +9705,12 @@ function saveVoiceTranscript(userId, conversationId, role, content, clientMessag
       clientMessageId, conversationId,
     };
   }
-  const priorUserTurns = role === 'user'
-    ? db.prepare("SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'").get(userId, conversationId).count
-    : 1;
+  const canAutoTitle = role === 'user' && initialConversation.title === CHAT_DEFAULT_TITLE
+    && !initialConversation.title_locked && !hasCoachUserTurn(userId, conversationId);
   const row = saveChatTurn(userId, role, clean, clientMessageId, conversationId);
   if (!row) return null;
   const conversation = getChatConversation(userId, conversationId);
-  const title = role === 'user' && conversation?.title === CHAT_DEFAULT_TITLE && !conversation.title_locked && priorUserTurns === 0
+  const title = canAutoTitle && conversation?.title === CHAT_DEFAULT_TITLE && !conversation.title_locked
     ? chatTopicTitle(clean) || conversation.title
     : conversation?.title;
   if (conversation) {
@@ -11152,8 +11186,14 @@ function videoUploadPartUrls(req, row, token) {
   ));
 }
 function deleteVideoUploadFiles(uploadId) {
-  try { fs.rmSync(videoUploadDirectory(uploadId), { recursive: true, force: true }); } catch {}
+  try {
+    fs.rmSync(videoUploadDirectory(uploadId), { recursive: true, force: true });
+    return true;
+  } catch { return false; }
 }
+// A storage error must retain the durable cleanup record without blocking
+// every later expired upload behind the same full batch on each sweep.
+let videoUploadPurgeCursor = null;
 function cleanupExpiredVideoUploads() {
   const at = now();
   const staleProcessing = db.prepare(`
@@ -11173,14 +11213,21 @@ function cleanupExpiredVideoUploads() {
     deleteVideoUploadFiles(row.id);
     db.prepare("UPDATE room_video_uploads SET state = 'expired', received_json = '[]', part_hashes_json = '{}', updated_at = ? WHERE id = ?").run(at, row.id);
   }
-  const oldRows = db.prepare(`
-    SELECT id FROM room_video_uploads
+  const cutoff = at - 30 * 86400000;
+  const oldBatch = (cursor) => db.prepare(`
+    SELECT id, updated_at, rowid AS seq FROM room_video_uploads
     WHERE state IN ('expired', 'cancelled', 'failed', 'complete') AND updated_at <= ?
-    ORDER BY updated_at ASC LIMIT 100`).all(at - 30 * 86400000);
+      ${cursor ? 'AND (updated_at, rowid) > (?, ?)' : ''}
+    ORDER BY updated_at ASC, rowid ASC LIMIT 100`).all(cutoff, ...(cursor ? [cursor.updated_at, cursor.seq] : []));
+  let oldRows = oldBatch(videoUploadPurgeCursor);
+  if (!oldRows.length && videoUploadPurgeCursor) oldRows = oldBatch(null);
+  let skipped = false;
   for (const row of oldRows) {
-    deleteVideoUploadFiles(row.id);
+    if (videoUploadCompleteLocks.has(row.id) || !deleteVideoUploadFiles(row.id)) { skipped = true; continue; }
     db.prepare('DELETE FROM room_video_uploads WHERE id = ?').run(row.id);
   }
+  videoUploadPurgeCursor = oldRows.length === 100 && (skipped || videoUploadPurgeCursor)
+    ? oldRows[oldRows.length - 1] : null;
 }
 const videoUploadCompleteLocks = new Map();
 async function completeVideoUpload(row, user) {
@@ -11820,10 +11867,19 @@ const server = http.createServer(async (req, res) => {
         }
         if (!inviteCode) return json(res, 503, { error: 'A room invite code could not be made. Try again.' });
         const room = { id: crypto.randomUUID(), name, invite_code: inviteCode, owner_id: user.id, created_at: now() };
-        db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
-        const creatorName = cleanDisplayName(body.displayName, user.email);
-        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
-          .run(room.id, user.id, creatorName, joinNicknameFallback(creatorName, []), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
+        // A storage error during membership creation must not publish an
+        // inviteable room without its owner. Both writes are synchronous.
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
+          const creatorName = cleanDisplayName(body.displayName, user.email);
+          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
+            .run(room.id, user.id, creatorName, joinNicknameFallback(creatorName, []), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
+          db.exec('COMMIT');
+        } catch (error) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw error;
+        }
         return json(res, 201, { room: roomSummary(room, user.id, foregroundUserIds()) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
@@ -11882,15 +11938,17 @@ const server = http.createServer(async (req, res) => {
           // One profile name lands in every room. Reject a name
           // another member is already shown as, or the reserved
           // mention name, instead of creating ambiguous senders.
-          const roomMemberLists = ownRows.map(row => roomMembers(row.room_id));
+          const roomMemberLists = membersByRoomIds(ownRows.map(row => row.room_id)).values();
           const problem = profileNameProblem(displayName, roomMemberLists, user.id);
           if (problem === 'reserved') return json(res, 400, { error: 'That name is reserved. Choose another name.' });
           if (problem === 'duplicate') return json(res, 409, { error: 'That name is already used in one of your rooms. Choose another name.' });
         }
         const changed = ownRows.some(row => row.display_name !== displayName || (row.avatar_id || null) !== avatarId);
-        db.prepare('UPDATE room_members SET display_name = ?, avatar_id = ? WHERE user_id = ?')
-          .run(displayName, avatarId, user.id);
-        if (changed) broadcastPresenceAllRooms(user.id);
+        if (changed) {
+          db.prepare('UPDATE room_members SET display_name = ?, avatar_id = ? WHERE user_id = ?')
+            .run(displayName, avatarId, user.id);
+          broadcastPresenceAllRooms(user.id);
+        }
         return json(res, 200, { ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/push-token') {
@@ -12701,23 +12759,19 @@ const server = http.createServer(async (req, res) => {
           const rows = musicQueueRows(musicRoomId);
           const target = rows.find(row => row.id === musicQueueId);
           if (!target) return json(res, 404, { error: 'That song was not found in the queue.' });
-          repairMusicSession(room);
-          const state = musicStateShape(musicStateRow(musicRoomId));
+          const { state, row } = repairMusicSession(room, musicContext(room, rows));
           if (target.added_by !== user.id && !canControlMusic(room, state, user.id)) {
             return json(res, 403, { error: 'Only the person who added the song or the host can remove it.' });
           }
           const repaired = repairMusicStateAfterRemoval(state, musicQueueId, rows.map(row => row.id), now(), Object.fromEntries(rows.map(row => [row.id, row.duration_ms || 0])));
-          db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
-          db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ? AND queue_id = ?)').run(musicRoomId, musicQueueId);
-          db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
-          db.prepare('DELETE FROM room_music_queue WHERE id = ? AND room_id = ?').run(musicQueueId, musicRoomId);
-          // The delete above bound the queue id as the room id too,
-          // so no row ever matched and removal silently did nothing.
-          // Removing a non current song also left repaired.changed
-          // false and the version unmoved. Every removal now deletes
-          // the row and bumps the version exactly once.
-          if (repaired.changed) saveMusicState(musicRoomId, repaired.state);
-          else bumpMusicVersion(musicRoomId);
+          commitMusicQueueChange(() => {
+            db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
+            db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ? AND queue_id = ?)').run(musicRoomId, musicQueueId);
+            db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
+            db.prepare('DELETE FROM room_music_queue WHERE id = ? AND room_id = ?').run(musicQueueId, musicRoomId);
+            if (repaired.changed) saveMusicState(musicRoomId, repaired.state, row);
+            else bumpMusicVersion(musicRoomId);
+          });
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'request' && req.method === 'POST') {
@@ -14453,16 +14507,15 @@ const server = http.createServer(async (req, res) => {
               if (existingConversation) throw new ScannerError(404, deletedChatBody.error, deletedChatBody.code);
               throw new ScannerError(401, 'Sign in again.', 'session_gone');
             }
-            const priorUserTurns = db.prepare(
-              "SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'",
-            ).get(user.id, conversation.id).count;
+            const canAutoTitle = conversation.title === CHAT_DEFAULT_TITLE && !conversation.title_locked
+              && !hasCoachUserTurn(user.id, conversation.id);
             if (!sessionStillExists(user)) throw new ScannerError(401, 'Sign in again.', 'session_gone');
             const userTurn = saveChatTurn(user.id, 'user', storedUserContent, clientMessageId || null, conversation.id);
             const assistantTurn = userTurn
               ? saveChatTurn(user.id, 'assistant', reply, clientMessageId ? `${clientMessageId}:reply` : null, conversation.id)
               : null;
             if (!userTurn || !assistantTurn) throw new ScannerError(401, 'Sign in again.', 'session_gone');
-            const title = conversation.title === CHAT_DEFAULT_TITLE && !conversation.title_locked && priorUserTurns === 0
+            const title = canAutoTitle
               ? (memoryAction?.status === 'blocked' ? 'Coach memory' : chatTopicTitle(message) || (image ? 'Photo chat' : conversation.title))
               : conversation.title;
             db.prepare('UPDATE chat_conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?')

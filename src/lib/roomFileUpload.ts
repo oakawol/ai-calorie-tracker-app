@@ -1,3 +1,5 @@
+import { runUntilInterrupted } from './requestDeadline';
+
 // Streaming upload for queued chat files.
 // The native task reads the file itself and sends raw bytes
 // with progress so a large document or audio file or queued
@@ -93,46 +95,72 @@ async function defaultFileExists(fileUri: string): Promise<boolean> {
   return new File(fileUri).exists !== false;
 }
 
-function uploadWithRequest(
+async function uploadWithRequest(
   input: RoomFileUploadInput,
   readFileBytes: (fileUri: string) => Promise<ArrayBuffer>,
+  signal: AbortSignal,
+  check: () => void,
 ): Promise<Record<string, unknown>> {
-  return readFileBytes(input.fileUri).catch(error => {
+  check();
+  const bytes = await readFileBytes(input.fileUri).catch(error => {
     if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
     throw error;
-  }).then(bytes => new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', input.url);
-    xhr.timeout = input.timeoutMs;
-    for (const [name, value] of Object.entries(input.headers)) xhr.setRequestHeader(name, value);
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable && event.total > 0) input.onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      try {
-        resolve(parseUploadBody(xhr.responseText, xhr.status, input.messages.failed));
-      } catch (error) {
-        reject(error);
-      }
-    };
-    xhr.onerror = () => reject(uploadError(input.messages.unreachable));
-    xhr.onabort = () => reject(uploadError(input.messages.cancelled));
-    xhr.ontimeout = () => reject(uploadError(input.messages.timedOut));
-    xhr.send(bytes);
-  }));
+  });
+  // A local/content URI reader can resolve after the queue has already retried.
+  check();
+  const xhr = new XMLHttpRequest();
+  const abort = () => { try { xhr.abort(); } catch { /* already closed */ } };
+  try {
+    return await new Promise<Record<string, unknown>>((resolve, reject) => {
+      xhr.open('POST', input.url);
+      xhr.timeout = input.timeoutMs;
+      for (const [name, value] of Object.entries(input.headers)) xhr.setRequestHeader(name, value);
+      xhr.upload.onprogress = event => {
+        if (!signal.aborted && event.lengthComputable && event.total > 0) input.onProgress(event.loaded / event.total);
+      };
+      xhr.onload = () => {
+        try {
+          check();
+          resolve(parseUploadBody(xhr.responseText, xhr.status, input.messages.failed));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      xhr.onerror = () => reject(uploadError(input.messages.unreachable));
+      xhr.onabort = () => reject(uploadError(input.messages.cancelled));
+      xhr.ontimeout = () => reject(uploadError(input.messages.timedOut));
+      signal.addEventListener('abort', abort, { once: true });
+      xhr.send(bytes);
+    });
+  } finally {
+    signal.removeEventListener('abort', abort);
+    xhr.upload.onprogress = null;
+  }
 }
 
 export async function uploadRoomFile(
   input: RoomFileUploadInput,
   deps: RoomFileUploadDeps = {},
 ): Promise<Record<string, unknown>> {
+  // One deadline covers metadata lookup, local byte reads, native dispatch,
+  // and compatibility fallback; switching transports never restarts it.
+  return runUntilInterrupted((signal, check) => uploadWithTransport(input, deps, signal, check),
+    input.timeoutMs, undefined, input.messages.timedOut);
+}
+
+async function uploadWithTransport(
+  input: RoomFileUploadInput,
+  deps: RoomFileUploadDeps,
+  signal: AbortSignal,
+  check: () => void,
+): Promise<Record<string, unknown>> {
   const readFileBytes = deps.readFileBytes ?? defaultReadFileBytes;
-  // Only a plain local file can stream through the native task.
-  // Web blobs and content links keep the old request path.
-  if (!input.fileUri.startsWith('file://')) return uploadWithRequest(input, readFileBytes);
+  const fallback = () => uploadWithRequest(input, readFileBytes, signal, check);
+  if (!input.fileUri.startsWith('file://')) return fallback();
   const legacy = await (deps.loadLegacy ?? defaultLoadLegacy)().catch(() => null);
+  check();
   if (!legacy?.createUploadTask || !legacy.FileSystemUploadType || !legacy.FileSystemSessionType) {
-    return uploadWithRequest(input, readFileBytes);
+    return fallback();
   }
   let expectedBytes: number | undefined;
   if (deps.fileExists) {
@@ -140,6 +168,7 @@ export async function uploadRoomFile(
     if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
   } else if (deps.fileSize) {
     expectedBytes = await deps.fileSize(input.fileUri).catch(() => 0);
+    check();
     if (expectedBytes <= 0) {
       const exists = await defaultFileExists(input.fileUri).catch(() => true);
       if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
@@ -148,10 +177,12 @@ export async function uploadRoomFile(
     const exists = await defaultFileExists(input.fileUri).catch(() => true);
     if (!exists) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
   }
+  check();
   if (expectedBytes === undefined) {
     expectedBytes = await (deps.fileSize ?? defaultFileSize)(input.fileUri).catch(() => 0);
   }
-  let timedOut = false;
+  check();
+  let active = true;
   let task: LegacyUploadTask;
   try {
     task = legacy.createUploadTask(
@@ -164,44 +195,40 @@ export async function uploadRoomFile(
         headers: input.headers,
       },
       data => {
+        if (!active || signal.aborted) return;
         const total = data.totalBytesExpectedToSend > 0 ? data.totalBytesExpectedToSend : expectedBytes;
         if (total > 0) input.onProgress(Math.min(1, Math.max(0, data.totalBytesSent / total)));
       },
     );
   } catch (error) {
     if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
-    return uploadWithRequest(input, readFileBytes);
+    return fallback();
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => {
+    try { void task.cancelAsync().catch(() => undefined); } catch { /* already closed */ }
+  };
+  let result: LegacyUploadResult | undefined | null;
   try {
-    const result = await Promise.race([
-      task.uploadAsync(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          try {
-            void task.cancelAsync().catch(() => undefined);
-          } catch {
-            // Native cancellation can throw synchronously; still reject the timeout race.
-          }
-          reject(uploadError(input.messages.timedOut));
-        }, input.timeoutMs);
-      }),
-    ]);
-    if (!result) throw uploadError(timedOut ? input.messages.timedOut : input.messages.cancelled);
-    return parseUploadBody(result.body, result.status, input.messages.failed);
+    signal.addEventListener('abort', abort, { once: true });
+    result = await task.uploadAsync();
+    check();
   } catch (error) {
-    if (timedOut) throw uploadError(input.messages.timedOut);
+    active = false;
+    signal.removeEventListener('abort', abort);
+    check();
     if (error instanceof Error && (error as { status?: number }).status !== undefined) throw error;
     if (isMissingLocalFileError(error)) throw uploadError(MISSING_LOCAL_FILE_MESSAGE);
     // An older native binary without the upload task fails
     // before any byte is sent so the old request is safe here.
     const detail = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? '');
     if (/unavailability|uploadTaskStartAsync|not available/i.test(detail)) {
-      return uploadWithRequest(input, readFileBytes);
+      return fallback();
     }
     throw uploadError(input.messages.unreachable);
   } finally {
-    if (timer) clearTimeout(timer);
+    active = false;
+    signal.removeEventListener('abort', abort);
   }
+  if (!result) throw uploadError(input.messages.cancelled);
+  return parseUploadBody(result.body, result.status, input.messages.failed);
 }
