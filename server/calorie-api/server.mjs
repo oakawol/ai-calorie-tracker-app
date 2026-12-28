@@ -13138,12 +13138,17 @@ const server = http.createServer(async (req, res) => {
         const cursorArgs = cursorMatch ? [Number(cursorMatch[1]), Number(cursorMatch[2])] : [];
         let where = 'room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)';
         if (kind === 'documents') where += " AND kind = 'document'";
-        if (kind === 'media') where += " AND kind IN ('image', 'video')";
+        if (kind === 'media') where += url.searchParams.get('photosOnly') === '1' ? " AND kind = 'image'" : " AND kind IN ('image', 'video')";
         // Links tab also carries links written in a photo or
         // video caption. The caption rides in text on that row,
         // and only the album canonical row carries it, so an
         // album link still appears once.
         if (kind === 'links') where += " AND ((kind = 'text' AND (link_preview_json IS NOT NULL OR lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')) OR (kind IN ('image', 'video') AND (lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')))";
+        // One indexed count when the shared-media grid opens. Paging never re-counts
+        // and no original/preview bytes are read for this metadata.
+        const photoTotal = kind === 'media' && !cursorMatch
+          ? db.prepare("SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)").get(roomId, user.id).count
+          : undefined;
         const scanLimit = kind === 'links' ? limit * 4 + 1 : limit + 1;
         const rows = db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE ${where}${cursorSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
           .all(roomId, user.id, ...cursorArgs, scanLimit);
@@ -13162,6 +13167,7 @@ const server = http.createServer(async (req, res) => {
         const cursorRow = hasMore ? (selected.length > limit ? pageRows[pageRows.length - 1] : rows[rows.length - 1]) : null;
         return json(res, 200, {
           items: pageRows.map(row => serializeRoomMessage(row, members, null, libraryCtx)),
+          ...(photoTotal === undefined ? {} : { photoTotal }),
           hasMore,
           nextCursor: cursorRow ? `${cursorRow.created_at}:${cursorRow._seq}` : null,
         });

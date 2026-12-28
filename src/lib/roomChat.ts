@@ -279,11 +279,15 @@ export type RoomSocketEvent =
 export const CHAT_REQUEST_TIMEOUT_MS = 30000;
 
 async function call(path: string, init: RequestInit = {}, timeoutMs = 0, knownToken?: string | null): Promise<Record<string, unknown>> {
+  if (init.signal?.aborted) throw new Error('Request cancelled.');
   const token = knownToken === undefined ? await oracleSessionToken() : knownToken;
+  if (init.signal?.aborted) throw new Error('Request cancelled.');
   if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
   let response: Response;
   let body: Record<string, unknown> = {};
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  init.signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(
     () => controller.abort(),
     timeoutMs > 0 ? timeoutMs : CHAT_REQUEST_TIMEOUT_MS,
@@ -306,6 +310,7 @@ async function call(path: string, init: RequestInit = {}, timeoutMs = 0, knownTo
     throw new Error('Your message could not reach the Oakawol server. Check your internet connection.');
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener('abort', abort);
   }
   if (!response.ok) {
     throw Object.assign(
@@ -1275,14 +1280,17 @@ export async function roomLibrary(
   roomId: string,
   kind: RoomLibraryKind,
   cursor?: string | null,
-): Promise<{ items: RoomMessage[]; hasMore: boolean; nextCursor: string | null }> {
+  options?: { photosOnly?: boolean; signal?: AbortSignal },
+): Promise<{ items: RoomMessage[]; hasMore: boolean; nextCursor: string | null; photoTotal?: number }> {
   const query = new URLSearchParams({ kind, limit: '30' });
   if (cursor) query.set('cursor', cursor);
-  const body = await call(`/rooms/${roomId}/library?${query.toString()}`);
+  if (kind === 'media' && options?.photosOnly) query.set('photosOnly', '1');
+  const body = await call(`/rooms/${roomId}/library?${query.toString()}`, { signal: options?.signal });
   return {
     items: (body.items as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,
     nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null,
+    photoTotal: typeof body.photoTotal === 'number' && Number.isSafeInteger(body.photoTotal) && body.photoTotal >= 0 ? body.photoTotal : undefined,
   };
 }
 

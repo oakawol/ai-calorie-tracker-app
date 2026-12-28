@@ -53,7 +53,7 @@ import { findChatTheme, premiumBubbleColors, type ChatThemeSpec } from '../../sh
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, removeRoomDownloadsForMessage, removeRoomDownloadsForRoom, clearRoomDownloadsForAccount, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, peekRoomLinkPreviewImageUri, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, pinChatRoom, pinRoomMessage, reactToMessage, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSecret, setChatSilentSend, pinChatRoom, pinRoomMessage, reactToMessage, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomLibrary, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, removeCachedRoomMediaByIdentity, evictCachedRoomThumb, evictRoomThumbCache, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, peekPendingChatRoomEntry, registerChatNotifications, setActiveChatRoom, subscribePendingChatRoom } from '../../src/services/chatNotifications';
@@ -68,6 +68,7 @@ import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import Svg, { Path } from 'react-native-svg';
 import { groupedTextBubbleCorners, showGroupedTextTail } from '../../shared/chatBubbleGeometry';
+import { appendSharedGalleryPhotos, createSharedGalleryWork, nextSharedGalleryCursor, sharedGalleryCount } from '../../shared/sharedPhotoGallery';
 import { buildViewerAlbum, viewerCanNext, viewerCanPrev, viewerControlsToggleAllowed, viewerIndex, viewerNavAllowed } from '../../shared/photoViewer';
 import { albumCanonicalMessage, albumCaptionFor, albumDisplayReactions, REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary, resolveAlbumReaction, sameAlbum, withViewerReaction, mapChangedReactionRows } from '../../shared/chatReactions';
 import { addVoiceWaveformSample, createVoiceWaveformSummary, liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress, voiceWaveformSummaryBars, type VoiceWaveformSummary } from '../../shared/voiceWaveform';
@@ -89,7 +90,7 @@ import { chatImageBubbleSize, isRoomStickerImage, isSupportedRoomImageMimeType, 
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
-import RoomProfile from '../RoomProfile';
+import RoomProfile, { type SharedPhotoGallerySeed } from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
 import ReactionBurstOverlay, { type ReactionBurstEvent } from '../ReactionBurstOverlay';
@@ -263,9 +264,18 @@ type ChatDisplayItem =
 // heavy window anchor and load older all name the same row
 // for system stacks, albums and deleted album photos.
 interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; mimeType: string; fileName: string; size?: number; width: number; height: number }
+type CapturedAccount = { accountId: string; generation: number };
+type SharedGalleryStatus = { total?: number; hasMore: boolean; loading: boolean; error: boolean };
+type SharedGallerySession = {
+  roomId: string; token: number; account: CapturedAccount;
+  items: RoomMessage[]; cursor: string | null; total?: number;
+  hasMore: boolean; loading: boolean; error: boolean;
+  controller: AbortController; warming: boolean; advanceFromId?: string; mediaWork: ReturnType<typeof createSharedGalleryWork>;
+};
 interface FullImageState {
   message: RoomMessage;
   album?: RoomMessage[];
+  gallery?: SharedGalleryStatus;
   thumbUri: string | null;
   previewUri: string | null;
   uri: string | null;
@@ -3080,6 +3090,12 @@ export default function RoomChatScreen() {
   const [joinError, setJoinError] = useState('');
   const joinShake = useStableAnimatedValue(0);
   const [fullImage, setFullImage] = useState<FullImageState | null>(null);
+  const sharedGalleryRef = useRef<SharedGallerySession | null>(null);
+  const clearSharedGallery = useCallback(() => {
+    sharedGalleryRef.current?.controller.abort();
+    sharedGalleryRef.current?.mediaWork.close();
+    sharedGalleryRef.current = null;
+  }, []);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const albumDraftSequenceRef = useRef(0);
   const [albumDraft, setAlbumDraftState] = useState<{ id: number; roomToken: number; photos: PickedAlbumPhoto[]; caption: string; sourceDraft: string; accountId: string; generation: number; roomId: string; replyToId?: string } | null>(null);
@@ -3225,7 +3241,6 @@ export default function RoomChatScreen() {
     generationAccountRef.current = accountId;
     accountGenerationRef.current += 1;
   }
-  type CapturedAccount = { accountId: string; generation: number };
   const captureAccount = useCallback((): CapturedAccount => ({
     accountId: generationAccountRef.current,
     generation: accountGenerationRef.current,
@@ -3332,7 +3347,13 @@ export default function RoomChatScreen() {
     setReactionFor(current => current?.id === messageId ? null : current);
     if (fullVideoRef.current?.message.id === messageId) setFullVideo(null);
     const viewer = fullImageRef.current;
+    const gallery = sharedGalleryRef.current;
+    if (gallery?.roomId === roomId && gallery.items.some(item => item.id === messageId)) {
+      gallery.items = gallery.items.filter(item => item.id !== messageId);
+      if (gallery.total !== undefined) gallery.total = Math.max(0, gallery.total - 1);
+    }
     if (viewer?.message.id === messageId) {
+      clearSharedGallery();
       fullImageRequestRef.current += 1;
       fullImageSaveMessageRef.current = null;
       setFullImage(null);
@@ -3343,10 +3364,10 @@ export default function RoomChatScreen() {
       setFullImageSaveError('');
     } else if (viewer?.album?.some(item => item.id === messageId)) {
       setFullImage(current => current
-        ? { ...current, album: current.album?.filter(item => item.id !== messageId) }
+        ? { ...current, album: current.album?.filter(item => item.id !== messageId), gallery: current.gallery && gallery ? { ...current.gallery, total: gallery.total } : current.gallery }
         : current);
     }
-  }, [setFullImageReply]);
+  }, [clearSharedGallery, setFullImageReply]);
   const roomsRef = useRef<ChatRoom[]>([]);
   // A system picker is part of sending media, not closing the
   // app, so the background handler below leaves secret chat
@@ -8770,6 +8791,7 @@ export default function RoomChatScreen() {
   };
 
   const closeFullImage = () => {
+    clearSharedGallery();
     fullImageRequestRef.current += 1;
     fullImageGestures.clear();
     setFullImageDiagnostics(null);
@@ -8790,6 +8812,7 @@ export default function RoomChatScreen() {
     attempt = 0,
     refresh = false,
     previewOverride?: string | null,
+    gallery?: SharedGalleryStatus,
   ) => {
     if (!activeRoom) return;
     const roomId = activeRoom.id;
@@ -8823,6 +8846,7 @@ export default function RoomChatScreen() {
     setFullImage({
       message,
       album,
+      gallery,
       thumbUri,
       previewUri,
       uri: null,
@@ -8832,7 +8856,14 @@ export default function RoomChatScreen() {
       attempt,
       usingPreview,
     });
-    const isCurrent = () => fullImageRequestRef.current === request;
+    const session = gallery ? sharedGalleryRef.current : null;
+    const isCurrent = () => fullImageRequestRef.current === request &&
+      (!session || (sharedGalleryRef.current === session && !session.controller.signal.aborted));
+    const schedule = (role: 'thumb' | 'preview' | 'original', job: () => Promise<unknown>, alreadyCached = false) => {
+      const guarded = async () => { if (isCurrent()) await job(); };
+      if (session && !alreadyCached) session.mediaWork.submit(role, guarded);
+      else void guarded();
+    };
     if (message.queued && message.localUri && localNeedsPreview) {
       setFullImage(current => current?.message.id === message.id ? {
         ...current,
@@ -8865,26 +8896,26 @@ export default function RoomChatScreen() {
       return;
     }
     if (!thumbUri) {
-      roomImageThumbDataUri(roomId, message.id, message)
+      schedule('thumb', () => roomImageThumbDataUri(roomId, message.id, message)
         .then(uri => {
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id && !current.originalLoaded
             ? { ...current, thumbUri: uri }
             : current);
         })
-        .catch(() => undefined);
+        .catch(() => undefined));
     }
     if (!usingPreview && previewOverride === undefined && !previewUri) {
-      roomImagePreviewFileUri(roomId, message)
+      schedule('preview', () => roomImagePreviewFileUri(roomId, message)
         .then(uri => {
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id && !current.originalLoaded
             ? { ...current, previewUri: uri }
             : current);
         })
-        .catch(() => undefined);
+        .catch(() => undefined));
     }
-    if (album && album.length > 1 && isCurrent()) {
+    if (!gallery && album && album.length > 1 && isCurrent()) {
       const idx = album.findIndex(item => item.id === message.id);
       if (idx >= 0) {
         const neighbors = [album[idx - 1], album[idx + 1]].filter((item): item is RoomMessage => !!item && !item.queued);
@@ -8898,7 +8929,7 @@ export default function RoomChatScreen() {
         }
       }
     }
-    roomImageFileInfo(roomId, message, refresh)
+    schedule('original', () => roomImageFileInfo(roomId, message, refresh)
       .then(info => {
         if (!isCurrent()) return;
         setFullImage(current => current?.message.id === message.id ? {
@@ -8908,7 +8939,9 @@ export default function RoomChatScreen() {
           status: info.mimeType || current.detectedMimeType ? 'loading' : 'unsupported',
         } : current);
       })
-      .catch(() => roomImagePreviewFileUri(roomId, message)
+      .catch(() => {
+        if (!isCurrent()) return;
+        return roomImagePreviewFileUri(roomId, message)
         .then(uri => {
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id ? {
@@ -8925,12 +8958,14 @@ export default function RoomChatScreen() {
             ...current,
             status: 'failed',
           } : current);
-        }));
+        });
+      }), !!session && !refresh && !!(usingPreview ? roomImagePreviewCachedUriSync(roomId, message) : roomMediaCachedUriSync(roomId, message)));
   };
 
   const openFullImage = (input: RoomMessage, album?: RoomMessage[]) => {
     const message = resolveViewerMessage(input);
     if (!activeRoom || !message) return;
+    clearSharedGallery();
     const captured = captureAccount();
     Keyboard.dismiss();
     void hapticButtonPress();
@@ -8964,6 +8999,88 @@ export default function RoomChatScreen() {
     }
   };
 
+  const sharedGalleryStatus = (gallery: SharedGallerySession): SharedGalleryStatus => ({
+    total: gallery.total, hasMore: gallery.hasMore, loading: gallery.loading, error: gallery.error,
+  });
+
+  const sharedGalleryCurrent = (gallery: SharedGallerySession) =>
+    sharedGalleryRef.current === gallery && !gallery.controller.signal.aborted
+    && isCapturedAccountCurrent(gallery.account) && activeRoomRef.current === gallery.roomId
+    && openRoomTokenRef.current === gallery.token;
+
+  const openSharedGallery = (input: RoomMessage, seed: SharedPhotoGallerySeed) => {
+    const message = resolveViewerMessage(input);
+    if (!message || !activeRoom || message.kind !== 'image') return;
+    clearSharedGallery();
+    const items = appendSharedGalleryPhotos([], seed.items, activeRoom.id, item => !!resolveViewerMessage(item));
+    // If a grid refresh raced the tap, do not invent an index.
+    if (!items.some(item => item.id === message.id)) {
+      openFullImage(message);
+      return;
+    }
+    const gallery: SharedGallerySession = {
+      roomId: activeRoom.id, token: openRoomTokenRef.current, account: captureAccount(),
+      items, cursor: seed.cursor, total: seed.photoTotal, hasMore: seed.hasMore && !!seed.cursor && (seed.photoTotal === undefined || items.length < seed.photoTotal),
+      loading: false, error: false, controller: new AbortController(), warming: false, mediaWork: createSharedGalleryWork(),
+    };
+    sharedGalleryRef.current = gallery;
+    Keyboard.dismiss();
+    void hapticButtonPress();
+    markMessagesViewed([message.id]);
+    loadFullImage(message, gallery.items, 0, false, undefined, sharedGalleryStatus(gallery));
+  };
+
+  const loadSharedGalleryNext = async (gallery: SharedGallerySession, fromId: string, advance = true) => {
+    if (!sharedGalleryCurrent(gallery) || !gallery.hasMore) return;
+    // A tap at the boundary during a metadata prefetch joins that same
+    // request rather than issuing another one; only a tap can advance.
+    if (advance) gallery.advanceFromId = fromId;
+    if (gallery.loading) return;
+    gallery.loading = true;
+    gallery.error = false;
+    const syncViewer = () => {
+      if (!sharedGalleryCurrent(gallery)) return;
+      setFullImage(current => current?.gallery
+        ? { ...current, album: gallery.items, gallery: sharedGalleryStatus(gallery) }
+        : current);
+    };
+    syncViewer();
+    try {
+      // The current server returns photos only. Up to four pages also
+      // tolerate older servers which return mixed photos/videos.
+      for (let page = 0; page < 4 && gallery.hasMore && sharedGalleryCurrent(gallery); page++) {
+        const result = await roomLibrary(gallery.roomId, 'media', gallery.cursor,
+          { photosOnly: true, signal: gallery.controller.signal });
+        if (!sharedGalleryCurrent(gallery)) return;
+        const cursor = nextSharedGalleryCursor(gallery.cursor, result.nextCursor, result.hasMore);
+        gallery.items = appendSharedGalleryPhotos(gallery.items, result.items, gallery.roomId, item => !!resolveViewerMessage(item));
+        gallery.cursor = cursor;
+        gallery.hasMore = result.hasMore;
+        const wanted = gallery.advanceFromId;
+        const index = wanted ? viewerIndex(gallery.items, wanted) : -1;
+        const next = index >= 0 ? gallery.items[index + 1] : undefined;
+        const present = fullImageRef.current;
+        if (next && present?.gallery && present.message.id === wanted) {
+          const resolved = resolveViewerMessage(next);
+          if (resolved) {
+            gallery.loading = false;
+            fullImageLastNavRef.current = Date.now();
+            markMessagesViewed([resolved.id]);
+            loadFullImage(resolved, gallery.items, 0, false, undefined, sharedGalleryStatus(gallery));
+            return;
+          }
+        }
+        if (!wanted || present?.message.id !== wanted || next) break;
+      }
+    } catch {
+      if (sharedGalleryCurrent(gallery)) gallery.error = true;
+    } finally {
+      gallery.loading = false;
+      gallery.advanceFromId = undefined;
+      syncViewer();
+    }
+  };
+
   const openReplyTarget = (target: { id: string; kind: string; deleted?: boolean }) => {
     if (target.deleted) return;
     if (target.kind !== 'image') { jumpToMessage(target.id); return; }
@@ -8993,7 +9110,7 @@ export default function RoomChatScreen() {
   const retryFullImage = () => {
     if (!fullImage) return;
     void hapticButtonPress();
-    loadFullImage(fullImage.message, fullImage.album, fullImage.attempt + 1, true, fullImage.previewUri);
+    loadFullImage(fullImage.message, fullImage.album, fullImage.attempt + 1, true, fullImage.previewUri, fullImage.gallery);
   };
 
   const handleFullImageLoad = (messageId: string, uri: string, attempt: number, request: number) => {
@@ -9020,7 +9137,7 @@ export default function RoomChatScreen() {
     // A supported photo gets one fresh original download before any error.
     // This repairs an old partial file or a wrong cache extension.
     if (!fullImage.message.queued && fullImage.attempt === 0) {
-      loadFullImage(fullImage.message, fullImage.album, 1, true, fullImage.previewUri);
+      loadFullImage(fullImage.message, fullImage.album, 1, true, fullImage.previewUri, fullImage.gallery);
       return;
     }
     if (!fullImage.message.queued && !fullImage.usingPreview && activeRoom) {
@@ -9070,6 +9187,18 @@ export default function RoomChatScreen() {
       const candidate = current.album[cursor];
       const resolved = candidate ? resolveViewerMessage(candidate) : null;
       if (resolved) { next = resolved; break; }
+    }
+    const gallery = sharedGalleryRef.current;
+    if (current.gallery && gallery && sharedGalleryCurrent(gallery)) {
+      if (!next) {
+        if (direction === 1 && gallery.hasMore) void loadSharedGalleryNext(gallery, current.message.id);
+        return;
+      }
+      gallery.advanceFromId = undefined;
+      fullImageLastNavRef.current = now;
+      markMessagesViewed([next.id]);
+      loadFullImage(next, gallery.items, 0, false, undefined, sharedGalleryStatus(gallery));
+      return;
     }
     if (!next) return;
     fullImageLastNavRef.current = now;
@@ -9260,11 +9389,40 @@ export default function RoomChatScreen() {
   const fullImageOpen = !!fullImage;
   useEffect(() => {
     if (!fullImageOpen) {
+      clearSharedGallery();
       fullImageGestures.clear();
       setFullImageDiagnostics(null);
     }
-  }, [fullImageOpen, fullImageGestures]);
-  useEffect(() => () => fullImageGestures.clear(), [fullImageGestures]);
+  }, [clearSharedGallery, fullImageOpen, fullImageGestures]);
+  useEffect(() => () => { clearSharedGallery(); fullImageGestures.clear(); }, [clearSharedGallery, fullImageGestures]);
+  useEffect(() => () => clearSharedGallery(), [accountId, activeRoomId, clearSharedGallery]);
+  // Warm only low-resolution immediate neighbors, sequentially after the
+  // selected photo paints. A rapid swipe cannot enqueue another warm batch.
+  useEffect(() => {
+    if (!fullImage?.gallery || !fullImage.originalLoaded) return;
+    const gallery = sharedGalleryRef.current;
+    if (!gallery || !sharedGalleryCurrent(gallery)) return;
+    const request = fullImageRequestRef.current;
+    const index = viewerIndex(gallery.items, fullImage.message.id);
+    if (index < 0) return;
+    if (gallery.items.length - index <= 3 && gallery.hasMore && !gallery.error) {
+      void loadSharedGalleryNext(gallery, fullImage.message.id, false);
+    }
+    if (gallery.warming) return;
+    gallery.warming = true;
+    void (async () => {
+      try {
+        for (const neighbor of [gallery.items[index + 1], gallery.items[index - 1]]) {
+          if (!sharedGalleryCurrent(gallery) || fullImageRequestRef.current !== request) break;
+          if (!neighbor || !resolveViewerMessage(neighbor) || roomMediaThumbCachedUriSync(gallery.roomId, neighbor)) continue;
+          await roomImageThumbDataUri(gallery.roomId, neighbor.id, neighbor).catch(() => undefined);
+        }
+      } finally { gallery.warming = false; }
+    })();
+    // Only the selected identity and first completed paint trigger warming.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullImage?.message.id, fullImage?.originalLoaded]);
+
 
   const runImageAction = (input: RoomMessage, action: 'save' | 'share' | 'copy') => {
     if (!activeRoom) return;
@@ -11910,7 +12068,7 @@ export default function RoomChatScreen() {
         onCustomize={() => handoffRoomProfile(openWallpaperPicker)}
         onViewAvatar={headerPeer ? () => handoffRoomProfile(viewHeaderPeer) : undefined}
         onCopyInvite={() => void copyInviteCode()}
-        onOpenImage={message => handoffRoomProfile(() => openFullImage(message))}
+        onOpenImage={(message, seed) => handoffRoomProfile(() => openSharedGallery(message, seed))}
         onNicknameSaved={(room, members) => {
           if (generationAccountRef.current !== accountId) return;
           const captured = captureAccount();
@@ -11979,7 +12137,7 @@ export default function RoomChatScreen() {
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
         <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: colors.bg }}>
-        <View style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
+        <View style={[styles.fullImageWrap, { backgroundColor: fullImage?.gallery ? '#000000' : colors.bg }]}>
           <View key={renderedFullImageRequest} collapsable={false} accessible accessibilityRole="button"
             accessibilityLabel="Full screen photo"
             onStartShouldSetResponder={() => true}
@@ -12087,7 +12245,7 @@ export default function RoomChatScreen() {
                 style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 20, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
-                  {fullImage.album?.length ? `${Math.max(1, viewerIndex(fullImage.album, fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
+                  {fullImage.gallery ? sharedGalleryCount(viewerIndex(fullImage.album, fullImage.message.id), fullImage.album?.length ?? 1, fullImage.gallery.hasMore, fullImage.gallery.total) : fullImage.album?.length ? `${Math.max(1, viewerIndex(fullImage.album, fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
                 </Text>
               </FeedbackPressable>
               <FeedbackPressable
@@ -12104,19 +12262,24 @@ export default function RoomChatScreen() {
                   onPress={() => { void hapticButtonPress(); navigateFullImage(-1); }}
                   style={{ position: 'absolute', left: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
                 >
-                  <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
+                  {!fullImage.gallery && <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />}
                   <ChevronLeft size={27} color="#FFFFFF" strokeWidth={2.6} />
                 </FeedbackPressable>
               )}
-              {viewerCanNext(fullImage.album, fullImage.message.id) && (
+              {(viewerCanNext(fullImage.album, fullImage.message.id) || fullImage.gallery?.hasMore) && (
                 <FeedbackPressable
-                  accessibilityLabel="Next photo" hitSlop={12}
+                  accessibilityLabel={fullImage.gallery?.error ? "Retry loading more photos" : "Next photo"} hitSlop={12}
                   onPress={() => { void hapticButtonPress(); navigateFullImage(1); }}
                   style={{ position: 'absolute', right: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: Platform.OS === 'android' ? 0 : 5 }}
                 >
-                  <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
-                  <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />
+                  {!fullImage.gallery && <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />}
+                  {fullImage.gallery?.loading && !viewerCanNext(fullImage.album, fullImage.message.id) ? <ActivityIndicator color="#FFFFFF" /> : <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />}
                 </FeedbackPressable>
+              )}
+              {fullImage.gallery?.error && (
+                <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 62, backgroundColor: 'rgba(18,18,26,0.72)', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12 }}>Could not load more photos. Tap next to retry.</Text>
+                </View>
               )}
               <Animated.View
                 style={{ position: 'absolute', left: 12, right: 12, bottom: keyboardOpen ? 12 : Math.max(14, insets.bottom + 8), minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}

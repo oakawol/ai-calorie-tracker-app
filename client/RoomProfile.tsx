@@ -37,7 +37,6 @@ import { linkPreviewImageVersion } from '../shared/linkPreview';
 import { EmptyState, MotionPressable, FeedbackPressable } from './Motion';
 import {
   downloadRoomDocument,
-  primeRoomMediaCache,
   roomImageThumbDataUri,
   roomMediaThumbCachedUriSync,
   roomLibrary,
@@ -55,6 +54,8 @@ import RoomVideoModal from './RoomVideoModal';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { activeChatMediaCacheAccount } from '../src/lib/chatMediaCache';
 
+export type SharedPhotoGallerySeed = { items: RoomMessage[]; cursor: string | null; hasMore: boolean; photoTotal?: number };
+
 type LibraryState = {
   items: RoomMessage[];
   cursor: string | null;
@@ -63,6 +64,7 @@ type LibraryState = {
   loaded: boolean;
   error: string;
   failedPage?: 'first' | 'next';
+  photoTotal?: number;
 };
 
 const emptyLibrary = (): LibraryState => ({
@@ -205,7 +207,7 @@ export default function RoomProfile({
   onCustomize: () => void;
   onViewAvatar?: () => void;
   onCopyInvite: () => void;
-  onOpenImage: (message: RoomMessage) => void;
+  onOpenImage: (message: RoomMessage, seed: SharedPhotoGallerySeed) => void;
   onNicknameSaved: (room: ChatRoom, members: RoomMember[]) => void;
   onToast: (text: string) => void;
   libraryRevision?: number;
@@ -294,7 +296,8 @@ export default function RoomProfile({
       const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
       if (!isCurrent()) return;
       const available = result.items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
-      if (kind === 'media' && reset) primeRoomMediaCache(targetRoomId, available);
+      // Virtualized MediaThumb rows load their own thumbnails. Do not
+      // prime original images/videos merely because the library opened.
       setLibrary(state => {
         const old = reset ? [] : state[kind].items.filter(item => !item.deleted && isMessageAvailableRef.current(item.id));
         const known = new Set(old.map(item => item.id));
@@ -304,6 +307,7 @@ export default function RoomProfile({
             items: [...old, ...available.filter(item => !known.has(item.id) && isMessageAvailableRef.current(item.id))],
             cursor: result.nextCursor,
             hasMore: result.hasMore,
+            photoTotal: reset ? result.photoTotal : state[kind].photoTotal,
             loading: false,
             loaded: true,
             error: '',
@@ -740,7 +744,10 @@ export default function RoomProfile({
       onPress={() => {
         if (!visibleRef.current || !mountedRef.current || roomIdRef.current !== room.id || ownerRef.current !== me || item.deleted || !isMessageAvailableRef.current(item.id)) return;
         if (item.kind === 'video') openVideo(item);
-        else onOpenImage(item);
+        else {
+          const page = libraryRef.current.media;
+          onOpenImage(item, { items: page.items, cursor: page.cursor, hasMore: page.hasMore, photoTotal: page.photoTotal });
+        }
       }}
     />
   ), [me, mediaSize, onOpenImage, openVideo, room.id]);
